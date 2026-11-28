@@ -330,12 +330,26 @@ body {
   max-width: 100%;
   overflow-x: auto;
 }
-#pane-visibility:has(.release-update:not([hidden])) {
-  height: auto;
-}
-.release-update {
+.ui-button.release-update {
+  min-width: 0;
   margin-inline-end: var(--space-1);
-  white-space: nowrap;
+  gap: var(--space-1);
+  font-size: min(
+    var(--font-small),
+    calc(var(--control-height) - 2 * var(--space-1))
+  );
+  line-height: 1;
+}
+.release-update > .icon {
+  width: var(--compact-icon-size);
+  height: var(--compact-icon-size);
+  color: var(--text-accent);
+}
+.release-update[aria-busy="true"] {
+  color: var(--text-muted);
+}
+.release-update[aria-busy="true"] > .icon {
+  color: inherit;
 }
 #pane-visibility::-webkit-scrollbar {
   display: none;
