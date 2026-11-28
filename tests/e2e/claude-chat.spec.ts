@@ -29,10 +29,25 @@ type AgentFixture = {
   }>;
 };
 
+type BackgroundFixture = {
+  trigger: string;
+  tools: Array<{
+    name: "Bash" | "Monitor";
+    input: {
+      command: string;
+      description: string;
+      run_in_background?: boolean;
+      timeout?: number;
+      timeout_ms?: number;
+    };
+  }>;
+};
+
 async function loopbackModel(
   expectedAuthorization?: string,
   fixtureTools: ReadonlyMap<string, string> = new Map(),
   fixtureAgents?: AgentFixture,
+  fixtureBackground?: BackgroundFixture,
 ) {
   let requests = 0;
   const turns: Array<{ text: string; model: string; effort?: string }> = [];
@@ -40,6 +55,7 @@ async function loopbackModel(
   let imageSent = false;
   let previousImageSent = false;
   let agentsOffered = false;
+  let backgroundOffered = false;
   const server = createServer(async (request, response) => {
     const reply = (body: unknown, status = 200) => {
       response.writeHead(status, { "content-type": "application/json" });
@@ -128,7 +144,19 @@ async function loopbackModel(
           }))
         : [];
     if (agentTools.length) agentsOffered = true;
-    const output = [...(tool ? [tool] : []), ...agentTools];
+    const backgroundTools =
+      !backgroundOffered &&
+      fixtureBackground &&
+      text.includes(fixtureBackground.trigger)
+        ? fixtureBackground.tools.map(({ name, input }) => ({
+            type: "tool_use",
+            id: "toolu_" + randomUUID().replaceAll("-", ""),
+            name,
+            input,
+          }))
+        : [];
+    if (backgroundTools.length) backgroundOffered = true;
+    const output = [...(tool ? [tool] : []), ...agentTools, ...backgroundTools];
     const stopReason = output.length ? "tool_use" : "end_turn";
     const contentBlocks = output.length
       ? output
@@ -1487,6 +1515,234 @@ test("Claude composer shows foreground and background subagent activity exactly 
       await app.cleanup();
     } finally {
       await model.close();
+    }
+  }
+});
+
+test("Claude composer tracks native background tasks across task completion and app restart", async ({}, info) => {
+  test.skip(process.platform !== "linux", "Uses isolated native Claude");
+  test.setTimeout(90_000);
+  const app = new WorkspaceApp();
+  // The pinned SDK's default CLI predates Monitor for isolated offline profiles.
+  // Set an official newer CLI path to exercise the same journey with Monitor support.
+  const monitorExecutable = process.env.COD_TEST_CLAUDE_MONITOR_EXECUTABLE;
+  const trigger = "Start the invented background task fixtures";
+  const completed = "Invented shell that completes";
+  const interrupted = "Invented shell that loses its worker";
+  const foreground = "Invented foreground shell";
+  const monitor = "Invented monitor that loses its worker";
+  const foregroundCommand = "printf invented > invented-foreground-output";
+  const completedGate = "finish-completed-shell";
+  const interruptedGate = "finish-interrupted-shell";
+  const monitorGate = "finish-interrupted-monitor";
+  const waitFor = (gate: string) =>
+    `for second in $(seq 1 40); do if test -f "${gate}"; then exit 0; fi; sleep 1; done; exit 1`;
+  const model = await loopbackModel(
+    "Bearer invented-shell-token",
+    new Map(),
+    undefined,
+    {
+      trigger,
+      tools: [
+        {
+          name: "Bash",
+          input: { description: foreground, command: foregroundCommand },
+        },
+        {
+          name: "Bash",
+          input: {
+            description: completed,
+            command: waitFor(completedGate),
+            run_in_background: true,
+          },
+        },
+        {
+          name: "Bash",
+          input: {
+            description: interrupted,
+            command: waitFor(interruptedGate),
+            timeout: 2_000,
+          },
+        },
+        ...(monitorExecutable
+          ? [
+              {
+                name: "Monitor" as const,
+                input: {
+                  description: monitor,
+                  command: waitFor(monitorGate),
+                  timeout_ms: 40_000,
+                },
+              },
+            ]
+          : []),
+      ],
+    },
+  );
+  try {
+    await app.prepare();
+    const executable =
+      monitorExecutable ??
+      path.resolve(
+        "node_modules",
+        "@anthropic-ai",
+        `claude-agent-sdk-${process.platform}-${process.arch}`,
+        "claude",
+      );
+    await access(executable);
+    for (const name of [
+      "CLAUDECODE",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_VERTEX",
+      "CLAUDE_CODE_USE_FOUNDRY",
+      "ANTHROPIC_API_KEY",
+    ])
+      delete app.environment[name];
+    Object.assign(app.environment, {
+      COD_CLAUDE_EXECUTABLE: executable,
+      CLAUDE_CONFIG_DIR: path.join(app.temporary, "native-shells"),
+      ANTHROPIC_AUTH_TOKEN: "invented-shell-token",
+      ANTHROPIC_BASE_URL: model.endpoint,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      ENABLE_TOOL_SEARCH: "false",
+    });
+
+    await app.start();
+    const workspace = await app.create("Invented Claude shell workspace");
+    await app.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      app.folders[0],
+    );
+    const button = (name: string) =>
+      app.page.getByRole("button", { name, exact: true });
+    const shellList = app.page.getByRole("list", {
+      name: "Background shells",
+      exact: true,
+    });
+    const monitorList = app.page.getByRole("list", {
+      name: "Background monitors",
+      exact: true,
+    });
+    const composer = () =>
+      app.page.getByRole("textbox", { name: "Message", exact: true });
+    const current = async () =>
+      (await app.cli<AppState>("state")).conversations.find(
+        (chat) => chat.workspaceId === workspace,
+      );
+    const activities = async () =>
+      (await current())?.backgroundActivities?.map(
+        ({ kind, label, state }) => ({
+          kind,
+          label,
+          state,
+        }),
+      );
+    await button("Provider").click();
+    await button("Claude Code").click();
+    await composer().fill(trigger);
+    await composer().press(`${modifier}+Enter`);
+    // Approve only the exact invented tool requests from the loopback model.
+    for (const command of [
+      foregroundCommand,
+      waitFor(completedGate),
+      waitFor(interruptedGate),
+      ...(monitorExecutable ? [waitFor(monitorGate)] : []),
+    ]) {
+      const request = app.page
+        .locator(".permission-card")
+        .filter({ hasText: command });
+      await request
+        .getByRole("button", { name: "Allow once", exact: true })
+        .click();
+    }
+
+    await expect(button("Shells, 2 running")).toBeVisible();
+    if (monitorExecutable) {
+      await expect(button("Monitors, 1 running")).toBeVisible();
+      await button("Monitors, 1 running").press("Enter");
+      await expect(monitorList.getByRole("listitem")).toHaveCount(1);
+      await expect(monitorList.getByText(monitor)).toBeVisible();
+      await app.page.screenshot({
+        path: info.outputPath("claude-running-monitor.png"),
+      });
+      await monitorList.press("Escape");
+      await expect(monitorList).toHaveCount(0);
+      await expect(button("Monitors, 1 running")).toBeFocused();
+    } else {
+      await expect(button("Monitors, 1 running")).toHaveCount(0);
+    }
+    await button("Shells, 2 running").press("Enter");
+    await expect(shellList.getByRole("listitem")).toHaveCount(2);
+    await expect(shellList.getByText(completed)).toBeVisible();
+    await expect(shellList.getByText(interrupted)).toBeVisible();
+    await expect(shellList.getByText(foreground)).toHaveCount(0);
+    await expect(shellList.getByText(monitor)).toHaveCount(0);
+    await app.page.screenshot({
+      path: info.outputPath("claude-running-shells.png"),
+    });
+
+    await writeFile(path.join(app.folders[0], completedGate), "");
+    await expect(button("Shells, 1 running")).toBeVisible();
+    await expect(
+      shellList.getByRole("listitem").filter({ hasText: completed }),
+    ).toContainText("Completed");
+    await expect.poll(async () => (await current())?.status).toBe("ready");
+    const { stdout } = await execute("pgrep", [
+      "-P",
+      String(app.app!.process().pid),
+      "^claude$",
+    ]);
+    const providerPids = stdout.trim().split("\n");
+    expect(providerPids).toHaveLength(1);
+    process.kill(Number(providerPids[0]), "SIGKILL");
+    await expect.poll(async () => (await current())?.status).toBe("failed");
+    await expect(button("Shells, 1 running")).toHaveCount(0);
+    await expect(button("Monitors, 1 running")).toHaveCount(0);
+    const settled = [
+      { kind: "command", label: completed, state: "completed" },
+      { kind: "command", label: interrupted, state: "unknown" },
+      ...(monitorExecutable
+        ? [{ kind: "monitor", label: monitor, state: "unknown" }]
+        : []),
+    ];
+    await expect.poll(activities).toEqual(expect.arrayContaining(settled));
+    expect(await activities()).toHaveLength(settled.length);
+    const nativeId = (await current())?.nativeId;
+    const requests = model.requests;
+    await app.stop();
+    await app.start();
+    await expect(button("Shells, 1 running")).toHaveCount(0);
+    await expect.poll(activities).toEqual(expect.arrayContaining(settled));
+    expect(await activities()).toHaveLength(settled.length);
+    expect((await current())?.nativeId).toBe(nativeId);
+    expect(model.requests).toBe(requests);
+
+    await composer().fill(followUp);
+    await composer().press(`${modifier}+Enter`);
+    await expect(
+      app.page.getByText(followUpReply, { exact: true }),
+    ).toBeVisible();
+    await expect.poll(async () => (await current())?.status).toBe("ready");
+    expect(
+      model.turns.filter(({ text }) => text.includes(followUp)),
+    ).toHaveLength(1);
+    expect((await current())?.nativeId).toBe(nativeId);
+  } finally {
+    try {
+      if (app.folders[0])
+        for (const gate of [completedGate, interruptedGate, monitorGate])
+          await writeFile(path.join(app.folders[0], gate), "");
+    } finally {
+      try {
+        await app.cleanup();
+      } finally {
+        await model.close();
+      }
     }
   }
 });

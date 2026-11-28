@@ -45,6 +45,7 @@ import { confirmAction } from "./dialogs";
 import type { AppState, PaneState, WorkspaceState } from "../types";
 import type { Invoke } from "./contracts";
 import type {
+  BackgroundActivity,
   ClaudePermissionChoice,
   ClaudePermissionMode,
   DraftOptionChange,
@@ -1184,7 +1185,7 @@ export function createConversationViews({
   >();
 
   let expandedBackground:
-    { conversationId: string; kind: "agent" | "command" } | undefined;
+    { conversationId: string; kind: BackgroundActivity["kind"] } | undefined;
 
   async function stopResponse(id: string) {
     if (

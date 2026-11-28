@@ -151,7 +151,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       agentId?: string;
     }
   >();
-  private agentTasks = new Map<
+  private backgroundToolKinds = new Map<string, "command" | "monitor">();
+  private nativeTasks = new Map<
     string,
     { runId?: string; activity: BackgroundActivity }
   >();
@@ -352,10 +353,11 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
     if (
       event.type === "system" &&
+      event.session_id === this.id &&
       (event.subtype === "task_started" ||
         event.subtype === "task_notification")
     ) {
-      this.nativeAgentTask(event);
+      this.nativeTask(event);
       return;
     }
     if (event.type === "stream_event" && !event.parent_tool_use_id) {
@@ -376,8 +378,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
       return;
     }
-    if (event.type === "assistant" && !event.parent_tool_use_id) {
+    if (event.type === "assistant") {
       for (const item of event.message.content) {
+        if (item.type === "tool_use" && event.session_id === this.id)
+          this.rememberBackgroundTool(item.id, item.name);
+        if (event.parent_tool_use_id) continue;
         if (item.type === "text" && !this.sentText.has(event.message.id))
           this.emit({
             type: "text",
@@ -455,38 +460,61 @@ export class ClaudeAdapter implements ProviderAdapter {
     active.resolve(outcome);
   }
 
-  private nativeAgentTask(
+  private rememberBackgroundTool(id: string, name: string): void {
+    if (name !== "Bash" && name !== "Monitor") return;
+    this.backgroundToolKinds.set(
+      id,
+      name === "Monitor" ? "monitor" : "command",
+    );
+    if (this.backgroundToolKinds.size > 64) {
+      const oldest = this.backgroundToolKinds.keys().next().value;
+      if (oldest !== undefined) this.backgroundToolKinds.delete(oldest);
+    }
+  }
+
+  private nativeTask(
     event: SDKTaskStartedMessage | SDKTaskNotificationMessage,
   ): void {
-    if (event.session_id !== this.id || event.ambient || event.skip_transcript)
-      return;
-    const previous = this.agentTasks.get(event.task_id);
+    if (event.ambient || event.skip_transcript) return;
+    const previous = this.nativeTasks.get(event.task_id);
     if (event.subtype === "task_started") {
+      let kind: BackgroundActivity["kind"] | undefined;
+      if (event.task_type === "local_agent") kind = "agent";
+      else if (
+        event.task_type === "local_bash" &&
+        event.is_backgrounded &&
+        event.tool_use_id
+      ) {
+        // Claude reports Bash and Monitor as local_bash. The live tool call supplies their identity.
+        kind = this.backgroundToolKinds.get(event.tool_use_id);
+      }
       if (
-        event.task_type !== "local_agent" ||
+        !kind ||
         (previous &&
           (event.run_id === previous.runId ||
             (event.run_id && previous.runId && event.run_id < previous.runId)))
       )
         return;
+
+      const type = kind === "command" ? "shell" : kind;
       const activity: BackgroundActivity = {
-        id: `claude-agent:${event.task_id}`,
-        kind: "agent",
-        label: event.description.trim().slice(0, 160) || "Claude Code agent",
+        id: `claude-${type}:${event.task_id}`,
+        kind,
+        label: event.description.trim().slice(0, 160) || `Claude Code ${type}`,
         state: "running",
         startedAt: Date.now(),
       };
-      this.agentTasks.delete(event.task_id);
-      this.agentTasks.set(event.task_id, { runId: event.run_id, activity });
-      const evicted =
-        this.agentTasks.size > 64
-          ? this.agentTasks.keys().next().value
+      this.nativeTasks.delete(event.task_id);
+      this.nativeTasks.set(event.task_id, { runId: event.run_id, activity });
+      const oldest =
+        this.nativeTasks.size > 64
+          ? this.nativeTasks.entries().next().value
           : undefined;
-      if (evicted !== undefined) this.agentTasks.delete(evicted);
+      if (oldest) this.nativeTasks.delete(oldest[0]);
       this.emit({
         type: "background",
         activity,
-        removeId: evicted === undefined ? undefined : `claude-agent:${evicted}`,
+        removeId: oldest?.[1].activity.id,
       });
       return;
     }

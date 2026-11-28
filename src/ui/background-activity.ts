@@ -25,6 +25,7 @@ export function backgroundActivity(
   for (const [kind, label, singular] of [
     ["agent", "Agents", "agent"],
     ["command", "Shells", "shell"],
+    ["monitor", "Monitors", "monitor"],
   ] as const) {
     const items = activities.filter((item) => item.kind === kind);
     const running = items.filter(isRunningActivity);
@@ -108,7 +109,7 @@ function activityList(
       Math.floor(((item.finishedAt ?? Date.now()) - item.startedAt) / 1000),
     );
     const parts = [
-      item.owner ?? (item.kind === "command" ? "Main agent" : "Subagent"),
+      item.owner ?? (item.kind === "agent" ? "Subagent" : "Main agent"),
       stateLabels[item.state],
       item.state === "running" || item.state === "unknown" ? "" : `${seconds}s`,
       item.exitCode === undefined ? "" : `Exit ${item.exitCode}`,
