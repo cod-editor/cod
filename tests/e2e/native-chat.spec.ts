@@ -2182,6 +2182,201 @@ async function pasteLargeFixtureImage(composer: Locator) {
   expect(Math.ceil(bytes / 3) * 4).toBeGreaterThan(4 * 1024 * 1024);
 }
 
+async function holdImageSave(failure?: "save" | "admission") {
+  await shell.app!.evaluate(({ ipcMain }, fail) => {
+    const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fixture = { held: false, release };
+    Object.assign(globalThis, { imageSaveFixture: fixture });
+    ipcMain.removeHandler("cod:invoke");
+    ipcMain.handle("cod:invoke", async (event, request) => {
+      if (fail === "admission" && request.op === "conversation.send")
+        throw new Error("Invented admission refusal");
+      const result = await original(event, request);
+      if (
+        request.op === "conversation.composer" &&
+        request.images?.length &&
+        !fixture.held
+      ) {
+        fixture.held = true;
+        await gate;
+        if (fail === "save")
+          throw new Error("Invented save acknowledgment failure");
+      }
+      return result;
+    });
+  }, failure);
+  return {
+    wait: () =>
+      expect
+        .poll(() =>
+          shell.app!.evaluate(() => (globalThis as any).imageSaveFixture.held),
+        )
+        .toBe(true),
+    release: () =>
+      shell.app!.evaluate(() => (globalThis as any).imageSaveFixture.release()),
+  };
+}
+
+for (const interruption of [
+  "draft change",
+  "save acknowledgment failure",
+  "admission refusal",
+] as const) {
+  test(`Send after image acknowledgment keeps the draft after ${interruption} and allows one explicit retry`, async () => {
+    const workspace = await shell.create("Image acknowledgment fixture");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const images = () => pane().locator(".composer-images img");
+    const changed = interruption === "draft change";
+    const message = changed
+      ? "Updated fixture[Image 1]"
+      : "Saved fixture[Image 1]";
+    const save = await holdImageSave(
+      changed
+        ? undefined
+        : interruption === "admission refusal"
+          ? "admission"
+          : "save",
+    );
+    await composer().fill("Saved fixture");
+    await pasteLargeFixtureImage(composer());
+    await expect(images()).toHaveCount(1);
+    await save.wait();
+    await composer().press(`${modifier}+Enter`);
+    if (changed) await composer().fill(message);
+    await save.release();
+    if (changed) {
+      await expect(shell.page.locator("#status")).toHaveText(
+        "The draft changed while saving the image. Send the updated message again.",
+      );
+    } else if (interruption === "admission refusal") {
+      await expect(pane()).toContainText("Invented admission refusal");
+    } else {
+      await expect(shell.page.locator("#status")).toHaveText(
+        "Could not save the image draft. Your message was not sent.",
+      );
+    }
+    await expect(composer()).toHaveValue(message);
+    await expect(images()).toHaveCount(1);
+    expect(await shell.prompts()).toHaveLength(0);
+    await shell.stop();
+    await shell.start();
+    await expect(composer()).toHaveValue(message);
+    await expect(images()).toHaveCount(1);
+    await composer().press(`${modifier}+Enter`);
+    await expect(composer()).toHaveValue("");
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    const admissions = (await shell.records()).filter(
+      (record) => record.message?.method === "turn/start",
+    );
+    expect(admissions).toHaveLength(1);
+    expect(
+      (await inspectQueuedChat(chat.id)).messages
+        .filter(({ role }) => role === "user")
+        .map(({ text, images }) => ({ text, images: images?.length })),
+    ).toEqual([{ text: message, images: 1 }]);
+  });
+}
+
+test("Send after image acknowledgment cannot steer a turn that started during the save", async () => {
+  const workspace = await shell.create("Image turn identity fixture");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = shell.pane(chat.paneId);
+  const composer = pane.getByRole("textbox", { name: "Message", exact: true });
+  const save = await holdImageSave();
+  await composer.fill("Originally a standalone prompt");
+  await pasteLargeFixtureImage(composer);
+  await expect(pane.locator(".composer-images img")).toHaveCount(1);
+  await save.wait();
+  await composer.press(`${modifier}+Enter`);
+  await shell.send(chat.id, "Concurrent native turn [hold]");
+  await expect(transcript(chat)).toContainText("STREAM Concurrent native turn");
+  await save.release();
+  await expect(shell.page.locator("#status")).toHaveText(
+    "The active turn changed while saving the image. Your message was not sent.",
+  );
+  await expect(composer).toHaveValue("Originally a standalone prompt[Image 1]");
+  expect(
+    (await shell.records()).filter(
+      (record) => record.message?.method === "turn/steer",
+    ),
+  ).toHaveLength(0);
+  expect(await shell.prompts()).toHaveLength(1);
+});
+
+test("Send after image acknowledgment respects a newer saved draft at admission", async () => {
+  const workspace = await shell.create("Image draft revision fixture");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = shell.pane(chat.paneId);
+  const composer = pane.getByRole("textbox", { name: "Message", exact: true });
+  const save = await holdImageSave();
+  await composer.fill("First writer draft");
+  await pasteLargeFixtureImage(composer);
+  await expect(pane.locator(".composer-images img")).toHaveCount(1);
+  await save.wait();
+  await composer.press(`${modifier}+Enter`);
+  // Text-only writes persist through the real backend without notifying the renderer.
+  await shell.page.evaluate(
+    ({ workspaceId, paneId }) =>
+      window.cod.invoke({
+        op: "conversation.composer",
+        workspace: workspaceId,
+        paneId,
+        text: "New writer draft[Image 1]",
+        writer: "invented second writer",
+      }),
+    { workspaceId: workspace, paneId: chat.paneId },
+  );
+  await save.release();
+  await expect(pane).toContainText(
+    "The draft changed while saving the image. Your message was not sent.",
+  );
+  expect(await shell.prompts()).toHaveLength(0);
+  await shell.stop();
+  await shell.start();
+  await expect(
+    shell
+      .pane(chat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true }),
+  ).toHaveValue("New writer draft[Image 1]");
+  await expect(
+    shell.pane(chat.paneId).locator(".composer-images img"),
+  ).toHaveCount(1);
+});
+
+test("Send after image acknowledgment respects a changed tool permission request", async () => {
+  const workspace = await shell.create("Image permission fixture");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = shell.pane(chat.paneId);
+  const composer = pane.getByRole("textbox", { name: "Message", exact: true });
+  await shell.send(chat.id, "Invented tool permission [approve]");
+  const deny = pane.getByRole("button", { name: "Deny", exact: true });
+  await expect(deny).toBeVisible();
+  const save = await holdImageSave();
+  await composer.fill("Permission-sensitive follow-up");
+  await pasteLargeFixtureImage(composer);
+  await expect(pane.locator(".composer-images img")).toHaveCount(1);
+  await save.wait();
+  await composer.press(`${modifier}+Enter`);
+  await deny.click();
+  await expect(deny).toBeHidden();
+  await save.release();
+  await expect(shell.page.locator("#status")).toHaveText(
+    "Permissions changed while saving the image. Your message was not sent.",
+  );
+  await expect(composer).toHaveValue("Permission-sensitive follow-up[Image 1]");
+  expect(
+    (await shell.records()).filter(
+      (record) => record.message?.method === "turn/steer",
+    ),
+  ).toHaveLength(0);
+  expect(await shell.prompts()).toHaveLength(1);
+});
+
 for (const detached of [false, true]) {
   test(`Chat Codex large pasted images survive native echoes in ${detached ? "detached" : "direct"} chat`, async () => {
     await shell.configure({
@@ -2208,10 +2403,22 @@ for (const detached of [false, true]) {
         exact: true,
       });
       const paste = async (prompt: string) => {
+        const save =
+          prompt === "Live image" ? await holdImageSave() : undefined;
         await composer.fill(prompt);
         await pasteLargeFixtureImage(composer);
         await expect(pane.locator(".composer-images img")).toHaveCount(1);
+        await save?.wait();
         await composer.press(`${modifier}+Enter`);
+        if (save) {
+          await composer.press(`${modifier}+Enter`);
+          expect(
+            (await shell.records()).filter(
+              (record) => record.message?.method === "turn/steer",
+            ),
+          ).toHaveLength(0);
+          await save.release();
+        }
         await expect(composer).toHaveValue("");
       };
       await paste("First image [hold]");

@@ -139,7 +139,7 @@ export function createConversationViews({
   const queueEdits = new Map<string, string>();
   const pendingSends = new Set<string>();
   const pendingStarts = new Set<string>();
-  const loadingImages = new Set<string>();
+  const loadingImages = new Map<string, "decoding" | "saving">();
   const sendErrors = new Map<string, string>();
   const expandedTools = new Set<string>();
   const toolOutputRequests = new Map<string, "loading" | { error: string }>();
@@ -183,7 +183,12 @@ export function createConversationViews({
   let openComposers = new Set<string | undefined>();
   const saves = new Map<
     string,
-    { again: boolean; textOnly: boolean; promise: Promise<void> }
+    {
+      again: boolean;
+      revision: number;
+      textOnly: boolean;
+      promise: Promise<void>;
+    }
   >();
   function acceptDraft(key: string, paneId: string, draft: ComposerDraft) {
     versions.set(key, draft.version ?? "");
@@ -229,10 +234,16 @@ export function createConversationViews({
     const pending = saves.get(key);
     if (pending) {
       pending.again = true;
+      pending.revision++;
       pending.textOnly &&= textOnly;
       return pending.promise;
     }
-    const entry = { again: true, textOnly, promise: Promise.resolve() };
+    const entry = {
+      again: true,
+      revision: 0,
+      textOnly,
+      promise: Promise.resolve(),
+    };
     saves.set(key, entry);
     entry.promise = (async () => {
       while (entry.again) {
@@ -875,7 +886,7 @@ export function createConversationViews({
         setStatus("Wait for the image to finish loading");
         return;
       }
-      loadingImages.add(key);
+      loadingImages.set(key, "decoding");
       let unfinishedMarker: string | undefined;
       try {
         const images = attachmentDrafts.get(key) ?? [];
@@ -931,6 +942,8 @@ export function createConversationViews({
           unfinishedMarker = undefined;
         }
         attachmentDrafts.set(key, images);
+        // A state snapshot can render the decoded image before this save replies.
+        loadingImages.set(key, "saving");
         await persistComposer(key);
         refresh();
       } catch (error) {
@@ -1966,7 +1979,8 @@ export function createConversationViews({
       conversation?.provider === "claude" && !remote;
     const turn = conversation?.turns?.at(-1);
     const expectedTurn = turn && !turn.finishedAt ? turn.id : undefined;
-    if (loadingImages.has(id)) {
+    const imagePhase = loadingImages.get(id);
+    if (imagePhase && (imagePhase === "decoding" || remote)) {
       setStatus("Wait for the image to finish loading");
       return;
     }
@@ -1978,10 +1992,80 @@ export function createConversationViews({
     const images = [...(attachmentDrafts.get(id) ?? [])];
     const skills = selectedSkills(id);
     if (!text.trim() && !images.length) return;
-    await saves.get(id)?.promise;
+    const save = saves.get(id);
+    const draftRevision = save?.revision;
+    const changingPermissions = changingClaudePermissions.has(id);
+    await save?.promise;
     if (pendingSends.has(id)) return;
+    if (imagePhase === "saving") {
+      const latest = getState();
+      const target = latest.conversations.find((item) => item.id === id);
+      const latestTurn = target?.turns?.at(-1);
+      const targetTurn =
+        latestTurn && !latestTurn.finishedAt ? latestTurn.id : undefined;
+      if (
+        !conversation ||
+        !target ||
+        target.nativeId !== conversation.nativeId ||
+        target.provider !== conversation.provider ||
+        target.workspaceId !== conversation.workspaceId ||
+        target.paneId !== conversation.paneId ||
+        latest.remoteWorkspace?.ids.includes(target.workspaceId) ||
+        target.transfer ||
+        target.handoffTerminalId ||
+        !latest.workspaces
+          .find((item) => item.id === target.workspaceId)
+          ?.panes.some((pane) => pane.id === target.paneId)
+      ) {
+        setStatus(
+          "The conversation changed while saving the image. Your message was not sent.",
+        );
+        return;
+      }
+      if (
+        changingPermissions ||
+        changingClaudePermissions.has(id) ||
+        target.claudePermissionMode !== conversation.claudePermissionMode ||
+        target.pendingPermissions.length !==
+          conversation.pendingPermissions.length ||
+        target.pendingPermissions.some(
+          (permission, index) =>
+            permission.id !== conversation.pendingPermissions[index].id,
+        )
+      ) {
+        setStatus(
+          "Permissions changed while saving the image. Your message was not sent.",
+        );
+        return;
+      }
+      if (targetTurn !== expectedTurn) {
+        setStatus(
+          "The active turn changed while saving the image. Your message was not sent.",
+        );
+        return;
+      }
+      const latestImages = attachmentDrafts.get(id) ?? [];
+      if (
+        save?.revision !== draftRevision ||
+        saves.has(id) ||
+        loadingImages.get(id) === "decoding" ||
+        text !== (composerDrafts.get(id) ?? "") ||
+        latestImages.length !== images.length ||
+        latestImages.some((image, index) => image !== images[index]) ||
+        JSON.stringify(selectedSkills(id)) !== JSON.stringify(skills)
+      ) {
+        setStatus(
+          "The draft changed while saving the image. Send the updated message again.",
+        );
+        return;
+      }
+    }
     if (composerConflicts.has(id) || dirtyComposers.has(id)) {
-      setStatus("Resolve or save this unsent message before sending.");
+      setStatus(
+        imagePhase === "saving" && !composerConflicts.has(id)
+          ? "Could not save the image draft. Your message was not sent."
+          : "Resolve or save this unsent message before sending.",
+      );
       return;
     }
     const submittedVersion = draftVersion ?? versions.get(id) ?? "";
@@ -2005,6 +2089,13 @@ export function createConversationViews({
           fingerprint: await messageFingerprint(text, images, skills),
         });
       }
+      const imageAdmission = imagePhase === "saving" && {
+        expectedImageDraftVersion: submittedVersion,
+        ...(conversation?.provider === "claude" && {
+          expectedClaudePermissionMode:
+            conversation.claudePermissionMode ?? null,
+        }),
+      };
       await invoke(
         "conversation.send",
         {
@@ -2015,7 +2106,10 @@ export function createConversationViews({
           skills,
           writer,
           ...(usesNativeDraftVersion ? { draftVersion: submittedVersion } : {}),
-          ...(expectedTurn ? { expectedTurn } : {}),
+          ...imageAdmission,
+          ...((expectedTurn || imageAdmission) && {
+            expectedTurn: expectedTurn ?? null,
+          }),
         },
         { reportError: false },
       );
