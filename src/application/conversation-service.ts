@@ -1506,6 +1506,24 @@ export class ConversationApplicationService {
     this.assertStableClaudePermissions(conversation.id);
     if (conversation.transfer)
       throw new Error("Resolve the pending move to Linux first");
+    if (trustedUi && typeof request.expectedImageDraftVersion === "string") {
+      const draft = this.store.workspace(conversation.workspaceId).chatDrafts?.[
+        conversation.paneId
+      ];
+      if ((draft?.version ?? "") !== request.expectedImageDraftVersion)
+        throw new Error(
+          "The draft changed while saving the image. Your message was not sent.",
+        );
+    }
+    if (
+      trustedUi &&
+      request.expectedClaudePermissionMode !== undefined &&
+      request.expectedClaudePermissionMode !==
+        (this.claudePermissionMode(conversation.id) ?? null)
+    )
+      throw new Error(
+        "Permissions changed while saving the image. Your message was not sent.",
+      );
     const awaitNativeReceipt =
       conversation.provider === "claude" && !fromQueue && !questionId;
     const submittedDraftVersion =
@@ -1571,11 +1589,15 @@ export class ConversationApplicationService {
       const nativeTurnId = adapter?.activeTurnIdentity();
       const localTurnId = this.currentTurn(conversation);
       if (
-        request.expectedTurn !== undefined &&
-        request.expectedTurn !== localTurnId
+        request.expectedTurn === null
+          ? this.isActive(conversation.id)
+          : request.expectedTurn !== undefined &&
+            request.expectedTurn !== localTurnId
       )
         throw new Error(
-          "The selected turn has ended. Your message was not sent.",
+          request.expectedTurn === null
+            ? "A new turn started while saving the image. Your message was not sent."
+            : "The selected turn has ended. Your message was not sent.",
         );
       if (localTurnId && adapter && nativeTurnId) {
         const steered = await this.steerConversation(
