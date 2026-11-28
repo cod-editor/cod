@@ -27,7 +27,7 @@ export interface TurnOutcome {
 }
 export interface BackgroundActivity {
   id: string;
-  kind: "agent" | "command";
+  kind: "agent" | "command" | "monitor";
   label: string;
   owner?: string;
   state: "running" | "completed" | "interrupted" | "failed" | "unknown";
