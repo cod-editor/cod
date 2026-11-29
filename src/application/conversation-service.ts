@@ -1659,7 +1659,9 @@ export class ConversationApplicationService {
           conversation.pendingPermissions.length))
     ) {
       if (request.requireIdle === true)
-        throw new Error("Wait for the active or queued work before sending");
+        throw new Error(
+          "Wait for the active or queued Codex work before sending",
+        );
       const messageId = randomUUID();
       await this.store.change(() => {
         if (this.store.closing) throw new Error("Cod is shutting down");
