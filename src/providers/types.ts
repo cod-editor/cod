@@ -44,6 +44,7 @@ export type ProviderEvent = {
   | { type: "state"; state: ProviderState }
   | { type: "background"; activity: BackgroundActivity; removeId?: string }
   | { type: "turn-started"; nativeTurnId: string }
+  | { type: "follow-up-accepted"; itemId: string; nativeTurnId: string }
   | {
       type: "text";
       text: string;

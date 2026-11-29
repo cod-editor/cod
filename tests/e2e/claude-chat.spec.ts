@@ -514,6 +514,156 @@ test("Claude permission Settings apply on the first safe local send", async ({},
   }
 });
 
+for (const scenario of ["combined", "later", "failed"]) {
+  test(`Claude priority follow-up is delivered exactly once or retained (${scenario})`, async ({}, info) => {
+    test.skip(process.platform !== "linux", "Uses isolated native Claude");
+    const app = new WorkspaceApp();
+    const first = "Invented foreground request";
+    const followup = `Invented ${scenario} follow-up`;
+    const draft = "Invented separate unsent draft";
+    try {
+      await app.prepare();
+      const profile = path.join(app.temporary, "native-follow-up");
+      await mkdir(profile);
+      Object.assign(app.environment, {
+        COD_CLAUDE_EXECUTABLE: path.resolve(
+          "tests/e2e/helpers/claude-follow-up.mjs",
+        ),
+        CLAUDE_CONFIG_DIR: profile,
+      });
+      const received = async () =>
+        (await readFile(path.join(profile, "follow-ups.jsonl"), "utf8"))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                id: string;
+                priority?: string;
+                text: string;
+              },
+          );
+      await app.start();
+      const workspace = await app.create("Invented Claude follow-up workspace");
+      await app.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        app.folders[0],
+      );
+      const button = (name: string) =>
+        app.page.getByRole("button", { name, exact: true });
+      const composer = () =>
+        app.page.getByRole("textbox", { name: "Message", exact: true });
+      const current = async () =>
+        (await app.cli<AppState>("state")).conversations.find(
+          (chat) => chat.workspaceId === workspace,
+        );
+      const send = async (prompt: string) => {
+        await composer().fill(prompt);
+        await composer().press(`${modifier}+Enter`);
+      };
+      await button("Provider").click();
+      await button("Claude Code").click();
+      await send(first);
+      await expect(button("Stop")).toBeVisible();
+      await expect(composer()).toHaveValue("");
+      await send(followup);
+      await expect
+        .poll(async () =>
+          (await received()).map(({ text, priority }) => ({ text, priority })),
+        )
+        .toEqual([
+          { text: first, priority: undefined },
+          { text: followup, priority: "next" },
+        ]);
+      expect(
+        (await current())?.messages.filter(({ role }) => role === "user"),
+      ).toHaveLength(1);
+      await expect(
+        app.page.getByText(
+          "Claude Code will read this when its current tools finish or its next response starts",
+        ),
+      ).toBeVisible();
+      await composer().fill(draft);
+      if (scenario === "combined")
+        await app.page.screenshot({
+          path: info.outputPath("claude-follow-up-boundary.png"),
+        });
+      await writeFile(path.join(profile, "release-follow-up"), "");
+
+      if (scenario === "failed") {
+        await expect(
+          app.page.getByText("Follow-up delivery uncertain"),
+        ).toBeVisible();
+        await app.stop();
+        await app.start();
+        await expect(
+          app.page.getByText("Follow-up delivery uncertain"),
+        ).toBeVisible();
+        await expect(button("Check delivery")).toBeVisible();
+        expect(
+          (await current())?.messages.filter(({ role }) => role === "user"),
+        ).toHaveLength(1);
+        await button("Check delivery").click();
+        await expect(button("Continue queue")).toBeVisible();
+        expect((await received()).map(({ text }) => text)).toEqual([
+          first,
+          followup,
+        ]);
+        await expect(composer()).toHaveValue(draft);
+        await button("Cancel queued message").click();
+        await composer().press(`${modifier}+Enter`);
+        await expect.poll(async () => (await current())?.status).toBe("ready");
+        await expect(composer()).toHaveValue("");
+        expect((await received()).map(({ text }) => text)).toEqual([
+          first,
+          followup,
+          draft,
+        ]);
+      } else {
+        await expect.poll(async () => (await current())?.status).toBe("ready");
+        const chat = (await current())!;
+        expect(chat.queuedMessages ?? []).toHaveLength(0);
+        const users = chat.messages.filter(({ role }) => role === "user");
+        expect(users.map(({ text }) => text)).toEqual([first, followup]);
+        if (scenario === "combined")
+          expect(users[0].turnId).toBe(users[1].turnId);
+        else expect(users[0].turnId).not.toBe(users[1].turnId);
+        const inputs = await received();
+        expect(users[1].id).toBe(
+          `claude/live/${chat.nativeId}/${inputs[1].id}`,
+        );
+        if (scenario === "combined") {
+          await app.stop();
+          await app.start();
+          const reopened = (await current())!;
+          expect(reopened.nativeId).toBe(chat.nativeId);
+          expect(
+            reopened.messages
+              .filter(({ role }) => role === "user")
+              .map(({ id }) => id),
+          ).toEqual(users.map(({ id }) => id));
+        }
+        await expect(composer()).toHaveValue(draft);
+        expect((await received()).map(({ text }) => text)).toEqual([
+          first,
+          followup,
+        ]);
+      }
+      const controls = await readFile(
+        path.join(profile, "controls.jsonl"),
+        "utf8",
+      );
+      expect(controls).not.toContain('"interrupt"');
+    } finally {
+      await app.cleanup();
+    }
+  });
+}
+
 test("Claude failure closes approvals without restoring an active turn", async ({}, info) => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
   const app = new WorkspaceApp();
@@ -615,12 +765,22 @@ test("Claude failure closes approvals without restoring an active turn", async (
     await signal("background-approval");
     await expect(button("Deny")).toHaveCount(1);
     await expect(button("Stop")).toHaveCount(0);
+    const blocked = "An invented follow-up held for approval";
+    await send(blocked);
+    await expect(
+      app.page.getByText("Queued · Waiting for approval"),
+    ).toBeVisible();
+    await app.page.screenshot({
+      path: info.outputPath("claude-follow-up-approval.png"),
+    });
+    expect(await received()).toEqual([first, queued]);
     await button("Deny").click();
     await expect(button("Deny")).toHaveCount(0);
+    await expect.poll(received).toEqual([first, queued, blocked]);
     await expect.poll(async () => (await current())?.status).toBe("ready");
 
     await send(first);
-    await expect.poll(received).toEqual([first, queued, first]);
+    await expect.poll(received).toEqual([first, queued, blocked, first]);
     await expect.poll(async () => (await current())?.status).toBe("failed");
     await button("Overview").click();
     const overview = app.page.getByRole("dialog", { name: "Overview" });
