@@ -2101,20 +2101,35 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
     );
   await expect(view).toContainText("Latest fixture answer");
   await expect(view).not.toContainText("Cached fixture note 0");
-  await expect(pane.locator(".history-feedback")).toHaveCount(0);
+  const feedback = pane.locator(".history-feedback");
+  await expect(feedback).toBeEmpty();
   expect(await oldPages()).toHaveLength(0);
   await composer.fill("Preserved draft");
-  await view.press("Home");
+  await composer.press("Shift+Tab");
+  await expect(view).toBeFocused();
+  await shell.page.keyboard.press("Home");
   await expect(view).toContainText("Cached fixture note 0");
   expect(await oldPages()).toHaveLength(0);
 
+  await view.evaluate((element) => (element.scrollTop = 115));
   await view.hover();
-  await shell.page.mouse.wheel(0, -800);
+  await shell.page.mouse.wheel(0, -90);
   await expect(pane.getByRole("alert")).toContainText(
     "Invented history page failure",
   );
   await expect(retry).toBeVisible();
-  await view.press("Home");
+  const scrollTop = () => view.evaluate((element) => element.scrollTop);
+  await expect.poll(scrollTop).toBe(25);
+  const expectSeparateFeedback = async () => {
+    const statusBottom = await feedback.evaluate(
+      (element) => element.getBoundingClientRect().bottom,
+    );
+    const transcriptTop = await view.evaluate(
+      (element) => element.getBoundingClientRect().top,
+    );
+    expect(statusBottom).toBeLessThanOrEqual(transcriptTop);
+  };
+  await expectSeparateFeedback();
   expect(await oldPages()).toHaveLength(1);
   await expect(
     view.getByText("Latest fixture answer", { exact: true }),
@@ -2122,6 +2137,16 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
   await shell.page.screenshot({
     path: info.outputPath("earlier-history-retry.png"),
   });
+  await shell.page.mouse.wheel(0, 280);
+  await expect.poll(scrollTop).toBeGreaterThan(100);
+  await expectSeparateFeedback();
+  await expect(retry).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("earlier-history-error-away.png"),
+  });
+  await shell.page.mouse.wheel(0, -280);
+  await expect.poll(scrollTop).toBe(25);
+  expect(await oldPages()).toHaveLength(1);
 
   await shell.configure({
     codex: { pagedHistory: true, earlierHistoryDelayMs: 700 },
@@ -2129,10 +2154,11 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
   await retry.press("Enter");
   await expect(loading).toBeVisible();
   await expect(view).toBeFocused();
+  await expect.poll(scrollTop).toBe(25);
+  await expectSeparateFeedback();
   await shell.page.screenshot({
     path: info.outputPath("earlier-history-loading.png"),
   });
-  await view.press("Home");
   const visibleAnchor = view.getByText("Cached fixture note 0", {
     exact: true,
   });
@@ -2150,6 +2176,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
 
   await view.press("Home");
   await expect(loading).toBeVisible();
+  await shell.page.keyboard.press("Home");
   await shell.cli("conversation", "show", "--id", other.id);
   const otherPane = shell.pane(other.paneId);
   const otherComposer = otherPane.getByRole("textbox", {

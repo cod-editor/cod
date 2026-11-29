@@ -46,12 +46,12 @@ test("Long conversations open a recent window, preserve earlier messages and sea
       name: "Conversation transcript",
       exact: true,
     });
-    await expect(transcript.locator(".history-feedback")).toHaveCount(0);
+    await expect(pane.locator(".history-feedback")).toHaveCount(0);
     const anchor = pane.locator(".chat-message").first();
     const anchorId = await anchor.getAttribute("data-message-id");
     await input.press("Shift+Tab");
     await expect(transcript).toBeFocused();
-    await transcript.press("Home");
+    await app.page.keyboard.press("Home");
     await expect(pane.locator(".chat-message")).toHaveCount(initial + 60);
     await expect(transcript).toBeFocused();
     const visibleTop = await pane
@@ -65,7 +65,7 @@ test("Long conversations open a recent window, preserve earlier messages and sea
         );
       });
     expect(Math.abs(visibleTop)).toBeLessThanOrEqual(1);
-    await expect(transcript.locator(".history-feedback")).toHaveCount(0);
+    await expect(pane.locator(".history-feedback")).toHaveCount(0);
     await expect(input).toHaveValue("Invented unsent message");
     expect(
       await input.evaluate((node: HTMLTextAreaElement) => [
