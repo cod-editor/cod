@@ -30,6 +30,7 @@ import type {
   ProviderAdapter,
   ProviderCapabilities,
   ProviderEvent,
+  SteeringInput,
   ProviderOptions,
   ProviderSelection,
   TurnOutcome,
@@ -167,6 +168,34 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+function userInput(
+  id: string,
+  text: string,
+  images: ImageAttachment[],
+  priority?: SDKUserMessage["priority"],
+): SDKUserMessage {
+  return {
+    type: "user",
+    uuid: id as SDKUserMessage["uuid"],
+    parent_tool_use_id: null,
+    ...(priority ? { priority } : {}),
+    message: {
+      role: "user",
+      content: [
+        ...(text ? [{ type: "text" as const, text }] : []),
+        ...images.map((image) => ({
+          type: "image" as const,
+          source: {
+            type: "base64" as const,
+            media_type: image.mimeType,
+            data: image.data,
+          },
+        })),
+      ],
+    },
+  };
+}
+
 export class ClaudeAdapter implements ProviderAdapter {
   readonly provider = "claude" as const;
   readonly capabilities: ProviderCapabilities = {
@@ -188,6 +217,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   private disposal?: Promise<void>;
   private input = deferred<SDKUserMessage | undefined>();
   private active?: ActiveTurn;
+  private activeInput?: string;
+  private nextInput?: { id: string; nativeTurnId: string };
+  private supportsNextPriority = false;
   private submission?: { id: string; accepted(): void };
   private interrupting = false;
   private listeners = new Set<(event: ProviderEvent) => void>();
@@ -367,6 +399,8 @@ export class ClaudeAdapter implements ProviderAdapter {
         this.failure = new Error("The native Claude Code connection ended");
         this.active?.reject(this.failure);
         this.active = undefined;
+        this.activeInput = undefined;
+        this.nextInput = undefined;
         this.submission = undefined;
         this.input.resolve(undefined);
         this.closePermissions(this.failure.message);
@@ -382,8 +416,20 @@ export class ClaudeAdapter implements ProviderAdapter {
       "isReplay" in event &&
       event.isReplay &&
       event.session_id === this.id
-    )
+    ) {
       this.acceptPrompt(event.uuid);
+      this.acceptFollowup(event.uuid);
+    }
+    if (
+      event.session_id === this.id &&
+      ((event.type === "result" && !event.is_error) ||
+        (event.type === "assistant" && !event.parent_tool_use_id) ||
+        (event.type === "stream_event" && !event.parent_tool_use_id)) &&
+      this.nextInput &&
+      (event.user_message_uuid === this.nextInput.id ||
+        event.user_message_uuids?.includes(this.nextInput.id))
+    )
+      this.acceptFollowup(this.nextInput.id);
     if (
       event.type === "system" &&
       (event.subtype === "init" || event.subtype === "status") &&
@@ -399,6 +445,18 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
     if (event.type === "system" && event.subtype === "init") {
       this.model = event.model;
+      // This release is the oldest native priority/receipt boundary verified in Cod.
+      const version = /^(\d+)\.(\d+)\.(\d+)/.exec(event.claude_code_version);
+      if (version) {
+        const [major, minor, patch] = version.slice(1).map(Number) as [
+          number,
+          number,
+          number,
+        ];
+        this.supportsNextPriority =
+          major > 2 ||
+          (major === 2 && (minor > 1 || (minor === 1 && patch >= 332)));
+      }
       return;
     }
     if (
@@ -482,6 +540,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       return;
     const active = this.active;
     this.active = undefined;
+    this.activeInput = undefined;
     this.closePermissions("Claude Code turn ended", active);
     const interrupted = this.interrupting;
     this.interrupting = false;
@@ -589,6 +648,28 @@ export class ClaudeAdapter implements ProviderAdapter {
     submission.accepted();
   }
 
+  private acceptFollowup(id: string) {
+    const next = this.nextInput;
+    if (!next || id !== next.id) return;
+    this.nextInput = undefined;
+    if (!this.active) {
+      // Native priority next can miss the tool boundary and start another response.
+      // Attribute its output to that response before emitting any text.
+      this.active = deferred<TurnOutcome>();
+      void this.active.promise.catch(() => {});
+      this.activeInput = id;
+      this.sentText.clear();
+      this.streamedItem = undefined;
+      this.emit({ type: "turn-started", nativeTurnId: id });
+      this.emit({ type: "state", state: "working" });
+    }
+    this.emit({
+      type: "follow-up-accepted",
+      itemId: id,
+      nativeTurnId: next.nativeTurnId,
+    });
+  }
+
   private closePermissions(message: string, turn?: ActiveTurn) {
     for (const permission of this.permissions.values())
       if (!turn || (permission.turn === turn && !permission.agentId))
@@ -676,32 +757,18 @@ export class ClaudeAdapter implements ProviderAdapter {
     submission?: { id: string; accepted(): void },
   ) {
     this.query();
-    if (this.active) throw new Error("Claude Code is already working");
+    if (this.active || this.nextInput)
+      throw new Error("Claude Code is already working");
     if (skills.length)
       throw new Error("Claude Code skill references are not supported in Cod");
     this.sentText.clear();
     this.streamedItem = undefined;
-    const content: SDKUserMessage["message"]["content"] = [
-      ...(text ? [{ type: "text" as const, text }] : []),
-      ...images.map((image) => ({
-        type: "image" as const,
-        source: {
-          type: "base64" as const,
-          media_type: image.mimeType,
-          data: image.data,
-        },
-      })),
-    ];
+    this.activeInput = submission?.id ?? randomUUID();
     this.active = deferred<TurnOutcome>();
     this.submission = submission;
     const result = this.active.promise;
     this.emit({ type: "state", state: "working" });
-    this.input.resolve({
-      type: "user",
-      uuid: submission?.id as SDKUserMessage["uuid"],
-      message: { role: "user", content },
-      parent_tool_use_id: null,
-    });
+    this.input.resolve(userInput(this.activeInput, text, images));
     return result;
   }
 
@@ -961,12 +1028,35 @@ export class ClaudeAdapter implements ProviderAdapter {
     return [];
   }
   activeTurnIdentity() {
-    return undefined;
+    return this.supportsNextPriority && !this.submission && !this.nextInput
+      ? this.activeInput
+      : undefined;
   }
-  async steer(): Promise<"unsupported"> {
-    return "unsupported";
+  async steer(
+    input: SteeringInput,
+    nativeTurnId: string,
+    id: string,
+  ): Promise<"accepted" | "unsupported"> {
+    if (
+      this.activeTurnIdentity() !== nativeTurnId ||
+      this.permissions.size ||
+      this.interrupting ||
+      input.skills?.length
+    )
+      return "unsupported";
+    this.query();
+    this.nextInput = { id, nativeTurnId };
+    this.input.resolve(userInput(id, input.text, input.images ?? [], "next"));
+    return "accepted";
   }
-  async findSteeredItem() {
+  async findSteeredItem(_nativeTurnId: string, id: string) {
+    if (!this.id) throw new Error("Claude Code has no native session");
+    if (this.nextInput?.id === id)
+      throw new Error("Claude Code could still receive this follow-up.");
+    const saved = await readClaudeSession(this.options.cwd, this.id);
+    if (saved?.messages.some((row) => row.type === "user" && row.uuid === id))
+      return id;
+    if (!saved) throw new Error("Claude Code delivery could not be verified.");
     return null;
   }
   async sendToolResult(): Promise<string> {

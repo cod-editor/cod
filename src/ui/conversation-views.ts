@@ -1636,8 +1636,9 @@ export function createConversationViews({
     body.append(currentStatus);
 
     const queueMessages = conversation.queuedMessages ?? [];
+    const claudeQueue = conversation.provider === "claude";
     const waiting = queueMessages.filter(
-      (m) => m.status !== "sending" || m.steering,
+      (m) => claudeQueue || m.status !== "sending" || m.steering,
     );
     if (waiting.length) {
       const queue = document.createElement("section");
@@ -1652,7 +1653,14 @@ export function createConversationViews({
         heading.className = "queue-heading";
         heading.textContent = conversation.queuePaused
           ? "Queue paused"
-          : "Queued";
+          : claudeQueue &&
+              waiting.some((message) => message.status === "queued")
+            ? conversation.pendingPermissions.length
+              ? "Queued · Waiting for approval"
+              : conversation.status === "working"
+                ? "Queued · Waiting for the current response"
+                : "Queued"
+            : "Queued";
         queue.append(heading);
       }
       if (
@@ -1669,7 +1677,7 @@ export function createConversationViews({
         const row = document.createElement("div");
         row.className = "queued-message";
         row.dataset.focusKey = `queued:${message.id}`;
-        if (message.steering) {
+        if (message.steering || message.status === "sending") {
           const preview = document.createElement("div");
           preview.className = "queued-message-text";
           const answers = questionAnswers(message.text);
@@ -1680,10 +1688,13 @@ export function createConversationViews({
           if (message.images?.length) row.append(imageStrip(message.images));
           const status = document.createElement("div");
           status.setAttribute("role", "status");
-          status.textContent =
-            message.status === "uncertain"
+          status.textContent = !message.steering
+            ? "Sending to Claude Code…"
+            : message.status === "uncertain"
               ? "Follow-up delivery uncertain"
-              : "Waiting for the current turn to take this follow-up";
+              : claudeQueue
+                ? "Claude Code will read this when its current tools finish or its next response starts"
+                : "Waiting for the current turn to take this follow-up";
           row.append(status);
           if (message.status === "uncertain") {
             row.append(
