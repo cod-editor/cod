@@ -1156,25 +1156,78 @@ dialog .form-field {
   color: var(--text-placeholder);
   font-size: calc(var(--ui-font-size) - 2px);
 }
-.session-picker form {
-  display: flex;
+.session-picker .picker-search .ui-select {
+  flex: none;
+  width: auto;
+}
+.session-picker .picker-search select {
+  min-width: 116px;
+  border-color: transparent;
+  background: transparent;
+}
+.session-picker .picker-search select:focus-visible {
+  border-color: var(--focus);
+}
+.command-list .session-picker-row {
   gap: var(--space-2);
 }
-.session-picker form input {
+.session-picker-row > .icon {
+  flex: none;
+  color: var(--text-muted);
+}
+.session-picker-row > .ui-button-description {
+  display: flex;
+  max-width: 42%;
+}
+.session-picker-parent,
+.session-picker-basename {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-picker-basename {
+  flex: none;
+  max-width: 100%;
+}
+.session-picker-feedback {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.session-picker-feedback .picker-empty:empty {
+  padding: 0;
+}
+.session-picker-feedback .picker-empty {
+  overflow-wrap: anywhere;
+}
+.session-picker-actions {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.session-picker-actions details {
   flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--text-muted);
 }
-.session-picker form button {
-  white-space: nowrap;
+.session-picker summary {
+  width: fit-content;
+  cursor: pointer;
 }
-.session-picker > input {
-  margin-top: var(--space-2);
+.session-picker-manual-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr));
+  align-items: start;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
 }
-.session-picker details {
-  margin: var(--space-3) 0;
+.session-picker-manual-fields input {
+  min-width: 0;
 }
-.session-picker details input {
-  margin: var(--space-2) 0;
+.session-picker-manual-fields .ui-button {
+  justify-self: start;
 }
 .structured-message summary {
   cursor: pointer;

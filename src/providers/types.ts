@@ -147,6 +147,8 @@ export interface SteeringInput {
   skills?: Array<{ name: string; path: string }>;
 }
 
+export type DiscoveryScope = "directory" | "all";
+
 export interface ProviderAdapter {
   readonly provider: ProviderId;
   readonly nativeId: string | null;
@@ -154,7 +156,7 @@ export interface ProviderAdapter {
   subscribe(listener: (event: ProviderEvent) => void): () => void;
   create(): Promise<Conversation>;
   resume(nativeId: string): Promise<Conversation>;
-  discover(): Promise<Conversation[]>;
+  discover(scope?: DiscoveryScope): Promise<Conversation[]>;
   inspect(section: InspectionSection): Promise<ProviderInspection>;
   earlierHistory?(cursor: string): Promise<{
     items: unknown[];

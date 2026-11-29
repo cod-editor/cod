@@ -2487,17 +2487,27 @@ export class ConversationApplicationService {
         const workspace = this.store.workspace(
           requiredString(request, "workspace"),
         );
+        const scope = request.scope ?? "directory";
+        if (scope !== "directory" && scope !== "all")
+          throw new Error("Discovery scope must be directory or all");
+        if (scope === "all" && request.cwd !== undefined)
+          throw new Error(
+            "Global discovery cannot specify a working directory",
+          );
+        const fallback = process.env.HOME ?? process.cwd();
         const cwd =
-          typeof request.cwd === "string"
-            ? path.resolve(request.cwd)
-            : (workspace.folders[0] ?? process.env.HOME ?? process.cwd());
+          scope === "all"
+            ? fallback
+            : typeof request.cwd === "string"
+              ? path.resolve(request.cwd)
+              : (workspace.folders[0] ?? fallback);
         const resolved = await resolveProviderExecutable(provider);
         const adapter =
           provider === "claude"
             ? createProviderAdapter(provider, { cwd, ...resolved })
             : new NativeAdapter(provider, { cwd, ...resolved });
         try {
-          const ordinary = await adapter.discover();
+          const ordinary = await adapter.discover(scope);
           if (provider !== "codex" || !(adapter instanceof NativeAdapter))
             return ordinary;
           const imported = Object.values(
@@ -2505,10 +2515,15 @@ export class ConversationApplicationService {
           );
           if (!imported.some((receipt) => receipt.linkedRollout))
             return ordinary;
-          const directory = await realpath(cwd);
+          const directory =
+            scope === "directory" ? await realpath(cwd) : undefined;
           const discovered = new Set(ordinary.map(({ nativeId }) => nativeId));
           for (const { nativeId, linkedRollout } of imported) {
-            if (linkedRollout?.cwd !== directory || discovered.has(nativeId))
+            if (
+              !linkedRollout ||
+              (directory && linkedRollout.cwd !== directory) ||
+              discovered.has(nativeId)
+            )
               continue;
             // A stale provider index row after removal is not a saved session.
             try {
@@ -2525,7 +2540,7 @@ export class ConversationApplicationService {
             const result = await adapter.codexDiscoverImportedThread(
               nativeId,
               linkedRollout.path,
-              directory,
+              linkedRollout.cwd,
             );
             if (result) {
               ordinary.push(result);

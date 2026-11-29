@@ -51,7 +51,7 @@ export const commands = {
   "group.toggle-split": ["workspace"],
   "group.resize": ["workspace", "id", "ratio"],
   "pane.move": ["workspace", "id", "group", "index?"],
-  "conversation.discover": ["workspace", "provider", "cwd?"],
+  "conversation.discover": ["workspace", "provider", "cwd?", "scope?"],
   "conversation.handoff": ["id"],
   "conversation.transfer": ["id", "workspace", "cwd"],
   "conversation.rename": ["id", "name"],
