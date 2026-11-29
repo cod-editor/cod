@@ -87,6 +87,10 @@ const isChat = (pane: PaneState) =>
   pane.kind === "terminal" ||
   (pane.kind === "document" && !pane.filePath);
 
+export function isTabPane(pane: PaneState): boolean {
+  return pane.kind !== "empty" || !!pane.launcher || !!pane.pinned;
+}
+
 export function normalizeGroups(workspace: WorkspaceState): void {
   const tabs = new Map(workspace.panes.map((pane) => [pane.id, pane]));
   const seen = new Set<string>();
@@ -123,10 +127,7 @@ export function normalizeGroups(workspace: WorkspaceState): void {
   }
 
   for (const group of workspace.groups) {
-    const real = group.paneIds.filter((id) => {
-      const pane = tabs.get(id)!;
-      return pane.kind !== "empty" || pane.launcher || pane.pinned;
-    });
+    const real = group.paneIds.filter((id) => isTabPane(tabs.get(id)!));
     if (real.length) {
       const removed = group.paneIds.filter((id) => !real.includes(id));
       for (const id of removed) tabs.delete(id);
