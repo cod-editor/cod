@@ -19,7 +19,7 @@ import { createQuickTerminal } from "./ui/quick-terminal";
 import { createConversationViews } from "./ui/conversation-views";
 import { createDocumentViews } from "./ui/document-views";
 import { FileTree } from "./ui/files";
-import { uiButton } from "./ui-kit";
+import { icon, uiButton } from "./ui-kit";
 import { createTerminalViews } from "./ui/terminal-views";
 import type { AppState, CodBridge, WorkspaceState } from "./types";
 
@@ -86,7 +86,10 @@ const layout = createPaneLayout(() => state, invoke, {
   nativeLayout: browsers.layout,
 });
 let releaseNotice: import("./release-update").ReleaseUpdateNotice | null = null;
-const downloadUpdate = uiButton("Download");
+const downloadUpdate = uiButton("", "quiet", icon("download"));
+const updateLabel = document.createElement("span");
+updateLabel.className = "ui-button-label";
+downloadUpdate.append(updateLabel);
 downloadUpdate.dataset.focusKey = "release-update";
 let activatingUpdate = false;
 downloadUpdate.onclick = async () => {
@@ -107,27 +110,40 @@ downloadUpdate.onclick = async () => {
     activatingUpdate = false;
   }
 };
-downloadUpdate.classList.add("release-update");
+downloadUpdate.classList.add("release-update", "compact-text");
 downloadUpdate.hidden = true;
 document.querySelector("#pane-visibility")!.prepend(downloadUpdate);
-const updateLabels = {
-  available: ["Download", "Download update", "Download Cod"],
-  downloading: ["Preparing…", "Preparing update", "Preparing Cod"],
-  ready: ["Open DMG", "Open update", "Open Cod"],
-  retry: ["Retry", "Retry update", "Retry Cod"],
-  manual: ["Release", "Open release page", "View Cod"],
-} as const;
 window.cod.onReleaseUpdate((notice) => {
   releaseNotice = notice;
   downloadUpdate.hidden = !notice;
   if (!notice) return;
-  const [label, accessibleName, title] = updateLabels[notice.status];
-  downloadUpdate.textContent = label;
-  downloadUpdate.setAttribute("aria-label", accessibleName);
-  const busy = String(notice.status === "downloading");
+  const { status, version } = notice;
+  const updateLabels = {
+    available: [
+      `Update to ${version}`,
+      `Download Cod ${version} update`,
+      "download",
+    ],
+    downloading: ["Preparing…", `Preparing Cod ${version} update`, "download"],
+    ready: [
+      "Open installer",
+      `Open installer for Cod ${version}`,
+      "folder-open",
+    ],
+    retry: ["Retry update", `Retry update to Cod ${version}`, "reload"],
+    manual: [`View ${version}`, `View ${version} release for Cod`, "file"],
+  } as const;
+  const [label, title, glyph] = updateLabels[status];
+  updateLabel.textContent = label;
+  downloadUpdate.replaceChildren(icon(glyph), updateLabel);
+  downloadUpdate.setAttribute(
+    "aria-label",
+    status === "available" ? label : title,
+  );
+  const busy = String(status === "downloading");
   downloadUpdate.setAttribute("aria-disabled", busy);
   downloadUpdate.setAttribute("aria-busy", busy);
-  downloadUpdate.title = `${title} ${notice.version}`;
+  downloadUpdate.title = title;
 });
 const navigation = createWorkspaceNavigation(() => state, invoke, {
   folderDialog: (workspace, restoreFocus) =>

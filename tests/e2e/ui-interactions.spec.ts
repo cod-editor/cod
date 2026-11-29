@@ -384,34 +384,39 @@ test("The release update notice prepares, retries and opens only on explicit act
   await app.prepare();
   try {
     await app.start();
-    const action = app.page.getByRole("button", { name: "Download update" });
+    const action = app.page.locator(".release-update");
     await expect(action).toBeHidden();
     await app.app!.evaluate(({ BrowserWindow, ipcMain }) => {
-      const state = { opened: 0, finish: () => {} };
+      const state = { opened: 0, status: "", finish: () => {} };
       Object.assign(globalThis, { releaseNoticeFixture: state });
       const window = BrowserWindow.getAllWindows()[0];
-      const publish = (version: string, status: string) =>
+      const publish = (version: string, status: string) => {
+        state.status = status;
         window.webContents.send("cod:release-update", { version, status });
+      };
+      Object.assign(state, { publish });
       ipcMain.removeHandler("cod:release-update-open");
       ipcMain.handle("cod:release-update-open", async () => {
         state.opened++;
-        publish("0.1.0", "downloading");
+        if (state.status === "ready" || state.status === "manual") return;
+        publish("0.1.1", "downloading");
         await new Promise<void>((resolve) => (state.finish = resolve));
         if (state.opened === 1) {
-          publish("0.1.0", "retry");
+          publish("0.1.1", "retry");
           throw new Error("Invented download error");
         }
-        publish("0.1.0", "ready");
+        publish("0.1.1", "ready");
       });
       window.setContentSize(760, 650);
-      publish("0.1.0-preview.2", "available");
+      publish("0.1.1-preview.2", "available");
     });
-    await expect(action).toBeVisible();
+    await expect(action).toHaveAccessibleName("Update to 0.1.1-preview.2");
+    await expect(action).toHaveText("Update to 0.1.1-preview.2");
     await expect(action).toHaveAttribute(
       "title",
-      "Download Cod 0.1.0-preview.2",
+      "Download Cod 0.1.1-preview.2 update",
     );
-    for (const fontSize of [20, 32]) {
+    for (const fontSize of [14, 20, 32]) {
       await app.cli(
         "settings",
         "update",
@@ -425,23 +430,50 @@ test("The release update notice prepares, retries and opens only on explicit act
       expect(
         await action.evaluate((node) => {
           const action = node.getBoundingClientRect();
-          const area = node.parentElement!.getBoundingClientRect();
+          const parent = node.parentElement!;
+          const area = parent.getBoundingClientRect();
+          const peers = Array.from(parent.querySelectorAll(".icon-button"));
           return (
+            peers.length === 2 &&
             action.left >= area.left &&
-            action.right <= area.right &&
             action.top >= area.top &&
-            action.bottom <= area.bottom
+            action.bottom <= area.bottom &&
+            peers.every((peer) => {
+              const rect = peer.getBoundingClientRect();
+              return (
+                action.right < rect.left &&
+                rect.right <= area.right &&
+                Math.abs(
+                  action.top + action.height / 2 - rect.top - rect.height / 2,
+                ) < 1
+              );
+            })
           );
         }),
       ).toBe(true);
     }
-    await app.app!.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0].webContents.send("cod:release-update", {
-        version: "0.1.0",
-        status: "available",
-      });
+    await app.page.screenshot({
+      path: info.outputPath("release-update-narrow.png"),
     });
-    await expect(action).toHaveAttribute("title", "Download Cod 0.1.0");
+    await app.app!.evaluate(() =>
+      (globalThis as any).releaseNoticeFixture.publish("0.1.1", "available"),
+    );
+    await expect(action).toHaveText("Update to 0.1.1");
+    expect(
+      await action
+        .locator(".ui-button-label")
+        .evaluate((label) => label.scrollWidth <= label.clientWidth),
+    ).toBe(true);
+    await app.cli("settings", "update", "--values", '{"ui.fontSize":14}');
+    const publish = (status: string) =>
+      app.app!.evaluate(({ BrowserWindow }, nextStatus) => {
+        BrowserWindow.getAllWindows()[0].setContentSize(1280, 795);
+        (globalThis as any).releaseNoticeFixture.publish("0.1.1", nextStatus);
+      }, status);
+    await publish("available");
+    await expect(action).toHaveAccessibleName("Update to 0.1.1");
+    await expect(action).toHaveAttribute("title", "Download Cod 0.1.1 update");
+    await expect(action).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     const handoffs = () =>
       app.app!.evaluate(() => (globalThis as any).releaseNoticeFixture.opened);
     expect(await handoffs()).toBe(0);
@@ -452,10 +484,11 @@ test("The release update notice prepares, retries and opens only on explicit act
     });
     await action.press("Enter");
     const preparing = app.page.getByRole("button", {
-      name: "Preparing update",
+      name: "Preparing Cod 0.1.1 update",
     });
     await expect(preparing).toBeFocused();
     await expect(preparing).toBeDisabled();
+    await expect(preparing).toHaveAttribute("aria-busy", "true");
     await app.page.screenshot({
       path: info.outputPath("release-update-preparing.png"),
     });
@@ -466,7 +499,9 @@ test("The release update notice prepares, retries and opens only on explicit act
         (globalThis as any).releaseNoticeFixture.finish(),
       );
     await finish();
-    const retry = app.page.getByRole("button", { name: "Retry update" });
+    const retry = app.page.getByRole("button", {
+      name: "Retry update to Cod 0.1.1",
+    });
     await expect(retry).toBeFocused();
     await expect(app.page.locator("#status")).toContainText(
       "Could not prepare the update",
@@ -475,7 +510,9 @@ test("The release update notice prepares, retries and opens only on explicit act
     await expect.poll(handoffs).toBe(2);
     await expect(preparing).toBeDisabled();
     await finish();
-    const ready = app.page.getByRole("button", { name: "Open update" });
+    const ready = app.page.getByRole("button", {
+      name: "Open installer for Cod 0.1.1",
+    });
     await expect(ready).toBeFocused();
     await expect(ready).toBeEnabled();
     const status = app.page.locator("#status");
@@ -488,14 +525,23 @@ test("The release update notice prepares, retries and opens only on explicit act
     await app.page.screenshot({
       path: info.outputPath("release-update-ready.png"),
     });
+    await ready.press("Enter");
+    await expect.poll(handoffs).toBe(3);
+    await publish("manual");
+    const manual = app.page.getByRole("button", {
+      name: "View 0.1.1 release for Cod",
+    });
+    await expect(manual).toBeFocused();
+    await manual.click();
+    await expect.poll(handoffs).toBe(4);
     await app.app!.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0].webContents.send(
         "cod:release-update",
         null,
       );
     });
-    await expect(ready).toBeHidden();
-    expect(await handoffs()).toBe(2);
+    await expect(action).toBeHidden();
+    expect(await handoffs()).toBe(4);
   } finally {
     await app.cleanup();
   }
