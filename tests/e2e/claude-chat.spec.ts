@@ -577,7 +577,15 @@ test("Claude failure closes approvals without restoring an active turn", async (
     await signal("fail-turn");
     await expect.poll(async () => (await current())?.status).toBe("failed");
     await signal("cancel-permissions");
-    await expect(button("Permission mode")).toHaveText("Accept edits");
+    await expect
+      .poll(() =>
+        app.page.evaluate(async (id) => {
+          const state = await window.cod.invoke<AppState>({ op: "state" });
+          return state.conversations.find((item) => item.id === id)
+            ?.claudePermissionMode;
+        }, chat.id),
+      )
+      .toBe("acceptEdits");
     expect(await current()).toMatchObject({
       id: chat.id,
       status: "failed",
@@ -1513,7 +1521,7 @@ test("Claude composer shows foreground and background subagent activity exactly 
     foreground.resolve();
     await expect.poll(async () => (await current())?.status).toBe("ready");
     await expect(button("Agents, 1 running")).toBeVisible();
-    await expect(button("Permission mode")).toBeDisabled();
+    await expect(button("Permission mode")).toHaveCount(0);
     await expect(
       agentList
         .getByRole("listitem")
