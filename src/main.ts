@@ -14,6 +14,8 @@ import { ReleaseInstaller } from "./release-install";
 import {
   installedApplication,
   macReleaseDesktop,
+  macReleaseRestart,
+  type ReleaseRestart,
 } from "./release-update-macos";
 import { watchFile, unwatchFile } from "node:fs";
 import {
@@ -141,35 +143,77 @@ let mainWindow: BrowserWindow | null = null;
 let releaseUpdate: ReleaseUpdate | undefined;
 let releaseNotice: ReleaseUpdateNotice | null = null;
 let releaseInstaller: ReleaseInstaller | undefined;
+let restartInstaller: Awaited<ReturnType<typeof macReleaseRestart>>;
+let restartFallback: string | undefined;
+let releaseRestart: ReleaseRestart | undefined;
 let releaseStop: AbortSignal | undefined;
 let releaseWork: Promise<void> | undefined;
+let acknowledgeReleaseStartup: (() => Promise<void>) | undefined;
 function publishReleaseNotice(
   status: ReleaseUpdateNotice["status"] = "available",
 ) {
+  const restarts =
+    !!restartInstaller && releaseUpdate?.version !== restartFallback;
   releaseNotice = releaseUpdate
-    ? { version: releaseUpdate.version, status }
+    ? {
+        version: releaseUpdate.version,
+        status,
+        ...(restarts ? { restarts } : {}),
+      }
     : null;
   mainWindow?.webContents.send("cod:release-update", releaseNotice);
 }
+function cancelReleaseRestart() {
+  if (!releaseRestart) return;
+  releaseRestart.cancel();
+  releaseRestart = undefined;
+  publishReleaseNotice("ready");
+}
 function openReleaseUpdate(): Promise<void> | undefined {
   const update = releaseUpdate;
-  if (!update || !releaseInstaller || !releaseStop) return;
+  const installer = releaseInstaller;
+  const signal = releaseStop;
+  if (!update || !installer || !signal || releaseRestart) return;
   if (!update.sha256)
     return shell.openExternal(releaseImage(update.version).releaseUrl);
   if (releaseWork) return releaseWork;
   publishReleaseNotice("downloading");
-  releaseWork = releaseInstaller
-    .open(update, releaseStop)
-    .then(
-      () => publishReleaseNotice("ready"),
-      (error) => {
-        publishReleaseNotice("retry");
+  const restart = restartInstaller;
+  releaseWork = (async () => {
+    let status: ReleaseUpdateNotice["status"] = "retry";
+    try {
+      if (!restart || restartFallback === update.version) {
+        await installer.open(update, signal);
+        publishReleaseNotice("ready");
+        return;
+      }
+      const image = await installer.prepareUpdate(update, signal);
+      let handoff: ReleaseRestart;
+      try {
+        handoff = await restart.prepare(
+          image,
+          app.getVersion(),
+          update.version,
+        );
+      } catch (error) {
+        restartFallback = update.version;
+        status = "ready";
         throw error;
-      },
-    )
-    .finally(() => {
-      releaseWork = undefined;
-    });
+      }
+      if (choosingQuit || quitting || shutdown) {
+        handoff.cancel();
+        publishReleaseNotice("ready");
+        return;
+      }
+      releaseRestart = handoff;
+      app.quit();
+    } catch (error) {
+      publishReleaseNotice(status);
+      throw error;
+    }
+  })().finally(() => {
+    releaseWork = undefined;
+  });
   return releaseWork;
 }
 function startReleaseChecks(): void {
@@ -182,24 +226,42 @@ function startReleaseChecks(): void {
   );
   if (!current) return;
   const stop = new AbortController();
+  const profile = app.getPath("userData");
   const installer = new ReleaseInstaller(
-    app.getPath("userData"),
+    profile,
     macReleaseDesktop((file) => shell.openPath(file)),
   );
   releaseInstaller = installer;
   releaseStop = stop.signal;
-  mainWindow?.webContents.once("did-finish-load", () => {
-    void installedApplication(process.execPath, os.homedir())
-      .then((installed) =>
-        installed ? installer.cleanup(version, process.execPath) : undefined,
-      )
-      .catch(() => {});
-  });
+  // An operating-system approval can reopen the app without its old command
+  // line or environment. Only offer automatic restart for the default profile.
+  const defaultProfile =
+    !process.env.COD_DATA_DIR &&
+    profile === path.join(dataDirectory, "chromium");
+  const trustedInstallation = (
+    defaultProfile
+      ? macReleaseRestart(process.execPath, os.homedir())
+      : Promise.resolve(undefined)
+  )
+    .catch(() => undefined)
+    .then((restart) => {
+      restartInstaller = restart;
+      return restart;
+    });
+  acknowledgeReleaseStartup = async () => {
+    const restart = await trustedInstallation;
+    if (!(await installedApplication(process.execPath, os.homedir()))) return;
+    // Keep the previous bundle and DMG if completing the transaction fails.
+    await restart?.complete(profile, version);
+    await installer.cleanup(version, process.execPath);
+  };
   pollReleaseUpdates(async () => {
+    await trustedInstallation;
     const update = await checkForReleaseUpdate(current, stop.signal);
     if (
       stop.signal.aborted ||
       releaseWork ||
+      releaseRestart ||
       (update?.version === releaseUpdate?.version &&
         update?.sha256 === releaseUpdate?.sha256 &&
         update?.size === releaseUpdate?.size)
@@ -212,7 +274,7 @@ function startReleaseChecks(): void {
         : (await installer.ready(update))
           ? "ready"
           : "available";
-    if (stop.signal.aborted || releaseWork) return;
+    if (stop.signal.aborted || releaseWork || releaseRestart) return;
     releaseUpdate = update;
     publishReleaseNotice(status);
   }, stop.signal);
@@ -820,6 +882,14 @@ async function start(): Promise<void> {
     ipcMain.handle("cod:release-update-open", async (event) => {
       requireShellRenderer(event);
       await openReleaseUpdate();
+    });
+    ipcMain.handle("cod:release-update-ready", (event) => {
+      requireShellRenderer(event);
+      const acknowledge = acknowledgeReleaseStartup;
+      acknowledgeReleaseStartup = undefined;
+      return acknowledge?.().catch((error) =>
+        console.error("Could not complete the update", error),
+      );
     });
     ipcMain.handle("cod:devtools", (event, id: unknown) => {
       if (
@@ -1505,20 +1575,43 @@ app.on("before-quit", (event) => {
   void confirmQuit().then(
     (decision) => {
       choosingQuit = false;
-      if (decision === "cancel") return;
+      if (decision === "cancel") {
+        cancelReleaseRestart();
+        return;
+      }
+      const restart = releaseRestart;
+      releaseRestart = undefined;
       commandServer?.close();
       commandServer = null;
       attachingWorkspace?.abort();
       remoteWorkspace?.close();
       remoteWorkspace = undefined;
-      shutdown = operations.shutdown(decision === "leave").finally(() => {
-        quitting = true;
-        app.quit();
-      });
+      shutdown = operations
+        .shutdown(decision === "leave")
+        .then(() => restart?.commit())
+        .catch(async (error) => {
+          restart?.cancel();
+          if (restart) {
+            const options: Electron.MessageBoxOptions = {
+              type: "error",
+              message: "Could not install the update.",
+              detail: "The installed version of Cod was kept.",
+            };
+            await (mainWindow
+              ? dialog.showMessageBox(mainWindow, options)
+              : dialog.showMessageBox(options));
+          }
+          throw error;
+        })
+        .finally(() => {
+          quitting = true;
+          app.quit();
+        });
       void shutdown.catch((error) => console.error(error));
     },
     (error) => {
       choosingQuit = false;
+      cancelReleaseRestart();
       console.error(error);
     },
   );

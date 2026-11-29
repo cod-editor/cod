@@ -14,6 +14,7 @@ export interface ReleaseUpdate {
 export interface ReleaseUpdateNotice {
   version: string;
   status: "available" | "downloading" | "ready" | "retry" | "manual";
+  restarts?: boolean;
 }
 
 export function releaseImage(version: string) {
