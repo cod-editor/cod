@@ -384,6 +384,7 @@ export interface CodBridge {
     ) => void,
   ): void;
   openReleaseUpdate(): Promise<void>;
+  releaseUpdateReady(): Promise<void>;
   toggleDevTools(browserId?: string): Promise<void>;
   onSettings(
     callback: (state: import("./settings").SettingsState) => void,

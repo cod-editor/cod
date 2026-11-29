@@ -15,6 +15,9 @@ const bridge: CodBridge = {
   openReleaseUpdate() {
     return ipcRenderer.invoke("cod:release-update-open");
   },
+  releaseUpdateReady() {
+    return ipcRenderer.invoke("cod:release-update-ready");
+  },
   toggleDevTools(id) {
     return ipcRenderer.invoke("cod:devtools", id);
   },

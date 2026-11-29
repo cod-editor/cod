@@ -101,12 +101,16 @@ downloadUpdate.onclick = async () => {
   )
     return;
   activatingUpdate = true;
-  const manual = releaseNotice.status === "manual";
+  const { restarts, status } = releaseNotice;
   try {
     await window.cod.openReleaseUpdate();
-    if (!manual) setStatus("Quit Cod first.");
+    if (status !== "manual" && !restarts) setStatus("Quit Cod first.");
   } catch {
-    setStatus("Could not prepare the update. Try again.");
+    setStatus(
+      restarts && !releaseNotice?.restarts
+        ? "Direct install unavailable."
+        : "Could not prepare the update. Try again.",
+    );
   } finally {
     activatingUpdate = false;
   }
@@ -134,12 +138,20 @@ window.cod.onReleaseUpdate((notice) => {
     retry: ["Retry update", `Retry update to Cod ${version}`, "reload"],
     manual: [`View ${version}`, `View ${version} release for Cod`, "file"],
   } as const;
-  const [label, title, glyph] = updateLabels[status];
+  const direct =
+    notice.restarts && (status === "available" || status === "ready");
+  const [label, title, glyph] = direct
+    ? ([
+        `Install ${version} & restart`,
+        `Install and restart Cod ${version}`,
+        "download",
+      ] as const)
+    : updateLabels[status];
   updateLabel.textContent = label;
   downloadUpdate.replaceChildren(icon(glyph), updateLabel);
   downloadUpdate.setAttribute(
     "aria-label",
-    status === "available" ? label : title,
+    status === "available" && !direct ? label : title,
   );
   const busy = String(status === "downloading");
   downloadUpdate.setAttribute("aria-disabled", busy);
@@ -319,6 +331,7 @@ void Promise.all([keymapReady, initializeAppearance()])
         )
         ?.focus();
     document.body.dataset.ready = "true";
+    return window.cod.releaseUpdateReady();
   })
   .catch(() => undefined);
 

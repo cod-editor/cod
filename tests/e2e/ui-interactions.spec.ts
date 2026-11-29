@@ -1688,3 +1688,73 @@ test("Shared picker roles, shortcut columns and menu geometry survive narrow enl
     await app.cleanup();
   }
 });
+
+test("Install and restart uses its own title bar action and keeps an explicit installer fallback", async ({}, info) => {
+  const app = new ChatApp();
+  await app.prepare();
+  try {
+    await app.start();
+    await app.app!.evaluate(({ BrowserWindow, ipcMain }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      let activation = 0;
+      const publish = (status: string, restarts = true) =>
+        window.webContents.send("cod:release-update", {
+          version: "0.1.1",
+          status,
+          restarts,
+        });
+      ipcMain.removeHandler("cod:release-update-open");
+      ipcMain.handle("cod:release-update-open", async () => {
+        activation++;
+        if (activation === 1) {
+          // The user canceled the ordinary quit confirmation.
+          publish("ready");
+        } else if (activation === 2) {
+          publish("ready", false);
+          throw new Error("Invented replacement permission denial");
+        }
+      });
+      publish("available");
+    });
+    const install = app.page.getByRole("button", {
+      name: "Install and restart Cod 0.1.1",
+      exact: true,
+    });
+    await expect(install).toHaveText("Install 0.1.1 & restart");
+    await app.app!.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(760, 650),
+    );
+    await install.focus();
+    expect(
+      await install
+        .locator(".ui-button-label")
+        .evaluate((label) => label.scrollWidth <= label.clientWidth),
+    ).toBe(true);
+    await app.page.screenshot({
+      path: info.outputPath("release-install-and-restart.png"),
+    });
+    await install.press("Enter");
+    await expect(install).toBeFocused();
+    await expect(app.page.locator("#status")).not.toHaveText("Quit Cod first.");
+    await install.press("Enter");
+    const fallback = app.page.getByRole("button", {
+      name: "Open installer for Cod 0.1.1",
+      exact: true,
+    });
+    await expect(fallback).toBeFocused();
+    const status = app.page.locator("#status");
+    await expect(status).toHaveText("Direct install unavailable.");
+    expect(
+      await status.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true);
+    await app.page.screenshot({
+      path: info.outputPath("release-install-fallback.png"),
+    });
+    await fallback.press("Enter");
+    await expect(app.page.locator("#status")).toHaveText("Quit Cod first.");
+  } finally {
+    await app.cleanup();
+  }
+});

@@ -1,5 +1,5 @@
-import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ReleaseInstallDesktop } from "./release-install";
@@ -169,6 +169,110 @@ export function macReleaseDesktop(
         return false;
       await execute("/usr/bin/hdiutil", ["detach", device], options);
       return (await mountedImages(image)).length === 0;
+    },
+  };
+}
+
+export interface ReleaseRestart {
+  cancel(): void;
+  commit(): Promise<void>;
+}
+
+export async function macReleaseRestart(executable: string, home: string) {
+  if (!(await installedApplication(executable, home))) return;
+  const resolved = await realpath(executable);
+  const bundle = path.resolve(resolved, "../../..");
+  if (path.basename(bundle) !== "Cod.app") return;
+  const helper = path.join(path.dirname(resolved), "cod-update-helper");
+  if (!(await lstat(helper).catch(() => undefined))?.isFile()) return;
+  return {
+    async prepare(
+      image: string,
+      current: string,
+      version: string,
+    ): Promise<ReleaseRestart> {
+      const storage = path.dirname(path.dirname(image));
+      const child = spawn(
+        helper,
+        ["install", storage, bundle, version, image],
+        {
+          detached: true,
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
+      child.stdin.on("error", () => undefined);
+      let diagnostic = "";
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk: string) => {
+        if (diagnostic.length < 1024) diagnostic += chunk.slice(0, 1024);
+      });
+      let response = "";
+      await new Promise<void>((resolve, reject) => {
+        const finish = (error?: Error) => {
+          clearTimeout(timeout);
+          if (error) {
+            child.stdin.end();
+            reject(error);
+          } else resolve();
+        };
+        const timeout = setTimeout(
+          () => finish(new Error("Preparing the update timed out.")),
+          180_000,
+        );
+        child.once("error", finish);
+        child.once("close", () =>
+          finish(
+            new Error(diagnostic.trim() || "Could not start the updater."),
+          ),
+        );
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", (chunk: string) => {
+          response += chunk;
+          if (!response.includes("\n") && response.length < 64) return;
+          child.stdout.removeAllListeners("data");
+          finish(
+            response === "ready\n"
+              ? undefined
+              : new Error("Invalid updater response."),
+          );
+        });
+      });
+      return {
+        cancel() {
+          child.stdin.end();
+        },
+        commit() {
+          return new Promise<void>((resolve, reject) => {
+            if (child.exitCode !== null || child.stdin.destroyed) {
+              reject(new Error("The updater stopped before Cod was ready."));
+              return;
+            }
+            child.stdin.once("error", reject);
+            child.stdin.end("commit\n", () => {
+              child.stdin.removeListener("error", reject);
+              // The helper waits for our exit. Do not retain its process or
+              // pipe handles after transferring the commit decision.
+              child.stdout.destroy();
+              child.stderr.destroy();
+              child.unref();
+              resolve();
+            });
+          });
+        },
+      };
+    },
+    async complete(profile: string, version: string) {
+      const storage = path.join(await realpath(profile), "release-updates");
+      try {
+        await lstat(path.join(storage, "install-transaction.json"));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw error;
+      }
+      await execute(helper, ["complete", storage, bundle, version], {
+        ...options,
+        timeout: 120_000,
+      });
     },
   };
 }

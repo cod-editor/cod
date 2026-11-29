@@ -6,8 +6,10 @@ on:
     paths:
       - ".github/workflows/macos-preview.yml"
       - "scripts/package.mjs"
+      - "src/macos/release-helper.swift"
       - "scripts/macos-preview.sh"
       - "tests/support/electron/check-package.mjs"
+      - "tests/support/electron/check-update-helper.mjs"
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,6 +33,7 @@ jobs:
       - run: node node_modules/electron/install.js
       - run: npm run build
       - run: npm run prepare:bitwarden
+      - run: node tests/support/electron/check-update-helper.mjs
       - id: package
         env:
           RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
