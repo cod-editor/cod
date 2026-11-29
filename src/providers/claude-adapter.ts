@@ -15,6 +15,7 @@ import {
   readClaudeSession,
 } from "./claude-native.ts";
 import { ProviderOptionError } from "./option-error.ts";
+import { claudeModelName } from "./claude-model-label.ts";
 import { emptyHistory, stageClaudeHistory } from "../conversation-history.ts";
 import { claudePromptText, trailingImageMarker } from "../message-label.ts";
 import type {
@@ -61,15 +62,44 @@ function effortChoices(model?: ModelInfo) {
 }
 
 export function nativeModels(models: ModelInfo[]) {
-  return models.map(({ value, displayName, resolvedModel }) => ({
-    value,
-    label: displayName,
-    menuLabel: resolvedModel
-      ? displayName === resolvedModel
-        ? displayName
-        : `${displayName} (${resolvedModel})`
-      : `${displayName} (version unavailable)`,
-  }));
+  return models.map(({ value, displayName, resolvedModel }) => {
+    const id = resolvedModel ?? value;
+    const modelName = claudeModelName(
+      value.endsWith("[1m]") && !id.endsWith("[1m]") ? id + "[1m]" : id,
+    );
+    const officialName = displayName.replace(/^Claude /, "");
+    if (modelName) {
+      if (value === "default")
+        return {
+          value,
+          label: displayName,
+          menuLabel: `${displayName} — ${modelName}`,
+        };
+      const label =
+        officialName === modelName ||
+        (officialName.startsWith(modelName + " (") &&
+          !officialName.includes(id))
+          ? officialName
+          : modelName;
+      return { value, label };
+    }
+    if (
+      !resolvedModel &&
+      /^(?:Opus|Sonnet|Haiku|Fable|Mythos) \d{1,2}(?:\.\d{1,2})?(?: \(.+\))?$/.test(
+        officialName,
+      )
+    )
+      return { value, label: officialName };
+    return {
+      value,
+      label: displayName,
+      menuLabel: resolvedModel
+        ? displayName === resolvedModel
+          ? displayName
+          : `${displayName} (${resolvedModel})`
+        : `${displayName} (version unavailable)`,
+    };
+  });
 }
 
 function invalidChoice(option: string): never {

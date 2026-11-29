@@ -42,6 +42,7 @@ import { codexItemsCursor } from "../conversation-history-cursor";
 import { unconfirmedRemoteSend } from "../remote-workspace/protocol";
 import { readPreference, writePreference } from "./preferences";
 import { confirmAction } from "./dialogs";
+import { claudeModelName } from "../providers/claude-model-label";
 import type {
   AppState,
   ConversationState,
@@ -400,7 +401,15 @@ export function createConversationViews({
         provider === "claude" ? (effective ?? stored) : (stored ?? effective);
       const choice =
         choices?.find((entry) => entry.value === value) ??
-        (value ? { value, label: value } : undefined);
+        (value
+          ? {
+              value,
+              label:
+                provider === "claude" && option === "model"
+                  ? (claudeModelName(value) ?? value)
+                  : value,
+            }
+          : undefined);
       const caption =
         provider === "claude" && matchesDraft
           ? option === "model"
@@ -1041,7 +1050,13 @@ export function createConversationViews({
           choiceLabel(
             choices.find((choice) => choice.value === value) ??
               (conversation.provider === "claude" && options.current[option]
-                ? { value, label: value }
+                ? {
+                    value,
+                    label:
+                      option === "model"
+                        ? (claudeModelName(value) ?? value)
+                        : value,
+                  }
                 : choices[0]),
           ),
         );

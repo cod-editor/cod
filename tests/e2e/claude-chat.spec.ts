@@ -980,6 +980,9 @@ test("Claude composer picks native model and effort without sending, then restor
   test.setTimeout(90_000);
   const app = new WorkspaceApp();
   const model = await loopbackModel("Bearer invented-option-token");
+  const sonnetModel = "claude-sonnet-5";
+  const sonnetLabel = "Sonnet 5";
+  const versionedName = /^(Opus|Sonnet|Haiku|Fable|Mythos) \d+(?:\.\d+)?$/;
   try {
     await app.prepare();
     const executable = path.resolve(
@@ -1009,6 +1012,7 @@ test("Claude composer picks native model and effort without sending, then restor
       CLAUDE_CONFIG_DIR: profile,
       ANTHROPIC_AUTH_TOKEN: "invented-option-token",
       ANTHROPIC_BASE_URL: model.endpoint,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: sonnetModel,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     });
     await app.start();
@@ -1046,7 +1050,7 @@ test("Claude composer picks native model and effort without sending, then restor
       "placeholder",
       "Message Claude Code...",
     );
-    await expect(selector("Model")).toContainText(/claude-[a-z0-9-]+/i);
+    await expect(selector("Model")).toHaveText(versionedName);
     await expect(selector("Reasoning effort")).toHaveText(
       /^(Low|Medium|High|Extra high|Max)$/,
     );
@@ -1055,7 +1059,7 @@ test("Claude composer picks native model and effort without sending, then restor
     });
     await choose("Provider", "Codex");
     await choose("Provider", "Claude Code");
-    await expect(selector("Model")).toContainText(/claude-[a-z0-9-]+/i);
+    await expect(selector("Model")).toHaveText(versionedName);
     await expect(selector("Reasoning effort")).toHaveText(
       /^(Low|Medium|High|Extra high|Max)$/,
     );
@@ -1082,19 +1086,20 @@ test("Claude composer picks native model and effort without sending, then restor
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
     await selector("Model").focus();
     await app.page.keyboard.press("Enter");
-    const sonnetChoice = app.page.getByRole("button", {
-      name: /^Sonnet \(claude-sonnet-[^)]+\)$/,
-    });
-    await expect(sonnetChoice).toBeVisible();
-    const sonnetLabel = (await sonnetChoice.textContent())!;
-    const sonnetModel = sonnetLabel.match(/\((claude-sonnet-[^)]+)\)$/)![1];
+    const modelMenu = app.page.locator("dialog.context-menu[open]");
+    await expect(selector(sonnetLabel)).toBeVisible();
+    await expect(modelMenu.getByText(/^Fable \d+\.\d+$/)).toBeVisible();
+    await expect(selector("Use provider default")).toBeVisible();
+    await expect(modelMenu).not.toContainText(
+      /claude-(opus|sonnet|haiku|fable)-/i,
+    );
     await app.page.screenshot({
       path: info.outputPath("claude-model-choice.png"),
     });
     await app.page.keyboard.press("Escape");
     await expect(selector("Model")).toBeFocused();
     await choose("Model", sonnetLabel);
-    await expect(selector("Model")).toContainText("Sonnet");
+    await expect(selector("Model")).toHaveText(sonnetLabel);
     await selector("Reasoning effort").click();
     await expect(selector("Low")).toBeVisible();
     await app.page.screenshot({
@@ -1114,7 +1119,7 @@ test("Claude composer picks native model and effort without sending, then restor
     await app.start();
     await expect(composer()).toHaveValue(imageDraft);
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
-    await expect(selector("Model")).toContainText("Sonnet");
+    await expect(selector("Model")).toHaveText(sonnetLabel);
     await expect(selector("Reasoning effort")).toContainText("Low");
     expect(model.requests).toBe(0);
     await composer().press(`${modifier}+Enter`);
@@ -1134,6 +1139,10 @@ test("Claude composer picks native model and effort without sending, then restor
     await selector("Model").click();
     const establishedMenu = app.page.locator("dialog.context-menu[open]");
     await expect(establishedMenu).toBeVisible();
+    await expect(establishedMenu.getByText(/^Fable \d+\.\d+$/)).toBeVisible();
+    await expect(establishedMenu).not.toContainText(
+      /claude-(opus|sonnet|haiku|fable)-/i,
+    );
     await app.page.screenshot({
       path: info.outputPath("claude-established-model-choice.png"),
     });
@@ -1154,7 +1163,7 @@ test("Claude composer picks native model and effort without sending, then restor
     const calls = model.requests;
     await app.stop();
     await app.start();
-    await expect(selector("Model")).toContainText("Sonnet");
+    await expect(selector("Model")).toHaveText(sonnetLabel);
     await expect(selector("Reasoning effort")).toContainText("High");
     expect(model.requests).toBe(calls);
     expect((await conversation())?.nativeId).toBe(first.nativeId);
