@@ -13,6 +13,7 @@ import type { BrowserState, OperationRequest, WorkspaceState } from "../types";
 import {
   assertWorkspaceLayout,
   groupLeaf,
+  isTabPane,
   normalizeGroups,
   orderedGroups,
   revealSplit,
@@ -411,14 +412,21 @@ export class WorkspaceApplicationService {
     const survivingGroup =
       collapseSplit &&
       group?.paneIds.length === 1 &&
-      (pane.kind !== "empty" || pane.launcher || pane.pinned) &&
-      workspace.groups.every((item) => !item.hidden)
-        ? workspace.groups.find((item) => item !== group)
+      !group.hidden &&
+      isTabPane(pane)
+        ? workspace.groups.find(
+            (item) =>
+              item !== group &&
+              (!item.hidden ||
+                isTabPane(this.store.pane(workspace, item.activePaneId))),
+          )
         : undefined;
     workspace.closedTabs.push({
       groupId: group?.id,
       index: group?.paneIds.indexOf(pane.id),
-      ...(survivingGroup ? { collapsedSplit: true } : {}),
+      ...(survivingGroup && !survivingGroup.hidden
+        ? { collapsedSplit: true }
+        : {}),
       pane: structuredClone(pane),
       ...(pane.kind === "browser"
         ? { browser: structuredClone(this.browsers.browser(pane.browserId)) }
