@@ -27,8 +27,8 @@ const bridge: CodBridge = {
   claudeApiSettings(request) {
     return ipcRenderer.invoke("cod:claude-api-settings", request);
   },
-  setClaudePermissionMode(id, mode) {
-    return ipcRenderer.invoke("cod:claude-permission-mode", id, mode);
+  claudePermissionPreference(mode) {
+    return ipcRenderer.invoke("cod:claude-permission-preference", mode);
   },
   getKeymap() {
     return ipcRenderer.invoke("cod:keymap");

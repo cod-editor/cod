@@ -13,6 +13,7 @@ import {
 } from "../ui-kit";
 import { readPreference, writePreference } from "./preferences";
 import { claudeApiSettingsEntry } from "./claude-api-settings";
+import type { ClaudePermissionChoice } from "../providers/types";
 import {
   defaultSettings,
   settingsSchema,
@@ -388,7 +389,65 @@ export function appearanceDialog(
   browserRow.reset.setAttribute("aria-label", "Reset Browser Search engine");
   section("Browser").append(browserRow.row);
   const claudeRoute = claudeApiSettingsEntry();
-  section("Claude Code").append(claudeRoute);
+  const claudeMode = document.createElement("select");
+  claudeMode.setAttribute("aria-label", "Claude Code permission mode");
+  claudeMode.append(
+    new Option("Default permissions", "default"),
+    new Option("Bypass confirmations", "bypassPermissions"),
+  );
+  const claudePermissions = settingEntry(
+    "Permission mode",
+    claudeMode,
+    "Applies on the next send in an idle local Claude chat, including its first message. Active work keeps its current mode.",
+  );
+  claudePermissions.reset.setAttribute(
+    "aria-label",
+    "Reset Claude Code permission mode",
+  );
+  let claudePermissionValue: ClaudePermissionChoice | undefined;
+  let savingClaudeMode = false;
+  const refreshClaudePermissions = () => {
+    if (claudePermissionValue) claudeMode.value = claudePermissionValue;
+    claudeMode.disabled = savingClaudeMode || !claudePermissionValue;
+    claudePermissions.reset.disabled =
+      claudeMode.disabled || claudePermissionValue === "default";
+    claudePermissions.reset.style.visibility =
+      claudePermissionValue === "bypassPermissions" ? "visible" : "hidden";
+  };
+  const saveClaudePermissions = async (mode?: ClaudePermissionChoice) => {
+    const restoreFocus = document.activeElement === claudeMode;
+    savingClaudeMode = true;
+    refreshClaudePermissions();
+    try {
+      claudePermissionValue = await window.cod.claudePermissionPreference(mode);
+    } finally {
+      savingClaudeMode = false;
+      refreshClaudePermissions();
+      if (
+        restoreFocus &&
+        claudeMode.isConnected &&
+        !claudeMode.disabled &&
+        document.activeElement === document.body
+      )
+        claudeMode.focus({ preventScroll: true });
+    }
+  };
+  const changeClaudePermissions = (mode: ClaudePermissionChoice) => {
+    void saveClaudePermissions(mode).catch((cause) => {
+      error.textContent = String(cause);
+    });
+  };
+  claudeMode.onchange = () =>
+    changeClaudePermissions(
+      claudeMode.value === "bypassPermissions"
+        ? "bypassPermissions"
+        : "default",
+    );
+  claudePermissions.reset.onclick = () => changeClaudePermissions("default");
+  section("Claude Code").append(claudePermissions.row, claudeRoute);
+  void saveClaudePermissions().catch((cause) => {
+    error.textContent = String(cause);
+  });
   let browserValue: SearchEngine | undefined;
   let browserBusy = false;
   const refreshBrowser = () => {
@@ -476,6 +535,11 @@ export function appearanceDialog(
     claudeRoute.hidden = !tokens.every((token) =>
       "claude code api authentication url token".includes(token),
     );
+    claudePermissions.row.hidden = !tokens.every((token) =>
+      `claude code ${claudePermissions.row.textContent}`
+        .toLowerCase()
+        .includes(token),
+    );
     for (const element of sections.values())
       element.hidden = [
         ...element.querySelectorAll<HTMLElement>(".settings-entry"),
@@ -508,8 +572,13 @@ export function appearanceDialog(
     resetAll.disabled = true;
     browserBusy = true;
     refreshBrowser();
-    void window.cod
-      .invoke<SettingsState>({ op: "settings.update", reset: true })
+    void saveClaudePermissions("default")
+      .then(() =>
+        window.cod.invoke<SettingsState>({
+          op: "settings.update",
+          reset: true,
+        }),
+      )
       .then(receive)
       .catch((cause) => {
         error.textContent = String(cause);

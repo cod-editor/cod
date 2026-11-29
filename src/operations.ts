@@ -16,7 +16,6 @@ import { ApplicationStateStore } from "./application/state";
 import type { BrowserWindow, Session } from "electron";
 import { desktopWorkspaceOperations, operations } from "./command-catalog";
 import type { BuildInfo } from "./build-info";
-import type { ClaudePermissionChoice } from "./providers/types";
 import { LocalProviderOwner } from "./providers/local-owner-client";
 import type {
   AppState,
@@ -82,6 +81,7 @@ export class ApplicationOperations {
           }
         : undefined,
       claudeApi,
+      this.browserHost ? () => this.settings.claudePermissions : undefined,
     );
     this.reviews = new ReviewApplicationService(this.store, this.conversations);
     this.workspaces = new WorkspaceApplicationService(
@@ -162,6 +162,7 @@ export class ApplicationOperations {
 
   async initialize(): Promise<void> {
     await this.settings.load();
+    if (this.browserHost) await this.settings.loadClaudePermissions();
     await this.store.load();
     if (
       !this.store.data.workspaces.length &&
@@ -198,18 +199,6 @@ export class ApplicationOperations {
       if (mode) conversation.claudePermissionMode = mode;
     }
     return this.withQuickTerminals(state);
-  }
-
-  setClaudePermissionMode(
-    id: string,
-    mode: ClaudePermissionChoice,
-    confirm: (label: string) => Promise<boolean>,
-  ): Promise<void> {
-    if (!this.browserHost)
-      throw new Error(
-        "Claude Code permission changes require the desktop client",
-      );
-    return this.conversations.setClaudePermissionMode(id, mode, confirm);
   }
 
   private withQuickTerminals(state: AppState): AppState {

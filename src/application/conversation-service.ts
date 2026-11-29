@@ -187,6 +187,7 @@ export class ConversationApplicationService {
       enabled: () => boolean;
     },
     private readonly claudeApi?: ClaudeApiSettings,
+    private readonly claudePermissionPreference?: () => ClaudePermissionChoice,
   ) {}
   selection(
     id: string,
@@ -1232,72 +1233,59 @@ export class ConversationApplicationService {
       throw new Error("Wait for the Claude Code permission change to finish");
   }
 
-  async setClaudePermissionMode(
-    id: string,
-    mode: ClaudePermissionChoice,
-    confirm: (label: string) => Promise<boolean>,
-  ): Promise<void> {
-    const conversation = this.store.conversation(id);
-    const original = this.controllers.get(id);
-    const assertIdle = () => {
-      this.assertCurrent(conversation);
-      if (
-        this.store.data.activeWorkspaceId !== conversation.workspaceId ||
-        this.controllers.get(id) !== original ||
-        this.controllerInitializations.has(id) ||
-        conversation.status !== "ready" ||
-        conversation.handoffTerminalId ||
-        hasRunningBackground(conversation) ||
-        conversation.pendingPermissions.length ||
-        conversation.claudeSubmission ||
-        conversation.queuedMessages?.length
-      )
-        throw new Error("Claude Code must be idle with no pending requests");
-    };
+  private async applyClaudePermissionPreference(
+    conversation: ConversationState,
+    original: ProviderAdapter,
+    explicitLocalSend: boolean,
+  ): Promise<ProviderAdapter> {
+    if (!(original instanceof ClaudeAdapter)) return original;
+    const id = conversation.id;
+    const preferred = this.claudePermissionPreference?.() ?? "default";
+    const bypassing = original.permissionMode === "bypassPermissions";
+    // Adoption requires an explicit send from the local composer. Starting
+    // queued work or admitting an agent-page request cannot elevate a session.
+    const wantsBypass =
+      preferred === "bypassPermissions" && (explicitLocalSend || bypassing);
+    if (wantsBypass === bypassing) return original;
+    this.assertCurrent(conversation);
     if (
-      conversation.provider !== "claude" ||
-      !(original instanceof ClaudeAdapter)
+      conversation.status !== "ready" ||
+      this.controllers.get(id) !== original ||
+      hasRunningBackground(conversation) ||
+      conversation.pendingPermissions.length ||
+      conversation.claudeSubmission
     )
       throw new Error(
-        "Open the local Claude Code chat before changing permissions",
+        "Claude Code must be idle to apply its permission setting. The message was not sent.",
       );
-    assertIdle();
-    if (original.permissionMode === mode) return;
-    this.reserve(id);
     this.claudePermissionChanges.add(id);
-    try {
-      if (
-        mode === "bypassPermissions" &&
-        !(await confirm(conversationLabel(conversation, this.store.data)))
-      )
-        return;
-      assertIdle();
-      const apply = async () => {
-        const adapter = await this.loadController(conversation, mode);
-        if (!(adapter instanceof ClaudeAdapter))
-          throw new Error("Claude Code controller is unavailable");
-        if (mode === "bypassPermissions") {
-          try {
-            await adapter.enablePermissionBypass();
-            this.assertCurrent(conversation);
-          } catch {
-            await this.loadController(conversation, "default");
-            throw new Error("Claude Code did not allow bypass confirmations");
-          }
+    const apply = async () => {
+      const adapter = await this.loadController(
+        conversation,
+        wantsBypass ? "bypassPermissions" : "default",
+      );
+      if (!(adapter instanceof ClaudeAdapter))
+        throw new Error("Claude Code controller is unavailable");
+      if (wantsBypass) {
+        try {
+          await adapter.enablePermissionBypass();
+        } catch {
+          await this.loadController(conversation, "default");
+          throw new Error(
+            "Claude Code did not allow Bypass confirmations. The message was not sent.",
+          );
         }
-        return adapter;
-      };
-      const replacement = apply();
-      this.controllerInitializations.set(id, replacement);
-      try {
-        await replacement;
-      } finally {
-        if (this.controllerInitializations.get(id) === replacement)
-          this.controllerInitializations.delete(id);
       }
+      return adapter;
+    };
+    const replacement = apply();
+    this.controllerInitializations.set(id, replacement);
+    try {
+      return await replacement;
     } finally {
+      if (this.controllerInitializations.get(id) === replacement)
+        this.controllerInitializations.delete(id);
       this.claudePermissionChanges.delete(id);
-      this.release(id);
     }
   }
 
@@ -1661,7 +1649,11 @@ export class ConversationApplicationService {
               : undefined,
           )
         : undefined;
-      const adapter = await this.ensureController(conversation);
+      const adapter = await this.applyClaudePermissionPreference(
+        conversation,
+        await this.ensureController(conversation),
+        trustedUi && !fromQueue && !questionId && !request.pageId,
+      );
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
       if (this.externalTurns.has(conversation.id))

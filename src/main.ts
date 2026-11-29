@@ -849,33 +849,41 @@ async function start(): Promise<void> {
         return claudeApi.command(request);
       },
     );
+    let savingClaudePermissions = false;
     ipcMain.handle(
-      "cod:claude-permission-mode",
-      (event, id: unknown, mode: unknown) => {
+      "cod:claude-permission-preference",
+      async (event, mode: unknown) => {
         requireShellRenderer(event);
         const parent = mainWindow;
-        if (
-          !parent ||
-          remoteView ||
-          typeof id !== "string" ||
-          (mode !== "default" && mode !== "bypassPermissions")
-        )
-          throw new Error(
-            "Choose a permission mode in the local Claude Code chat",
-          );
-        return operations.setClaudePermissionMode(id, mode, async (label) => {
-          const { response } = await dialog.showMessageBox(parent, {
-            type: "warning",
-            title: "Claude Code permissions",
-            message: "Bypass Claude Code confirmations?",
-            detail: `Claude Code may run tools without asking in “${label}” until it reconnects. Managed rules still apply.`,
-            buttons: ["Cancel", "Bypass confirmations"],
-            defaultId: 0,
-            cancelId: 0,
-            noLink: true,
-          });
-          return response === 1 && mainWindow === parent && !remoteView;
-        });
+        const { settings } = operations;
+        if (mode === undefined) return settings.claudePermissions;
+        if (!parent || (mode !== "default" && mode !== "bypassPermissions"))
+          throw new Error("Choose a permission mode in Cod Settings");
+        if (savingClaudePermissions)
+          throw new Error("Wait for the Claude Code setting to finish saving");
+        if (mode === settings.claudePermissions) return mode;
+        savingClaudePermissions = true;
+        try {
+          if (mode === "bypassPermissions") {
+            const { response } = await dialog.showMessageBox(parent, {
+              type: "warning",
+              title: "Claude Code permissions",
+              message: "Bypass Claude Code confirmations?",
+              detail:
+                "Claude Code may run tools without asking after you send a message in a local Cod chat. Managed rules still apply.",
+              buttons: ["Cancel", "Bypass confirmations"],
+              defaultId: 0,
+              cancelId: 0,
+              noLink: true,
+            });
+            if (response !== 1 || mainWindow !== parent)
+              return settings.claudePermissions;
+          }
+          await settings.saveClaudePermissions(mode);
+          return settings.claudePermissions;
+        } finally {
+          savingClaudePermissions = false;
+        }
       },
     );
     ipcMain.handle("cod:keymap", (event) => {

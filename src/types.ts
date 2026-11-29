@@ -392,10 +392,9 @@ export interface CodBridge {
   claudeApiSettings(
     request: import("./application/claude-api-settings").ClaudeApiRequest,
   ): Promise<import("./application/claude-api-settings").ClaudeApiStatus>;
-  setClaudePermissionMode(
-    id: string,
-    mode: import("./providers/types").ClaudePermissionChoice,
-  ): Promise<void>;
+  claudePermissionPreference(
+    mode?: import("./providers/types").ClaudePermissionChoice,
+  ): Promise<import("./providers/types").ClaudePermissionChoice>;
   getKeymap(): Promise<import("./keyboard").KeymapState>;
   onKeymap(callback: (state: import("./keyboard").KeymapState) => void): void;
   openKeymap(): Promise<void>;
