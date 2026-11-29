@@ -1992,7 +1992,7 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
   );
   await expect(
     shell.pane(chat.paneId).locator(".history-feedback"),
-  ).toHaveCount(0);
+  ).toBeEmpty();
   expect(
     restored.messages.filter((message) =>
       message.text.includes(`STREAM ${original}`),
