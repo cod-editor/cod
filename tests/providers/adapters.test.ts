@@ -850,9 +850,49 @@ test("Codex history reduces pages, projects oversized images, and keeps unrelate
   }
 });
 
-test("Claude picker labels model IDs from native metadata and leaves unknown versions explicit", () => {
+test("Claude picker names known versions and preserves native choices and custom labels", () => {
   assert.deepEqual(
     nativeModels([
+      {
+        value: "default",
+        displayName: "Default (recommended)",
+        description: "",
+        resolvedModel: "claude-opus-5-5",
+      },
+      {
+        value: "opus",
+        displayName: "Opus",
+        description: "",
+        resolvedModel: "claude-opus-5-5",
+      },
+      {
+        value: "fable",
+        displayName: "Fable",
+        description: "",
+        resolvedModel: "claude-fable-5-2",
+      },
+      {
+        value: "claude-fable-5-1",
+        displayName: "Fable 5.2",
+        description: "",
+        resolvedModel: "claude-fable-5-1",
+      },
+      {
+        value: "sonnet[1m]",
+        displayName: "Sonnet (1M context)",
+        description: "",
+        resolvedModel: "claude-sonnet-4-6-20261001",
+      },
+      {
+        value: "claude-haiku-5",
+        displayName: "Claude Haiku 5 (preview)",
+        description: "",
+      },
+      {
+        value: "mythos",
+        displayName: "Claude Mythos 5.2",
+        description: "",
+      },
       {
         value: "fable",
         displayName: "Fable",
@@ -868,6 +908,17 @@ test("Claude picker labels model IDs from native metadata and leaves unknown ver
       },
     ]),
     [
+      {
+        value: "default",
+        label: "Default (recommended)",
+        menuLabel: "Default (recommended) — Opus 5.5",
+      },
+      { value: "opus", label: "Opus 5.5" },
+      { value: "fable", label: "Fable 5.2" },
+      { value: "claude-fable-5-1", label: "Fable 5.1" },
+      { value: "sonnet[1m]", label: "Sonnet 4.6 (1M context)" },
+      { value: "claude-haiku-5", label: "Haiku 5 (preview)" },
+      { value: "mythos", label: "Mythos 5.2" },
       {
         value: "fable",
         label: "Fable",
