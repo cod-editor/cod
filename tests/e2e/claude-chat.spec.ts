@@ -221,14 +221,16 @@ async function loopbackModel(
   };
 }
 
-test("Claude permission modes confirm locally and retain the same idle chat", async ({}, info) => {
+test("Claude permission Settings apply on the first safe local send", async ({}, info) => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const app = new WorkspaceApp();
   const markers = new Map([
     ["Run the default fixture", "fixture-default"],
     ["Run the bypass fixture", "fixture-bypass"],
     ["Run the restored default fixture", "fixture-restored"],
+    ["Run the new chat fixture", "fixture-new-chat"],
+    ["Run the policy fixture", "fixture-policy"],
   ]);
   const model = await loopbackModel(
     "Bearer invented-permissions-token",
@@ -261,61 +263,65 @@ test("Claude permission modes confirm locally and retain the same idle chat", as
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     });
     await app.start();
-    const workspace = await app.create("Invented Claude permission workspace");
-    await app.cli(
-      "workspace",
-      "add-folder",
-      "--id",
-      workspace,
-      "--path",
-      app.folders[0],
-    );
+    const newWorkspace = async (name: string) => {
+      const id = await app.create(name);
+      await app.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        id,
+        "--path",
+        app.folders[0],
+      );
+      await button("Provider").click();
+      await button("Claude Code").click();
+      return id;
+    };
     const button = (name: string) =>
       app.page.getByRole("button", { name, exact: true });
-    const mode = () => button("Permission mode");
+    const settings = () =>
+      app.page.getByRole("dialog", { name: "Settings", exact: true });
+    const mode = () =>
+      settings().getByRole("combobox", { name: "Claude Code permission mode" });
     const composer = () =>
       app.page.getByRole("textbox", { name: "Message", exact: true });
-    const current = async () =>
+    const openSettings = async () => {
+      await app.command("Settings...");
+      await settings()
+        .getByRole("searchbox", { name: "Search settings" })
+        .fill("Claude");
+      await expect(mode()).toBeEnabled();
+    };
+    const closeSettings = () =>
+      settings().getByRole("button", { name: "Close", exact: true }).click();
+    const workspace = await newWorkspace(
+      "Invented Claude permission workspace",
+    );
+    const chatIn = async (id: string) =>
       (await app.cli<AppState>("state")).conversations.find(
-        (chat) => chat.workspaceId === workspace,
+        (chat) => chat.workspaceId === id,
       );
-    const ready = () =>
-      expect.poll(async () => (await current())?.status).toBe("ready");
+    const ready = (id = workspace) =>
+      expect.poll(async () => (await chatIn(id))?.status).toBe("ready");
     const send = async (prompt: string) => {
       await composer().fill(prompt);
       await composer().press(`${modifier}+Enter`);
     };
-    const selectMode = async (name: string) => {
-      await mode().focus();
-      await mode().press("Enter");
-      await button(name).click();
+    const usesMarker = async (file: string) => {
+      await expect
+        .poll(async () =>
+          readFile(path.join(app.folders[0], file), "utf8").catch(
+            () => undefined,
+          ),
+        )
+        .toBe("invented");
     };
-    await button("Provider").click();
-    await button("Claude Code").click();
     await send("Run the default fixture");
     await expect(button("Deny")).toBeVisible();
-    await expect(mode()).toContainText("Default permissions");
-    await expect(mode()).toBeDisabled();
-    const chat = (await current())!;
+    await expect(button("Permission mode")).toHaveCount(0);
+    const chat = (await chatIn(workspace))!;
     const pending = chat.pendingPermissions.map(({ id }) => id);
     expect(pending).toHaveLength(1);
-    const refused = await app.page.evaluate(async (id) => {
-      try {
-        await window.cod.setClaudePermissionMode(id, "bypassPermissions");
-        return "";
-      } catch (error) {
-        return String(error);
-      }
-    }, chat.id);
-    expect(refused).toContain("idle with no pending requests");
-    expect((await current())?.pendingPermissions.map(({ id }) => id)).toEqual(
-      pending,
-    );
-    await button("Deny").click();
-    await ready();
-    await expect(
-      access(path.join(app.folders[0], "fixture-default")),
-    ).rejects.toMatchObject({ code: "ENOENT" });
 
     const remoteReply = await new Promise<{ ok: boolean; error?: string }>(
       (resolve, reject) => {
@@ -328,9 +334,8 @@ test("Claude permission modes confirm locally and retain the same idle chat", as
         socket.on("connect", () =>
           socket.write(
             JSON.stringify({
-              op: "conversation.claude-permission-mode",
-              id: chat.id,
-              mode: "bypassPermissions",
+              op: "settings.update",
+              values: { "claude.permissionMode": "bypassPermissions" },
               trustedUi: true,
             }) + "\n",
           ),
@@ -361,59 +366,48 @@ test("Claude permission modes confirm locally and retain the same idle chat", as
           return original(...args);
         const verification = globalThis as typeof globalThis & {
           permissionDialogs?: Array<{ defaultId?: number; cancelId?: number }>;
-          confirmPermissionDialog?: () => void;
         };
         (verification.permissionDialogs ??= []).push({
           defaultId: options.defaultId,
           cancelId: options.cancelId,
         });
-        if (verification.permissionDialogs.length === 2)
-          return new Promise<import("electron").MessageBoxReturnValue>(
-            (resolve) => {
-              verification.confirmPermissionDialog = () => {
-                delete verification.confirmPermissionDialog;
-                resolve({ response: 1, checkboxChecked: false });
-              };
-            },
-          );
         return Promise.resolve({
           response: verification.permissionDialogs.length === 1 ? 0 : 1,
           checkboxChecked: false,
         });
       }) as typeof dialog.showMessageBox;
     });
-    await composer().fill("Run the bypass fixture");
-    const beforeBypass = model.requests;
-    await selectMode("Bypass confirmations");
-    await expect(mode()).not.toHaveAttribute("aria-busy", "true");
-    await expect(mode()).toContainText("Default permissions");
-    await selectMode("Bypass confirmations");
-    await expect(mode()).toHaveAttribute("aria-busy", "true");
-    const blocked = await app.raw(
-      "conversation",
-      "send",
-      "--id",
-      chat.id,
-      "--text",
-      "A prompt that must not queue during consent",
-    );
-    expect(blocked.code).not.toBe(0);
-    expect(blocked.stderr).toContain("permission change to finish");
-    expect((await current())?.queuedMessages ?? []).toHaveLength(0);
-    await expect(composer()).toHaveValue("Run the bypass fixture");
-    await app.app!.evaluate(() => {
-      const verification = globalThis as typeof globalThis & {
-        confirmPermissionDialog?: () => void;
-      };
-      if (!verification.confirmPermissionDialog)
-        throw new Error("The native confirmation is not open");
-      verification.confirmPermissionDialog();
-    });
-    await expect(mode()).toContainText("Bypass confirmations");
+    const beforeChoice = model.requests;
+    await openSettings();
+    await expect(mode()).toHaveValue("default");
+    await mode().selectOption("bypassPermissions");
+    await expect(mode()).toHaveValue("default");
     await expect(mode()).toBeEnabled();
-    await expect(mode()).toBeFocused();
-    await expect(composer()).toHaveValue("Run the bypass fixture");
-    expect(model.requests).toBe(beforeBypass);
+    await mode().selectOption("bypassPermissions");
+    await expect(mode()).toHaveValue("bypassPermissions");
+    await expect(mode()).toBeEnabled();
+    expect(model.requests).toBe(beforeChoice);
+    expect(
+      (await chatIn(workspace))?.pendingPermissions.map(({ id }) => id),
+    ).toEqual(pending);
+    await app.page.screenshot({
+      path: info.outputPath("claude-permission-settings.png"),
+    });
+    await closeSettings();
+    await button("Deny").click();
+    await ready();
+    await expect(
+      access(path.join(app.folders[0], "fixture-default")),
+    ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
+    await send("Run the bypass fixture");
+    await ready();
+    await usesMarker("fixture-bypass");
+    expect((await chatIn(workspace))?.nativeId).toBe(chat.nativeId);
+    await expect(button("Deny")).toHaveCount(0);
+    await expect(button("Permission mode")).toHaveCount(0);
     expect(
       await app.app!.evaluate(
         () =>
@@ -424,52 +418,93 @@ test("Claude permission modes confirm locally and retain the same idle chat", as
       { defaultId: 0, cancelId: 0 },
       { defaultId: 0, cancelId: 0 },
     ]);
-    await app.page.screenshot({
-      path: info.outputPath("claude-permission-bypass.png"),
-    });
-    await composer().press(`${modifier}+Enter`);
-    await ready();
-    expect(
-      await readFile(path.join(app.folders[0], "fixture-bypass"), "utf8"),
-    ).toBe("invented");
-    expect((await current())?.nativeId).toBe(chat.nativeId);
-    await expect(button("Deny")).toHaveCount(0);
 
-    const beforeDefault = model.requests;
-    await selectMode("Default permissions");
-    await expect(mode()).toContainText("Default permissions");
-    await expect(mode()).toBeEnabled();
-    expect(model.requests).toBe(beforeDefault);
-    await send("Run the restored default fixture");
-    await expect(button("Deny")).toBeVisible();
-    await expect(mode()).toBeDisabled();
-    await app.page.screenshot({
-      path: info.outputPath("claude-permission-pending.png"),
-    });
-    await button("Deny").click();
-    await ready();
-    await selectMode("Bypass confirmations");
-    await expect(mode()).toContainText("Bypass confirmations");
-    await expect(mode()).toBeEnabled();
-    await composer().fill("Invented draft survives restart");
-    await expect
-      .poll(
-        async () =>
-          (await app.cli<AppState>("state")).workspaces.find(
-            ({ id }) => id === workspace,
-          )?.chatDrafts?.[chat.paneId]?.text,
-      )
-      .toBe("Invented draft survives restart");
     const beforeRestart = model.requests;
     await app.stop();
     await app.start();
-    await expect(mode()).toContainText("Default permissions");
-    await expect(composer()).toHaveValue("Invented draft survives restart");
-    expect((await current())?.nativeId).toBe(chat.nativeId);
+    await openSettings();
+    await expect(mode()).toHaveValue("bypassPermissions");
+    await closeSettings();
+    const firstWorkspace = await newWorkspace("Invented first Claude send");
+    expect(await chatIn(firstWorkspace)).toBeUndefined();
     expect(model.requests).toBe(beforeRestart);
+    await app.page.screenshot({
+      path: info.outputPath("claude-permission-new-chat.png"),
+    });
+    await send("Run the new chat fixture");
+    await ready(firstWorkspace);
+    await usesMarker("fixture-new-chat");
     expect(
-      (await current())?.messages.filter(({ role }) => role === "user"),
-    ).toHaveLength(3);
+      (await chatIn(firstWorkspace))?.messages.filter(
+        ({ role }) => role === "user",
+      ),
+    ).toHaveLength(1);
+
+    await openSettings();
+    await mode().selectOption("default");
+    await expect(mode()).toBeEnabled();
+    await expect(mode()).toHaveValue("default");
+    await closeSettings();
+    await send("Run the restored default fixture");
+    await expect(button("Deny")).toBeVisible();
+    await button("Deny").click();
+    await ready(firstWorkspace);
+
+    await app.app!.evaluate(({ dialog }) => {
+      const original = dialog.showMessageBox.bind(dialog);
+      dialog.showMessageBox = ((
+        ...args: Parameters<typeof dialog.showMessageBox>
+      ) => {
+        const options = args.at(-1) as import("electron").MessageBoxOptions;
+        return options.title === "Claude Code permissions"
+          ? Promise.resolve({ response: 1, checkboxChecked: false })
+          : original(...args);
+      }) as typeof dialog.showMessageBox;
+    });
+    await openSettings();
+    await mode().selectOption("bypassPermissions");
+    await expect(mode()).toBeEnabled();
+    await expect(mode()).toHaveValue("bypassPermissions");
+    await closeSettings();
+    await app.stop();
+    app.environment.COD_CLAUDE_ARGS = JSON.stringify([
+      "--settings",
+      JSON.stringify({
+        permissions: { disableBypassPermissionsMode: "disable" },
+      }),
+    ]);
+    await app.start();
+    const policyWorkspace = await newWorkspace(
+      "Invented Claude policy restriction",
+    );
+    const beforePolicy = model.requests;
+    await send("Run the policy fixture");
+    await expect(
+      app.page.getByText("Claude Code did not allow Bypass confirmations.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(composer()).toHaveValue("Run the policy fixture");
+    expect(model.requests).toBe(beforePolicy);
+    expect(
+      (await chatIn(policyWorkspace))?.messages.filter(
+        ({ role }) => role === "user",
+      ),
+    ).toHaveLength(0);
+    await openSettings();
+    await mode().selectOption("default");
+    await expect(mode()).toBeEnabled();
+    await expect(mode()).toHaveValue("default");
+    await closeSettings();
+    await composer().press(`${modifier}+Enter`);
+    await expect(button("Deny")).toBeVisible();
+    await button("Deny").click();
+    await ready(policyWorkspace);
+    expect(
+      (await chatIn(policyWorkspace))?.messages.filter(
+        ({ role }) => role === "user",
+      ),
+    ).toHaveLength(1);
   } finally {
     try {
       await app.cleanup();
@@ -542,7 +577,15 @@ test("Claude failure closes approvals without restoring an active turn", async (
     await signal("fail-turn");
     await expect.poll(async () => (await current())?.status).toBe("failed");
     await signal("cancel-permissions");
-    await expect(button("Permission mode")).toHaveText("Accept edits");
+    await expect
+      .poll(() =>
+        app.page.evaluate(async (id) => {
+          const state = await window.cod.invoke<AppState>({ op: "state" });
+          return state.conversations.find((item) => item.id === id)
+            ?.claudePermissionMode;
+        }, chat.id),
+      )
+      .toBe("acceptEdits");
     expect(await current()).toMatchObject({
       id: chat.id,
       status: "failed",
@@ -1003,6 +1046,21 @@ test("Claude composer picks native model and effort without sending, then restor
       "placeholder",
       "Message Claude Code...",
     );
+    await expect(selector("Model")).toContainText(/claude-[a-z0-9-]+/i);
+    await expect(selector("Reasoning effort")).toHaveText(
+      /^(Low|Medium|High|Extra high|Max)$/,
+    );
+    await app.page.screenshot({
+      path: info.outputPath("claude-new-chat-defaults.png"),
+    });
+    await choose("Provider", "Codex");
+    await choose("Provider", "Claude Code");
+    await expect(selector("Model")).toContainText(/claude-[a-z0-9-]+/i);
+    await expect(selector("Reasoning effort")).toHaveText(
+      /^(Low|Medium|High|Extra high|Max)$/,
+    );
+    expect(model.requests).toBe(0);
+    expect(await conversation()).toBeUndefined();
     await composer().fill(firstPrompt);
     await composer().evaluate((node, data) => {
       const clipboardData = new DataTransfer();
@@ -1487,7 +1545,7 @@ test("Claude composer shows foreground and background subagent activity exactly 
     foreground.resolve();
     await expect.poll(async () => (await current())?.status).toBe("ready");
     await expect(button("Agents, 1 running")).toBeVisible();
-    await expect(button("Permission mode")).toBeDisabled();
+    await expect(button("Permission mode")).toHaveCount(0);
     await expect(
       agentList
         .getByRole("listitem")

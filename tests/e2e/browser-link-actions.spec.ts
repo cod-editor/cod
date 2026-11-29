@@ -138,6 +138,13 @@ test.afterEach(async ({}, info) => {
 const handoffs = () =>
   app.app!.evaluate(() => (globalThis as any).externalUrls as string[]);
 const browserRecords = async () => (await app.cli<AppState>("state")).browsers;
+const loadedNativeUrls = () =>
+  app.app!.evaluate(({ webContents }) =>
+    webContents
+      .getAllWebContents()
+      .filter((contents) => !contents.isLoadingMainFrame())
+      .map((contents) => contents.getURL()),
+  );
 async function openBrowser() {
   const record = await app.cli<{ id: string; paneId: string }>(
     "browser",
@@ -147,17 +154,7 @@ async function openBrowser() {
     "--url",
     origin + "/source",
   );
-  await expect
-    .poll(() =>
-      app.app!.evaluate(
-        ({ webContents }, url) =>
-          webContents
-            .getAllWebContents()
-            .some((c) => c.getURL() === url && !c.isLoadingMainFrame()),
-        origin + "/source",
-      ),
-    )
-    .toBe(true);
+  await expect.poll(loadedNativeUrls).toContain(origin + "/source");
   await expect(app.pane(record.paneId)).toBeVisible();
   return record;
 }
@@ -1028,11 +1025,16 @@ test("Chat link menus preserve a cancelled composer draft and explicit handoff n
   expect(await browserRecords()).toHaveLength(0);
   await link.focus();
   await command("Open link");
-  await expect.poll(async () => (await browserRecords()).length).toBe(1);
-  expect((await browserRecords())[0].workspaceId).toBe(workspace);
-  expect((await browserRecords())[0].url).toBe(
-    origin + "/from-chat?q=one%26two#part",
-  );
+  const destination = origin + "/from-chat?q=one%26two#part";
+  await expect.poll(loadedNativeUrls).toContain(destination);
+  await expect
+    .poll(async () =>
+      (await browserRecords()).map(({ workspaceId, url }) => ({
+        workspaceId,
+        url,
+      })),
+    )
+    .toEqual([{ workspaceId: workspace, url: destination }]);
   const first = (await browserRecords())[0];
   await expect
     .poll(async () => (await app.workspace(workspace)).activePaneId)

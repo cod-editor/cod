@@ -46,21 +46,10 @@ import type { AppState, PaneState, WorkspaceState } from "../types";
 import type { Invoke } from "./contracts";
 import type {
   BackgroundActivity,
-  ClaudePermissionChoice,
-  ClaudePermissionMode,
   DraftOptionChange,
   NativeChoice,
   ProviderOptions,
 } from "../providers/types";
-
-const claudePermissionLabels: Record<ClaudePermissionMode, string> = {
-  default: "Default permissions",
-  bypassPermissions: "Bypass confirmations",
-  acceptEdits: "Accept edits",
-  plan: "Plan mode",
-  dontAsk: "Don't ask",
-  auto: "Auto permissions",
-};
 
 function optionLabel(
   option: DraftOptionChange["option"],
@@ -399,19 +388,28 @@ export function createConversationViews({
       if (provider === "claude" && option === "reasoning" && !choices?.length)
         continue;
       const stored = saved?.[option];
+      const effective = matchesDraft ? options.current[option] : undefined;
       const value =
-        stored ?? (matchesDraft ? options.current[option] : undefined);
-      const choice = choices?.find((entry) => entry.value === value);
+        provider === "claude" ? (effective ?? stored) : (stored ?? effective);
+      const choice =
+        choices?.find((entry) => entry.value === value) ??
+        (value ? { value, label: value } : undefined);
+      const caption =
+        provider === "claude" && matchesDraft
+          ? option === "model"
+            ? "Default model"
+            : "Default effort"
+          : option === "model"
+            ? "Model"
+            : "Effort";
       const button = optionButton(
         option,
         `draft:${pane.id}:${option}`,
         choice
-          ? optionLabel(option, choice)
-          : stored
-            ? optionLabel(option, { value: stored, label: stored })
-            : option === "model"
-              ? "Model"
-              : "Effort",
+          ? provider === "claude" && option === "model"
+            ? (choice.menuLabel ?? optionLabel(option, choice))
+            : optionLabel(option, choice)
+          : caption,
       );
       if (value) button.setAttribute("aria-description", button.title);
       button.disabled = pendingStarts.has(pane.id);
@@ -800,7 +798,6 @@ export function createConversationViews({
   >();
   const optionsLoading = new Set<string>();
   const pendingOptions = new Map<string, string>();
-  const changingClaudePermissions = new Set<string>();
   function imageStrip(
     images: ChatImage[],
     remove?: (index: number) => void,
@@ -1102,72 +1099,7 @@ export function createConversationViews({
         };
         host.append(button);
       }
-    if (conversation.provider === "claude")
-      host.append(claudePermissionChoice(conversation));
     return host;
-  }
-
-  function claudePermissionChoice(
-    conversation: import("../types").ConversationState,
-  ): HTMLButtonElement {
-    const { id, claudePermissionMode: current } = conversation;
-    const button = choiceTrigger(
-      current ? claudePermissionLabels[current] : "Permission mode",
-    );
-    button.dataset.focusKey = `claude-permissions:${id}`;
-    button.setAttribute("aria-label", "Permission mode");
-    button.classList.add("composer-choice-permission");
-    button.classList.toggle("bypassing", current === "bypassPermissions");
-    const busy = changingClaudePermissions.has(id);
-    button.disabled =
-      busy ||
-      !current ||
-      conversation.status !== "ready" ||
-      conversation.pendingPermissions.length > 0 ||
-      Boolean(conversation.backgroundActivities?.some(isRunningActivity)) ||
-      Boolean(
-        conversation.claudeSubmission || conversation.queuedMessages?.length,
-      );
-    button.setAttribute("aria-busy", String(busy));
-    button.title =
-      current && !button.disabled
-        ? claudePermissionLabels[current]
-        : "Claude Code must be idle with no pending requests";
-    button.setAttribute("aria-description", button.title);
-    button.onclick = () => {
-      if (button.disabled) return;
-      const modes: ClaudePermissionChoice[] = ["default", "bypassPermissions"];
-      menu(
-        button,
-        modes.map((mode) => ({
-          label: claudePermissionLabels[mode],
-          selected: current === mode,
-          run: () => {
-            button.focus({ preventScroll: true });
-            if (mode === current || changingClaudePermissions.has(id)) return;
-            changingClaudePermissions.add(id);
-            button.setAttribute("aria-busy", "true");
-            void window.cod
-              .setClaudePermissionMode(id, mode)
-              .catch((error) =>
-                showActionError(error, button.closest(".composer") ?? panes),
-              )
-              .finally(() => {
-                changingClaudePermissions.delete(id);
-                const controls = panes.querySelector<HTMLElement>(
-                  `.model-choices[data-conversation-id="${id}"]`,
-                );
-                const latest = getState().conversations.find(
-                  (chat) => chat.id === id,
-                );
-                if (controls && latest)
-                  reconcileView(controls, modelChoices(latest));
-              });
-          },
-        })),
-      );
-    };
-    return button;
   }
 
   const renderQuestion = createAsyncQuestions(invoke, invalidate);
@@ -1994,7 +1926,6 @@ export function createConversationViews({
     if (!text.trim() && !images.length) return;
     const save = saves.get(id);
     const draftRevision = save?.revision;
-    const changingPermissions = changingClaudePermissions.has(id);
     await save?.promise;
     if (pendingSends.has(id)) return;
     if (imagePhase === "saving") {
@@ -2023,8 +1954,6 @@ export function createConversationViews({
         return;
       }
       if (
-        changingPermissions ||
-        changingClaudePermissions.has(id) ||
         target.claudePermissionMode !== conversation.claudePermissionMode ||
         target.pendingPermissions.length !==
           conversation.pendingPermissions.length ||

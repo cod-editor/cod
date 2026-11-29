@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type {
   ModelInfo,
   Options,
+  Query,
   SDKMessage,
   SDKTaskNotificationMessage,
   SDKTaskStartedMessage,
@@ -78,8 +79,19 @@ function invalidChoice(option: string): never {
   );
 }
 
+async function applySelection(
+  query: Query,
+  model?: string,
+  effort?: Options["effort"] | null,
+) {
+  if (model) await query.setModel(model);
+  if (effort !== undefined)
+    await query.applyFlagSettings({ effortLevel: effort });
+}
+
 function draftOptions(
   models: ModelInfo[],
+  configured: ProviderOptions["current"],
   selection: ProviderOptions["current"],
   change?: DraftOptionChange,
 ): ProviderOptions {
@@ -89,7 +101,7 @@ function draftOptions(
       invalidChoice("model");
     pending.model = change.value === "default" ? undefined : change.value;
   }
-  const model = modelChoice(models, pending.model);
+  const model = modelChoice(models, pending.model ?? configured.model);
   const efforts = effortChoices(model);
   if (change?.option === "reasoning") {
     const effort = efforts.find((entry) => entry === change.value);
@@ -104,7 +116,12 @@ function draftOptions(
   return {
     models: nativeModels(models).filter((choice) => choice.value !== "default"),
     reasoning: efforts.map((value) => ({ value, label: value })),
-    current: {},
+    current: {
+      model: configured.model
+        ? (modelChoice(models, configured.model)?.value ?? configured.model)
+        : undefined,
+      reasoning: pending.model ? undefined : configured.reasoning,
+    },
     pending,
     selectionEffect: "next-turn",
   };
@@ -768,11 +785,31 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.native = await this.opening;
       this.opening = undefined;
       await this.native.ready;
-      return draftOptions(
-        await this.query().supportedModels(),
+      const [models, applied] = await Promise.all([
+        this.query().supportedModels(),
+        this.native.appliedSettings(),
+      ]);
+      const options = draftOptions(
+        models,
+        { model: applied.model, reasoning: applied.effort },
         selection,
         change,
       );
+      const model = options.pending?.model;
+      const effort = effortChoices(
+        modelChoice(models, model ?? applied.model),
+      ).find((value) => value === options.pending?.reasoning);
+      if (model || effort) {
+        await applySelection(this.query(), model, effort);
+        const selected = await this.native.appliedSettings();
+        options.current = {
+          model: selected.model
+            ? (modelChoice(models, selected.model)?.value ?? selected.model)
+            : (model ?? options.current.model),
+          reasoning: selected.effort,
+        };
+      }
+      return options;
     } finally {
       end.resolve();
       await this.native?.dispose();
@@ -795,7 +832,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (!saved?.model && !saved?.reasoning) return;
     const query = this.query();
     const models = await query.supportedModels();
-    const model = modelChoice(models, saved.model);
+    const configured = saved.model
+      ? undefined
+      : await this.native?.appliedSettings();
+    const model = modelChoice(models, saved.model ?? configured?.model);
     const effort = effortChoices(model).find(
       (value) => value === saved.reasoning,
     );
@@ -803,11 +843,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       model: saved.model ? model?.value : undefined,
       reasoning: saved.reasoning === "default" ? "default" : effort,
     };
-    if (selection.model) await query.setModel(selection.model);
-    if (selection.reasoning)
-      await query.applyFlagSettings({
-        effortLevel: selection.reasoning === "default" ? null : effort,
-      });
+    await applySelection(
+      query,
+      selection.model,
+      selection.reasoning === "default" ? null : effort,
+    );
     this.selection = {
       ...(selection.model && { model: selection.model }),
       ...(selection.reasoning && { reasoning: selection.reasoning }),
