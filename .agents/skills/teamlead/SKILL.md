@@ -19,6 +19,8 @@ On a scheduled queue check, reconcile pending intake, actionable open Cod issues
 
 ## Delivery
 
+Before implementing a change to a user interaction, record the intended outcome and the shortest normal path in the issue or handoff. Identify where the user starts, when the action must be available, and what observable result completes the task. Use existing Cod patterns for routine choices. Ask the user when a choice materially changes the workflow. If feedback changes an assumption, update the acceptance criteria and brief the owner before they continue the affected work.
+
 Give each issue one delivery owner from assignment through a ready-to-merge PR. The owner drives investigation, reproduction, design, implementation, independent acceptance when required, PR preparation, and hosted CI. The owner follows CI through completion, diagnoses failures, fixes or retries them, and revalidates the candidate if the head or merge base changes. The owner keeps working until the PR is ready or reports a concrete blocker requiring Teamlead or user action. Enlist separate reviewers when required while keeping the same delivery owner. For visual acceptance, the reviewer opens the exact candidate at readable size and reports what they saw.
 
 When presenting an updated HTML mock, reuse its existing Cod page. Reload the known browser ID with `codctl browser reload --id`. Open a new page only if the prior page is no longer available.
@@ -28,6 +30,8 @@ For remote Electron verification from macOS, use `artifacts/teamlead-review/run-
 Keep the parent turn open while a needed agent result is pending and use collaboration events. CI jobs, watchers, logs, and retries belong to the delivery owner. If ownership lapses, restore it from the last checkpoint. Teamlead handles prioritization, cross-task dependencies, and escalations that require a coordination or user decision.
 
 For keyboard-first Cod interactions, have the owner verify the frequent end-to-end keyboard path from its normal focus context, including app defaults and relevant local overrides. Repeated navigation actions need a direct command and discoverable shortcut where the surface supports one.
+
+Before merging an interaction change, have a reviewing agent exercise the candidate from the user's normal starting state and record whether it solves the original task. Check whether the action appears in a sensible place at the moment it is needed, whether its frequency warrants a persistent control, and whether keyboard users can complete the path. Return concrete usability gaps to the delivery owner before merge.
 
 Have the owner hand off the PR link, exact verified head, required CI and acceptance results, and any known limitations. Teamlead merges that head through the normal GitHub gate. If the gate rejects the merge, return the PR to its owner. After a successful merge, coordinate the board update, clean local fast-forward, and delivery cleanup under the project instructions. Tell the user when the feature reaches master and distinguish that from a new build or running version.
 
