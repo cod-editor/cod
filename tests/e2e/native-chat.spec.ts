@@ -466,12 +466,8 @@ test("Collapsed tool history does not materialize output until expanded", async 
   const pane = shell.pane(chat.paneId);
   await expect(pane.locator(".tool-activity")).toHaveCount(60);
   await expect(pane.locator(".tool-activity pre")).toHaveCount(0);
-  await pane
-    .getByRole("button", { name: "Earlier messages", exact: true })
-    .click();
-  await expect
-    .poll(() => pane.locator(".tool-activity").count())
-    .toBeGreaterThan(60);
+  await transcript(chat).press("Home");
+  await expect(pane.locator(".tool-activity")).toHaveCount(120);
   await expect(pane.locator(".tool-activity pre")).toHaveCount(0);
   await expandActivity(pane);
   const tool = pane.locator(".tool-activity").first();
@@ -1995,10 +1991,8 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
     rendered.indexOf("[hold] after-partial-load"),
   );
   await expect(
-    shell
-      .pane(chat.paneId)
-      .getByRole("button", { name: "Earlier messages", exact: true }),
-  ).toBeVisible();
+    shell.pane(chat.paneId).locator(".history-feedback"),
+  ).toBeEmpty();
   expect(
     restored.messages.filter((message) =>
       message.text.includes(`STREAM ${original}`),
@@ -2012,8 +2006,9 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
   ).toHaveLength(1);
 });
 
-test("Chat Codex earlier native pages preserve focus, retry and render overlapping items once", async () => {
+test("Chat Codex scroll reveals cached history before fetching earlier native pages, with retry and isolated focus", async ({}, info) => {
   const workspace = await shell.create("Earlier native history");
+  const other = await shell.newChat(workspace, "codex");
   const nativeId = "codex-fixture-older-items";
   const nativeHistory = shell.recording + ".sessions";
   await mkdir(nativeHistory, { recursive: true });
@@ -2073,44 +2068,147 @@ test("Chat Codex earlier native pages preserve focus, retry and render overlappi
     "--native-id",
     nativeId,
   );
+  await expect(transcript(chat)).toContainText("Latest fixture answer");
+  await shell.stop();
+  const cached = readWorkspaceState(shell.data);
+  const saved = cached.conversations.find((item) => item.id === chat.id)!;
+  for (const message of saved.messages) message.order += 62;
+  saved.messages.unshift(
+    ...Array.from({ length: 62 }, (_, index) => ({
+      id: `cache-${index}`,
+      role: "assistant" as const,
+      origin: "application" as const,
+      order: index,
+      text: `Cached fixture note ${index}`,
+    })),
+  );
+  writeWorkspaceState(shell.data, cached);
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
   const view = transcript(chat);
   const pane = shell.pane(chat.paneId);
-  const earlier = view.getByRole("button", {
-    name: "Earlier messages",
+  const retry = pane.getByRole("button", {
+    name: "Retry earlier messages",
     exact: true,
   });
+  const loading = pane.getByText("Loading earlier messages…", { exact: true });
   const composer = pane.getByRole("textbox", { name: "Message", exact: true });
+  const oldPages = async () =>
+    (await shell.records()).filter(
+      (record) =>
+        record.message?.method === "thread/items/list" &&
+        record.message.params?.turnId === "older-turn",
+    );
   await expect(view).toContainText("Latest fixture answer");
-  await expect(view).not.toContainText("Earlier fixture prompt");
+  await expect(view).not.toContainText("Cached fixture note 0");
+  const feedback = pane.locator(".history-feedback");
+  await expect(feedback).toBeEmpty();
+  expect(await oldPages()).toHaveLength(0);
   await composer.fill("Preserved draft");
-  await earlier.click();
+  await composer.press("Shift+Tab");
+  await expect(view).toBeFocused();
+  await shell.page.keyboard.press("Home");
+  await expect(view).toContainText("Cached fixture note 0");
+  expect(await oldPages()).toHaveLength(0);
+
+  await view.evaluate((element) => (element.scrollTop = 115));
+  await view.hover();
+  await shell.page.mouse.wheel(0, -90);
   await expect(pane.getByRole("alert")).toContainText(
     "Invented history page failure",
   );
+  await expect(retry).toBeVisible();
+  const scrollTop = () => view.evaluate((element) => element.scrollTop);
+  await expect.poll(scrollTop).toBe(25);
+  const expectSeparateFeedback = async () => {
+    const statusBottom = await feedback.evaluate(
+      (element) => element.getBoundingClientRect().bottom,
+    );
+    const transcriptTop = await view.evaluate(
+      (element) => element.getBoundingClientRect().top,
+    );
+    expect(statusBottom).toBeLessThanOrEqual(transcriptTop);
+  };
+  await expectSeparateFeedback();
+  expect(await oldPages()).toHaveLength(1);
   await expect(
     view.getByText("Latest fixture answer", { exact: true }),
   ).toHaveCount(1);
-  await expect(earlier).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("earlier-history-retry.png"),
+  });
+  await shell.page.mouse.wheel(0, 280);
+  await expect.poll(scrollTop).toBeGreaterThan(100);
+  await expectSeparateFeedback();
+  await expect(retry).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("earlier-history-error-away.png"),
+  });
+  await shell.page.mouse.wheel(0, -280);
+  await expect.poll(scrollTop).toBe(25);
+  expect(await oldPages()).toHaveLength(1);
 
   await shell.configure({
-    codex: { pagedHistory: true, earlierHistoryDelayMs: 350 },
+    codex: { pagedHistory: true, earlierHistoryDelayMs: 700 },
   });
-  await earlier.click();
-  await expect(earlier).toHaveAttribute("aria-busy", "true");
+  await retry.press("Enter");
+  await expect(loading).toBeVisible();
+  await expect(view).toBeFocused();
+  await expect.poll(scrollTop).toBe(25);
+  await expectSeparateFeedback();
+  await shell.page.screenshot({
+    path: info.outputPath("earlier-history-loading.png"),
+  });
+  const visibleAnchor = view.getByText("Cached fixture note 0", {
+    exact: true,
+  });
+  const topBefore = (await visibleAnchor.boundingBox())!.y;
   await composer.focus();
   await composer.press("End");
   await composer.press("!");
   await expect(view).toContainText("Earlier fixture answer");
   await expect(view).not.toContainText("Earlier fixture prompt");
+  expect(
+    Math.abs((await visibleAnchor.boundingBox())!.y - topBefore),
+  ).toBeLessThanOrEqual(1);
   await expect(composer).toBeFocused();
   await expect(composer).toHaveValue("Preserved draft!");
 
-  await earlier.click();
-  await expect(view).toContainText("Earlier fixture prompt");
-  await expect(earlier).toHaveCount(0);
-  await expect(view.getByText("Earlier messages are not shown")).toHaveCount(0);
+  await view.press("Home");
+  await expect(loading).toBeVisible();
+  await shell.page.keyboard.press("Home");
+  await shell.cli("conversation", "show", "--id", other.id);
+  const otherPane = shell.pane(other.paneId);
+  const otherComposer = otherPane.getByRole("textbox", {
+    name: "Message",
+    exact: true,
+  });
+  await otherComposer.fill("Draft in another chat");
+  await expect
+    .poll(async () =>
+      (await shell.inspect(chat.id)).messages.some(
+        (message) => message.text === "Earlier fixture prompt",
+      ),
+    )
+    .toBe(true);
+  await expect(otherPane.locator(".history-feedback")).toHaveCount(0);
+  await expect(otherComposer).toBeFocused();
+  await expect(otherComposer).toHaveValue("Draft in another chat");
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await expect(view).not.toContainText("Earlier fixture prompt");
+
+  await view.press("Home");
+  await expect(
+    view.getByText("Earlier fixture prompt", { exact: true }),
+  ).toHaveCount(1);
+  await expect(pane.locator(".history-feedback")).toHaveCount(0);
+  await expect(composer).toHaveValue("Preserved draft!");
   const restored = await shell.inspect(chat.id);
-  expect(restored.messages.map((message) => message.text)).toEqual([
+  expect(
+    restored.messages
+      .filter((message) => !message.id.startsWith("cache-"))
+      .map((message) => message.text),
+  ).toEqual([
     "Earlier fixture prompt",
     "Earlier fixture answer",
     "Latest fixture prompt",
@@ -2128,20 +2226,11 @@ test("Chat Codex earlier native pages preserve focus, retry and render overlappi
   await expect(pane.locator(".tool-activity pre")).toContainText(
     "Earlier output loaded on expansion",
   );
-  const pages = (await shell.records()).filter(
-    (record) => record.message?.method === "thread/items/list",
-  );
+  await view.press("Home");
+  await expect(pane.locator(".history-feedback")).toHaveCount(0);
   expect(
-    pages.map((record) => [
-      record.message?.params?.turnId,
-      record.message?.params?.cursor,
-    ]),
-  ).toEqual([
-    ["latest-turn", undefined],
-    ["older-turn", undefined],
-    ["older-turn", undefined],
-    ["older-turn", "fixture-items-2"],
-  ]);
+    (await oldPages()).map((record) => record.message?.params?.cursor),
+  ).toEqual([undefined, undefined, "fixture-items-2"]);
 });
 
 async function pasteLargeFixtureImage(composer: Locator) {
@@ -2623,11 +2712,7 @@ for (const detached of [false, true]) {
       await expect(transcript(chat)).not.toContainText(
         "Invented saved prompt 0",
       );
-      const earlier = transcript(chat).getByRole("button", {
-        name: "Earlier messages",
-        exact: true,
-      });
-      await earlier.click();
+      await transcript(chat).press("Home");
       await expect(transcript(chat)).toContainText("Invented saved prompt 3");
       const loaded = await shell.inspect(chat.id);
       expect(

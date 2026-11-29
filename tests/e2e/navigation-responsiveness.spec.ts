@@ -42,12 +42,30 @@ test("Long conversations open a recent window, preserve earlier messages and sea
     await input.evaluate((node: HTMLTextAreaElement) =>
       node.setSelectionRange(4, 11),
     );
-    await pane
-      .getByRole("button", { name: "Earlier messages", exact: true })
-      .click();
-    await expect
-      .poll(() => pane.locator(".chat-message").count())
-      .toBeGreaterThan(initial);
+    const transcript = pane.getByRole("region", {
+      name: "Conversation transcript",
+      exact: true,
+    });
+    await expect(pane.locator(".history-feedback")).toHaveCount(0);
+    const anchor = pane.locator(".chat-message").first();
+    const anchorId = await anchor.getAttribute("data-message-id");
+    await input.press("Shift+Tab");
+    await expect(transcript).toBeFocused();
+    await app.page.keyboard.press("Home");
+    await expect(pane.locator(".chat-message")).toHaveCount(initial + 60);
+    await expect(transcript).toBeFocused();
+    const visibleTop = await pane
+      .locator(`[data-message-id="${anchorId}"]`)
+      .evaluate((row) => {
+        const viewport = row.closest(".transcript")!;
+        return (
+          row.getBoundingClientRect().top -
+          viewport.getBoundingClientRect().top -
+          parseFloat(getComputedStyle(viewport).paddingTop)
+        );
+      });
+    expect(Math.abs(visibleTop)).toBeLessThanOrEqual(1);
+    await expect(pane.locator(".history-feedback")).toHaveCount(0);
     await expect(input).toHaveValue("Invented unsent message");
     expect(
       await input.evaluate((node: HTMLTextAreaElement) => [

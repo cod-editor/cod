@@ -42,8 +42,13 @@ import { codexItemsCursor } from "../conversation-history-cursor";
 import { unconfirmedRemoteSend } from "../remote-workspace/protocol";
 import { readPreference, writePreference } from "./preferences";
 import { confirmAction } from "./dialogs";
-import type { AppState, PaneState, WorkspaceState } from "../types";
-import type { Invoke } from "./contracts";
+import type {
+  AppState,
+  ConversationState,
+  PaneState,
+  WorkspaceState,
+} from "../types";
+import type { Invoke, WhenRendered } from "./contracts";
 import type {
   BackgroundActivity,
   DraftOptionChange,
@@ -92,6 +97,7 @@ interface ChatDependencies {
   invoke: Invoke;
   host: HTMLElement;
   invalidate: () => void;
+  whenRendered: WhenRendered;
   report: (message: string) => void;
   openReference: (
     workspace: string,
@@ -109,6 +115,7 @@ export function createConversationViews({
   invoke,
   host: panes,
   invalidate,
+  whenRendered,
   report: setStatus,
   openReference,
   actionButton: paneButton,
@@ -1104,7 +1111,23 @@ export function createConversationViews({
 
   const renderQuestion = createAsyncQuestions(invoke, invalidate);
   const historyCounts = new Map<string, number>();
-  const historyRequests = new Map<string, "loading" | { error: string }>();
+  type HistoryRequest = { loading: true } | { error: string };
+  const historyRequests = new Map<string, HistoryRequest>();
+  const earlierThreshold = 100;
+  function timelineFor(conversation: ConversationState) {
+    return [
+      ...conversation.messages.map((message) => ({
+        type: "message" as const,
+        order: message.order,
+        message,
+      })),
+      ...conversation.tools.map((tool) => ({
+        type: "tool" as const,
+        order: tool.order,
+        tool,
+      })),
+    ].sort((a, b) => a.order - b.order);
+  }
   function recentCount(
     entries: Array<{ type: "message" | "tool"; message?: { text: string } }>,
   ): number {
@@ -1117,6 +1140,160 @@ export function createConversationViews({
       count++;
     }
     return count;
+  }
+
+  function renderHistoryUpdate(id: string) {
+    const transcript = views
+      .get("chat:" + id)
+      ?.querySelector<HTMLElement>(".transcript");
+    if (!transcript?.isConnected) return;
+    const { top: viewportTop, bottom: viewportBottom } =
+      transcript.getBoundingClientRect();
+    const anchor = [...transcript.children].find((row) => {
+      if (
+        !row.matches(
+          ".chat-message,.tool-activity,.turn-activity,.turn-progress",
+        )
+      )
+        return false;
+      const { top, bottom, height } = row.getBoundingClientRect();
+      return height > 0 && bottom > viewportTop && top < viewportBottom;
+    });
+    const offset = anchor?.getBoundingClientRect().top ?? 0;
+    const top = transcript.scrollTop;
+    const height = transcript.scrollHeight;
+    const active = document.activeElement;
+    const retryFocused =
+      active?.hasAttribute("data-history-navigation") &&
+      transcript.parentElement?.contains(active);
+    invalidate();
+    if (!transcript.isConnected) return;
+    transcript.scrollTop = anchor?.isConnected
+      ? transcript.scrollTop + anchor.getBoundingClientRect().top - offset
+      : top + transcript.scrollHeight - height;
+    transcript.dispatchEvent(new Event("cod:transcript-scroll-restored"));
+    if (retryFocused && document.activeElement === document.body)
+      transcript.focus({ preventScroll: true });
+  }
+
+  function loadEarlier(id: string, retry = false): boolean {
+    const current = getState().conversations.find((item) => item.id === id);
+    const request = historyRequests.get(id);
+    if (!current || (request && "loading" in request)) return false;
+    const entryCount = current.messages.length + current.tools.length;
+    const visible = historyCounts.get(id) ?? 0;
+    if (visible < entryCount) {
+      const prefix = timelineFor(current).slice(0, entryCount - visible);
+      historyCounts.set(id, visible + recentCount(prefix));
+      if (retry) historyRequests.delete(id);
+      renderHistoryUpdate(id);
+      return true;
+    }
+    const cursor = current.historyPartial && codexItemsCursor(current.metadata);
+    if (!cursor || (request && !retry)) return false;
+    const pending = { loading: true } as const;
+    historyRequests.set(id, pending);
+    renderHistoryUpdate(id);
+    void (async () => {
+      try {
+        const { added } = await invoke<{ added: number }>(
+          "conversation.earlier-history",
+          { id },
+          { reportError: false },
+        );
+        if (historyRequests.get(id) !== pending) return;
+        const advanced = () => {
+          const latest = getState().conversations.find(
+            (item) => item.id === id,
+          );
+          return !latest || codexItemsCursor(latest.metadata) !== cursor
+            ? true
+            : undefined;
+        };
+        // On a remote host the state frame can follow the command response.
+        // Advance the window when the earlier rows are available to render.
+        if (
+          added > 0 &&
+          !advanced() &&
+          !(await whenRendered(advanced, AbortSignal.timeout(5000)))
+        )
+          throw new Error("The host has not sent the updated history yet.");
+        if (historyRequests.get(id) !== pending) return;
+        // The provider saves the page even when this pane is offscreen. Reveal
+        // the saved rows on the next upward scroll if the reader switched away.
+        if (views.get("chat:" + id)?.isConnected)
+          historyCounts.set(id, (historyCounts.get(id) ?? visible) + added);
+        historyRequests.delete(id);
+      } catch (error) {
+        if (historyRequests.get(id) !== pending) return;
+        historyRequests.set(id, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      renderHistoryUpdate(id);
+    })();
+    return true;
+  }
+
+  function bindHistoryNavigation(transcript: HTMLElement, id: string) {
+    let lastTop = 0;
+    transcript.addEventListener("cod:transcript-scroll-restored", () => {
+      lastTop = transcript.scrollTop;
+    });
+    transcript.onscroll = () => {
+      const top = transcript.scrollTop;
+      const upward = top < lastTop;
+      lastTop = top;
+      if (upward && top < earlierThreshold) loadEarlier(id);
+    };
+    transcript.addEventListener(
+      "wheel",
+      (event) => {
+        // At the top (or with a viewport taller than the page), upward input
+        // has no scroll event to observe.
+        if (
+          event.deltaY < 0 &&
+          !event.ctrlKey &&
+          !event.shiftKey &&
+          transcript.scrollTop <= 0 &&
+          loadEarlier(id)
+        )
+          event.preventDefault();
+      },
+      { passive: false },
+    );
+    transcript.onkeydown = (event) => {
+      if (
+        event.defaultPrevented ||
+        event.target !== transcript ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.isComposing ||
+        (event.shiftKey && event.key !== " ")
+      )
+        return;
+      if (event.key === "Home") {
+        event.preventDefault();
+        transcript.scrollTop = 0;
+        lastTop = transcript.scrollTop;
+        loadEarlier(id);
+        return;
+      }
+      const upward =
+        ["ArrowUp", "PageUp"].includes(event.key) ||
+        (event.key === " " && event.shiftKey);
+      if (upward && transcript.scrollTop <= 0 && loadEarlier(id))
+        event.preventDefault();
+    };
+    transcript.addEventListener("cod:show-complete-history", () => {
+      const current = getState().conversations.find((item) => item.id === id);
+      if (!current) return;
+      const count = current.messages.length + current.tools.length;
+      if ((historyCounts.get(id) ?? 0) >= count) return;
+      historyCounts.set(id, count);
+      invalidate();
+    });
   }
 
   type MessageContent = {
@@ -1161,18 +1338,7 @@ export function createConversationViews({
     transcript.setAttribute("role", "region");
     transcript.setAttribute("aria-label", "Conversation transcript");
     transcript.tabIndex = 0;
-    const timeline = [
-      ...conversation.messages.map((message) => ({
-        type: "message" as const,
-        order: message.order,
-        message,
-      })),
-      ...conversation.tools.map((tool) => ({
-        type: "tool" as const,
-        order: tool.order,
-        tool,
-      })),
-    ].sort((a, b) => a.order - b.order);
+    const timeline = timelineFor(conversation);
     const count = Math.max(
       historyCounts.get(conversation.id) ?? 0,
       recentCount(timeline),
@@ -1190,107 +1356,41 @@ export function createConversationViews({
       !conversation.handoffTerminalId &&
       !conversation.transfer &&
       (!hosting?.ids.includes(conversation.workspaceId) || hosting.connected);
-    const earlier = async (all = false, fetchNative = false) => {
-      const current = getState().conversations.find(
-        (item) => item.id === conversation.id,
-      );
-      if (!current) return;
-      const entries = [
-        ...current.messages.map((message) => ({
-          type: "message" as const,
-          order: message.order,
-          message,
-        })),
-        ...current.tools.map((tool) => ({
-          type: "tool" as const,
-          order: tool.order,
-        })),
-      ].sort((a, b) => a.order - b.order);
-      const previous =
-        historyCounts.get(conversation.id) ?? recentCount(entries);
-      const loadPage =
-        previous >= entries.length &&
-        fetchNative &&
-        current.historyPartial &&
-        codexItemsCursor(current.metadata);
-      if (previous >= entries.length && !loadPage) return;
-      const old = views
-        .get("chat:" + conversation.id)
-        ?.querySelector<HTMLElement>(".transcript");
-      const height = old?.scrollHeight ?? 0;
-      const top = old?.scrollTop ?? 0;
-      const focusedNavigation =
-        old?.contains(document.activeElement) &&
-        document.activeElement?.hasAttribute("data-history-navigation");
-      if (loadPage) {
-        if (historyRequests.get(current.id) === "loading") return;
-        historyRequests.set(current.id, "loading");
-        invalidate();
-        try {
-          const { added } = await invoke<{ added: number }>(
-            "conversation.earlier-history",
-            { id: current.id },
-            { reportError: false },
-          );
-          historyCounts.set(
-            current.id,
-            (historyCounts.get(current.id) ?? previous) + added,
-          );
-          historyRequests.delete(current.id);
-        } catch (error) {
-          historyRequests.set(current.id, {
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return;
-        } finally {
-          invalidate();
+    bindHistoryNavigation(transcript, conversation.id);
+    const request = historyRequests.get(conversation.id);
+    const unavailable =
+      conversation.historyPartial && !codexItemsCursor(conversation.metadata);
+    const needsFeedback =
+      request &&
+      ("loading" in request ||
+        start > 0 ||
+        (conversation.historyPartial && !unavailable));
+    if (request && !needsFeedback) historyRequests.delete(conversation.id);
+    if (conversation.historyPartial || needsFeedback) {
+      const feedback = document.createElement("div");
+      feedback.className = "history-feedback";
+      feedback.dataset.historyNavigation = "true";
+      if (needsFeedback || unavailable) {
+        const text = document.createElement("span");
+        if (!needsFeedback || "loading" in request) {
+          text.setAttribute("role", "status");
+          text.textContent = needsFeedback
+            ? "Loading earlier messages…"
+            : "Earlier messages are unavailable.";
+        } else {
+          text.setAttribute("role", "alert");
+          text.textContent = `Couldn’t load earlier messages. ${request.error}`;
+          text.title = text.textContent;
+          const retry = uiButton("Retry");
+          retry.setAttribute("aria-label", "Retry earlier messages");
+          retry.dataset.historyNavigation = "true";
+          retry.dataset.focusKey = "earlier-history-retry";
+          retry.onclick = () => loadEarlier(conversation.id, true);
+          feedback.append(retry);
         }
-      } else {
-        const prefix = entries.slice(0, Math.max(0, entries.length - previous));
-        historyCounts.set(
-          conversation.id,
-          all ? entries.length : previous + recentCount(prefix),
-        );
-        invalidate();
+        feedback.prepend(text);
       }
-      if (!all && old)
-        requestAnimationFrame(() => {
-          if (
-            focusedNavigation &&
-            document.activeElement === document.body &&
-            old.isConnected &&
-            !old.querySelector("[data-history-navigation]")
-          )
-            old.focus({ preventScroll: true });
-          if (Math.abs(old.scrollTop - top) < 1)
-            old.scrollTop = top + old.scrollHeight - height;
-        });
-    };
-    transcript.onscroll = (event) => {
-      if ((event.currentTarget as HTMLElement).scrollTop < 100) void earlier();
-    };
-    transcript.addEventListener(
-      "cod:show-complete-history",
-      () => void earlier(true),
-    );
-    if (
-      start ||
-      (conversation.historyPartial && codexItemsCursor(conversation.metadata))
-    ) {
-      const button = uiButton("Earlier messages", "quiet");
-      button.onclick = () => void earlier(false, true);
-      button.dataset.historyNavigation = "true";
-      button.dataset.focusKey = "earlier-history";
-      const request = historyRequests.get(conversation.id);
-      if (request === "loading") button.setAttribute("aria-busy", "true");
-      transcript.append(button);
-      if (request && request !== "loading") {
-        const error = document.createElement("div");
-        error.className = "action-error";
-        error.setAttribute("role", "alert");
-        error.textContent = request.error;
-        transcript.append(error);
-      }
+      body.append(feedback);
     }
     for (const entry of timeline.slice(start)) {
       if (entry.type === "message") {
@@ -1449,15 +1549,6 @@ export function createConversationViews({
     if (setup && !conversation.messages.length && !conversation.error)
       transcript.append(setup);
     body.append(transcript);
-    if (
-      conversation.historyPartial &&
-      !codexItemsCursor(conversation.metadata)
-    ) {
-      const warning = document.createElement("div");
-      warning.className = "history-warning";
-      warning.textContent = "Earlier messages are not shown";
-      transcript.prepend(warning);
-    }
     for (const permission of conversation.pendingPermissions) {
       const card = document.createElement("div");
       card.className = "permission-card";

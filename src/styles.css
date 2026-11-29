@@ -1594,10 +1594,26 @@ browser-action-list::part(action):focus-visible {
   color: inherit;
 }
 
-.history-warning {
-  margin-bottom: 18px;
+.history-feedback {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding-inline: max(20px, calc((100% - var(--chat-max-width)) / 2));
   color: var(--muted);
-  font-size: calc(var(--ui-font-size) - 2px);
+  font: var(--font-small) / 1.5 var(--ui-font-family, system-ui);
+}
+.history-feedback + .transcript {
+  padding-top: max(0px, calc(28px - var(--control-height)));
+}
+.history-feedback > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-feedback > .ui-button {
+  flex: none;
 }
 
 .turn-activity > summary {
