@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
@@ -16,22 +16,27 @@ const nativeDirectory = path.join(
   cwd.replace(/[^a-zA-Z0-9-]/g, "-"),
 );
 mkdirSync(nativeDirectory, { recursive: true });
+const historyPath = path.join(nativeDirectory, sessionId + ".jsonl");
+let parentUuid = existsSync(historyPath)
+  ? JSON.parse(readFileSync(historyPath, "utf8").trim().split("\n").at(-1)).uuid
+  : null;
 const emit = (frame) =>
   process.stdout.write(
     JSON.stringify({ session_id: sessionId, ...frame }) + "\n",
   );
 function receipt(frame) {
   appendFileSync(
-    path.join(nativeDirectory, sessionId + ".jsonl"),
+    historyPath,
     JSON.stringify({
       ...frame,
       cwd,
       sessionId,
       timestamp: new Date().toISOString(),
-      parentUuid: null,
+      parentUuid,
       isSidechain: false,
     }) + "\n",
   );
+  parentUuid = frame.uuid;
   emit({ ...frame, session_id: sessionId, isReplay: true });
 }
 function result(ids, failed = false) {
