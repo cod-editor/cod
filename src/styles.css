@@ -1176,7 +1176,18 @@ dialog .form-field {
   color: var(--text-muted);
 }
 .session-picker-row > .ui-button-description {
+  display: flex;
   max-width: 42%;
+}
+.session-picker-parent,
+.session-picker-basename {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-picker-basename {
+  flex: none;
+  max-width: 100%;
 }
 .session-picker-feedback {
   display: flex;

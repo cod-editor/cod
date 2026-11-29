@@ -922,6 +922,18 @@ export function createCommands(
             );
             button.classList.add("session-picker-row");
             button.prepend(icon("conversation"));
+            const directory = session.cwd.match(/^(.*[/\\])([^/\\]+)[/\\]*$/);
+            if (directory) {
+              const detail = button.querySelector(".ui-button-description")!;
+              const parent = document.createElement("span");
+              parent.className = "session-picker-parent";
+              parent.textContent = directory[1]!;
+              parent.setAttribute("aria-hidden", "true");
+              const basename = document.createElement("span");
+              basename.className = "session-picker-basename";
+              basename.textContent = directory[2]!;
+              detail.replaceChildren(parent, basename);
+            }
             button.title = `${label.slice(0, 2000)}\n${session.nativeId}\n${session.cwd}`;
             button.setAttribute(
               "aria-description",

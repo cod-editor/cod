@@ -5666,7 +5666,12 @@ test("Native session picker ignores superseded results and errors, recovers from
   );
   const catalog = [
     entry,
-    ...Array.from({ length: 999 }, (_, index) => ({
+    {
+      ...entry,
+      nativeId: "invented-catalog-in-another-folder",
+      cwd: shell.folders[1],
+    },
+    ...Array.from({ length: 998 }, (_, index) => ({
       nativeId: `invented-catalog-${index}`,
       cwd: shell.folders[0],
       name: index ? `Invented metadata session ${index}` : "",
@@ -5678,9 +5683,12 @@ test("Native session picker ignores superseded results and errors, recovers from
     .getByRole("textbox", { name: "Filter sessions", exact: true })
     .fill("recovery");
   await picker.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(
-    picker.getByRole("button", { name: /Fresh recovered session/ }),
-  ).toBeVisible();
+  for (const cwd of shell.folders)
+    await expect(
+      picker.getByRole("button", {
+        name: new RegExp(`Fresh recovered session.*${path.basename(cwd)}`),
+      }),
+    ).toHaveAttribute("aria-description", new RegExp(cwd));
   const filter = picker.getByRole("textbox", {
     name: "Filter sessions",
     exact: true,
@@ -5730,6 +5738,18 @@ test("Native session picker ignores superseded results and errors, recovers from
   expect(
     await picker.evaluate((node) => node.scrollWidth - node.clientWidth),
   ).toBeLessThanOrEqual(1);
+  for (const cwd of shell.folders) {
+    const name = path.basename(cwd);
+    const basename = picker
+      .getByRole("button", {
+        name: new RegExp(`Fresh recovered session.*${name}`),
+      })
+      .locator(".session-picker-basename");
+    await expect(basename).toHaveText(name);
+    expect(
+      await basename.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
   await picker.screenshot({
     path: info.outputPath("native-session-search-narrow.png"),
   });
