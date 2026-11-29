@@ -163,6 +163,19 @@ try {
       path.join(bundle, "Contents/MacOS/Electron"),
       path.join(output, executable),
     );
+    await run(
+      "/usr/bin/xcrun",
+      [
+        "swiftc",
+        "-O",
+        "-target",
+        `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos13.0`,
+        path.join(root, "src/macos/release-helper.swift"),
+        "-o",
+        path.join(bundle, "Contents/MacOS/cod-update-helper"),
+      ],
+      { timeout: 120000, maxBuffer: 1024 * 1024 },
+    );
     await cp(
       path.join(root, "assets/cod.icns"),
       path.join(resources, "cod.icns"),

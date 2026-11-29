@@ -303,16 +303,18 @@ export class ReleaseInstaller {
 
   open(update: ReleaseUpdate, signal: AbortSignal): Promise<void> {
     if (!this.active)
-      this.active = this.prepare(update, signal).finally(() => {
-        this.active = undefined;
-      });
+      this.active = this.prepareUpdate(update, signal)
+        .then((image) => this.desktop.open(image))
+        .finally(() => {
+          this.active = undefined;
+        });
     return this.active;
   }
 
-  private async prepare(
+  async prepareUpdate(
     update: ReleaseUpdate,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<string> {
     const image = releaseImage(update.version);
     if (
       !hasDigest(update) ||
@@ -380,7 +382,7 @@ export class ReleaseInstaller {
     await privateDirectory(ready);
     if (!isRecordedFile(await fileIdentity(destination), receipt))
       throw new Error("The update file changed after verification");
-    await this.desktop.open(destination);
+    return destination;
   }
 
   async cleanup(installed: string, runningExecutable: string): Promise<void> {

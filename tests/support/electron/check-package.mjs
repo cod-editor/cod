@@ -29,6 +29,11 @@ const executable = path.join(
   "Contents/MacOS",
   plist.CFBundleExecutable,
 );
+await execute("codesign", [
+  "--verify",
+  "--strict",
+  path.join(bundle, "Contents/MacOS/cod-update-helper"),
+]);
 const expectedVersion = process.argv[3];
 const manifest = JSON.parse(
   await readFile(path.join(app, "package.json"), "utf8"),
@@ -123,6 +128,7 @@ console.log(
       artifact,
       signature: "PASS local ad-hoc codesign --verify --deep --strict",
       cli: "PASS real packaged Electron-as-Node CLI help",
+      updateHelper: "PASS packaged native update helper signature",
       pty: "PASS packaged native PTY with three TTY descriptors",
       workspaceState: "PASS packaged SQLite worker opens a workspace profile",
       originalLogoSha256: logoHash,
