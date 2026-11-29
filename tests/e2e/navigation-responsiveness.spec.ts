@@ -59,10 +59,12 @@ test("Long conversations open a recent window, preserve earlier messages and sea
       .evaluate((row) => {
         const viewport = row.closest(".transcript")!;
         return (
-          row.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+          row.getBoundingClientRect().top -
+          viewport.getBoundingClientRect().top -
+          parseFloat(getComputedStyle(viewport).paddingTop)
         );
       });
-    expect(visibleTop).toBeCloseTo(28, 0);
+    expect(Math.abs(visibleTop)).toBeLessThanOrEqual(1);
     await expect(transcript.locator(".history-feedback")).toHaveCount(0);
     await expect(input).toHaveValue("Invented unsent message");
     expect(

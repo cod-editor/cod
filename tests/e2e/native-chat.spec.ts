@@ -1990,7 +1990,9 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
   expect(rendered.indexOf(`DONE ${original}`)).toBeLessThan(
     rendered.indexOf("[hold] after-partial-load"),
   );
-  await expect(transcript(chat).locator(".history-feedback")).toHaveCount(0);
+  await expect(
+    shell.pane(chat.paneId).locator(".history-feedback"),
+  ).toHaveCount(0);
   expect(
     restored.messages.filter((message) =>
       message.text.includes(`STREAM ${original}`),
@@ -2089,7 +2091,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
     name: "Retry earlier messages",
     exact: true,
   });
-  const loading = view.getByText("Loading earlier messages…", { exact: true });
+  const loading = pane.getByText("Loading earlier messages…", { exact: true });
   const composer = pane.getByRole("textbox", { name: "Message", exact: true });
   const oldPages = async () =>
     (await shell.records()).filter(
@@ -2099,7 +2101,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
     );
   await expect(view).toContainText("Latest fixture answer");
   await expect(view).not.toContainText("Cached fixture note 0");
-  await expect(view.locator(".history-feedback")).toHaveCount(0);
+  await expect(pane.locator(".history-feedback")).toHaveCount(0);
   expect(await oldPages()).toHaveLength(0);
   await composer.fill("Preserved draft");
   await view.press("Home");
@@ -2108,7 +2110,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
 
   await view.hover();
   await shell.page.mouse.wheel(0, -800);
-  await expect(view.getByRole("alert")).toContainText(
+  await expect(pane.getByRole("alert")).toContainText(
     "Invented history page failure",
   );
   await expect(retry).toBeVisible();
@@ -2131,21 +2133,29 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
     path: info.outputPath("earlier-history-loading.png"),
   });
   await view.press("Home");
+  const visibleAnchor = view.getByText("Cached fixture note 0", {
+    exact: true,
+  });
+  const topBefore = (await visibleAnchor.boundingBox())!.y;
   await composer.focus();
   await composer.press("End");
   await composer.press("!");
   await expect(view).toContainText("Earlier fixture answer");
   await expect(view).not.toContainText("Earlier fixture prompt");
+  expect(
+    Math.abs((await visibleAnchor.boundingBox())!.y - topBefore),
+  ).toBeLessThanOrEqual(1);
   await expect(composer).toBeFocused();
   await expect(composer).toHaveValue("Preserved draft!");
 
   await view.press("Home");
   await expect(loading).toBeVisible();
   await shell.cli("conversation", "show", "--id", other.id);
-  const otherView = transcript(other);
-  const otherComposer = shell
-    .pane(other.paneId)
-    .getByRole("textbox", { name: "Message", exact: true });
+  const otherPane = shell.pane(other.paneId);
+  const otherComposer = otherPane.getByRole("textbox", {
+    name: "Message",
+    exact: true,
+  });
   await otherComposer.fill("Draft in another chat");
   await expect
     .poll(async () =>
@@ -2154,7 +2164,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
       ),
     )
     .toBe(true);
-  await expect(otherView.locator(".history-feedback")).toHaveCount(0);
+  await expect(otherPane.locator(".history-feedback")).toHaveCount(0);
   await expect(otherComposer).toBeFocused();
   await expect(otherComposer).toHaveValue("Draft in another chat");
   await shell.cli("conversation", "show", "--id", chat.id);
@@ -2164,7 +2174,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
   await expect(
     view.getByText("Earlier fixture prompt", { exact: true }),
   ).toHaveCount(1);
-  await expect(view.locator(".history-feedback")).toHaveCount(0);
+  await expect(pane.locator(".history-feedback")).toHaveCount(0);
   await expect(composer).toHaveValue("Preserved draft!");
   const restored = await shell.inspect(chat.id);
   expect(
@@ -2189,6 +2199,8 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
   await expect(pane.locator(".tool-activity pre")).toContainText(
     "Earlier output loaded on expansion",
   );
+  await view.press("Home");
+  await expect(pane.locator(".history-feedback")).toHaveCount(0);
   expect(
     (await oldPages()).map((record) => record.message?.params?.cursor),
   ).toEqual([undefined, undefined, "fixture-items-2"]);

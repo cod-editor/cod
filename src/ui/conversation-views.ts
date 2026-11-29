@@ -1165,7 +1165,7 @@ export function createConversationViews({
     const active = document.activeElement;
     const retryFocused =
       active?.hasAttribute("data-history-navigation") &&
-      transcript.contains(active);
+      transcript.parentElement?.contains(active);
     invalidate();
     if (!transcript.isConnected) return;
     transcript.scrollTop = anchor?.isConnected
@@ -1360,28 +1360,37 @@ export function createConversationViews({
     const request = historyRequests.get(conversation.id);
     const unavailable =
       conversation.historyPartial && !codexItemsCursor(conversation.metadata);
-    if (request || unavailable) {
+    const needsFeedback =
+      request &&
+      ("loading" in request ||
+        start > 0 ||
+        (conversation.historyPartial && !unavailable));
+    if (request && !needsFeedback) historyRequests.delete(conversation.id);
+    if (needsFeedback || unavailable) {
       const feedback = document.createElement("div");
       feedback.className = "history-feedback";
       feedback.dataset.historyNavigation = "true";
       const text = document.createElement("span");
-      feedback.classList.toggle("history-feedback-sticky", !!request);
-      if (!request || "loading" in request) {
+      if (needsFeedback) feedback.classList.add("history-feedback-overlay");
+      if (!needsFeedback || "loading" in request) {
         text.setAttribute("role", "status");
-        text.textContent = request
+        text.textContent = needsFeedback
           ? "Loading earlier messages…"
           : "Earlier messages are unavailable.";
       } else {
         text.setAttribute("role", "alert");
         text.textContent = `Couldn’t load earlier messages. ${request.error}`;
-        const retry = uiButton("Retry earlier messages", "quiet");
+        text.title = text.textContent;
+        const retry = uiButton("Retry");
+        retry.setAttribute("aria-label", "Retry earlier messages");
         retry.dataset.historyNavigation = "true";
         retry.dataset.focusKey = "earlier-history-retry";
         retry.onclick = () => loadEarlier(conversation.id, true);
         feedback.append(retry);
       }
       feedback.prepend(text);
-      transcript.append(feedback);
+      if (needsFeedback) body.append(feedback);
+      else transcript.append(feedback);
     }
     for (const entry of timeline.slice(start)) {
       if (entry.type === "message") {
