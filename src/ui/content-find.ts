@@ -251,10 +251,11 @@ export function createContentFind(
       selection?.removeAllRanges();
       selection?.addRange(range);
       CSS.highlights.set("cod-find-match", new Highlight(range));
-      (match.line ?? match.node?.parentElement)?.scrollIntoView({
-        block: "center",
-        inline: "nearest",
-      });
+      const target = match.line ?? match.node?.parentElement;
+      target?.scrollIntoView({ block: "center", inline: "nearest" });
+      target
+        ?.closest(".transcript")
+        ?.dispatchEvent(new Event("cod:transcript-scroll-restored"));
     }
   }
   function open(pane: PaneState) {

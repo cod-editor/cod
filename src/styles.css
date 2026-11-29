@@ -1594,10 +1594,22 @@ browser-action-list::part(action):focus-visible {
   color: inherit;
 }
 
-.history-warning {
-  margin-bottom: 18px;
+.history-feedback {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-2);
   color: var(--muted);
-  font-size: calc(var(--ui-font-size) - 2px);
+  background: var(--surface-base);
+  font: var(--font-small) / 1.5 var(--ui-font-family, system-ui);
+}
+.history-feedback-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
 .turn-activity > summary {

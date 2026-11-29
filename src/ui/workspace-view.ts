@@ -260,6 +260,7 @@ export function createWorkspaceView(
         const saved = id ? scrolls.get(id) : undefined;
         element.scrollTop =
           saved && !saved.bottom ? saved.top : element.scrollHeight;
+        element.dispatchEvent(new Event("cod:transcript-scroll-restored"));
       }
       for (const input of panes.querySelectorAll<HTMLTextAreaElement>(
         "textarea",

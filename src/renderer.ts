@@ -69,6 +69,7 @@ const chats = createConversationViews({
   invoke,
   host: panes,
   invalidate: render,
+  whenRendered,
   report: setStatus,
   openReference: (workspace, reference, conversation, kind) =>
     workspaceView.openReference(workspace, reference, conversation, kind),
