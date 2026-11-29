@@ -24,13 +24,20 @@ async function matchingDirectory(saved: string | undefined, cwd: string) {
   }
 }
 
-export async function discoverClaudeSessions(cwd: string) {
+export async function discoverClaudeSessions(cwd?: string) {
   const { listSessions } = await sdk();
-  const sessions = await listSessions({ dir: cwd, includeWorktrees: false });
-  const matches = await Promise.all(
-    sessions.map((session) => matchingDirectory(session.cwd, cwd)),
+  const sessions = await listSessions(
+    cwd ? { dir: cwd, includeWorktrees: false } : undefined,
   );
-  return sessions.filter((_, index) => matches[index]);
+  const matches = await Promise.all(
+    sessions.map(async (session) => {
+      const savedDirectory = session.cwd;
+      if (!savedDirectory || !isAbsolute(savedDirectory)) return;
+      if (cwd && !(await matchingDirectory(savedDirectory, cwd))) return;
+      return { ...session, cwd: cwd ?? savedDirectory };
+    }),
+  );
+  return matches.filter((session) => session !== undefined);
 }
 
 export async function findClaudeSession(cwd: string, id: string) {

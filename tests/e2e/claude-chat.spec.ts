@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import path from "node:path";
@@ -762,6 +762,25 @@ test("Claude Code picker and chat reopen the same native conversation without se
     await app.stop();
     await app.start();
     await expect(composer()).toBeEnabled();
+    const externalId = randomUUID();
+    const externalCwd = await realpath(app.folders[1]);
+    const externalProject = path.join(
+      app.environment.CLAUDE_CONFIG_DIR,
+      "projects",
+      externalCwd.replace(/[^a-zA-Z0-9]/g, "-"),
+    );
+    await mkdir(externalProject, { recursive: true });
+    await writeFile(
+      path.join(externalProject, `${externalId}.jsonl`),
+      JSON.stringify({
+        type: "user",
+        cwd: externalCwd,
+        sessionId: externalId,
+        timestamp: new Date().toISOString(),
+        uuid: randomUUID(),
+        message: { role: "user", content: "Invented external history" },
+      }) + "\n",
+    );
 
     await app.page.keyboard.press(`${modifier}+Shift+P`);
     const commands = app.page.getByRole("dialog", {
@@ -781,6 +800,11 @@ test("Claude Code picker and chat reopen the same native conversation without se
     await picker
       .getByRole("combobox", { name: "Provider", exact: true })
       .selectOption("claude");
+    await expect(
+      picker.getByRole("button", {
+        name: /Invented external history.*beta repo/,
+      }),
+    ).toHaveAttribute("title", new RegExp(externalId));
     const row = picker.getByRole("button", { name: /invented image/i });
     await expect(row).toHaveAttribute("title", new RegExp(first.nativeId));
     await expect(row).not.toContainText("[Image 1]");

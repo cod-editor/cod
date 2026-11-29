@@ -5283,12 +5283,12 @@ for (const provider of ["codex", "kimi"] as const)
     const factory =
       provider === "codex" ? createCodexAdapter : createKimiAdapter;
     const native: Array<{ nativeId: string; cwd: string }> = [];
-    for (const prompt of [
+    for (const [index, prompt] of [
       "First invented native history",
       "Second invented native history",
-    ]) {
+    ].entries()) {
       const adapter = factory({
-        cwd: shell.folders[0],
+        cwd: shell.folders[index],
         executable: process.execPath,
         args: JSON.parse(
           shell.environment[`COD_${provider.toUpperCase()}_ARGS`],
@@ -5305,6 +5305,7 @@ for (const provider of ["codex", "kimi"] as const)
     }
     await shell.configure({
       [provider]: {
+        discoveryPageSize: 1,
         sessions: native.map((session, index) => ({
           nativeId: session.nativeId,
           cwd: session.cwd,
@@ -5346,6 +5347,24 @@ for (const provider of ["codex", "kimi"] as const)
     await expect(
       picker.getByRole("button", { name: /Catalog choice 1/ }),
     ).toBeVisible();
+    await expect(
+      picker.getByRole("button", { name: /Catalog choice 2.*beta repo/ }),
+    ).toBeVisible();
+    await shell.page.screenshot({
+      path: info.outputPath("native-session-catalog.png"),
+    });
+    const discovery = (await shell.records()).filter(
+      (record) =>
+        record.message?.method ===
+        (provider === "codex" ? "thread/list" : "session/list"),
+    );
+    expect(discovery.map((record) => record.message?.params?.cursor)).toEqual([
+      undefined,
+      "1",
+    ]);
+    expect(
+      discovery.every((record) => record.message?.params?.cwd === undefined),
+    ).toBe(true);
     const before = (await shell.records()).filter((record) =>
       ["thread/list", "session/list"].includes(record.message?.method ?? ""),
     ).length;
@@ -5390,7 +5409,7 @@ for (const provider of ["codex", "kimi"] as const)
       exact: true,
     });
     await query.fill(
-      `${native[1].nativeId.slice(-8)} ${path.basename(shell.folders[0])}`,
+      `${native[1].nativeId.slice(-8)} ${path.basename(shell.folders[1])}`,
     );
     const row = picker.getByRole("button", { name: /Catalog choice 2/ });
     await expect(row).toBeVisible();
@@ -5415,7 +5434,7 @@ for (const provider of ["codex", "kimi"] as const)
         original.paneId
       ]?.text,
     ).toBe("Preserve the catalog invoker draft");
-    expect(attached.cwd).toBe(shell.folders[0]);
+    expect(attached.cwd).toBe(shell.folders[1]);
     const attachedInput = shell
       .pane(attached.paneId)
       .getByRole("textbox", { name: "Message", exact: true });
@@ -5636,15 +5655,23 @@ test("Native session picker ignores superseded results and errors, recovers from
     picker.getByRole("textbox", { name: "Filter sessions", exact: true }),
   ).toBeFocused();
   await shell.configure({ codex: { discoveryError: true } });
-  await picker
-    .getByRole("button", { name: "Find sessions", exact: true })
-    .click();
+  const provider = picker.getByRole("combobox", {
+    name: "Provider",
+    exact: true,
+  });
+  await provider.selectOption("kimi");
+  await provider.selectOption("codex");
   await expect(picker.getByRole("alert")).toContainText(
     "Invented discovery failure",
   );
   const catalog = [
     entry,
-    ...Array.from({ length: 999 }, (_, index) => ({
+    {
+      ...entry,
+      nativeId: "invented-catalog-in-another-folder",
+      cwd: shell.folders[1],
+    },
+    ...Array.from({ length: 998 }, (_, index) => ({
       nativeId: `invented-catalog-${index}`,
       cwd: shell.folders[0],
       name: index ? `Invented metadata session ${index}` : "",
@@ -5655,12 +5682,13 @@ test("Native session picker ignores superseded results and errors, recovers from
   await picker
     .getByRole("textbox", { name: "Filter sessions", exact: true })
     .fill("recovery");
-  await picker
-    .getByRole("textbox", { name: "Working directory", exact: true })
-    .press("Enter");
-  await expect(
-    picker.getByRole("button", { name: /Fresh recovered session/ }),
-  ).toBeVisible();
+  await picker.getByRole("button", { name: "Retry", exact: true }).click();
+  for (const cwd of shell.folders)
+    await expect(
+      picker.getByRole("button", {
+        name: new RegExp(`Fresh recovered session.*${path.basename(cwd)}`),
+      }),
+    ).toHaveAttribute("aria-description", new RegExp(cwd));
   const filter = picker.getByRole("textbox", {
     name: "Filter sessions",
     exact: true,
@@ -5710,6 +5738,18 @@ test("Native session picker ignores superseded results and errors, recovers from
   expect(
     await picker.evaluate((node) => node.scrollWidth - node.clientWidth),
   ).toBeLessThanOrEqual(1);
+  for (const cwd of shell.folders) {
+    const name = path.basename(cwd);
+    const basename = picker
+      .getByRole("button", {
+        name: new RegExp(`Fresh recovered session.*${name}`),
+      })
+      .locator(".session-picker-basename");
+    await expect(basename).toHaveText(name);
+    expect(
+      await basename.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
   await picker.screenshot({
     path: info.outputPath("native-session-search-narrow.png"),
   });
