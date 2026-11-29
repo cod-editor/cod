@@ -200,6 +200,62 @@ test("Closing the last tab on either side collapses and reopens the saved split"
   ]);
 });
 
+test("Closing the last visible tab switches to the populated hidden pane", async () => {
+  const original = await state();
+  const composer = app.pane(original.activePaneId).getByRole("textbox", {
+    name: "Message",
+  });
+  const split = app.page.getByRole("button", { name: "Toggle split view" });
+  const tab = (id: string) =>
+    app.page.locator(`[role=tab][data-tab-id="${id}"]`);
+
+  await split.click();
+  const [left, right] = orderedGroups(await state());
+  const file = await app.cli<{ paneId: string }>(
+    "file",
+    "new",
+    "--workspace",
+    workspace,
+    "--group",
+    right.id,
+    "--focus",
+    "true",
+  );
+  const editor = app.pane(file.paneId).getByRole("textbox", {
+    name: "File contents",
+  });
+  await editor.fill("Invented draft notes");
+  await editor.press("Shift+Escape");
+  await expect(split).toHaveAccessibleDescription(
+    "Only right pane visible · Focus right",
+  );
+  await expect(composer).toBeHidden();
+
+  const other = await blank(right.id);
+  await app.page.keyboard.press(`${modifier}+w`);
+  await expect(tab(other.paneId)).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(split).toHaveAccessibleDescription(
+    "Only right pane visible · Focus right",
+  );
+
+  await editor.press(`${modifier}+w`);
+  await expect(split).toHaveAccessibleDescription(
+    "Only left pane visible · Focus left",
+  );
+  await expect(composer).toBeFocused();
+  await app.page.keyboard.type("Focus reached the other pane");
+  await expect(composer).toHaveValue("Focus reached the other pane");
+  expect((await state()).activeGroupId).toBe(left.id);
+
+  await app.command("Reopen closed tab");
+  await expect(editor).toHaveValue("Invented draft notes");
+  await expect(editor).toBeFocused();
+  await expect(split).toHaveAccessibleDescription(
+    "Only right pane visible · Focus right",
+  );
+});
+
 test("Fallback new tab retains persistent choices and replaces itself with each content type", async ({}, info) => {
   const original = await state();
   await blank();
