@@ -79,6 +79,34 @@ type ClaudeSessionOptions = {
   canUseTool?: Options["canUseTool"];
 };
 
+type AppliedClaudeSettings = {
+  model?: string;
+  effort?: string;
+};
+
+async function appliedClaudeSettings(
+  session: Query,
+): Promise<AppliedClaudeSettings> {
+  // Some SDK releases implement this native read without declaring it in Query.
+  const query = session as Query & {
+    getSettings?: () => Promise<{
+      applied?: { model?: unknown; effort?: unknown };
+    }>;
+  };
+  const read = query.getSettings;
+  if (typeof read !== "function") return {};
+  const response = await within(
+    read.call(query),
+    2_000,
+    "Claude Code did not report its applied settings",
+  ).catch(() => undefined);
+  const { model, effort } = response?.applied ?? {};
+  return {
+    model: typeof model === "string" && model ? model : undefined,
+    effort: typeof effort === "string" && effort ? effort : undefined,
+  };
+}
+
 function within<T>(promise: Promise<T>, timeoutMs: number, reason: string) {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
@@ -93,6 +121,7 @@ export async function openClaudeSession(
 ): Promise<{
   query: Query;
   ready: Promise<unknown>;
+  appliedSettings(): Promise<AppliedClaudeSettings>;
   dispose(): Promise<void>;
 }> {
   requireClaudeId(options.nativeId);
@@ -158,5 +187,10 @@ export async function openClaudeSession(
     10_000,
     "Claude Code did not initialize",
   );
-  return { query: session, ready, dispose };
+  return {
+    query: session,
+    ready,
+    appliedSettings: () => appliedClaudeSettings(session),
+    dispose,
+  };
 }

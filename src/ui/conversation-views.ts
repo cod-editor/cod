@@ -399,19 +399,28 @@ export function createConversationViews({
       if (provider === "claude" && option === "reasoning" && !choices?.length)
         continue;
       const stored = saved?.[option];
+      const effective = matchesDraft ? options.current[option] : undefined;
       const value =
-        stored ?? (matchesDraft ? options.current[option] : undefined);
-      const choice = choices?.find((entry) => entry.value === value);
+        provider === "claude" ? (effective ?? stored) : (stored ?? effective);
+      const choice =
+        choices?.find((entry) => entry.value === value) ??
+        (value ? { value, label: value } : undefined);
+      const caption =
+        provider === "claude" && matchesDraft
+          ? option === "model"
+            ? "Default model"
+            : "Default effort"
+          : option === "model"
+            ? "Model"
+            : "Effort";
       const button = optionButton(
         option,
         `draft:${pane.id}:${option}`,
         choice
-          ? optionLabel(option, choice)
-          : stored
-            ? optionLabel(option, { value: stored, label: stored })
-            : option === "model"
-              ? "Model"
-              : "Effort",
+          ? provider === "claude" && option === "model"
+            ? (choice.menuLabel ?? optionLabel(option, choice))
+            : optionLabel(option, choice)
+          : caption,
       );
       if (value) button.setAttribute("aria-description", button.title);
       button.disabled = pendingStarts.has(pane.id);

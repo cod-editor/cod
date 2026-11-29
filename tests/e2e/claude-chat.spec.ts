@@ -979,6 +979,21 @@ test("Claude composer picks native model and effort without sending, then restor
       "placeholder",
       "Message Claude Code...",
     );
+    await expect(selector("Model")).toContainText(/claude-[a-z0-9-]+/i);
+    await expect(selector("Reasoning effort")).toHaveText(
+      /^(Low|Medium|High|Extra high|Max)$/,
+    );
+    await app.page.screenshot({
+      path: info.outputPath("claude-new-chat-defaults.png"),
+    });
+    await choose("Provider", "Codex");
+    await choose("Provider", "Claude Code");
+    await expect(selector("Model")).toContainText(/claude-[a-z0-9-]+/i);
+    await expect(selector("Reasoning effort")).toHaveText(
+      /^(Low|Medium|High|Extra high|Max)$/,
+    );
+    expect(model.requests).toBe(0);
+    expect(await conversation()).toBeUndefined();
     await composer().fill(firstPrompt);
     await composer().evaluate((node, data) => {
       const clipboardData = new DataTransfer();
