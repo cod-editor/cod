@@ -25,6 +25,7 @@ import {
 import type {
   AdapterOptions,
   Conversation,
+  DiscoveryScope,
   PermissionOption,
   ProviderAdapter,
   ProviderCapabilities,
@@ -410,7 +411,7 @@ export class NativeAdapter implements ProviderAdapter {
     } while (cursor);
   }
 
-  async discover(): Promise<Conversation[]> {
+  async discover(scope: DiscoveryScope = "directory"): Promise<Conversation[]> {
     await this.initialize();
     const result: Conversation[] = [];
     const cursors = new Set<string>();
@@ -420,7 +421,7 @@ export class NativeAdapter implements ProviderAdapter {
         await this.rpc!.request(
           this.provider === "codex" ? "thread/list" : "session/list",
           {
-            cwd: this.cwd,
+            ...(scope === "directory" ? { cwd: this.cwd } : {}),
             ...(this.provider === "codex"
               ? { sourceKinds: [], limit: 100 }
               : {}),
@@ -436,13 +437,17 @@ export class NativeAdapter implements ProviderAdapter {
       for (const row of rows) {
         const data = object(row);
         const id = string(this.provider === "codex" ? data.id : data.sessionId);
-        if (id && (!data.cwd || data.cwd === this.cwd))
-          result.push({
-            provider: this.provider,
-            nativeId: id,
-            cwd: this.cwd,
-            metadata: row,
-          });
+        const savedDirectory = string(data.cwd);
+        const cwd = scope === "all" ? savedDirectory : this.cwd;
+        if (!id || !cwd || !isAbsolute(cwd)) continue;
+        if (scope === "directory" && savedDirectory && savedDirectory !== cwd)
+          continue;
+        result.push({
+          provider: this.provider,
+          nativeId: id,
+          cwd,
+          metadata: row,
+        });
       }
       cursor = string(page.nextCursor);
       if (cursor && cursors.has(cursor))

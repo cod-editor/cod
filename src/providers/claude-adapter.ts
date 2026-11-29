@@ -21,6 +21,7 @@ import type {
   BackgroundActivity,
   ClaudePermissionMode,
   Conversation,
+  DiscoveryScope,
   DraftOptionChange,
   ImageAttachment,
   InspectionSection,
@@ -201,8 +202,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   }
 
-  async discover(): Promise<Conversation[]> {
-    const sessions = await discoverClaudeSessions(this.options.cwd);
+  async discover(scope: DiscoveryScope = "directory"): Promise<Conversation[]> {
+    const sessions = await discoverClaudeSessions(
+      scope === "directory" ? this.options.cwd : undefined,
+    );
     return Promise.all(
       sessions.map(async (item) => {
         let preview = item.firstPrompt;
@@ -210,7 +213,7 @@ export class ClaudeAdapter implements ProviderAdapter {
           // Only inspect the first native row for a possible attachment label.
           // Preserve titled or concurrently changed sessions if it cannot be verified.
           const rows = await readClaudeMessages(
-            this.options.cwd,
+            item.cwd,
             item.sessionId,
             1,
           ).catch(() => []);
@@ -223,7 +226,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         return {
           provider: this.provider,
           nativeId: item.sessionId,
-          cwd: this.options.cwd,
+          cwd: item.cwd,
           metadata: {
             title:
               item.customTitle ??

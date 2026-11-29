@@ -666,7 +666,15 @@ function receive(message, external = false) {
         });
         return;
       }
-      const rows = (config.sessions ?? []).map((session) => ({
+      const matches = (config.sessions ?? []).filter(
+        (session) => !params.cwd || session.cwd === params.cwd,
+      );
+      const offset = Number(params.cursor ?? 0);
+      const pageSize = config.discoveryPageSize ?? matches.length;
+      const nextOffset = offset + pageSize;
+      const nextCursor =
+        nextOffset < matches.length ? String(nextOffset) : null;
+      const rows = matches.slice(offset, nextOffset).map((session) => ({
         ...(provider === "codex"
           ? { id: session.nativeId }
           : { sessionId: session.nativeId }),
@@ -677,8 +685,8 @@ function receive(message, external = false) {
       reply(
         message,
         provider === "codex"
-          ? { data: rows, nextCursor: null }
-          : { sessions: rows, nextCursor: null },
+          ? { data: rows, nextCursor }
+          : { sessions: rows, nextCursor },
       );
     };
     if (config.discoveryDelayMs) later(respond, config.discoveryDelayMs);

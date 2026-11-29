@@ -2,7 +2,6 @@ import { remoteWorkspaceDialog } from "./remote-workspace";
 import {
   uiButton,
   selectField,
-  actionRow,
   dialogSurface,
   describeButton,
   pickerShortcuts,
@@ -709,10 +708,9 @@ export function createCommands(
     if (!workspace) return;
     const returnFocus = focus.capture();
     const dialog = dialogSurface("Open existing session");
-    dialog.className = "session-picker";
-    const heading = document.createElement("h2");
-    heading.textContent = "Open existing session";
-    const form = document.createElement("form");
+    dialog.className = "picker search-picker picker-wide session-picker";
+    const header = document.createElement("header");
+    header.className = "picker-search";
     const provider = document.createElement("select");
     provider.setAttribute("aria-label", "Provider");
     provider.append(
@@ -720,27 +718,34 @@ export function createCommands(
       new Option("Kimi", "kimi"),
       new Option("Claude Code", "claude"),
     );
-    const cwd = document.createElement("input");
-    cwd.setAttribute("aria-label", "Working directory");
-    cwd.placeholder = "Working directory";
-    cwd.value = workspace.folders[0] ?? "";
-    const search = uiButton("Find sessions");
-    search.type = "submit";
-    form.append(selectField(provider), cwd, search);
     const filter = document.createElement("input");
     filter.setAttribute("aria-label", "Filter sessions");
-    filter.placeholder = "Search sessions...";
-    const status = document.createElement("div");
+    filter.placeholder = "Search sessions in all folders…";
+    header.append(filter, selectField(provider));
+    const feedback = document.createElement("div");
+    feedback.className = "session-picker-feedback";
+    const status = document.createElement("p");
+    status.className = "picker-empty";
     status.setAttribute("role", "status");
+    const retry = uiButton("Retry");
+    retry.hidden = true;
+    feedback.append(status, retry);
     const list = document.createElement("div");
     list.className = "command-list";
-    const selection = createSearchList(filter, list);
+    const footer = pickerShortcuts("Open");
+    const selection = createSearchList(filter, list, {
+      onSelect: (row) => footer.toggleAttribute("data-no-results", !row),
+    });
     const manual = document.createElement("details");
     const summary = document.createElement("summary");
     summary.textContent = "Open by session ID";
     const nativeId = document.createElement("input");
     nativeId.setAttribute("aria-label", "Native session ID");
     nativeId.placeholder = "Native session ID";
+    const cwd = document.createElement("input");
+    cwd.setAttribute("aria-label", "Working directory");
+    cwd.placeholder = "Working directory";
+    cwd.value = workspace.folders[0] ?? "";
     let generation = 0;
     let loading = false;
     let discoveryError = "";
@@ -754,7 +759,8 @@ export function createCommands(
       if (opening || !dialog.isConnected || !dialog.open) return;
       opening = true;
       const intent = keys.beginFocus();
-      status.textContent = "Opening session...";
+      status.setAttribute("role", "status");
+      status.textContent = "Opening session…";
       try {
         const result = await localInvoke<{ id: string; paneId: string }>(
           "conversation.resume",
@@ -800,8 +806,10 @@ export function createCommands(
         }, intent.signal);
         if (rendered) await keys.focusActiveContent(result.paneId, intent);
       } catch (error) {
-        if (dialog.isConnected && dialog.open)
+        if (dialog.isConnected && dialog.open) {
+          status.setAttribute("role", "alert");
           status.textContent = String(error);
+        }
       } finally {
         opening = false;
       }
@@ -809,7 +817,10 @@ export function createCommands(
     const open = paneButton("Open session", async () => {
       if (nativeId.value.trim()) await resume(nativeId.value.trim());
     });
-    nativeId.onkeydown = (event) => {
+    const manualFields = document.createElement("div");
+    manualFields.className = "session-picker-manual-fields";
+    manualFields.append(nativeId, cwd, open);
+    manualFields.onkeydown = (event) => {
       if (
         event.isComposing ||
         event.keyCode === 229 ||
@@ -821,27 +832,23 @@ export function createCommands(
         if (!event.repeat) open.click();
       }
     };
-    manual.append(summary, nativeId, open);
+    manual.append(summary, manualFields);
     const cancelPicker = () => {
       dialog.close();
       // Native dialog restoration focuses the invoker but resets its selection.
       // Restore at cancellation, before a later close event can race new focus.
       focus.restore(returnFocus);
     };
-    const cancel = paneButton("Cancel", async () => cancelPicker());
     dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
       cancelPicker();
     });
-    dialog.append(
-      heading,
-      form,
-      filter,
-      status,
-      list,
-      manual,
-      actionRow(cancel),
-    );
+    const actions = document.createElement("div");
+    actions.className = "session-picker-actions";
+    const cancel = uiButton("Cancel", "quiet");
+    cancel.onclick = cancelPicker;
+    actions.append(manual, cancel);
+    dialog.append(header, list, feedback, actions, footer);
     document.body.append(dialog);
     dialog.onclose = () => {
       ++generation;
@@ -869,31 +876,30 @@ export function createCommands(
       status.textContent =
         discoveryError ||
         (loading
-          ? "Finding sessions..."
+          ? "Finding sessions…"
           : matches
             ? ""
             : rows.length
               ? "No matching sessions."
-              : "No sessions found in this directory.");
+              : "No saved sessions.");
       status.setAttribute("role", discoveryError ? "alert" : "status");
+      retry.hidden = !discoveryError;
     };
     filter.oninput = filterRows;
-    provider.onchange = () => form.requestSubmit();
-    form.onsubmit = (event) => {
-      event.preventDefault();
+    const discover = () => {
+      filter.focus();
       const current = ++generation;
       const selectedProvider = provider.value;
       loading = true;
       discoveryError = "";
       list.replaceChildren();
-      search.disabled = true;
       filterRows();
       void localInvoke<import("../providers/types").Conversation[]>(
         "conversation.discover",
         {
           workspace: workspace.id,
           provider: selectedProvider,
-          ...(cwd.value ? { cwd: cwd.value } : {}),
+          scope: "all",
         },
       )
         .then((sessions) => {
@@ -912,11 +918,10 @@ export function createCommands(
               paneButton(label.slice(0, 500), () =>
                 resume(session.nativeId, session.cwd, session.provider),
               ),
-              typeof metadata?.preview === "string" &&
-                metadata.preview !== label
-                ? metadata.preview.slice(0, 200)
-                : session.cwd,
+              session.cwd,
             );
+            button.classList.add("session-picker-row");
+            button.prepend(icon("conversation"));
             button.title = `${label.slice(0, 2000)}\n${session.nativeId}\n${session.cwd}`;
             button.setAttribute(
               "aria-description",
@@ -942,15 +947,12 @@ export function createCommands(
           loading = false;
           discoveryError = String(error);
           filterRows();
-        })
-        .finally(() => {
-          if (current === generation && dialog.isConnected && dialog.open)
-            search.disabled = false;
         });
     };
+    retry.onclick = discover;
+    provider.onchange = discover;
     dialog.showModal();
-    filter.focus();
-    form.requestSubmit();
+    discover();
   }
 
   async function terminalDialog(
