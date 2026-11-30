@@ -1,6 +1,13 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import path from "node:path";
@@ -596,18 +603,14 @@ for (const scenario of ["combined", "later", "failed"]) {
 
       if (scenario === "failed") {
         await expect(
-          app.page.getByText("Follow-up delivery uncertain"),
+          app.page.getByText("Waiting for Claude Code to confirm delivery."),
         ).toBeVisible();
         await app.stop();
         await app.start();
-        await expect(
-          app.page.getByText("Follow-up delivery uncertain"),
-        ).toBeVisible();
-        await expect(button("Check delivery")).toBeVisible();
+        await expect(button("Check delivery")).toHaveCount(0);
         expect(
           (await current())?.messages.filter(({ role }) => role === "user"),
         ).toHaveLength(1);
-        await button("Check delivery").click();
         await expect(button("Continue queue")).toBeVisible();
         expect((await received()).map(({ text }) => text)).toEqual([
           first,
@@ -658,6 +661,164 @@ for (const scenario of ["combined", "later", "failed"]) {
         "utf8",
       );
       expect(controls).not.toContain('"interrupt"');
+    } finally {
+      await app.cleanup();
+    }
+  });
+}
+
+for (const outcome of ["saved", "absent", "unknown"]) {
+  test(`Claude automatically reconciles an interrupted image follow-up (${outcome})`, async ({}, info) => {
+    test.skip(process.platform !== "linux", "Uses isolated native Claude");
+    const app = new WorkspaceApp();
+    const followup = `Invented interrupted ${outcome} follow-up`;
+    const images = [{ mimeType: "image/png", data: pixel }];
+    try {
+      await app.prepare();
+      const profile = path.join(app.temporary, "native-follow-up");
+      await mkdir(profile);
+      Object.assign(app.environment, {
+        COD_CLAUDE_EXECUTABLE: path.resolve(
+          "tests/e2e/helpers/claude-follow-up.mjs",
+        ),
+        CLAUDE_CONFIG_DIR: profile,
+      });
+      await app.start();
+      const workspace = await app.create("Invented interrupted follow-up");
+      const { id } = await app.cli<{ id: string }>(
+        "conversation",
+        "create",
+        "--workspace",
+        workspace,
+        "--provider",
+        "claude",
+        "--cwd",
+        app.folders[0],
+      );
+      const current = () =>
+        app.cli<AppState["conversations"][number]>(
+          "conversation",
+          "inspect",
+          "--id",
+          id,
+        );
+      const send = (text: string) =>
+        app.raw(
+          "conversation",
+          "send",
+          "--id",
+          id,
+          "--text",
+          text,
+          "--images",
+          JSON.stringify(images),
+        );
+      const button = (name: string) =>
+        app.page.getByRole("button", { name, exact: true });
+      const received = async () =>
+        (await readFile(path.join(profile, "follow-ups.jsonl"), "utf8"))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                text: string;
+                priority?: string;
+                images: number;
+              },
+          )
+          .filter(({ text }) => text === followup);
+      await app.cli(
+        "conversation",
+        "send",
+        "--id",
+        id,
+        "--text",
+        "Invented foreground request",
+      );
+      await expect(button("Stop")).toBeVisible();
+      expect((await send(followup)).code).toBe(0);
+      await expect
+        .poll(async () =>
+          (await received()).map(({ priority, images }) => ({
+            priority,
+            images,
+          })),
+        )
+        .toEqual([{ priority: "next", images: 1 }]);
+      await button("Stop").click();
+      await expect(app.page.getByText("Turn interrupted.")).toBeVisible();
+      const uncertain = app.page.getByText(
+        "Waiting for Claude Code to confirm delivery. Your message is saved.",
+      );
+      if (outcome === "saved") {
+        await expect
+          .poll(async () => (await current()).queuedMessages?.length)
+          .toBe(0);
+        expect(
+          (await current()).messages.find(({ text }) => text === followup)
+            ?.images,
+        ).toEqual(expect.arrayContaining([expect.objectContaining(images[0])]));
+        const next = "Invented request after confirmed delivery";
+        await app.cli("conversation", "send", "--id", id, "--text", next);
+        await expect.poll(async () => (await current()).status).toBe("ready");
+        expect(
+          (await current()).messages.filter(({ text }) => text === next),
+        ).toHaveLength(1);
+      } else {
+        await expect(uncertain).toBeVisible();
+        await expect(button("Check delivery")).toHaveCount(0);
+        await expect(button("Continue queue")).toHaveCount(0);
+        expect((await send(followup)).code).not.toBe(0);
+        if (outcome === "unknown")
+          await app.page.screenshot({
+            path: info.outputPath("uncertain-interrupted-follow-up.png"),
+          });
+      }
+
+      const nativeId = (await current()).nativeId;
+      await app.quitWithChoice("Stop");
+      if (outcome === "unknown") {
+        const cwd = await realpath(app.folders[0]);
+        await rm(
+          path.join(
+            profile,
+            "projects",
+            cwd.replace(/[^a-zA-Z0-9-]/g, "-"),
+            nativeId + ".jsonl",
+          ),
+        );
+      }
+      await app.start();
+      if (outcome === "absent") {
+        const [saved] = (await current()).queuedMessages!;
+        expect(saved).toMatchObject({
+          text: followup,
+          status: "queued",
+          images,
+        });
+        await expect(button("Continue queue")).toBeVisible();
+        expect(await received()).toHaveLength(1);
+        await button("Continue queue").click();
+        await expect
+          .poll(async () => (await current()).queuedMessages?.length)
+          .toBe(0);
+        await expect
+          .poll(received)
+          .toMatchObject([{ priority: "next", images: 1 }, { images: 1 }]);
+      } else if (outcome === "unknown") {
+        await expect(uncertain).toBeVisible();
+        await expect(button("Continue queue")).toHaveCount(0);
+        expect((await current()).queuedMessages).toMatchObject([
+          { text: followup, status: "uncertain", images },
+        ]);
+        expect(await received()).toHaveLength(1);
+      }
+      const chat = await current();
+      expect(chat.nativeId).toBe(nativeId);
+      expect(
+        chat.messages.filter(({ text }) => text === followup),
+      ).toHaveLength(outcome === "unknown" ? 0 : 1);
     } finally {
       await app.cleanup();
     }

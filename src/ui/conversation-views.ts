@@ -1691,12 +1691,14 @@ export function createConversationViews({
           status.textContent = !message.steering
             ? "Sending to Claude Code…"
             : message.status === "uncertain"
-              ? "Follow-up delivery uncertain"
+              ? claudeQueue
+                ? "Waiting for Claude Code to confirm delivery. Your message is saved."
+                : "Follow-up delivery uncertain"
               : claudeQueue
                 ? "Claude Code will read this when its current tools finish or its next response starts"
                 : "Waiting for the current turn to take this follow-up";
           row.append(status);
-          if (message.status === "uncertain") {
+          if (message.status === "uncertain" && !claudeQueue) {
             row.append(
               actionRow(
                 paneButton("Check delivery", () =>

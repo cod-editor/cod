@@ -188,6 +188,7 @@ export interface QueuedMessage {
     nativeTurnId: string;
     localTurnId: string;
     draftVersion?: string;
+    ownerStopped?: boolean;
   };
 }
 
