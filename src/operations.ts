@@ -376,6 +376,7 @@ export class ApplicationOperations {
                   !op.startsWith("page.") &&
                   !desktopWorkspaceOperations.has(op),
               ),
+          // Adapter support does not imply that a provider is installed or signed in.
           providers: {
             codex: {
               available: true,
@@ -396,8 +397,13 @@ export class ApplicationOperations {
               toolResults: false,
             },
             claude: {
-              available: false,
-              reason: "Native adapter is not implemented",
+              available: true,
+              nativeResume: true,
+              permissions: true,
+              cancel: true,
+              images: true,
+              modelSelection: true,
+              toolResults: false,
             },
           },
         };
