@@ -11,6 +11,15 @@ const normalize = (value: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+export function commandTitleMatch(query: string): RegExp | undefined {
+  const tokens = normalize(query.slice(0, 256)).split(" ").filter(Boolean);
+  if (tokens.length)
+    return new RegExp(
+      tokens.sort((a, b) => b.length - a.length).join("|"),
+      "giu",
+    );
+}
+
 export function validCommandHistory(
   value: unknown,
   commands: readonly SearchableCommand[],

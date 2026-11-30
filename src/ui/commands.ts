@@ -40,6 +40,7 @@ import { createKeyboardNavigation } from "./keyboard-navigation";
 
 import { createSearchList } from "./search-list";
 import {
+  commandTitleMatch,
   rankCommands,
   validCommandHistory,
   commandHistoryLimit,
@@ -1897,9 +1898,25 @@ export function createCommands(
       const ranked = rankCommands(definitions, input.value, recent);
       const matched = new Set<CommandId>(ranked.map((command) => command.id));
       for (const [id, button] of buttons) button.hidden = !matched.has(id);
-      list.replaceChildren(
-        ...ranked.map((command) => buttons.get(command.id)!),
-      );
+      const titleMatch = commandTitleMatch(input.value);
+      const rows = ranked.map((command) => {
+        const button = buttons.get(command.id)!;
+        const label = button.querySelector(".command-name")!;
+        if (!titleMatch) label.textContent = command.title;
+        else {
+          label.replaceChildren();
+          let end = 0;
+          for (const match of command.title.matchAll(titleMatch)) {
+            const mark = document.createElement("mark");
+            mark.textContent = match[0];
+            label.append(command.title.slice(end, match.index), mark);
+            end = match.index + match[0].length;
+          }
+          label.append(command.title.slice(end));
+        }
+        return button;
+      });
+      list.replaceChildren(...rows);
       empty.hidden = ranked.length > 0;
       selection.update();
     };
