@@ -25,6 +25,7 @@ import type { ReviewedGitFile } from "./reviews/git-source";
 import type { ReviewFilesSource } from "./ui/files";
 type Detail = Awaited<ReturnType<ReviewService["detail"]>>;
 type Range = import("./reviews/snapshots").Range;
+type Submission = NonNullable<Detail["rounds"][number]["submission"]>;
 function revisionLabels(ref: string, commit: string | null) {
   const literalCommit = commit !== null && commit.startsWith(ref.toLowerCase());
   return {
@@ -194,6 +195,59 @@ export function reviewPane(
     status = document.createElement("div");
   status.setAttribute("role", "status");
   content.className = "review-content";
+  const deliveryText = document.createElement("p");
+  deliveryText.className = "review-delivery-status";
+  deliveryText.tabIndex = -1;
+  deliveryText.setAttribute("aria-live", "polite");
+  const deliveryNote = document.createElement("div");
+  deliveryNote.className = "review-delivery-attempt";
+  deliveryNote.setAttribute("role", "status");
+  deliveryNote.setAttribute("aria-label", "Delivery attempt");
+  let visibleSubmission: Submission | undefined;
+  let delivering = false;
+  const deliveryAction = button("Deliver queued feedback", async () => {
+    const submission = visibleSubmission;
+    if (
+      delivering ||
+      (submission?.delivery.status !== "queued" &&
+        submission?.delivery.status !== "uncertain")
+    )
+      return;
+    const round = selectedRound;
+    const isSameDelivery = () =>
+      visibleSubmission?.id === submission.id &&
+      visibleSubmission.delivery.status === submission.delivery.status;
+    delivering = true;
+    deliveryAction.setAttribute("aria-disabled", "true");
+    deliveryAction.setAttribute("aria-busy", "true");
+    deliveryNote.textContent = "";
+    try {
+      const result = await invoke<Submission>(
+        "review.deliver",
+        { id, round },
+        { reportError: false },
+      );
+      await reload();
+      if (
+        isSameDelivery() &&
+        result.delivery.status === submission.delivery.status
+      )
+        deliveryNote.textContent =
+          submission.delivery.status === "queued"
+            ? "The destination conversation is busy or unavailable. Try again when it is ready."
+            : "The destination conversation is busy. Check again when it is idle.";
+    } catch (error) {
+      if (isSameDelivery())
+        deliveryNote.textContent =
+          error instanceof Error ? error.message : String(error);
+    } finally {
+      delivering = false;
+      deliveryAction.removeAttribute("aria-disabled");
+      deliveryAction.removeAttribute("aria-busy");
+    }
+  });
+  delivery.hidden = true;
+  delivery.append(deliveryText, deliveryAction, deliveryNote);
   const roundSelect = select("Round");
   const form = document.createElement("div"),
     input = document.createElement("textarea");
@@ -1149,6 +1203,8 @@ export function reviewPane(
       (detail.target.kind === "diff" && !buttons.length);
     documentView?.setCommenting(!addComment.disabled);
     submit.textContent = round.comments.length ? "Send feedback" : "Approve";
+    if (round.status !== "draft" && focused === submit)
+      roundSelect.focus({ preventScroll: true });
     submit.disabled =
       round.status !== "draft" ||
       round.id !== detail.currentRoundId ||
@@ -1173,30 +1229,35 @@ export function reviewPane(
       details.append(summary, payload);
       feedback.append(details);
     }
-    delivery.replaceChildren();
-    if (round.submission) {
-      const text = document.createElement("p");
-      text.textContent = {
-        queued: "Feedback queued",
-        dispatching: "Sending feedback",
-        acknowledged: "Feedback sent",
-        cancelled: "Feedback cancelled before sending",
-        uncertain: "Delivery uncertain. Check native history before retrying.",
-      }[round.submission.delivery.status];
-      delivery.append(text);
-      if (["queued", "uncertain"].includes(round.submission.delivery.status))
-        delivery.append(
-          button(
-            round.submission.delivery.status === "uncertain"
-              ? "Reconcile native history"
-              : "Deliver queued feedback",
-            async () => {
-              await invoke("review.deliver", { id, round: round.id });
-              await reload();
-            },
-          ),
-        );
+    const deliveryState = round.submission?.delivery.status;
+    if (
+      visibleSubmission?.id !== round.submission?.id ||
+      visibleSubmission?.delivery.status !== deliveryState
+    )
+      deliveryNote.textContent = "";
+    visibleSubmission = round.submission;
+    delivery.hidden = !deliveryState;
+    const canDeliver =
+      deliveryState === "queued" || deliveryState === "uncertain";
+    deliveryText.textContent = deliveryState
+      ? {
+          queued: "Feedback queued",
+          dispatching: "Sending feedback",
+          acknowledged: "Feedback sent",
+          cancelled: "Feedback cancelled before sending",
+          uncertain:
+            "Delivery uncertain. Check native history before retrying.",
+        }[deliveryState]
+      : "";
+    if (!canDeliver && focused === deliveryAction) {
+      const target = deliveryState ? deliveryText : roundSelect;
+      target.focus({ preventScroll: true });
     }
+    deliveryAction.hidden = !canDeliver;
+    deliveryAction.textContent =
+      deliveryState === "uncertain"
+        ? "Reconcile native history"
+        : "Deliver queued feedback";
     // Refreshing saved comments can replace diff rows or temporarily detach the
     // retained comment form. Keep keyboard focus on the same visible control.
     if (focused && document.activeElement === document.body) {

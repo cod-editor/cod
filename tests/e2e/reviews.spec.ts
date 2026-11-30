@@ -797,25 +797,152 @@ for (const provider of ["codex", "kimi"] as Provider[])
     expect(await feedbackPrompts(submission.id)).toHaveLength(1);
   });
 
-test("Review preflight failure retains definitely unsent feedback queued", async () => {
+const deliveryStatus = (review: Opened) =>
+  pane(review).getByRole("region", { name: "Delivery status", exact: true });
+const deliveryAttempt = (review: Opened) =>
+  deliveryStatus(review).getByRole("status", { name: "Delivery attempt" });
+
+async function sendReviewFromKeyboard(review: Opened) {
+  const send = pane(review).getByRole("button", {
+    name: "Send feedback",
+    exact: true,
+  });
+  await send.focus();
+  await shell.page.keyboard.press("Enter");
+  await expect(
+    pane(review).getByRole("combobox", { name: "Round", exact: true }),
+  ).toBeFocused();
+}
+
+test("Review preflight failure explains a blocked retry and delivers saved feedback once after recovery", async ({}, info) => {
   const workspace = await shell.create("Missing provider executable");
   const chat = await shell.newChat(workspace, "codex");
   const review = await open(workspace);
   await comment(review, "Preserve unsent feedback");
+  const executable = shell.environment.COD_CODEX_EXECUTABLE!;
   await shell.stop();
   shell.environment.COD_CODEX_EXECUTABLE = path.join(
     shell.temporary,
     "no-such-provider",
   );
   await shell.start();
-  const submission = await submit(review, chat.id);
+  await shell.cli("review", "show", "--id", review.reviewId);
+  await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(1280, 800),
+  );
+  await sendReviewFromKeyboard(review);
   await expect
     .poll(async () => (await shell.inspect(chat.id)).status)
     .toBe("failed");
-  expect((await inspect(review)).rounds[0].submission?.delivery.status).toBe(
-    "queued",
-  );
+  const submission = (await inspect(review)).rounds[0].submission!;
+  expect(submission.delivery.status).toBe("queued");
   expect(await feedbackPrompts(submission.id)).toHaveLength(0);
+  const retry = () =>
+    deliveryStatus(review).getByRole("button", {
+      name: "Deliver queued feedback",
+      exact: true,
+    });
+  await retry().focus();
+  await shell.page.keyboard.press("Enter");
+  await expect(deliveryAttempt(review)).toContainText(
+    "The destination conversation is busy or unavailable",
+  );
+  await expect(retry()).toBeFocused();
+  expect(await feedbackPrompts(submission.id)).toHaveLength(0);
+  await shell.page.screenshot({
+    path: info.outputPath("review-delivery-blocked.png"),
+  });
+
+  await shell.stop();
+  shell.environment.COD_CODEX_EXECUTABLE = executable;
+  await shell.start();
+  const saved = (await inspect(review)).rounds[0].submission!;
+  expect(saved).toEqual(submission);
+  expect(await feedbackPrompts(submission.id)).toHaveLength(0);
+  await shell.send(chat.id, "Resume the synthetic session");
+  await expect
+    .poll(async () => (await shell.inspect(chat.id)).status)
+    .toBe("ready");
+  await shell.cli("review", "show", "--id", review.reviewId);
+  await retry().focus();
+  await shell.page.keyboard.press("Enter");
+  const sent = deliveryStatus(review).getByText("Feedback sent", {
+    exact: true,
+  });
+  await expect(sent).toBeFocused();
+  await expect(retry()).toBeHidden();
+  await expect(deliveryAttempt(review)).toBeEmpty();
+  expect(await feedbackPrompts(submission.id)).toHaveLength(1);
+});
+
+test("Review reconciliation replaces the previous uncertainty warning without replay", async ({}, info) => {
+  const workspace = await shell.create("Uncertain feedback receipt");
+  const chat = await shell.newChat(workspace, "codex");
+  const review = await open(workspace);
+  await comment(
+    review,
+    "[review-accepted-disconnect] Check the report filters.",
+  );
+  await sendReviewFromKeyboard(review);
+  await expect
+    .poll(
+      async () => (await inspect(review)).rounds[0].submission?.delivery.status,
+    )
+    .toBe("uncertain");
+  const submission = (await inspect(review)).rounds[0].submission!;
+  expect(await feedbackPrompts(submission.id)).toHaveLength(1);
+
+  await shell.stop();
+  await shell.start();
+  await shell.cli("review", "show", "--id", review.reviewId);
+  await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(760, 700),
+  );
+  const native = path.join(
+    shell.recording + ".sessions",
+    chat.nativeId + ".json",
+  );
+  const receipt = await readFile(native, "utf8");
+  await writeFile(native, "[]");
+  const reconcile = deliveryStatus(review).getByRole("button", {
+    name: "Reconcile native history",
+    exact: true,
+  });
+  await reconcile.focus();
+  await shell.page.keyboard.press("Enter");
+  await expect(deliveryAttempt(review)).toContainText(
+    "Delivery remains uncertain",
+  );
+  await expect(reconcile).toBeFocused();
+  expect((await inspect(review)).rounds[0].submission?.delivery.status).toBe(
+    "uncertain",
+  );
+  expect(await feedbackPrompts(submission.id)).toHaveLength(1);
+  await shell.page.screenshot({
+    path: info.outputPath("review-delivery-missing-receipt.png"),
+  });
+
+  await writeFile(native, receipt);
+  await shell.page.keyboard.press("Enter");
+  const sent = deliveryStatus(review).getByText("Feedback sent", {
+    exact: true,
+  });
+  await expect(sent).toBeFocused();
+  await expect(reconcile).toBeHidden();
+  await expect(deliveryAttempt(review)).toBeEmpty();
+  await expect(
+    pane(review).getByText("Delivery remains uncertain", { exact: false }),
+  ).toHaveCount(0);
+  await expect(
+    pane(review).getByLabel("Sent comment", { exact: true }),
+  ).toHaveCount(1);
+  expect((await inspect(review)).rounds[0].submission?.delivery.status).toBe(
+    "acknowledged",
+  );
+  expect(await feedbackPrompts(submission.id)).toHaveLength(1);
+  await shell.page.screenshot({
+    path: info.outputPath("review-delivery-acknowledged.png"),
+  });
 });
 
 test("Review closed panes reopen from Overview and private drafts protect workspace closure", async () => {
