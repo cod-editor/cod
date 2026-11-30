@@ -5,6 +5,10 @@ import { createTabDrag } from "./tab-drag";
 import { shortcutTitle } from "./keyboard-ui";
 import { createNavigationWidths } from "./navigation-widths";
 import { conversationLabel } from "../message-label";
+import {
+  conversationAttention,
+  describeNavigationStatus,
+} from "./navigation-model";
 import { browserLabel } from "./browser-label";
 import { siteFavicon, siteIcon } from "./site-icon";
 import { icon, iconButton } from "../ui-kit";
@@ -331,6 +335,7 @@ export function createPaneLayout(
     workspace: WorkspaceState,
     group: NonNullable<WorkspaceState["groups"]>[number],
   ): HTMLElement {
+    const state = getState();
     const section =
       groupViews.get(group.id) ?? document.createElement("section");
     groupViews.set(group.id, section);
@@ -389,6 +394,20 @@ export function createPaneLayout(
       const accessibleName =
         pane.kind === "review" ? `${title} - Review snapshot` : title;
       tab.setAttribute("aria-label", accessibleName);
+      const conversation =
+        pane.kind === "conversation"
+          ? state.conversations.find(({ id }) => id === pane.conversationId)
+          : undefined;
+      const status = conversation
+        ? conversationAttention(state, conversation)
+        : "";
+      if (status) {
+        tab.dataset.status = status;
+        tab.setAttribute("aria-description", describeNavigationStatus(status));
+      } else {
+        delete tab.dataset.status;
+        tab.removeAttribute("aria-description");
+      }
       tab.setAttribute("aria-controls", panel.id);
       const selected = id === group.activePaneId;
       tab.setAttribute("aria-selected", String(selected));
@@ -422,6 +441,8 @@ export function createPaneLayout(
         oldIcon?.remove();
         const glyph = favicon ? siteIcon(favicon) : icon(iconKind);
         glyph.classList.add("icon");
+        if (iconKind === "conversation")
+          glyph.classList.add("navigation-item-icon");
         tab.prepend(glyph);
         tab.dataset.iconKind = iconKind;
       }
