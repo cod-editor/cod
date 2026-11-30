@@ -1,5 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import type {
   Options,
@@ -122,6 +124,51 @@ function within<T>(promise: Promise<T>, timeoutMs: number, reason: string) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+const maxClaudeSettingsBytes = 1024 * 1024;
+
+async function configuredClaudeModel(
+  options: ClaudeSessionOptions,
+  env: NodeJS.ProcessEnv,
+): Promise<string | undefined> {
+  if (
+    options.resume ||
+    env.ANTHROPIC_MODEL ||
+    options.args?.some((arg) => /^--(?:model|settings)(?:=|$)/.test(arg))
+  )
+    return undefined;
+
+  const profile =
+    env.CLAUDE_CONFIG_DIR || resolve(env.HOME || homedir(), ".claude");
+  try {
+    const file = await open(
+      resolve(options.cwd, profile, "settings.json"),
+      constants.O_RDONLY | constants.O_NONBLOCK,
+    );
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > maxClaudeSettingsBytes)
+        return undefined;
+      const data = Buffer.alloc(stat.size + 1);
+      const { bytesRead } = await file.read(data);
+      if (bytesRead !== stat.size) return undefined;
+      const settings = JSON.parse(data.toString("utf8", 0, bytesRead)) as {
+        model?: unknown;
+      } | null;
+      const model = settings?.model;
+      if (
+        typeof model === "string" &&
+        model !== "default" &&
+        /^[!-~]{1,256}$/.test(model)
+      )
+        return model;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    // Unavailable or invalid user settings leave the native default in place.
+  }
+}
+
 export async function openClaudeSession(
   options: ClaudeSessionOptions,
   prompt: AsyncIterable<SDKUserMessage>,
@@ -135,6 +182,8 @@ export async function openClaudeSession(
   if (!isAbsolute(options.cwd) || !isAbsolute(options.executable))
     throw new Error("Claude Code cwd and executable must be absolute paths");
   const { query } = await sdk();
+  const env = options.environment ? await options.environment() : options.env;
+  const model = await configuredClaudeModel(options, env ?? process.env);
   let child: ChildProcessWithoutNullStreams | undefined;
   let childExit: Promise<void> | undefined;
   let disposal: Promise<void> | undefined;
@@ -142,13 +191,15 @@ export async function openClaudeSession(
     prompt,
     options: {
       cwd: options.cwd,
-      env: options.environment ? await options.environment() : options.env,
+      env,
       ...(options.resume
         ? { resume: options.nativeId }
         : { sessionId: options.nativeId }),
       pathToClaudeCodeExecutable: options.executable,
       persistSession: options.persistSession ?? true,
       settingSources: [],
+      // Pass only the user model while keeping project settings and hooks isolated.
+      ...(model && { settings: { model } }),
       strictMcpConfig: true,
       tools: { type: "preset", preset: "claude_code" },
       permissionMode: "default",
