@@ -1132,6 +1132,166 @@ test("A new chat keeps a native provider choice beside a browser during a shell 
   }
 });
 
+test("Claude reads the user profile model before the first message across workspace folders", async ({}, info) => {
+  test.skip(
+    process.platform !== "linux",
+    "Uses the isolated glibc native Claude runner",
+  );
+  test.setTimeout(90_000);
+  const app = new WorkspaceApp();
+  const gateway = await loopbackModel("Bearer invented-profile-token");
+  const configuredModel = "claude-sonnet-5";
+  try {
+    await app.prepare();
+    const profile = path.join(app.temporary, "invented-profile");
+    const hookMarker = path.join(profile, "invented-hook-ran");
+    await mkdir(profile);
+    const home = path.join(app.temporary, "invented-home");
+    await mkdir(path.join(home, ".claude"), { recursive: true });
+    await writeFile(
+      path.join(home, ".claude", "settings.json"),
+      JSON.stringify({ model: "haiku" }),
+    );
+    await writeFile(
+      path.join(profile, "settings.json"),
+      JSON.stringify({
+        model: configuredModel,
+        hooks: {
+          SessionStart: [
+            { hooks: [{ type: "command", command: `touch '${hookMarker}'` }] },
+          ],
+        },
+      }),
+    );
+    for (const [index, folder] of app.folders.entries()) {
+      const config = path.join(folder, ".claude");
+      await mkdir(config);
+      await writeFile(
+        path.join(config, "settings.json"),
+        JSON.stringify({
+          model: index === 0 ? "opus" : "haiku",
+        }),
+      );
+    }
+    for (const name of [
+      "CLAUDECODE",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_VERTEX",
+      "CLAUDE_CODE_USE_FOUNDRY",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_MODEL",
+      "ANTHROPIC_DEFAULT_MODEL",
+      "COD_CLAUDE_ARGS",
+    ])
+      delete app.environment[name];
+    const executable = path.resolve(
+      "node_modules",
+      "@anthropic-ai",
+      `claude-agent-sdk-${process.platform}-${process.arch}`,
+      "claude",
+    );
+    await access(executable);
+    Object.assign(app.environment, {
+      COD_CLAUDE_EXECUTABLE: executable,
+      HOME: home,
+      CLAUDE_CONFIG_DIR: profile,
+      ANTHROPIC_AUTH_TOKEN: "invented-profile-token",
+      ANTHROPIC_BASE_URL: gateway.endpoint,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: configuredModel,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    });
+    await app.start();
+    const selector = (name: string) =>
+      app.page.getByRole("button", { name, exact: true });
+    const composer = () =>
+      app.page.getByRole("textbox", { name: "Message", exact: true });
+    const createChat = async (index: number) => {
+      const id = await app.create(`Invented profile workspace ${index + 1}`);
+      await app.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        id,
+        "--path",
+        app.folders[index],
+      );
+      if (
+        !(await composer().getAttribute("placeholder"))?.includes("Claude Code")
+      ) {
+        await selector("Provider").click();
+        await selector("Claude Code").click();
+      }
+      return id;
+    };
+    const first = await createChat(0);
+    await expect(selector("Model")).toHaveText("Sonnet 5");
+    await app.page.screenshot({
+      path: info.outputPath("claude-configured-model-draft.png"),
+    });
+    await selector("Model").focus();
+    await app.page.keyboard.press("Enter");
+    await expect(selector("Sonnet 5")).toBeVisible();
+    await expect(selector("Use provider default")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(
+      app.page
+        .locator("dialog.context-menu[open]")
+        .getByText(/^Fable \d+\.\d+$/),
+    ).toBeVisible();
+    await app.page.screenshot({
+      path: info.outputPath("claude-configured-model-menu.png"),
+    });
+    await app.page.keyboard.press("Escape");
+    await expect(selector("Model")).toBeFocused();
+    const second = await createChat(1);
+    await expect(selector("Model")).toHaveText("Sonnet 5");
+    expect(gateway.requests).toBe(0);
+    expect((await app.cli<AppState>("state")).conversations).toEqual([]);
+    const send = async (id: string, text: string, model: string | RegExp) => {
+      await composer().fill(text);
+      await composer().press(`${modifier}+Enter`);
+      await expect
+        .poll(
+          async () =>
+            (await app.cli<AppState>("state")).conversations.find(
+              (item) => item.workspaceId === id,
+            )?.status,
+        )
+        .toBe("ready");
+      const sent = gateway.turns.filter((turn) => turn.text.includes(text));
+      expect(sent).toHaveLength(1);
+      expect(sent[0].model).toEqual(
+        typeof model === "string" ? model : expect.stringMatching(model),
+      );
+    };
+    await send(second, "Invented first configured request", configuredModel);
+    await app.cli("workspace", "focus", "--id", first);
+    await expect(selector("Model")).toHaveText("Sonnet 5");
+    await selector("Model").click();
+    const opus = app.page
+      .locator("dialog.context-menu[open]")
+      .getByRole("button", { name: /^Opus \d+\.\d+$/ })
+      .first();
+    await opus.click();
+    await expect(selector("Model")).toHaveText(/^Opus \d+\.\d+$/);
+    await send(
+      first,
+      "Invented first explicit override request",
+      /^claude-opus-/,
+    );
+    await expect(access(hookMarker)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    try {
+      await app.cleanup();
+    } finally {
+      await gateway.close();
+    }
+  }
+});
+
 test("Claude composer picks native model and effort without sending, then restores the same chat choices", async ({}, info) => {
   test.skip(
     process.platform !== "linux",
