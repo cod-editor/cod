@@ -70,6 +70,19 @@ export async function readClaudeSession(cwd: string, id: string) {
   return { session, messages: await readClaudeMessages(cwd, id) };
 }
 
+export async function readClaudeFollowup(
+  cwd: string,
+  nativeId: string,
+  id: string,
+) {
+  const history = await readClaudeSession(cwd, nativeId);
+  if (!history?.messages.length) return undefined;
+  return history.messages.some(
+    (row) =>
+      row.type === "user" && row.session_id === nativeId && row.uuid === id,
+  );
+}
+
 export function claudeHandoffArgs(id: string, hasHistory: boolean): string[] {
   requireClaudeId(id);
   return [hasHistory ? "--resume" : "--session-id", id];

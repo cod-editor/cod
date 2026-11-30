@@ -1677,6 +1677,12 @@ export function createConversationViews({
         const row = document.createElement("div");
         row.className = "queued-message";
         row.dataset.focusKey = `queued:${message.id}`;
+        if (message.pageId) {
+          row.textContent =
+            structuredMessageLabel(message.text, getState()) ?? "Page response";
+          queue.append(row);
+          continue;
+        }
         if (message.steering || message.status === "sending") {
           const preview = document.createElement("div");
           preview.className = "queued-message-text";
@@ -1691,12 +1697,14 @@ export function createConversationViews({
           status.textContent = !message.steering
             ? "Sending to Claude Code…"
             : message.status === "uncertain"
-              ? "Follow-up delivery uncertain"
+              ? claudeQueue
+                ? "Delivery hasn’t been confirmed. Your message is saved."
+                : "Follow-up delivery uncertain"
               : claudeQueue
                 ? "Claude Code will read this when its current tools finish or its next response starts"
                 : "Waiting for the current turn to take this follow-up";
           row.append(status);
-          if (message.status === "uncertain") {
+          if (message.status === "uncertain" && !claudeQueue) {
             row.append(
               actionRow(
                 paneButton("Check delivery", () =>

@@ -39,6 +39,9 @@ export interface BrowserPane {
   kind: "browser";
   browserId: string;
 }
+export type PageSubmissionStatus =
+  "queued" | "sending" | "completed" | "uncertain";
+
 export interface BrowserState {
   certificateOffer?: string;
   temporaryCertificate?: boolean;
@@ -54,7 +57,7 @@ export interface BrowserState {
     submission?: {
       id: string;
       payload: unknown;
-      status: "sending" | "completed" | "uncertain";
+      status: PageSubmissionStatus;
     };
   };
   lastSuccessfulUrl?: string;
@@ -180,6 +183,7 @@ export interface PendingPermission {
 export interface QueuedMessage {
   editing?: boolean;
   id: string;
+  pageId?: string;
   text: string;
   images?: import("./providers/types").ImageAttachment[];
   skills?: Array<{ name: string; path: string }>;
@@ -188,6 +192,7 @@ export interface QueuedMessage {
     nativeTurnId: string;
     localTurnId: string;
     draftVersion?: string;
+    ownerStopped?: boolean;
   };
 }
 

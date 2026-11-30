@@ -11,6 +11,7 @@ import {
   hasRunningBackground,
 } from "../conversation-actions";
 import { conversationLabel } from "../message-label";
+import type { BoundSubmission } from "../agent-pages";
 import { parseProviderCommand } from "../provider-commands";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -47,6 +48,7 @@ import {
 import {
   claudeHandoffArgs,
   findClaudeSession,
+  readClaudeFollowup,
   readClaudeSession,
 } from "../providers/claude-native";
 import type {
@@ -56,6 +58,7 @@ import type {
   WorkspaceState,
   TerminalState,
   OperationRequest,
+  PageSubmissionStatus,
 } from "../types";
 import { ApplicationStateStore } from "./state";
 import type {
@@ -67,10 +70,11 @@ import type { TerminalApplicationService } from "./terminal-service";
 import { requiredString, providerId, object } from "./request";
 export interface ConversationViewPort {
   show(id: string): Promise<unknown>;
-  finishPage(
-    request: OperationRequest,
+  updatePageResponse(
     conversationId: string,
-    status: "completed" | "uncertain",
+    pageId: string,
+    submissionId: string,
+    status: PageSubmissionStatus,
   ): void;
 }
 const queuedApprovalPending = new Error("A Claude Code approval is pending");
@@ -93,13 +97,57 @@ export class ConversationApplicationService {
     // Let native completion handlers release their active turn first.
     setTimeout(() => void this.drainQueue(id), 0);
   }
+  async enqueuePageResponse(response: BoundSubmission): Promise<void> {
+    const { pageId, workspaceId, conversationId, submissionId, payload } =
+      response;
+    await this.store.change(() => {
+      const browser = this.store.data.browsers.find(
+        (item) => item.id === pageId,
+      );
+      const page = browser?.agentPage;
+      const conversation = this.store.conversation(conversationId);
+      if (
+        !page ||
+        browser.workspaceId !== workspaceId ||
+        page.conversationId !== conversationId
+      )
+        throw new Error("Wrong page origin");
+      if (page.submission)
+        throw new Error("Page already submitted or uncertain; do not resend");
+      if (
+        this.store.closing ||
+        conversation.handoffTerminalId ||
+        conversation.transfer
+      )
+        throw new Error("Origin conversation is unavailable");
+      if ((conversation.queuedMessages?.length ?? 0) >= 100)
+        throw new Error("Message queue is full");
+      (conversation.queuedMessages ??= []).push({
+        id: submissionId,
+        pageId,
+        text: JSON.stringify({ pageId, submissionId, response: payload }),
+        status: "queued",
+      });
+      page.error = undefined;
+      page.submission = { id: submissionId, payload, status: "queued" };
+      if (conversation.status === "failed") conversation.queuePaused = true;
+    });
+    this.scheduleQueue(conversationId);
+  }
+
   private async drainQueue(id: string): Promise<void> {
     const conversation = this.store.data.conversations.find((c) => c.id === id);
     const message = conversation?.queuedMessages?.[0];
-    if (!conversation || !message || this.drainingQueues.has(id)) return;
+    if (
+      this.store.closing ||
+      !conversation ||
+      !message ||
+      this.drainingQueues.has(id)
+    )
+      return;
     const adapter = this.controllers.get(id);
     const nativeTurnId =
-      conversation.provider === "claude"
+      conversation.provider === "claude" && !message.pageId
         ? adapter?.activeTurnIdentity()
         : undefined;
     const localTurnId = this.currentTurn(conversation);
@@ -121,6 +169,7 @@ export class ConversationApplicationService {
       this.controllers.get(id) === adapter &&
       adapter!.activeTurnIdentity() === steering.nativeTurnId;
     const canAdmit = () =>
+      !this.store.closing &&
       this.isCurrent(conversation) &&
       !conversation.queuePaused &&
       !conversation.handoffTerminalId &&
@@ -138,6 +187,13 @@ export class ConversationApplicationService {
       const admitted = await this.store.change(() => {
         if (!canAdmit()) return false;
         message.status = "sending";
+        if (message.pageId)
+          this.views.updatePageResponse(
+            id,
+            message.pageId,
+            message.id,
+            "sending",
+          );
         if (steering) message.steering = steering;
         return true;
       });
@@ -177,7 +233,16 @@ export class ConversationApplicationService {
         const current = conversation.queuedMessages?.find(
           (m) => m.id === message.id,
         );
-        if (current) current.status = current.steering ? "uncertain" : "queued";
+        if (current) {
+          current.status = current.steering ? "uncertain" : "queued";
+          if (current.pageId)
+            this.views.updatePageResponse(
+              id,
+              current.pageId,
+              current.id,
+              "queued",
+            );
+        }
         if (error !== queuedApprovalPending) {
           conversation.queuePaused = true;
           conversation.error = `Message remains queued: ${error instanceof Error ? error.message : String(error)}`;
@@ -203,12 +268,20 @@ export class ConversationApplicationService {
     conversation: ConversationState,
     request: OperationRequest,
     pause: boolean,
+    delivered = false,
   ): void {
     const message = conversation.queuedMessages?.find(
       (m) => m.id === request.queuedMessageId,
     );
     if (message) {
-      if (pause) message.status = "uncertain";
+      if (message.pageId)
+        this.views.updatePageResponse(
+          conversation.id,
+          message.pageId,
+          message.id,
+          delivered ? "completed" : "uncertain",
+        );
+      if (pause && !message.pageId) message.status = "uncertain";
       else
         conversation.queuedMessages = conversation.queuedMessages!.filter(
           (m) => m !== message,
@@ -475,6 +548,11 @@ export class ConversationApplicationService {
       disposals.push(this.detached?.owner.stop());
     }
     await Promise.all(disposals);
+    for (const conversation of this.store.data.conversations) {
+      const controller = this.controllers.get(conversation.id);
+      if (controller instanceof ClaudeAdapter)
+        this.markClaudeFollowupOwnerStopped(conversation, controller);
+    }
     this.controllers.clear();
   }
   private draftCwd(workspace: WorkspaceState, paneId: string): string {
@@ -1213,6 +1291,10 @@ export class ConversationApplicationService {
         this.controllers.delete(conversation.id);
       delete conversation.detachedOwner;
       this.assertCurrent(conversation);
+      if (existing instanceof ClaudeAdapter) {
+        this.markClaudeFollowupOwnerStopped(conversation, existing);
+        await this.reconcileClaudeFollowup(conversation);
+      }
     }
     await this.recoverIdleClaudeSubmission(conversation);
     const adapter = await this.adapterFor(
@@ -1601,29 +1683,29 @@ export class ConversationApplicationService {
     )
       throw new Error("Claude Code already saved that prompt.");
     this.assertStableClaudePermissions(conversation.id);
-    if (!fromQueue && request.pageId && this.isActive(conversation.id))
-      throw new Error("Origin conversation is busy");
+    const directCodexSend = trustedUi && conversation.provider === "codex";
     if (
-      trustedUi &&
       !fromQueue &&
-      !request.pageId &&
-      conversation.provider === "codex"
-    ) {
-      if (
-        conversation.queuedMessages?.some(
-          (item) =>
-            item.steering &&
-            item.text === text &&
-            (item.images ?? []).length === images.length &&
-            (item.images ?? []).every(
-              (image, index) =>
-                image.data === images[index]?.data &&
-                image.mimeType === images[index]?.mimeType &&
-                image.reference === images[index]?.reference,
-            ),
-        )
+      (directCodexSend || conversation.provider === "claude") &&
+      conversation.queuedMessages?.some(
+        (item) =>
+          item.steering &&
+          item.text === text &&
+          (item.images ?? []).length === images.length &&
+          (item.images ?? []).every(
+            (image, index) =>
+              image.data === images[index]?.data &&
+              image.mimeType === images[index]?.mimeType &&
+              image.reference === images[index]?.reference,
+          ),
       )
-        throw new Error("Check the pending follow-up before sending it again");
+    )
+      throw new Error(
+        conversation.provider === "claude"
+          ? "This follow-up is already pending. Cod is checking its delivery."
+          : "Check the pending follow-up before sending it again",
+      );
+    if (directCodexSend && !fromQueue) {
       const adapter = this.controllers.get(conversation.id);
       const nativeTurnId = adapter?.activeTurnIdentity();
       const localTurnId = this.currentTurn(conversation);
@@ -1706,7 +1788,7 @@ export class ConversationApplicationService {
       const adapter = await this.applyClaudePermissionPreference(
         conversation,
         await this.ensureController(conversation),
-        trustedUi && !fromQueue && !questionId && !request.pageId,
+        trustedUi && !fromQueue && !questionId,
       );
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
@@ -1774,8 +1856,6 @@ export class ConversationApplicationService {
             }
           : undefined,
       );
-      const finishPage = (status: "completed" | "uncertain") =>
-        this.views.finishPage(request, conversation.id, status);
       void turn.then(
         (outcome) => {
           if (this.store.closing) return;
@@ -1791,7 +1871,6 @@ export class ConversationApplicationService {
             this.finishTurn(conversation, outcome.status);
             this.activeTurns.delete(conversation.id);
           }
-          finishPage("completed");
           if (questionId && outcome.status === "completed")
             this.releaseQuestionAnswer(conversation, questionId);
           if (outcome.status === "cancelled") conversation.queuePaused = true;
@@ -1799,12 +1878,13 @@ export class ConversationApplicationService {
             conversation,
             fromQueue ? request : { op: "" },
             fromQueue && conversation.provider === "claude" && !nativeAccepted,
+            outcome.status === "completed" &&
+              (conversation.provider !== "claude" || nativeAccepted),
           );
           this.store.schedulePersist(true);
         },
         (error) => {
           if (this.store.closing) return;
-          finishPage("uncertain");
           if (this.turnClocks.get(conversation.id)?.id !== turnId) return;
           this.finishTurn(conversation, "failed");
           this.activeTurns.delete(conversation.id);
@@ -2080,6 +2160,72 @@ export class ConversationApplicationService {
     }
   }
 
+  private markClaudeFollowupOwnerStopped(
+    conversation: ConversationState,
+    controller: ClaudeAdapter,
+  ) {
+    for (const message of conversation.queuedMessages ?? []) {
+      if (!message.steering || !controller.offeredFollowup(message.id))
+        continue;
+      message.steering.ownerStopped = true;
+      message.status = "uncertain";
+    }
+  }
+
+  private async reconcileClaudeFollowup(
+    conversation: ConversationState,
+    message = conversation.queuedMessages?.find(
+      (item) => item.steering && item.status === "uncertain",
+    ),
+  ): Promise<{ status: "delivered" | "queued" | "uncertain" }> {
+    const steering = message?.steering;
+    if (!message || !steering) return { status: "delivered" };
+    let saved: boolean | undefined;
+    const adapter = this.controllers.get(conversation.id);
+    try {
+      if (
+        adapter instanceof ClaudeAdapter &&
+        adapter.offeredFollowup(message.id)
+      ) {
+        saved = Boolean(
+          await adapter.findSteeredItem(steering.nativeTurnId, message.id),
+        );
+      } else {
+        saved = await readClaudeFollowup(
+          conversation.cwd,
+          conversation.nativeId,
+          message.id,
+        );
+        // An unclean exit or a missing transcript cannot prove non-delivery.
+        if (saved === false && !steering.ownerStopped) saved = undefined;
+      }
+    } catch {
+      // The live controller or its saved history cannot yet determine delivery.
+    }
+
+    if (saved === undefined) return { status: "uncertain" };
+    const result = await this.store.change(() => {
+      if (!this.isCurrent(conversation))
+        return { status: "uncertain" } as const;
+      if (!conversation.queuedMessages?.includes(message))
+        return { status: "delivered" } as const;
+      if (message.steering !== steering || message.status !== "uncertain")
+        return { status: "uncertain" } as const;
+      if (saved) {
+        this.recordSteeredItem(conversation, message, message.id);
+        return { status: "delivered" } as const;
+      }
+      if (this.controllers.get(conversation.id) !== adapter)
+        return { status: "uncertain" } as const;
+      delete message.steering;
+      message.status = "queued";
+      conversation.queuePaused = true;
+      return { status: "queued" } as const;
+    });
+    if (result.status === "delivered") this.scheduleQueue(conversation.id);
+    return result;
+  }
+
   private async checkSteeredMessage(request: OperationRequest) {
     const conversation = this.store.conversation(requiredString(request, "id"));
     const id = requiredString(request, "messageId");
@@ -2090,6 +2236,8 @@ export class ConversationApplicationService {
       this.steering.has(conversation.id)
     )
       throw new Error("There is no uncertain follow-up to check");
+    if (conversation.provider === "claude")
+      return this.reconcileClaudeFollowup(conversation, message);
     const { nativeTurnId } = message.steering;
     const adapter = await this.ensureController(conversation);
     const itemId = await adapter.findSteeredItem(nativeTurnId, id);
@@ -2136,7 +2284,7 @@ export class ConversationApplicationService {
     );
     if (!pending) return;
     // The native input can miss this tool boundary and be consumed by another
-    // response. Let its receipt settle before offering a delivery check.
+    // response. Let its receipt settle before consulting its history.
     setTimeout(() => {
       if (
         !this.isCurrent(conversation) ||
@@ -2147,12 +2295,26 @@ export class ConversationApplicationService {
       pending.status = "uncertain";
       this.store.notify();
       this.store.schedulePersist(true);
+      this.scheduleClaudeFollowupCheck(conversation);
     }, 5000).unref();
+  }
+
+  private scheduleClaudeFollowupCheck(conversation: ConversationState): void {
+    // Allow the result handler to release the turn and commit any native receipt.
+    setTimeout(() => {
+      if (this.isCurrent(conversation))
+        void this.reconcileClaudeFollowup(conversation).catch(() => undefined);
+    }, 0).unref();
   }
 
   private markSteerUncertain(conversation: ConversationState): void {
     for (const message of conversation.queuedMessages ?? [])
       if (message.steering) message.status = "uncertain";
+    if (
+      conversation.provider === "claude" &&
+      conversation.queuedMessages?.some((message) => message.steering)
+    )
+      this.scheduleClaudeFollowupCheck(conversation);
   }
 
   private async sendToolResult(
@@ -2890,6 +3052,8 @@ export class ConversationApplicationService {
               (m) => m.id === requiredString(request, "messageId"),
             );
             if (!message) throw new Error("Queued message not found");
+            if (message.pageId)
+              throw new Error("A queued page response is read-only");
             if (message.status === "sending" || message.steering)
               throw new Error(
                 "Check the follow-up delivery before changing this message",
@@ -3007,6 +3171,8 @@ export class ConversationApplicationService {
           for (const message of conversation.queuedMessages)
             if (message.status === "sending") message.status = "uncertain";
         }
+        if (conversation.provider === "claude")
+          await this.reconcileClaudeFollowup(conversation);
         if (conversation.claudeSubmission) {
           try {
             await this.recoverClaudeSubmission(conversation);
