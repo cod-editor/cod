@@ -1677,6 +1677,12 @@ export function createConversationViews({
         const row = document.createElement("div");
         row.className = "queued-message";
         row.dataset.focusKey = `queued:${message.id}`;
+        if (message.pageId) {
+          row.textContent =
+            structuredMessageLabel(message.text, getState()) ?? "Page response";
+          queue.append(row);
+          continue;
+        }
         if (message.steering || message.status === "sending") {
           const preview = document.createElement("div");
           preview.className = "queued-message-text";

@@ -33,14 +33,20 @@ import { app, shell, type BrowserWindow, type Session } from "electron";
 import { BrowserService, type BrowserEvent } from "../browser";
 import type { CertificateIdentity } from "../browser/temporary-certificate";
 import { faviconOrigin } from "../browser/favicon-origin";
-import { AgentPageService, resolveAgentPageFile } from "../agent-pages";
+import {
+  AgentPageService,
+  resolveAgentPageFile,
+  type BoundSubmission,
+} from "../agent-pages";
 import { BrowserAddons } from "../browser-addons";
+import { registeredPageRecords } from "../agent-pages/submissions";
 import type {
   BrowserState,
   BrowserLayout,
   BrowserRectangle,
   BrowserModalCover,
   OperationRequest,
+  PageSubmissionStatus,
 } from "../types";
 import { ApplicationStateStore } from "./state";
 import { requiredString } from "./request";
@@ -49,8 +55,7 @@ const siteZoomSteps = [
 ];
 
 export interface BrowserConversationPort {
-  isActive(id: string): boolean;
-  send(request: OperationRequest): Promise<{ id: string; status: string }>;
+  enqueuePageResponse(response: BoundSubmission): Promise<void>;
 }
 export class BrowserApplicationService {
   private sitePermissions?: SitePermissions;
@@ -125,59 +130,11 @@ export class BrowserApplicationService {
         if (record?.agentPage) record.visible = visible;
       },
       onSubmit: async (submission) => {
-        const browser = this.browser(submission.pageId);
-        await this.store.serialize(async () => {
-          if (
-            !browser.agentPage ||
-            browser.agentPage.conversationId !== submission.conversationId
-          )
-            throw new Error("Wrong page origin");
-          if (browser.agentPage.submission)
-            throw new Error(
-              "Page already submitted or uncertain; do not resend",
-            );
-          if (this.conversations.isActive(submission.conversationId)) {
-            browser.agentPage.error =
-              "Origin conversation is busy. Response was not sent; try again after it finishes.";
-            await this.store.persist();
-            this.store.notify();
-            throw new Error(browser.agentPage.error);
-          }
-          browser.agentPage.error = undefined;
-          browser.agentPage.submission = {
-            id: submission.submissionId,
-            payload: submission.payload,
-            status: "sending",
-          };
-          try {
-            await this.store.persist();
-          } catch (error) {
-            browser.agentPage.submission = undefined;
-            throw error;
-          }
-          this.store.notify();
-        });
-        try {
-          await this.conversations.send({
-            op: "conversation.send",
-            id: submission.conversationId,
-            pageId: submission.pageId,
-            submissionId: submission.submissionId,
-            text: JSON.stringify({
-              pageId: submission.pageId,
-              submissionId: submission.submissionId,
-              response: submission.payload,
-            }),
-          });
-        } catch (error) {
-          // sendConversation throws only before native turn dispatch; asynchronous
-          // turn failures are marked uncertain by its completion handler below.
-          browser.agentPage!.submission = undefined;
-          browser.agentPage!.error = `Response was not sent: ${error instanceof Error ? error.message : String(error)}`;
-          await this.store.serialize(() => this.store.persist());
-          this.store.notify();
-          throw error;
-        }
+        await this.conversations.enqueuePageResponse(submission);
+        const browser = this.store.data.browsers.find(
+          (item) => item.id === submission.pageId,
+        );
+        if (browser) this.syncPageSubmission(browser);
       },
     });
     for (const browser of this.store.data.browsers.filter(
@@ -217,18 +174,7 @@ export class BrowserApplicationService {
     record.url = page.url;
     record.error = undefined;
     record.loading = false;
-    if (record.agentPage.submission?.status === "sending")
-      record.agentPage.submission.status = "uncertain";
-    const syncSubmission = () => {
-      if (
-        !this.store.closing &&
-        this.agentPages?.list().some((page) => page.id === record.id)
-      )
-        this.agentPages.setSubmissionState(
-          record.id,
-          record.agentPage?.submission?.status ?? null,
-        );
-    };
+    const syncSubmission = () => this.syncPageSubmission(record);
     const contents = this.agentPages.getWebContents(record.id);
     contents.on("did-finish-load", syncSubmission);
     this.routeNativeKeys(contents, record.id, "agent-page");
@@ -1582,27 +1528,30 @@ export class BrowserApplicationService {
         this.agentPages?.setVisible(item.id, false);
   }
 
-  finishPage(
-    request: OperationRequest,
+  private syncPageSubmission(browser: BrowserState): void {
+    if (!this.store.closing && this.agentPages?.has(browser.id))
+      this.agentPages.setSubmissionState(
+        browser.id,
+        browser.agentPage?.submission?.status ?? null,
+      );
+  }
+
+  updatePageResponse(
     conversationId: string,
-    status: "completed" | "uncertain",
+    pageId: string,
+    submissionId: string,
+    status: PageSubmissionStatus,
   ): void {
-    if (typeof request.pageId !== "string") return;
-    const browser = this.store.data.browsers.find(
-      (item) => item.id === request.pageId,
-    );
-    if (
-      browser?.agentPage?.submission &&
-      browser.agentPage.submission.id === request.submissionId &&
-      browser.agentPage.conversationId === conversationId
-    ) {
-      browser.agentPage.submission.status = status;
+    for (const browser of registeredPageRecords(this.store.data)) {
       if (
-        !this.store.closing &&
-        this.agentPages?.list().some((page) => page.id === browser.id)
+        browser.id !== pageId ||
+        browser.agentPage?.conversationId !== conversationId ||
+        browser.agentPage.submission?.id !== submissionId
       )
-        this.agentPages.setSubmissionState(browser.id, status);
-      this.store.notify();
+        continue;
+      browser.agentPage.submission.status = status;
+      this.syncPageSubmission(browser);
+      return;
     }
   }
 
@@ -2028,11 +1977,5 @@ export class BrowserApplicationService {
       default:
         throw new Error("Unknown browser operation");
     }
-  }
-
-  restoreSubmissions(): void {
-    for (const browser of this.store.data.browsers)
-      if (browser.agentPage?.submission?.status === "sending")
-        browser.agentPage.submission.status = "uncertain";
   }
 }

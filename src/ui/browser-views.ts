@@ -646,15 +646,30 @@ export function createBrowserViews(
     const message = container.querySelector<HTMLElement>(".browser-status")!;
     if (record.agentPage) {
       message.setAttribute("aria-label", "Agent page status");
-      const status = record.agentPage.submission?.status;
-      message.textContent =
-        status === "sending"
-          ? "Sending response"
-          : status === "completed"
-            ? "Response sent"
-            : status === "uncertain"
-              ? "Delivery uncertain. Do not resend the response."
-              : (record.agentPage.error ?? record.error ?? "");
+      const { submission, conversationId, error } = record.agentPage;
+      switch (submission?.status) {
+        case "queued": {
+          const origin = getState().conversations.find(
+            ({ id }) => id === conversationId,
+          );
+          message.textContent = origin?.queuePaused
+            ? "Response queued. Continue the queue in the chat."
+            : "Response queued";
+          break;
+        }
+        case "sending":
+          message.textContent = "Sending response";
+          break;
+        case "completed":
+          message.textContent = "Response sent";
+          break;
+        case "uncertain":
+          message.textContent =
+            "Delivery uncertain. Do not resend the response.";
+          break;
+        default:
+          message.textContent = error ?? record.error ?? "";
+      }
     }
     message.hidden = !message.textContent;
   }

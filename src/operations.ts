@@ -1,4 +1,5 @@
 import { defaultSearchEngine } from "./browser/address";
+import { suspendPageResponses } from "./agent-pages/submissions";
 import { SettingsService } from "./application/settings-service";
 import type { ClaudeApiSettings } from "./application/claude-api-settings";
 import { IntegrationApplicationService } from "./application/integration-service";
@@ -54,8 +55,8 @@ export class ApplicationOperations {
       this.browsers.openBrowser(request),
     );
     this.browserHost = createBrowserHost?.(this.store, {
-      isActive: (id) => this.conversations.isActive(id),
-      send: (request) => this.conversations.sendConversation(request),
+      enqueuePageResponse: (response) =>
+        this.conversations.enqueuePageResponse(response),
     });
     this.store.onDidChange = (state) =>
       this.onDidChange?.(this.withDesktopState(state));
@@ -67,8 +68,13 @@ export class ApplicationOperations {
       this.terminals,
       {
         show: (id) => this.workspaces.handle({ op: "conversation.show", id }),
-        finishPage: (request, id, status) =>
-          this.browserHost?.finishPage(request, id, status),
+        updatePageResponse: (id, pageId, submissionId, status) =>
+          this.browserHost?.updatePageResponse(
+            id,
+            pageId,
+            submissionId,
+            status,
+          ),
       },
       this.browserHost &&
         (process.platform === "darwin" || process.platform === "linux")
@@ -171,9 +177,9 @@ export class ApplicationOperations {
       await this.store.change(() =>
         this.workspaces.createWorkspace("Untitled"),
       );
+    suspendPageResponses(this.store.data);
     await this.conversations.restoreInterrupted();
     await this.files.restoreIdentity();
-    this.browserHost?.restoreSubmissions();
     this.terminals.restoreAll();
     await this.reviews.reconcileOrigins();
     await this.reviews.refreshReviews();

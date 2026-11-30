@@ -456,15 +456,15 @@ test("Registered local form binds its real isolated view to one origin conversat
   expect((await shell.inspect(origin.id)).nativeId).toBeTruthy();
 });
 
-test("Artifact busy rejection stays editable and an admitted provider failure stays uncertain across restart", async () => {
-  const workspace = await shell.create("Artifact retry boundaries");
+async function openResponseForm() {
+  const workspace = await shell.create("Artifact response boundaries");
   const chat = await shell.newChat(workspace, "codex");
-  const file = path.join(shell.folders[0], "retry-form.html");
+  const file = path.join(shell.folders[0], "response-form.html");
   await writeFile(
     file,
-    `<!doctype html><h1>Retry form</h1><form><label>Answer<input name="answer"></label><button>Submit response</button></form><output aria-label="Result"></output><script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();document.querySelector('output').textContent=JSON.stringify(await codPage.submit({answer:document.querySelector('input').value}))}</script>`,
+    `<!doctype html><h1>Example report</h1><form><label>Comment <input name="comment"></label><button>Send comments</button></form><output aria-label="Result"></output><script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();document.querySelector('output').textContent=JSON.stringify(await codPage.submit({comment:document.querySelector('input').value}))}</script>`,
   );
-  const opened = await shell.cli<{ id: string }>(
+  const opened = await shell.cli<{ id: string; paneId: string }>(
     "page",
     "open",
     "--workspace",
@@ -475,53 +475,176 @@ test("Artifact busy rejection stays editable and an admitted provider failure st
     file,
   );
   const inspect = () =>
-    shell.cli<{ url: string; agentPage: { submission?: { status: string } } }>(
-      "browser",
-      "inspect",
-      "--id",
-      opened.id,
-    );
-  let page: Page | undefined;
+    shell.cli<{
+      url: string;
+      agentPage: { submission?: { id: string; status: string } };
+    }>("browser", "inspect", "--id", opened.id);
   const locate = async () => {
-    const record = await inspect();
+    const { url } = await inspect();
+    let page: Page | undefined;
     await expect
       .poll(() => {
         page = shell
           .app!.context()
           .pages()
-          .find((candidate) => candidate.url() === record.url);
+          .find((candidate) => candidate.url() === url);
         return !!page;
       })
       .toBe(true);
     await expect(
-      page!.getByRole("heading", { name: "Retry form" }),
+      page!.getByRole("heading", { name: "Example report" }),
     ).toBeVisible();
+    return page!;
   };
-  await locate();
-  await shell.send(chat.id, "[hold] Existing task");
-  await page!.getByLabel("Answer").fill("unsent while busy");
-  await page!.getByRole("button", { name: "Submit response" }).click();
-  await expect(page!.getByLabel("Result")).toContainText('"ok":false');
-  expect((await inspect()).agentPage.submission).toBeUndefined();
-  await expect(page!.getByLabel("Answer")).toBeEditable();
-  expect(await shell.prompts()).toHaveLength(1);
-  await shell.cli("conversation", "interrupt", "--id", chat.id);
+  return { workspace, chat, opened, inspect, locate };
+}
+
+async function sendResponse(page: Page, comment: string) {
+  await page.getByLabel("Comment").fill(comment);
+  await page.getByRole("button", { name: "Send comments" }).click();
+  await expect(page.getByLabel("Result")).toContainText('"ok":true');
+}
+
+test("Artifact responses queue while an approval is pending and reach the bound chat once", async ({}, info) => {
+  const { chat, opened, inspect, locate } = await openResponseForm();
+  const page = await locate();
+  await shell.send(chat.id, "[approve] Existing task");
   await expect
     .poll(async () => (await shell.inspect(chat.id)).status)
-    .toBe("ready");
-  await page!.getByLabel("Answer").fill("[crash] admitted response");
-  await page!.getByRole("button", { name: "Submit response" }).click();
+    .toBe("waiting");
+  await sendResponse(page, "Add filters to the example report");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-cod-submission",
+    "queued",
+  );
+  await expect(page.getByLabel("Comment")).not.toBeEditable();
+  const status = shell.pane(opened.paneId).getByLabel("Agent page status");
+  await expect(status).toHaveText("Response queued");
+  await shell.page.screenshot({
+    path: info.outputPath("registered-page-response-queued.png"),
+  });
+  await page.screenshot({
+    path: info.outputPath("registered-page-response-form-locked.png"),
+  });
+  expect(
+    await page.evaluate(() =>
+      (window as any).codPage.submit({ comment: "duplicate" }),
+    ),
+  ).toMatchObject({ ok: false });
+  const submission = (await inspect()).agentPage.submission!;
+  expect(submission.status).toBe("queued");
+  expect(await shell.prompts()).toHaveLength(1);
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-cod-submission",
+    "queued",
+  );
+  await expect(page.getByLabel("Comment")).not.toBeEditable();
+  expect((await inspect()).agentPage.submission).toEqual(submission);
+
+  const approval = (await shell.inspect(chat.id)).pendingPermissions[0];
+  await shell.cli(
+    "conversation",
+    "permission",
+    "--id",
+    chat.id,
+    "--request-id",
+    approval.id,
+    "--option-id",
+    approval.options.find((option) => option.label === "Allow once")!.id,
+  );
+  await expect
+    .poll(async () => (await inspect()).agentPage.submission)
+    .toMatchObject({ id: submission.id, status: "completed" });
+  await expect(status).toHaveText("Response sent");
+  const prompts = await shell.prompts();
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1].nativeId).toBe(chat.nativeId);
+  expect(JSON.stringify(prompts[1].message)).toContain(
+    "Add filters to the example report",
+  );
+});
+
+for (const recovery of ["app restart", "workspace reopen"] as const) {
+  test(`A queued artifact response survives ${recovery} and continues once from the origin chat`, async () => {
+    const { workspace, chat, opened, inspect, locate } =
+      await openResponseForm();
+    let page = await locate();
+    await shell.send(chat.id, "[hold] Existing task");
+    await sendResponse(page, "Keep keyboard navigation in the example");
+    const submission = (await inspect()).agentPage.submission!;
+    expect(submission.status).toBe("queued");
+    expect(await shell.prompts()).toHaveLength(1);
+    if (recovery === "app restart") {
+      await shell.quitWithChoice("Stop");
+      await shell.start();
+    } else {
+      await shell.cli(
+        "workspace",
+        "close",
+        "--id",
+        workspace,
+        "--force",
+        "true",
+      );
+      await shell.cli("workspace", "reopen", "--id", workspace);
+    }
+    page = await locate();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-cod-submission",
+      "queued",
+    );
+    await expect(page.getByLabel("Comment")).not.toBeEditable();
+    await expect(
+      shell.pane(opened.paneId).getByLabel("Agent page status"),
+    ).toHaveText("Response queued. Continue the queue in the chat.");
+    expect(await shell.prompts()).toHaveLength(1);
+
+    await shell.cli(
+      "pane",
+      "focus",
+      "--workspace",
+      workspace,
+      "--id",
+      chat.paneId,
+    );
+    const pane = shell.pane(chat.paneId);
+    await expect(pane.getByLabel("Queued messages")).toContainText(
+      "Response to response-form.html",
+    );
+    await pane.getByRole("button", { name: "Continue queue" }).click();
+    await expect
+      .poll(async () => (await inspect()).agentPage.submission)
+      .toMatchObject({ id: submission.id, status: "completed" });
+    const prompts = await shell.prompts();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1].nativeId).toBe(chat.nativeId);
+    expect(JSON.stringify(prompts[1].message)).toContain(
+      "Keep keyboard navigation in the example",
+    );
+  });
+}
+test("An admitted artifact response with uncertain delivery never replays across restart", async () => {
+  const { inspect, locate } = await openResponseForm();
+  let page = await locate();
+  await sendResponse(page, "[crash] admitted response");
   await expect
     .poll(async () => (await inspect()).agentPage.submission?.status)
     .toBe("uncertain");
-  await expect(page!.getByLabel("Answer")).not.toBeEditable();
-  expect(await shell.prompts()).toHaveLength(2);
+  await expect(page.getByLabel("Comment")).not.toBeEditable();
+  expect(await shell.prompts()).toHaveLength(1);
   await shell.stop();
   await shell.start();
-  await locate();
+  page = await locate();
   expect((await inspect()).agentPage.submission?.status).toBe("uncertain");
-  await expect(page!.getByLabel("Answer")).not.toBeEditable();
-  expect(await shell.prompts()).toHaveLength(2);
+  await expect(page.getByLabel("Comment")).not.toBeEditable();
+  expect(
+    await page.evaluate(() =>
+      (window as any).codPage.submit({ comment: "duplicate" }),
+    ),
+  ).toMatchObject({ ok: false });
+  expect(await shell.prompts()).toHaveLength(1);
 });
 
 test("Registered report links and CLI navigation preserve the origin and isolate linked documents", async () => {
