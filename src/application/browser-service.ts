@@ -117,6 +117,13 @@ export class BrowserApplicationService {
       window,
       session,
       preloadPath: path.join(__dirname, "agent-page-preload.cjs"),
+      onVisibilityChange: (id, visible) => {
+        // Native focus and pointer routing read this record for both kinds of page.
+        const record = this.store.data.browsers.find(
+          (browser) => browser.id === id,
+        );
+        if (record?.agentPage) record.visible = visible;
+      },
       onSubmit: async (submission) => {
         const browser = this.browser(submission.pageId);
         await this.store.serialize(async () => {

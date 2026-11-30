@@ -56,6 +56,7 @@ interface Options {
   session: Session;
   preloadPath: string;
   onSubmit: (submission: BoundSubmission) => Promise<void> | void;
+  onVisibilityChange?: (id: string, visible: boolean) => void;
 }
 interface Record {
   id: string;
@@ -484,6 +485,7 @@ export class AgentPageService {
     const page = this.page(id);
     page.view.setVisible(visible);
     page.visible = visible;
+    this.options.onVisibilityChange?.(id, visible);
   }
   focus(id: string) {
     const page = this.page(id);

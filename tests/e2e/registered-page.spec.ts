@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
+import { execFile } from "node:child_process";
 import { rename, symlink, writeFile } from "node:fs/promises";
+import { promisify } from "node:util";
 import type { AppState } from "../../src/types";
 import path from "node:path";
 import { ChatApp } from "./helpers/chat-fixture/harness";
@@ -11,6 +13,135 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => {
   await shell?.cleanup();
+});
+
+test("A native click gives an inactive registered split keyboard focus", async () => {
+  test.skip(process.platform !== "linux", "Requires the isolated X11 desktop");
+  const workspace = await shell.create("Example split");
+  const chat = await shell.newChat(workspace, "codex");
+  await shell.cli(
+    "pane",
+    "split",
+    "--workspace",
+    workspace,
+    "--id",
+    chat.paneId,
+    "--direction",
+    "right",
+  );
+  const file = path.join(shell.folders[0], "example-page.html");
+  await writeFile(
+    file,
+    `<!doctype html><title>Example report</title><button>Select phrase</button><p>Quiet lantern</p><script>
+    const phrase = document.querySelector('p');
+    document.querySelector('button').addEventListener('click', () => {
+      const range = document.createRange();
+      range.selectNodeContents(phrase);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    document.addEventListener('copy', event => {
+      event.preventDefault();
+      document.body.dataset.copied = String(getSelection().toString() === phrase.textContent);
+    });
+  </script>`,
+  );
+  const registered = await shell.cli<{ id: string; paneId: string }>(
+    "page",
+    "open",
+    "--workspace",
+    workspace,
+    "--conversation",
+    chat.id,
+    "--path",
+    file,
+  );
+  const inspect = () =>
+    shell.cli<{ url: string; visible: boolean }>(
+      "browser",
+      "inspect",
+      "--id",
+      registered.id,
+    );
+  const { url } = await inspect();
+  let page: Page | undefined;
+  await expect
+    .poll(() => {
+      page = shell
+        .app!.context()
+        .pages()
+        .find((candidate) => candidate.url() === url);
+      return Boolean(page);
+    })
+    .toBe(true);
+  const viewport = shell
+    .pane(registered.paneId)
+    .getByRole("region", { name: "Browser content" });
+  const button = page!.getByRole("button", { name: "Select phrase" });
+  const composer = shell.pane(chat.paneId).locator(".composer textarea");
+  await expect(composer).toBeVisible();
+  const bounds = await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].getContentBounds(),
+  );
+  const run = promisify(execFile);
+  const click = (x: number, y: number) =>
+    run("xdotool", [
+      "mousemove",
+      "--sync",
+      String(Math.round(bounds.x + x)),
+      String(Math.round(bounds.y + y)),
+      "click",
+      "1",
+    ]);
+  const chatBox = (await composer.boundingBox())!;
+  await click(chatBox.x + 12, chatBox.y + 12);
+  await expect(composer).toBeFocused();
+  await expect
+    .poll(async () => (await shell.workspace(workspace)).activePaneId)
+    .toBe(chat.paneId);
+
+  const slot = (await viewport.boundingBox())!;
+  const control = (await button.boundingBox())!;
+  await click(
+    slot.x + control.x + control.width / 2,
+    slot.y + control.y + control.height / 2,
+  );
+  await expect
+    .poll(() => page!.evaluate(() => getSelection()?.toString()))
+    .toBe("Quiet lantern");
+  await run("xdotool", ["key", "ctrl+c"]);
+  await expect(page!.locator("body")).toHaveAttribute("data-copied", "true");
+  await expect
+    .poll(async () => (await shell.workspace(workspace)).activePaneId)
+    .toBe(registered.paneId);
+  await expect.poll(async () => (await inspect()).visible).toBe(true);
+
+  const nativeFocus = () =>
+    shell.app!.evaluate(
+      ({ webContents }, url) =>
+        webContents.getFocusedWebContents()?.getURL() === url,
+      url,
+    );
+  await expect.poll(nativeFocus).toBe(true);
+  await run("xdotool", ["key", "ctrl+comma"]);
+  const settings = shell.page.getByRole("dialog", {
+    name: "Settings",
+    exact: true,
+  });
+  await expect(settings).toBeVisible();
+  await expect.poll(async () => (await inspect()).visible).toBe(false);
+  await expect.poll(nativeFocus).toBe(false);
+  await run("xdotool", ["key", "Escape"]);
+  await expect(settings).toBeHidden();
+  await expect.poll(async () => (await inspect()).visible).toBe(true);
+  await expect.poll(nativeFocus).toBe(true);
+
+  await click(chatBox.x + 12, chatBox.y + 12);
+  await expect(composer).toBeFocused();
+  await shell.create("Other example workspace");
+  await expect.poll(async () => (await inspect()).visible).toBe(false);
+  await shell.cli("workspace", "focus", "--id", workspace);
+  await expect.poll(async () => (await inspect()).visible).toBe(true);
 });
 
 test("Opening a registered file reuses its native form and refreshes only on request", async ({}, info) => {
