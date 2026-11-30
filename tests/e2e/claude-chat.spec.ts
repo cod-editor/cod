@@ -1253,6 +1253,12 @@ test("Claude reads the user profile model before the first message across worksp
     const send = async (id: string, text: string, model: string | RegExp) => {
       await composer().fill(text);
       await composer().press(`${modifier}+Enter`);
+      const transcript = app.page.getByRole("region", {
+        name: "Conversation transcript",
+        exact: true,
+      });
+      await expect(transcript).toContainText(text);
+      await expect(transcript).toContainText(imageReply);
       await expect
         .poll(
           async () =>
