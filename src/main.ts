@@ -140,6 +140,7 @@ async function reloadKeymap(): Promise<void> {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let shellBrowserPresentationReady = false;
 let releaseUpdate: ReleaseUpdate | undefined;
 let releaseNotice: ReleaseUpdateNotice | null = null;
 let releaseInstaller: ReleaseInstaller | undefined;
@@ -730,6 +731,7 @@ if (!app.commandLine.hasSwitch("user-data-dir")) {
 const ownsInstance = app.requestSingleInstanceLock();
 
 function createWindow(): void {
+  shellBrowserPresentationReady = false;
   ElectronChromeExtensions.handleCRXProtocol(session.defaultSession);
   mainWindow = new BrowserWindow({
     icon: path.join(__dirname, "cod-icon.png"),
@@ -811,12 +813,23 @@ function createWindow(): void {
     if (url !== rendererUrl) event.preventDefault();
   });
   mainWindow.webContents.on("did-start-navigation", (details) => {
-    if (details.isMainFrame && !details.isSameDocument)
+    if (
+      details.isMainFrame &&
+      !details.isSameDocument &&
+      details.url === rendererUrl
+    ) {
+      // The outgoing document can still send modal IPC before the reload commits.
+      shellBrowserPresentationReady = false;
       operations.clearBrowserPresentation();
+    }
   });
-  mainWindow.webContents.on("render-process-gone", () =>
-    operations.clearBrowserPresentation(),
-  );
+  mainWindow.webContents.on("did-navigate", (_event, url) => {
+    if (url === rendererUrl) shellBrowserPresentationReady = true;
+  });
+  mainWindow.webContents.on("render-process-gone", () => {
+    shellBrowserPresentationReady = false;
+    operations.clearBrowserPresentation();
+  });
   mainWindow.webContents.on("did-finish-load", () => {
     if (releaseNotice)
       mainWindow?.webContents.send("cod:release-update", releaseNotice);
@@ -1072,6 +1085,7 @@ async function start(): Promise<void> {
     });
     ipcMain.on("cod:browser-layout", (event, layout: BrowserLayout) => {
       if (
+        shellBrowserPresentationReady &&
         event.sender === mainWindow?.webContents &&
         event.senderFrame === event.sender.mainFrame &&
         event.senderFrame.url === rendererUrl &&
@@ -1151,6 +1165,7 @@ async function start(): Promise<void> {
       "cod:browser-cover-modal",
       (event, cover: BrowserModalCover | undefined) => {
         if (
+          !shellBrowserPresentationReady ||
           event.sender !== mainWindow?.webContents ||
           event.senderFrame !== event.sender.mainFrame ||
           event.senderFrame.url !== rendererUrl ||
@@ -1165,6 +1180,7 @@ async function start(): Promise<void> {
       "cod:browser-prepare-modal",
       (event, ids: unknown, opening: unknown) => {
         if (
+          !shellBrowserPresentationReady ||
           event.sender !== mainWindow?.webContents ||
           event.senderFrame !== event.sender.mainFrame ||
           event.senderFrame.url !== rendererUrl ||

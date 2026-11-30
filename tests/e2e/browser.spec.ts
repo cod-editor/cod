@@ -2492,6 +2492,22 @@ test("A shell reload releases its modal and a crashed page exposes its recovery 
   await expect(modal).toHaveCSS("opacity", "1");
   expect(await inspect(id)).toMatchObject({ visible: false });
 
+  // Place the outgoing shell exactly at the navigation boundary before
+  // exercising a late request. The real reload below confirms new-shell recovery.
+  await shell.app!.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].webContents;
+    contents.emit("did-start-navigation", {
+      isMainFrame: true,
+      isSameDocument: false,
+      url: contents.getURL(),
+    });
+  });
+  const staleCover = await shell.page.evaluate(async (browserId) => {
+    const opening = 991;
+    await window.cod.browserPrepareModal([browserId], opening);
+    return window.cod.browserCoverModal({ kind: "shell-modal", opening });
+  }, id);
+  expect(staleCover).toBe(false);
   await shell.app!.evaluate(async ({ BrowserWindow }) => {
     const contents = BrowserWindow.getAllWindows()[0].webContents;
     const loaded = new Promise<void>((resolve) =>
