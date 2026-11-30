@@ -920,39 +920,157 @@ test("S3 expanded file tree reconciles externally committed files without losing
   ).toHaveValue(source(0));
 });
 
-test("Open source refreshes external changes and protects dirty text until explicit reload", async () => {
+test("Open source refreshes external changes and protects dirty text until explicit reload", async ({}, info) => {
   const file = path.join(app.folders[0], "spec.md");
   const host = await open(file);
+  const source = editor(host);
+  const peer = app.page.getByRole("textbox", { name: "Message", exact: true });
+  const reload = host.getByRole("button", {
+    name: "Reload from disk",
+    exact: true,
+  });
+  const confirmation = app.page.getByRole("dialog", {
+    name: "Discard local changes?",
+    exact: true,
+  });
+  const cancel = confirmation.getByRole("button", {
+    name: "Cancel",
+    exact: true,
+  });
+  const discard = confirmation.getByRole("button", {
+    name: "Discard and reload",
+    exact: true,
+  });
+  const selection = () =>
+    source.evaluate((node: HTMLTextAreaElement) => [
+      node.selectionStart,
+      node.selectionEnd,
+    ]);
+  await peer.fill("Invented neighboring draft");
   await expect(editor(host)).toHaveValue(/Repository 0/);
   await writeFile(file, "# Updated by agent\n\nCurrent text\n");
   await expect(editor(host)).toHaveValue(
     "# Updated by agent\n\nCurrent text\n",
   );
-  await editor(host).fill("# My unsaved rewrite\n");
+  await source.fill("# My unsaved rewrite\n");
+  await source.evaluate((node: HTMLTextAreaElement) =>
+    node.setSelectionRange(3, 8),
+  );
   await writeFile(file, "# Another external revision\n");
   await expect(host.getByRole("status")).toContainText("changed on disk");
-  await expect(editor(host)).toHaveValue("# My unsaved rewrite\n");
-  await host
-    .getByRole("button", { name: "Reload from disk", exact: true })
-    .click();
-  await app.page
-    .getByRole("dialog", { name: "Discard local changes?", exact: true })
-    .getByRole("button", { name: "Cancel", exact: true })
-    .click();
-  await expect(editor(host)).toHaveValue("# My unsaved rewrite\n");
-  await host
-    .getByRole("button", { name: "Reload from disk", exact: true })
-    .click();
-  await app.page
-    .getByRole("dialog", { name: "Discard local changes?", exact: true })
-    .getByRole("button", { name: "Discard and reload", exact: true })
-    .click();
-  await expect(editor(host)).toHaveValue("# Another external revision\n");
+  await expect(source).toHaveValue("# My unsaved rewrite\n");
+  await tabTo(app.page, reload);
+  await app.page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await app.page.keyboard.press("Escape");
+  await expect(reload).toBeFocused();
+  await expect(source).toHaveValue("# My unsaved rewrite\n");
+  expect(await selection()).toEqual([3, 8]);
+  expect(await readFile(file, "utf8")).toBe("# Another external revision\n");
+
+  await app.page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await rm(file);
+  await app.page.keyboard.press("Tab");
+  await expect(discard).toBeFocused();
+  await app.page.keyboard.press("Enter");
+  await expect(confirmation.getByRole("alert")).toContainText(
+    "The file is unavailable; local text retained",
+  );
+  await expect(source).toHaveValue("# My unsaved rewrite\n");
+  await app.page.keyboard.press("Escape");
+  await writeFile(file, "# Another external revision\n");
+
+  await tabTo(app.page, reload);
+  await app.page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await app.page.keyboard.press("Tab");
+  await expect(discard).toBeFocused();
+  await app.page.keyboard.press("Enter");
+  await expect(source).toHaveValue("# Another external revision\n");
+  await expect(source).toBeFocused();
+  expect(await selection()).toEqual([3, 8]);
+  await app.page.screenshot({
+    path: info.outputPath("editor-conflict-reloaded-focused.png"),
+  });
+  await app.page.keyboard.type("x");
+  await expect(source).toHaveValue("# Axr external revision\n");
+  await expect(peer).toHaveValue("Invented neighboring draft");
+  expect(await readFile(file, "utf8")).toBe("# Another external revision\n");
+  await source.fill("# Another external revision\n");
   await app.stop();
   await app.start();
   await expect(
     app.page.getByRole("textbox", { name: "File contents", exact: true }),
   ).toHaveValue("# Another external revision\n");
+});
+
+test("A delayed conflict reload leaves a newer split-pane focus alone", async () => {
+  const file = path.join(app.folders[0], "spec.md");
+  const host = await open(file);
+  const source = editor(host);
+  const peer = app.page.getByRole("textbox", { name: "Message", exact: true });
+  const draft = "# Invented local revision\n";
+  const external = "# Invented external revision\n";
+  await peer.fill("Invented other pane draft");
+  await source.fill(draft);
+  await writeFile(file, external);
+  const reload = host.getByRole("button", {
+    name: "Reload from disk",
+    exact: true,
+  });
+  await expect(reload).toBeVisible();
+  await app.app!.evaluate(({ ipcMain }) => {
+    const channel = "cod:invoke";
+    const handlers = (ipcMain as any)._invokeHandlers;
+    const original = handlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, request) => {
+      const result = await original(event, request);
+      if (request.op === "file.read") {
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, original);
+        await new Promise<void>((resolve) => {
+          (globalThis as any).releaseConflictRead = resolve;
+        });
+      }
+      return result;
+    });
+  });
+  await tabTo(app.page, reload);
+  await app.page.keyboard.press("Enter");
+  const confirmation = app.page.getByRole("dialog", {
+    name: "Discard local changes?",
+    exact: true,
+  });
+  const discard = confirmation.getByRole("button", {
+    name: "Discard and reload",
+    exact: true,
+  });
+  await expect(
+    confirmation.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeFocused();
+  await app.page.keyboard.press("Tab");
+  await expect(discard).toBeFocused();
+  await app.page.keyboard.press("Enter");
+  await expect
+    .poll(() =>
+      app.app!.evaluate(() => typeof (globalThis as any).releaseConflictRead),
+    )
+    .toBe("function");
+  try {
+    await app.page.keyboard.press("Escape");
+    await expect(reload).toBeFocused();
+    await app.page.keyboard.press("Alt+2");
+    await expect(peer).toBeFocused();
+    await expect(source).toHaveValue(draft);
+  } finally {
+    await app.app!.evaluate(() => (globalThis as any).releaseConflictRead());
+  }
+  await expect(source).toHaveValue(external);
+  await expect(reload).toHaveCount(0);
+  await expect(peer).toBeFocused();
+  await expect(peer).toHaveValue("Invented other pane draft");
 });
 
 test("HTML chat references open the browser while explicit file opening retains the source", async ({}, info) => {
