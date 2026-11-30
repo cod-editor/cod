@@ -45,6 +45,8 @@ import type {
   BrowserLayout,
   BrowserRectangle,
   BrowserModalCover,
+  ShellMenuAppearance,
+  ShellMenuItem,
   OperationRequest,
   PageSubmissionStatus,
 } from "../types";
@@ -781,6 +783,17 @@ export class BrowserApplicationService {
       if (opening === this.modalPresentation?.opening)
         this.browserWindow?.webContents.focus();
     });
+  }
+
+  browserShellMenu(
+    anchor: { x: number; y: number },
+    items: ShellMenuItem[],
+    appearance: ShellMenuAppearance,
+  ): Promise<number | null> {
+    return (
+      this.addressOverlay?.openMenu(anchor, items, appearance) ??
+      Promise.resolve(null)
+    );
   }
 
   browserCoverModal(cover: BrowserModalCover): boolean {

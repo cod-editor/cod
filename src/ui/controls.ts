@@ -27,6 +27,7 @@ export function menu(
     trigger?: HTMLButtonElement;
     showCommands?: boolean;
     origin?: HTMLElement;
+    keepAppearance?: boolean;
   } = {},
 ) {
   const showCommands = options.showCommands !== false;
@@ -43,8 +44,8 @@ export function menu(
         : undefined,
     };
   });
-  // The shell and live browser are siblings. Use the operating system popup
-  // when this menu might cover a native pane.
+  // A DOM dialog cannot paint over a sibling native browser. The tab chooser
+  // retains the same Cod menu in the trusted popup view when a browser is live.
   if (
     !document.querySelector("dialog:modal") &&
     [...document.querySelectorAll(".browser-content")].some(
@@ -76,6 +77,9 @@ export function menu(
     const point = rectangle
       ? { x: rectangle.left, y: rectangle.bottom }
       : (anchor as { x: number; y: number });
+    const appearance = options.keepAppearance
+      ? getComputedStyle(document.documentElement)
+      : undefined;
     void window.cod
       .shellMenu(
         point,
@@ -91,6 +95,9 @@ export function menu(
               title: action.title,
             },
         ),
+        appearance
+          ? { fontSize: appearance.fontSize, fontFamily: appearance.fontFamily }
+          : undefined,
       )
       .then(
         (index) => {

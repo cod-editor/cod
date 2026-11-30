@@ -3,6 +3,8 @@ import { suggestionRow } from "../ui/browser-suggestion-list";
 import type { SuggestionPaint } from "./address-suggestion-types";
 import type { DownloadPopup, DownloadRow } from "./download-presentation";
 import { createDownloadPanel } from "../ui/browser-downloads";
+import { menu } from "../ui-kit/menu";
+import type { ShellMenuAppearance, ShellMenuItem } from "../types";
 
 window.addEventListener("DOMContentLoaded", () => {
   const list = document.querySelector<HTMLElement>(".browser-suggestions")!;
@@ -21,6 +23,59 @@ window.addEventListener("DOMContentLoaded", () => {
   );
   downloads.panel.hidden = true;
   document.body.append(downloads.panel);
+  let shellMenu: { revision: number; close: () => void } | undefined;
+  const font = ({ fontSize, fontFamily }: ShellMenuAppearance) => {
+    document.documentElement.style.setProperty("--ui-font-size", fontSize);
+    document.documentElement.style.setProperty("--ui-font-family", fontFamily);
+  };
+  const hideMenu = (revision: number) => {
+    if (shellMenu?.revision !== revision) return;
+    shellMenu.close();
+    shellMenu = undefined;
+  };
+  ipcRenderer.on("cod:shell-menu-hide", (_event, revision: number) =>
+    hideMenu(revision),
+  );
+  ipcRenderer.on(
+    "cod:shell-menu-paint",
+    (
+      _event,
+      {
+        revision,
+        anchor,
+        items,
+        appearance,
+      }: {
+        revision: number;
+        anchor: { x: number; y: number };
+        items: ShellMenuItem[];
+        appearance: ShellMenuAppearance;
+      },
+    ) => {
+      downloadRevision = undefined;
+      downloads.panel.hidden = true;
+      list.hidden = true;
+      document.body.className = "browser-shell-menu";
+      document.body.removeAttribute("aria-hidden");
+      font(appearance);
+      const answer = (index: number | null) =>
+        ipcRenderer.send("cod:shell-menu-answer", revision, index);
+      const close = menu(
+        anchor,
+        items.map(
+          (item, index) =>
+            item && {
+              ...item,
+              shortcut: item.shortcut ? () => item.shortcut : undefined,
+              run: () => answer(index),
+            },
+        ),
+        { onDismiss: () => answer(null) },
+      );
+      shellMenu = { revision, close };
+      ipcRenderer.send("cod:shell-menu-ready", revision);
+    },
+  );
   // Match the actual border box so clicks below a short list reach the page.
   const reportSize = () => {
     const height = Math.ceil(downloads.panel.getBoundingClientRect().height);
@@ -48,14 +103,7 @@ window.addEventListener("DOMContentLoaded", () => {
       downloadRevision = popup.revision;
       document.body.removeAttribute("aria-hidden");
       document.body.className = "browser-downloads-native";
-      document.documentElement.style.setProperty(
-        "--ui-font-size",
-        popup.fontSize,
-      );
-      document.documentElement.style.setProperty(
-        "--ui-font-family",
-        popup.fontFamily,
-      );
+      font(popup);
       list.hidden = true;
       downloads.panel.hidden = false;
       downloads.panel.style.maxHeight = `${popup.bounds.height}px`;
@@ -69,18 +117,12 @@ window.addEventListener("DOMContentLoaded", () => {
   ipcRenderer.on(
     "cod:address-overlay-paint",
     (_event, { rows, fontSize, fontFamily, revision }: SuggestionPaint) => {
-      if (downloadRevision !== undefined) {
-        downloadRevision = undefined;
-        downloads.panel.hidden = true;
-        document.body.className = "browser-suggestion-popup";
-        document.body.setAttribute("aria-hidden", "true");
-        list.hidden = false;
-      }
-      document.documentElement.style.setProperty("--ui-font-size", fontSize);
-      document.documentElement.style.setProperty(
-        "--ui-font-family",
-        fontFamily,
-      );
+      downloadRevision = undefined;
+      downloads.panel.hidden = true;
+      document.body.className = "browser-suggestion-popup";
+      document.body.setAttribute("aria-hidden", "true");
+      list.hidden = false;
+      font({ fontSize, fontFamily });
       const scrollTop = list.scrollTop;
       list.replaceChildren(
         ...rows.map((item, index) => {
