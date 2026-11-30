@@ -212,6 +212,122 @@ test("Settings adjust the actual interface, editor and chat text and survive res
   }
 });
 
+test("Commands keeps search and selection readable above an invented editor", async ({}, info) => {
+  const app = new ChatApp();
+  await app.prepare();
+  try {
+    await app.start();
+    const workspace = await app.create("Palette reference");
+    const file = path.join(app.folders[0], "reference.txt");
+    await writeFile(
+      file,
+      "# Synthetic editor fixture\n\nA blank reference workspace for command discovery.\n",
+    );
+    const { paneId } = await app.cli<{ paneId: string }>(
+      "file",
+      "open",
+      "--workspace",
+      workspace,
+      "--path",
+      file,
+    );
+    const editor = app
+      .pane(paneId)
+      .getByRole("textbox", { name: "File contents" });
+    const palette = app.page.getByRole("dialog", { name: "Command palette" });
+    const query = palette.getByRole("textbox", { name: "Filter commands" });
+    const openFile = palette.getByRole("button", {
+      name: "Open file",
+      exact: true,
+    });
+    for (const size of [
+      { width: 1280, height: 800, name: "desktop" },
+      { width: 760, height: 700, name: "narrow" },
+    ]) {
+      await app.app!.evaluate(
+        ({ BrowserWindow }, { width, height }) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(width, height),
+        size,
+      );
+      await expect
+        .poll(() => app.page.evaluate(() => innerWidth))
+        .toBe(size.width);
+      await editor.focus();
+      await app.page.keyboard.press(`${modifier}+Shift+P`);
+      await expect(query).toBeFocused();
+      await query.fill("new file");
+      await expect(
+        palette.getByRole("button", { name: "New file", exact: true }),
+      ).toHaveAttribute("aria-current", "true");
+      await app.page.screenshot({
+        path: info.outputPath(`commands-${size.name}-new-file.png`),
+      });
+      await query.fill("file");
+      await query.press("ArrowDown");
+      await expect(openFile).toHaveAttribute("aria-current", "true");
+      await expect(query).toBeFocused();
+      await expect(openFile.locator("mark")).toHaveText("file");
+      const geometry = await palette.evaluate((dialog) => {
+        const measure = (node: Element) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          const {
+            color,
+            backgroundColor,
+            fontSize,
+            lineHeight,
+            padding,
+            columnGap,
+          } = getComputedStyle(node);
+          return {
+            x,
+            y,
+            width,
+            height,
+            color,
+            backgroundColor,
+            fontSize,
+            lineHeight,
+            padding,
+            columnGap,
+          };
+        };
+        return {
+          dialog: measure(dialog),
+          query: measure(dialog.querySelector("input")!),
+          row: measure(dialog.querySelector(".command-row.selected")!),
+          label: measure(
+            dialog.querySelector(".command-row.selected .command-name")!,
+          ),
+          hint: measure(dialog.querySelector(".command-row.selected kbd")!),
+          footer: measure(dialog.querySelector(".picker-footer")!),
+          backdrop: getComputedStyle(dialog, "::backdrop").backgroundColor,
+        };
+      });
+      expect(geometry.row.height).toBeGreaterThanOrEqual(32);
+      expect(geometry.label.y).toBe(geometry.hint.y);
+      expect(
+        geometry.row.x +
+          geometry.row.width -
+          geometry.hint.x -
+          geometry.hint.width,
+      ).toBeLessThanOrEqual(9);
+      expect(geometry.backdrop).toBe("rgba(0, 0, 0, 0)");
+      await writeFile(
+        info.outputPath(`commands-${size.name}-geometry.json`),
+        JSON.stringify(geometry, null, 2),
+      );
+      await app.page.screenshot({
+        path: info.outputPath(`commands-${size.name}.png`),
+      });
+      await query.press("Escape");
+      await expect(palette).toBeHidden();
+      await expect(editor).toBeFocused();
+    }
+  } finally {
+    await app.cleanup();
+  }
+});
+
 test("Folder actions use the native chooser from Commands, Overview and empty and populated file trees", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
