@@ -1692,7 +1692,7 @@ export function createConversationViews({
             ? "Sending to Claude Code…"
             : message.status === "uncertain"
               ? claudeQueue
-                ? "Waiting for Claude Code to confirm delivery. Your message is saved."
+                ? "Delivery hasn’t been confirmed. Your message is saved."
                 : "Follow-up delivery uncertain"
               : claudeQueue
                 ? "Claude Code will read this when its current tools finish or its next response starts"

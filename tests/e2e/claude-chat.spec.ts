@@ -603,7 +603,7 @@ for (const scenario of ["combined", "later", "failed"]) {
 
       if (scenario === "failed") {
         await expect(
-          app.page.getByText("Waiting for Claude Code to confirm delivery."),
+          app.page.getByText("Delivery hasn’t been confirmed."),
         ).toBeVisible();
         await app.stop();
         await app.start();
@@ -750,7 +750,7 @@ for (const outcome of ["saved", "absent", "unknown"]) {
       await expect(app.page.getByText("Turn interrupted.")).toBeVisible();
       const uncertain = () =>
         app.page.getByText(
-          "Waiting for Claude Code to confirm delivery. Your message is saved.",
+          "Delivery hasn’t been confirmed. Your message is saved.",
         );
       if (outcome === "saved") {
         await expect
