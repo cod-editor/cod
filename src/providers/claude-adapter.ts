@@ -12,6 +12,7 @@ import {
   discoverClaudeSessions,
   openClaudeSession,
   readClaudeMessages,
+  readClaudeFollowup,
   readClaudeSession,
 } from "./claude-native.ts";
 import { ProviderOptionError } from "./option-error.ts";
@@ -219,6 +220,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   private active?: ActiveTurn;
   private activeInput?: string;
   private nextInput?: { id: string; nativeTurnId: string };
+  private offeredFollowupId?: string;
   private supportsNextPriority = false;
   private submission?: { id: string; accepted(): void };
   private interrupting = false;
@@ -422,7 +424,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
     if (
       event.session_id === this.id &&
-      ((event.type === "result" && !event.is_error) ||
+      (event.type === "result" ||
         (event.type === "assistant" && !event.parent_tool_use_id) ||
         (event.type === "stream_event" && !event.parent_tool_use_id)) &&
       this.nextInput &&
@@ -1046,17 +1048,29 @@ export class ClaudeAdapter implements ProviderAdapter {
       return "unsupported";
     this.query();
     this.nextInput = { id, nativeTurnId };
+    this.offeredFollowupId = id;
     this.input.resolve(userInput(id, input.text, input.images ?? [], "next"));
     return "accepted";
   }
+  offeredFollowup(id: string): boolean {
+    return this.offeredFollowupId === id;
+  }
+
   async findSteeredItem(_nativeTurnId: string, id: string) {
     if (!this.id) throw new Error("Claude Code has no native session");
-    if (this.nextInput?.id === id)
-      throw new Error("Claude Code could still receive this follow-up.");
-    const saved = await readClaudeSession(this.options.cwd, this.id);
-    if (saved?.messages.some((row) => row.type === "user" && row.uuid === id))
+    if (this.failure) await this.native?.dispose();
+    const saved = await readClaudeFollowup(this.options.cwd, this.id, id);
+    if (saved) {
+      // A saved prompt confirms delivery, but only live frames start a turn.
+      if (this.nextInput?.id === id) this.nextInput = undefined;
       return id;
-    if (!saved) throw new Error("Claude Code delivery could not be verified.");
+    }
+    if (
+      !this.offeredFollowup(id) ||
+      this.nextInput?.id === id ||
+      saved === undefined
+    )
+      throw new Error("Claude Code has not confirmed follow-up delivery.");
     return null;
   }
   async sendToolResult(): Promise<string> {

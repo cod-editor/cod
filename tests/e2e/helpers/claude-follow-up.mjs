@@ -24,7 +24,7 @@ const emit = (frame) =>
   process.stdout.write(
     JSON.stringify({ session_id: sessionId, ...frame }) + "\n",
   );
-function receipt(frame) {
+function receipt(frame, replay = true) {
   appendFileSync(
     historyPath,
     JSON.stringify({
@@ -37,7 +37,7 @@ function receipt(frame) {
     }) + "\n",
   );
   parentUuid = frame.uuid;
-  emit({ ...frame, session_id: sessionId, isReplay: true });
+  if (replay) emit({ ...frame, session_id: sessionId, isReplay: true });
 }
 function result(ids, failed = false) {
   emit({
@@ -52,6 +52,7 @@ function result(ids, failed = false) {
 }
 
 let foreground;
+let interruptedFollowup;
 for await (const line of createInterface({ input: process.stdin })) {
   const frame = JSON.parse(line);
   if (frame.type === "control_request") {
@@ -67,12 +68,24 @@ for await (const line of createInterface({ input: process.stdin })) {
         response: { commands: [], agents: [], models: [], account: {} },
       },
     });
+    if (frame.request.subtype === "interrupt" && interruptedFollowup) {
+      const text = interruptedFollowup.message.content[0].text;
+      if (text === "Invented interrupted saved follow-up")
+        receipt(interruptedFollowup, false);
+      result([foreground.uuid], true);
+    }
   }
   if (frame.type !== "user") continue;
   const text = frame.message.content[0].text;
   appendFileSync(
     path.join(profile, "follow-ups.jsonl"),
-    JSON.stringify({ id: frame.uuid, priority: frame.priority, text }) + "\n",
+    JSON.stringify({
+      id: frame.uuid,
+      priority: frame.priority,
+      text,
+      images: frame.message.content.filter((block) => block.type === "image")
+        .length,
+    }) + "\n",
   );
   if (!foreground) {
     foreground = frame;
@@ -86,10 +99,23 @@ for await (const line of createInterface({ input: process.stdin })) {
       uuid: randomUUID(),
     });
     receipt(frame);
-    if (text === "Invented separate unsent draft") result([frame.uuid]);
+    if (
+      text === "Invented separate unsent draft" ||
+      text.startsWith("Invented interrupted ")
+    )
+      result([frame.uuid]);
     continue;
   }
 
+  if (text === "Invented request after confirmed delivery") {
+    receipt(frame);
+    result([frame.uuid]);
+    continue;
+  }
+  if (text.startsWith("Invented interrupted ")) {
+    interruptedFollowup = frame;
+    continue;
+  }
   await new Promise((resolve) => {
     const timer = setInterval(() => {
       if (!existsSync(path.join(profile, "release-follow-up"))) return;
