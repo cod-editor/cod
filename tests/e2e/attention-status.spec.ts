@@ -78,6 +78,17 @@ test("Chat tab icons match Overview and keyboard acknowledgement clears the comp
     "--group",
     group,
   );
+  for (const pane of [file, browser])
+    await shell.cli(
+      "pane",
+      "move",
+      "--workspace",
+      workspace,
+      "--id",
+      pane.paneId,
+      "--group",
+      group,
+    );
   await shell.cli(
     "pane",
     "focus",
@@ -86,6 +97,7 @@ test("Chat tab icons match Overview and keyboard acknowledgement clears the comp
     "--id",
     chats[0].paneId,
   );
+  await shell.cli("group", "toggle-split", "--workspace", workspace);
 
   const tab = (paneId: string) =>
     shell.page.locator(`[role="tab"][data-tab-id="${paneId}"]`);
