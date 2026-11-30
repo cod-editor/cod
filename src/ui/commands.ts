@@ -632,16 +632,21 @@ export function createCommands(
     };
     const run = (op: Parameters<typeof create>[0]) =>
       void create(op).catch(() => undefined);
-    menu(anchor, [
-      {
-        label: "New file",
-        command: group.id === workspace.activeGroupId ? "files.new" : undefined,
-        run: () => run("file.new"),
-      },
-      { label: "Browser", run: () => run("browser.open") },
-      { label: "Chat", run: () => run("conversation.draft") },
-      { label: "Terminal", run: () => run("terminal.open") },
-    ]);
+    menu(
+      anchor,
+      [
+        {
+          label: "New file",
+          command:
+            group.id === workspace.activeGroupId ? "files.new" : undefined,
+          run: () => run("file.new"),
+        },
+        { label: "Browser", run: () => run("browser.open") },
+        { label: "Chat", run: () => run("conversation.draft") },
+        { label: "Terminal", run: () => run("terminal.open") },
+      ],
+      { keepAppearance: true },
+    );
   }
 
   function reopenTab(intent = keys.beginFocus()): void {

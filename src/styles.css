@@ -2078,8 +2078,9 @@ browser-action-list::part(action):focus-visible {
   z-index: 15;
   box-shadow: 0 6px 24px #0006;
 }
-html:has(> .browser-downloads-native),
-.browser-downloads-native {
+html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
+.browser-downloads-native,
+.browser-shell-menu {
   background: transparent;
 }
 .browser-downloads-native > .browser-downloads-panel {

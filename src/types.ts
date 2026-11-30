@@ -99,6 +99,10 @@ export type ShellMenuItem = {
   selected?: boolean;
   title?: string;
 } | null;
+export interface ShellMenuAppearance {
+  fontSize: string;
+  fontFamily: string;
+}
 export interface EmptyPane {
   id: string;
   kind: "empty";
@@ -424,6 +428,7 @@ export interface CodBridge {
   shellMenu(
     anchor: { x: number; y: number },
     items: ShellMenuItem[],
+    appearance?: ShellMenuAppearance,
   ): Promise<number | null>;
   browserCoverModal(cover: BrowserModalCover): Promise<boolean>;
   browserPrepareModal(

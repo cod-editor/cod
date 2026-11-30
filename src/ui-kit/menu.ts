@@ -20,8 +20,9 @@ export function menu(
     restoreFocus?: () => void;
     trigger?: HTMLButtonElement;
     shortcutChangeEvent?: string;
+    onDismiss?: () => void;
   } = {},
-): void {
+): () => void {
   releaseMenuTrigger?.();
   currentMenu?.close();
   currentMenu?.remove();
@@ -113,6 +114,7 @@ export function menu(
   document.body.append(dialog);
   dialog.showModal();
   place();
+  window.addEventListener("resize", place, { signal: events.signal });
   if (hints.length && options.shortcutChangeEvent)
     document.addEventListener(
       options.shortcutChangeEvent,
@@ -157,6 +159,7 @@ export function menu(
     dialog.remove();
     // A native close event may arrive after a newer click or focus command.
     // Restore abandoned menu focus without taking it from the new target.
+    if (!performed) options.onDismiss?.();
     if (isCurrent && !performed && restoreFocus) {
       if (options.restoreFocus) options.restoreFocus();
       else if (previous?.isConnected) previous.focus({ preventScroll: true });
@@ -183,4 +186,5 @@ export function menu(
       'button[aria-pressed="true"]:not(:disabled)',
     ) ?? dialog.querySelector<HTMLButtonElement>("button:not(:disabled)")
   )?.focus();
+  return () => dialog.close();
 }

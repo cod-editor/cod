@@ -64,6 +64,7 @@ import type {
   AppState,
   BrowserLayout,
   BrowserModalCover,
+  ShellMenuAppearance,
   ShellMenuItem,
   OperationRequest,
 } from "./types";
@@ -1098,7 +1099,12 @@ async function start(): Promise<void> {
     let activeShellMenu: Menu | undefined;
     ipcMain.handle(
       "cod:shell-menu",
-      (event, anchor: { x: number; y: number }, items: ShellMenuItem[]) => {
+      (
+        event,
+        anchor: { x: number; y: number },
+        items: ShellMenuItem[],
+        appearance?: ShellMenuAppearance,
+      ) => {
         const window = mainWindow;
         if (
           !window ||
@@ -1130,7 +1136,19 @@ async function start(): Promise<void> {
         const [width, height] = window.getContentSize();
         const x = Math.round(Math.max(0, Math.min(width - 1, anchor.x)));
         const y = Math.round(Math.max(0, Math.min(height - 1, anchor.y)));
+        if (
+          appearance !== undefined &&
+          (!appearance ||
+            typeof appearance.fontSize !== "string" ||
+            !/^\d+(?:\.\d+)?px$/.test(appearance.fontSize) ||
+            appearance.fontSize.length > 12 ||
+            typeof appearance.fontFamily !== "string" ||
+            appearance.fontFamily.length > 512)
+        )
+          return null;
         activeShellMenu?.closePopup(window);
+        if (appearance)
+          return operations.browserShellMenu({ x, y }, items, appearance);
         return new Promise<number | null>((resolve) => {
           const menu = Menu.buildFromTemplate(
             items.map((item, index) =>
