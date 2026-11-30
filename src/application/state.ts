@@ -227,6 +227,11 @@ export class ApplicationStateStore {
       // Editors read their resource through file.read; unrelated navigation does
       // not need every open or recoverable file buffer's text.
       drafts: {},
+      // Terminal views hydrate through terminal.inspect and receive sequenced output events.
+      terminals: this.data.terminals.map((terminal) => ({
+        ...terminal,
+        output: "",
+      })),
       conversations: this.data.conversations.map((conversation) => {
         if (
           conversation.workspaceId === workspace?.id &&

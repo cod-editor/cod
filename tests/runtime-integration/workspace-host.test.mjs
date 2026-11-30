@@ -17,6 +17,7 @@ import {
 import { connect } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
@@ -335,7 +336,85 @@ test(
       assert.equal(observed.pid, processInfo.pid);
       assert.match(observed.output, /\nINVENTED_HOST_OUTPUT\r?\n/);
 
-      const current = (await cli("state")).workspaces[0];
+      const watch = connect({
+        path: socketPath,
+        signal: AbortSignal.timeout(4000),
+      });
+      const lines = createInterface({ input: watch });
+      const frames = lines[Symbol.asyncIterator]();
+      const nextFrame = async () => JSON.parse((await frames.next()).value);
+      try {
+        watch.write(JSON.stringify({ op: "workspace.watch" }) + "\n");
+        const initial = await nextFrame();
+        assert.equal(initial.type, "state");
+        const initialTerminal = initial.value.terminals.find(
+          (item) => item.id === terminal.id,
+        );
+        const initialOutputChars = initialTerminal.output.length;
+
+        await cli(
+          "terminal",
+          "write",
+          "--id",
+          terminal.id,
+          "--data",
+          "printf '%16384s\\n' x; sleep 0.2; printf '%16384s\\n' x; sleep 0.2; printf 'INVENTED_%s\\n' 'WATCH_END'\n",
+        );
+        const dataTriggeredOutputChars = [];
+        let output = "";
+        let sequence = initialTerminal.sequence;
+        while (!output.includes("INVENTED_WATCH_END")) {
+          const frame = await nextFrame();
+          if (frame.type === "state") {
+            dataTriggeredOutputChars.push(
+              frame.value.terminals.find((item) => item.id === terminal.id)
+                .output.length,
+            );
+          } else if (
+            frame.type === "terminal" &&
+            frame.value.terminalId === terminal.id &&
+            frame.value.type === "data"
+          ) {
+            assert.equal(frame.value.sequence, sequence + 1);
+            sequence = frame.value.sequence;
+            output += frame.value.data;
+          }
+        }
+        assert.deepEqual(
+          { initialOutputChars, dataTriggeredOutputChars },
+          { initialOutputChars: 0, dataTriggeredOutputChars: [] },
+        );
+        assert(output.length > 32768);
+        await cli(
+          "terminal",
+          "resize",
+          "--id",
+          terminal.id,
+          "--cols",
+          "117",
+          "--rows",
+          "24",
+        );
+        for (;;) {
+          const frame = await nextFrame();
+          if (frame.type !== "state") continue;
+          const resized = frame.value.terminals.find(
+            (item) => item.id === terminal.id,
+          );
+          assert.equal(resized.output, "");
+          if (resized.cols === 117) break;
+        }
+      } finally {
+        lines.close();
+        watch.destroy();
+      }
+
+      const fullState = await cli("state");
+      assert.match(
+        fullState.terminals.find((item) => item.id === terminal.id).output,
+        /INVENTED_WATCH_END/,
+      );
+      const current = fullState.workspaces[0];
       assert.equal(current.groupLayout.type, "split");
       assert.equal(current.activeGroupId, groupId);
       assert(
