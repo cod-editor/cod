@@ -14,6 +14,8 @@ if (
   location.pathname === entry
 ) {
   let locked = false;
+  let submitting = false;
+  let receipt: string | null = null;
   const applyLock = (state: string | null) => {
     locked = state !== null;
     for (const element of document.querySelectorAll<
@@ -38,9 +40,10 @@ if (
     if (locked)
       applyLock(document.documentElement.dataset.codSubmission || "sending");
   }).observe(document, { childList: true, subtree: true });
-  ipcRenderer.on("cod:page-submission", (_event, state: string | null) =>
-    applyLock(state),
-  );
+  ipcRenderer.on("cod:page-submission", (_event, state: string | null) => {
+    receipt = state;
+    if (state || !submitting) applyLock(state);
+  });
   contextBridge.exposeInMainWorld("codPage", {
     submit: async (payload: unknown) => {
       if (locked)
@@ -49,14 +52,17 @@ if (
           error:
             "This page response is already submitted or awaiting confirmation.",
         };
+      submitting = true;
       applyLock("sending");
       try {
         const result = await ipcRenderer.invoke(channel, payload);
-        if (!result?.ok) applyLock(null);
+        if (!result?.ok) applyLock(receipt);
         return result;
       } catch {
-        applyLock("uncertain");
+        applyLock(receipt ?? "uncertain");
         return { ok: false, error: "Form response could not be submitted." };
+      } finally {
+        submitting = false;
       }
     },
   });

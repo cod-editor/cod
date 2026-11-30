@@ -11,6 +11,7 @@ import {
   hasRunningBackground,
 } from "../conversation-actions";
 import { conversationLabel } from "../message-label";
+import type { BoundSubmission } from "../agent-pages";
 import { parseProviderCommand } from "../provider-commands";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -57,6 +58,7 @@ import type {
   WorkspaceState,
   TerminalState,
   OperationRequest,
+  PageSubmissionStatus,
 } from "../types";
 import { ApplicationStateStore } from "./state";
 import type {
@@ -68,10 +70,11 @@ import type { TerminalApplicationService } from "./terminal-service";
 import { requiredString, providerId, object } from "./request";
 export interface ConversationViewPort {
   show(id: string): Promise<unknown>;
-  finishPage(
-    request: OperationRequest,
+  updatePageResponse(
     conversationId: string,
-    status: "completed" | "uncertain",
+    pageId: string,
+    submissionId: string,
+    status: PageSubmissionStatus,
   ): void;
 }
 const queuedApprovalPending = new Error("A Claude Code approval is pending");
@@ -94,13 +97,57 @@ export class ConversationApplicationService {
     // Let native completion handlers release their active turn first.
     setTimeout(() => void this.drainQueue(id), 0);
   }
+  async enqueuePageResponse(response: BoundSubmission): Promise<void> {
+    const { pageId, workspaceId, conversationId, submissionId, payload } =
+      response;
+    await this.store.change(() => {
+      const browser = this.store.data.browsers.find(
+        (item) => item.id === pageId,
+      );
+      const page = browser?.agentPage;
+      const conversation = this.store.conversation(conversationId);
+      if (
+        !page ||
+        browser.workspaceId !== workspaceId ||
+        page.conversationId !== conversationId
+      )
+        throw new Error("Wrong page origin");
+      if (page.submission)
+        throw new Error("Page already submitted or uncertain; do not resend");
+      if (
+        this.store.closing ||
+        conversation.handoffTerminalId ||
+        conversation.transfer
+      )
+        throw new Error("Origin conversation is unavailable");
+      if ((conversation.queuedMessages?.length ?? 0) >= 100)
+        throw new Error("Message queue is full");
+      (conversation.queuedMessages ??= []).push({
+        id: submissionId,
+        pageId,
+        text: JSON.stringify({ pageId, submissionId, response: payload }),
+        status: "queued",
+      });
+      page.error = undefined;
+      page.submission = { id: submissionId, payload, status: "queued" };
+      if (conversation.status === "failed") conversation.queuePaused = true;
+    });
+    this.scheduleQueue(conversationId);
+  }
+
   private async drainQueue(id: string): Promise<void> {
     const conversation = this.store.data.conversations.find((c) => c.id === id);
     const message = conversation?.queuedMessages?.[0];
-    if (!conversation || !message || this.drainingQueues.has(id)) return;
+    if (
+      this.store.closing ||
+      !conversation ||
+      !message ||
+      this.drainingQueues.has(id)
+    )
+      return;
     const adapter = this.controllers.get(id);
     const nativeTurnId =
-      conversation.provider === "claude"
+      conversation.provider === "claude" && !message.pageId
         ? adapter?.activeTurnIdentity()
         : undefined;
     const localTurnId = this.currentTurn(conversation);
@@ -122,6 +169,7 @@ export class ConversationApplicationService {
       this.controllers.get(id) === adapter &&
       adapter!.activeTurnIdentity() === steering.nativeTurnId;
     const canAdmit = () =>
+      !this.store.closing &&
       this.isCurrent(conversation) &&
       !conversation.queuePaused &&
       !conversation.handoffTerminalId &&
@@ -139,6 +187,13 @@ export class ConversationApplicationService {
       const admitted = await this.store.change(() => {
         if (!canAdmit()) return false;
         message.status = "sending";
+        if (message.pageId)
+          this.views.updatePageResponse(
+            id,
+            message.pageId,
+            message.id,
+            "sending",
+          );
         if (steering) message.steering = steering;
         return true;
       });
@@ -178,7 +233,16 @@ export class ConversationApplicationService {
         const current = conversation.queuedMessages?.find(
           (m) => m.id === message.id,
         );
-        if (current) current.status = current.steering ? "uncertain" : "queued";
+        if (current) {
+          current.status = current.steering ? "uncertain" : "queued";
+          if (current.pageId)
+            this.views.updatePageResponse(
+              id,
+              current.pageId,
+              current.id,
+              "queued",
+            );
+        }
         if (error !== queuedApprovalPending) {
           conversation.queuePaused = true;
           conversation.error = `Message remains queued: ${error instanceof Error ? error.message : String(error)}`;
@@ -204,12 +268,20 @@ export class ConversationApplicationService {
     conversation: ConversationState,
     request: OperationRequest,
     pause: boolean,
+    delivered = false,
   ): void {
     const message = conversation.queuedMessages?.find(
       (m) => m.id === request.queuedMessageId,
     );
     if (message) {
-      if (pause) message.status = "uncertain";
+      if (message.pageId)
+        this.views.updatePageResponse(
+          conversation.id,
+          message.pageId,
+          message.id,
+          delivered ? "completed" : "uncertain",
+        );
+      if (pause && !message.pageId) message.status = "uncertain";
       else
         conversation.queuedMessages = conversation.queuedMessages!.filter(
           (m) => m !== message,
@@ -1611,10 +1683,7 @@ export class ConversationApplicationService {
     )
       throw new Error("Claude Code already saved that prompt.");
     this.assertStableClaudePermissions(conversation.id);
-    if (!fromQueue && request.pageId && this.isActive(conversation.id))
-      throw new Error("Origin conversation is busy");
-    const directCodexSend =
-      trustedUi && !request.pageId && conversation.provider === "codex";
+    const directCodexSend = trustedUi && conversation.provider === "codex";
     if (
       !fromQueue &&
       (directCodexSend || conversation.provider === "claude") &&
@@ -1719,7 +1788,7 @@ export class ConversationApplicationService {
       const adapter = await this.applyClaudePermissionPreference(
         conversation,
         await this.ensureController(conversation),
-        trustedUi && !fromQueue && !questionId && !request.pageId,
+        trustedUi && !fromQueue && !questionId,
       );
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
@@ -1787,8 +1856,6 @@ export class ConversationApplicationService {
             }
           : undefined,
       );
-      const finishPage = (status: "completed" | "uncertain") =>
-        this.views.finishPage(request, conversation.id, status);
       void turn.then(
         (outcome) => {
           if (this.store.closing) return;
@@ -1804,7 +1871,6 @@ export class ConversationApplicationService {
             this.finishTurn(conversation, outcome.status);
             this.activeTurns.delete(conversation.id);
           }
-          finishPage("completed");
           if (questionId && outcome.status === "completed")
             this.releaseQuestionAnswer(conversation, questionId);
           if (outcome.status === "cancelled") conversation.queuePaused = true;
@@ -1812,12 +1878,13 @@ export class ConversationApplicationService {
             conversation,
             fromQueue ? request : { op: "" },
             fromQueue && conversation.provider === "claude" && !nativeAccepted,
+            outcome.status === "completed" &&
+              (conversation.provider !== "claude" || nativeAccepted),
           );
           this.store.schedulePersist(true);
         },
         (error) => {
           if (this.store.closing) return;
-          finishPage("uncertain");
           if (this.turnClocks.get(conversation.id)?.id !== turnId) return;
           this.finishTurn(conversation, "failed");
           this.activeTurns.delete(conversation.id);
@@ -2985,6 +3052,8 @@ export class ConversationApplicationService {
               (m) => m.id === requiredString(request, "messageId"),
             );
             if (!message) throw new Error("Queued message not found");
+            if (message.pageId)
+              throw new Error("A queued page response is read-only");
             if (message.status === "sending" || message.steering)
               throw new Error(
                 "Check the follow-up delivery before changing this message",

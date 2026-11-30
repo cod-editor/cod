@@ -446,7 +446,9 @@ export class AgentPageService {
     };
   }
   setSubmissionState(id: string, state: string | null) {
-    this.page(id).view.webContents.send("cod:page-submission", state);
+    const contents = this.pages.get(id)?.view.webContents;
+    if (contents && !contents.isDestroyed())
+      contents.send("cod:page-submission", state);
   }
   list() {
     return [...this.pages.keys()].map((id) => this.snapshot(id));

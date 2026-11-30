@@ -1,4 +1,5 @@
 import { isReviewFeedbackPending } from "../reviews/delivery";
+import { suspendPageResponses } from "../agent-pages/submissions";
 import { tabInsertionIndex } from "../tab-order";
 import {
   acknowledgeConversation,
@@ -123,6 +124,11 @@ export class WorkspaceApplicationService {
       browsers: this.store.data.browsers.filter(
         (item) => item.workspaceId === id,
       ),
+    });
+    suspendPageResponses({
+      workspaces: [archived.workspace],
+      browsers: archived.browsers,
+      conversations: archived.conversations,
     });
     // Ask pages before stopping agents or shells. Earlier pages explicitly
     // discarded by the user remain closed (and individually reopenable) if a
