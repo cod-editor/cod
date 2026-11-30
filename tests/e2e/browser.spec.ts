@@ -21,6 +21,7 @@ interface BrowserRecord {
   title: string;
   visible: boolean;
   loading: boolean;
+  nativeTabId?: number;
   error?: string;
   httpFallback?: { id: string; url: string };
 }
@@ -2482,6 +2483,8 @@ test("A shell reload releases its modal and a crashed page exposes its recovery 
   const route = "/overlay-fixture";
   const { id, paneId } = await open(workspace, route);
   await expect.poll(async () => (await inspect(id)).visible).toBe(true);
+  const { nativeTabId } = await inspect(id);
+  expect(nativeTabId).toBeGreaterThan(0);
   await remote(route, "window.scrollTo(0, 175)");
   const pane = shell.pane(paneId);
   await pane.getByRole("button", { name: "Ad blocking" }).click();
@@ -2497,22 +2500,57 @@ test("A shell reload releases its modal and a crashed page exposes its recovery 
     contents.reload();
     await loaded;
   });
+  await expect(shell.page.locator("body")).toHaveAttribute(
+    "data-ready",
+    "true",
+  );
   await expect(modal).toHaveCount(0);
-  await expect.poll(async () => (await inspect(id)).visible).toBe(true);
+  await expect
+    .poll(() => inspect(id))
+    .toMatchObject({ visible: true, nativeTabId });
+  await expect.poll(() => nativeView(route)).toMatchObject({ visible: true });
   expect(await remote(route, "scrollY")).toBe(175);
 
-  await shell.app!.evaluate(({ webContents }, url) => {
-    const website = webContents
-      .getAllWebContents()
-      .find((wc) => wc.getURL() === url)!;
-    website.forcefullyCrashRenderer();
-  }, origin + route);
+  const reason = await shell.app!.evaluate(
+    async ({ webContents }, { tabId, url }) => {
+      const contents = webContents.getAllWebContents();
+      const website = contents.find(
+        (view) => view.id === tabId && view.getURL() === url,
+      );
+      const renderer = website?.getOSProcessId() ?? 0;
+      if (
+        !website ||
+        renderer <= 1 ||
+        renderer === process.pid ||
+        contents.some(
+          (view) => view !== website && view.getOSProcessId() === renderer,
+        )
+      )
+        throw new Error(
+          "Expected a renderer dedicated to the synthetic website",
+        );
+      const gone = new Promise<string>((resolve) =>
+        website.once("render-process-gone", (_event, details) =>
+          resolve(details.reason),
+        ),
+      );
+      // Electron's forcefullyCrashRenderer can return without terminating the
+      // sandboxed renderer on our Linux test runner.
+      process.kill(renderer, "SIGKILL");
+      return gone;
+    },
+    { tabId: nativeTabId, url: origin + route },
+  );
+  expect(reason).toMatch(/^(killed|crashed)$/);
   const error = pane.getByRole("region", { name: "Page could not load" });
   await expect(error).toBeVisible();
   await expect.poll(async () => (await inspect(id)).visible).toBe(false);
   await error.getByRole("button", { name: "Reload page" }).click();
   await expect(error).toBeHidden();
-  await expect.poll(async () => (await inspect(id)).visible).toBe(true);
+  await expect
+    .poll(() => inspect(id))
+    .toMatchObject({ visible: true, nativeTabId });
+  await expect.poll(() => nativeView(route)).toMatchObject({ visible: true });
 });
 
 test("Browser toolbar matches the tab height and fits larger interface text", async ({}, info) => {
