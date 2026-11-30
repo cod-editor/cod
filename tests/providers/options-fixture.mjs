@@ -118,5 +118,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       params: { threadId: id, turn: { id: "t", status: "completed" } },
     });
   }
-  if (m.method === "session/prompt") reply(m, { stopReason: "end_turn" });
+  if (m.method === "session/prompt") {
+    out({
+      method: "session/update",
+      params: {
+        sessionId: id,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Invented response" },
+        },
+      },
+    });
+    reply(m, { stopReason: "end_turn" });
+  }
 });
