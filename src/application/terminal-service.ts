@@ -345,7 +345,7 @@ export class TerminalApplicationService {
       ...(event.type === "error" ? { message: event.message } : {}),
     };
     this.onDidTerminal?.(output);
-    if (!quick || event.type !== "data") this.store.notify();
+    if (event.type !== "data") this.store.notify();
   }
 
   async handle(

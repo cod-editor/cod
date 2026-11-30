@@ -417,6 +417,64 @@ test("T1 AC2 preserves two independent shells and output across workspace switch
   await shell.cli("terminal", "close", "--id", extra.id);
 });
 
+test("Background PTY output streams without desktop state snapshots and hydrates when shown", async () => {
+  const first = await shell.create("Background shell");
+  const terminal = await open(first);
+  const second = await shell.create("Foreground workspace");
+  expect((await shell.state()).activeWorkspaceId).toBe(second);
+
+  await shell.page.evaluate((id) => {
+    const sample = { frameLengths: [] as number[], data: "" };
+    Object.assign(globalThis, { terminalStateSample: () => sample });
+    window.cod.onState((state) => {
+      const terminal = state.terminals.find((item) => item.id === id);
+      if (terminal) sample.frameLengths.push(terminal.output.length);
+    });
+    window.cod.onTerminal((event) => {
+      if (event.terminalId === id && event.type === "data")
+        sample.data += event.data;
+    });
+  }, terminal.id);
+  const sample = () =>
+    shell.page.evaluate(() =>
+      (
+        globalThis as unknown as {
+          terminalStateSample(): { frameLengths: number[]; data: string };
+        }
+      ).terminalStateSample(),
+    );
+  for (const label of ["first", "second", "last"]) {
+    await command(terminal.id, `printf '%16384s\\nINVENTED_${label}\\n' x`);
+    await expect
+      .poll(async () => (await sample()).data)
+      .toContain(`INVENTED_${label}`);
+  }
+  const outputMarker = "INVENTED_last";
+  const cliTerminal = (await shell.cli<AppState>("state")).terminals.find(
+    (item) => item.id === terminal.id,
+  );
+  expect(cliTerminal?.output).toContain(outputMarker);
+  const uiState = await shell.page.evaluate(() =>
+    window.cod.invoke<AppState>({ op: "state" }),
+  );
+  expect({
+    dataTriggeredOutputChars: (await sample()).frameLengths,
+    initialOutputChars: uiState.terminals.find(
+      (item) => item.id === terminal.id,
+    )?.output.length,
+  }).toEqual({ dataTriggeredOutputChars: [], initialOutputChars: 0 });
+
+  await shell.cli("workspace", "focus", "--id", first);
+  await expect(shell.pane(terminal.paneId)).toContainText(outputMarker);
+  await expect(
+    shell.pane(terminal.paneId).getByText(outputMarker, { exact: true }),
+  ).toHaveCount(1);
+  expect((await sample()).frameLengths.length).toBeGreaterThan(0);
+  expect((await sample()).frameLengths.every((length) => length === 0)).toBe(
+    true,
+  );
+});
+
 test("T1 AC3 CLI resize changes real inactive PTY and visible viewport fitting changes dimensions", async () => {
   const first = await shell.create("Resize terminal");
   const terminal = await open(first);
