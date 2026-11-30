@@ -77,8 +77,8 @@ const bridge: CodBridge = {
       (_event, revision, restore) => callback(revision, restore),
     );
   },
-  shellMenu(anchor, items) {
-    return ipcRenderer.invoke("cod:shell-menu", anchor, items);
+  shellMenu(anchor, items, appearance) {
+    return ipcRenderer.invoke("cod:shell-menu", anchor, items, appearance);
   },
   browserCoverModal(cover) {
     return ipcRenderer.invoke("cod:browser-cover-modal", cover);

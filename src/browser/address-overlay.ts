@@ -1,6 +1,7 @@
 import { WebContentsView, type BrowserWindow, type Rectangle } from "electron";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import type { ShellMenuAppearance, ShellMenuItem } from "../types";
 import type {
   AddressSuggestionPopup,
   SuggestionPaint,
@@ -11,6 +12,12 @@ import type {
   DownloadRow,
 } from "./download-presentation";
 
+interface ShellMenuPopup {
+  revision: number;
+  anchor: { x: number; y: number };
+  items: ShellMenuItem[];
+  appearance: ShellMenuAppearance;
+}
 export class BrowserAddressOverlay {
   private view?: WebContentsView;
   private ready = false;
@@ -21,6 +28,11 @@ export class BrowserAddressOverlay {
   private downloads?: { popup: DownloadPopup; entries: DownloadRow[] };
   private downloadHeight?: number;
   private dismissedDownload?: number;
+  private menuRevision = 0;
+  private menu?: {
+    popup: ShellMenuPopup;
+    resolve: (index: number | null) => void;
+  };
 
   constructor(
     private readonly window: BrowserWindow,
@@ -30,7 +42,9 @@ export class BrowserAddressOverlay {
     ) => Promise<unknown>,
   ) {
     window.on("blur", this.dismiss);
+    window.on("resize", () => this.finishMenu(null, true));
     window.once("closed", () => {
+      this.finishMenu(null, false);
       const contents = this.view?.webContents;
       if (contents && !contents.isDestroyed()) contents.close();
     });
@@ -41,6 +55,7 @@ export class BrowserAddressOverlay {
     slot?: Rectangle,
     downloads?: { popup: DownloadPopup; entries: DownloadRow[] },
   ): void {
+    if (this.menu) return;
     if (
       downloads?.popup.revision !== this.dismissedDownload &&
       this.window.isFocused()
@@ -88,7 +103,28 @@ export class BrowserAddressOverlay {
     this.paint();
   }
 
+  openMenu(
+    anchor: ShellMenuPopup["anchor"],
+    items: ShellMenuItem[],
+    appearance: ShellMenuAppearance,
+  ): Promise<number | null> {
+    if (!this.window.isFocused()) return Promise.resolve(null);
+    this.dismiss();
+    return new Promise((resolve) => {
+      const popup = {
+        revision: ++this.menuRevision,
+        anchor,
+        items,
+        appearance,
+      };
+      this.menu = { popup, resolve };
+      if (!this.view) this.createView();
+      this.paint();
+    });
+  }
+
   dismiss = (): void => {
+    this.finishMenu(null, false);
     this.dismissDownload(false);
     const state = this.current;
     if (!state) return;
@@ -101,6 +137,27 @@ export class BrowserAddressOverlay {
         state.revision,
       );
   };
+
+  private finishMenu(index: number | null, restore: boolean): void {
+    const menu = this.menu;
+    if (!menu) return;
+    this.menu = undefined;
+    this.lastPaint = undefined;
+    const contents = this.view?.webContents;
+    if (contents && !contents.isDestroyed()) {
+      const focused = contents.isFocused();
+      contents.send("cod:shell-menu-hide", menu.popup.revision);
+      this.paint();
+      if (
+        restore &&
+        focused &&
+        !this.window.isDestroyed() &&
+        this.window.isFocused()
+      )
+        this.window.webContents.focus();
+    }
+    menu.resolve(index);
+  }
 
   private dismissDownload(restore: boolean): void {
     const popup = this.downloads?.popup;
@@ -177,6 +234,39 @@ export class BrowserAddressOverlay {
     const owns = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
       event.senderFrame === contents.mainFrame &&
       event.senderFrame.url === pathToFileURL(file).href;
+    contents.on("blur", () => this.finishMenu(null, false));
+    contents.ipc.on("cod:shell-menu-ready", (event, revision: unknown) => {
+      if (
+        !owns(event) ||
+        !this.menu ||
+        revision !== this.menu.popup.revision ||
+        !this.window.isFocused()
+      )
+        return;
+      view.setVisible(true);
+      contents.focus();
+    });
+    contents.ipc.on(
+      "cod:shell-menu-answer",
+      (event, revision: unknown, index: unknown) => {
+        const popup = this.menu?.popup;
+        if (
+          !owns(event) ||
+          !view.getVisible() ||
+          !popup ||
+          revision !== popup.revision
+        )
+          return;
+        if (
+          index !== null &&
+          (typeof index !== "number" ||
+            !Number.isInteger(index) ||
+            popup.items[index]?.disabled !== false)
+        )
+          return;
+        this.finishMenu(index, true);
+      },
+    );
     contents.ipc.on(
       "cod:download-overlay-size",
       (event, revision: unknown, height: unknown) => {
@@ -271,6 +361,16 @@ export class BrowserAddressOverlay {
   private paint() {
     const view = this.view;
     if (!view || !this.ready || view.webContents.isDestroyed()) return;
+    const menu = this.menu?.popup;
+    if (menu) {
+      const key = "menu:" + menu.revision;
+      if (key === this.lastPaint) return;
+      this.lastPaint = key;
+      const [width, height] = this.window.getContentSize();
+      this.placeAtTop(view, { x: 0, y: 0, width, height });
+      view.webContents.send("cod:shell-menu-paint", menu);
+      return;
+    }
     const downloads = this.downloads;
     if (downloads) {
       const { bounds } = downloads.popup;

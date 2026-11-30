@@ -22,6 +22,8 @@ import type {
   AppState,
   BrowserLayout,
   BrowserModalCover,
+  ShellMenuAppearance,
+  ShellMenuItem,
   OperationRequest,
   TerminalUiEvent,
 } from "./types";
@@ -133,6 +135,13 @@ export class ApplicationOperations {
   }
   clearBrowserPresentation(): void {
     this.browsers.clearBrowserPresentation();
+  }
+  browserShellMenu(
+    anchor: { x: number; y: number },
+    items: ShellMenuItem[],
+    appearance: ShellMenuAppearance,
+  ): Promise<number | null> {
+    return this.browsers.browserShellMenu(anchor, items, appearance);
   }
   browserCoverModal(cover: BrowserModalCover): boolean {
     return this.browsers.browserCoverModal(cover);

@@ -10,7 +10,7 @@ import { test, expect, type Locator } from "@playwright/test";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { mkdir, writeFile, readFile, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
-import { WorkspaceApp, modifier } from "./helpers/workspace-app";
+import { WorkspaceApp, modifier, type AppState } from "./helpers/workspace-app";
 import type { BrowserDownload } from "../../src/browser/download-types";
 import type { BrowserLayout } from "../../src/types";
 interface BrowserRecord {
@@ -2302,6 +2302,206 @@ test("Browser tab actions keep the native page painted and preserve keyboard acc
   await expect(tab).toHaveAttribute("data-pinned", "true");
   const restored = await frame();
   expect(restored.colors).toEqual([pageColor, pageColor]);
+});
+
+test("Plus keeps the Cod menu over a live page in the same or another split", async ({}, info) => {
+  test.skip(
+    process.platform !== "linux",
+    "Native pointer and frame checks use isolated X11",
+  );
+  const workspace = await shell.create("Tab menu coverage");
+  const state = async () =>
+    (await shell.cli<AppState>("state")).workspaces.find(
+      (item) => item.id === workspace,
+    )!;
+  const focused = () => state().then((item) => item.activePaneId);
+  const focus = (id: string) =>
+    shell.cli("pane", "focus", "--workspace", workspace, "--id", id);
+  const source = await shell.cli<{ paneId: string }>(
+    "file",
+    "new",
+    "--workspace",
+    workspace,
+    "--focus",
+    "true",
+  );
+  const left = (await state()).activeGroupId;
+  const plus = (group: string) =>
+    shell.page.locator(`[data-group-id="${group}"] [data-action="new-tab"]`);
+  const readRows = (dialog: Element) =>
+    [...dialog.querySelectorAll("button")].map((row) => {
+      const rect = row.getBoundingClientRect(),
+        style = getComputedStyle(row);
+      return {
+        label: row.getAttribute("aria-label"),
+        width: rect.width,
+        height: rect.height,
+        font: style.font,
+        color: style.color,
+        background: style.backgroundColor,
+      };
+    });
+  await plus(left).click();
+  const dialog = shell.page.getByRole("dialog", {
+    name: "Actions",
+    exact: true,
+  });
+  const baseline = await dialog.evaluate(readRows);
+  expect(baseline.map((row) => row.label)).toEqual([
+    "New file",
+    "Browser",
+    "Chat",
+    "Terminal",
+  ]);
+  await shell.page.screenshot({ path: info.outputPath("plus-document.png") });
+  await shell.page.keyboard.press("Escape");
+  await expect(plus(left)).toBeFocused();
+
+  const split = await shell.cli<{ paneId: string }>(
+    "pane",
+    "split",
+    "--workspace",
+    workspace,
+    "--id",
+    source.paneId,
+    "--direction",
+    "right",
+  );
+  const route = "/overlay-fixture";
+  const browser = await shell.cli<BrowserRecord>(
+    "browser",
+    "open",
+    "--workspace",
+    workspace,
+    "--url",
+    origin + route,
+    "--source-pane",
+    split.paneId,
+    "--focus",
+    "true",
+  );
+  const right = (await state()).activeGroupId;
+  expect(right).not.toBe(left);
+  await expect.poll(async () => (await nativeView(route))?.visible).toBe(true);
+  const originalViewport = await nativeView(route);
+  const viewport = originalViewport!.bounds;
+  await remote(
+    route,
+    `(() => {
+    scrollTo(0,120);
+    window.menuProbe = { ticks:0, clicks:0 };
+    document.addEventListener("click", () => menuProbe.clicks++);
+    const advance = () => { menuProbe.ticks++; requestAnimationFrame(advance); };
+    advance();
+  })()`,
+  );
+  const metrics = () =>
+    remote(
+      route,
+      "({ width:innerWidth, height:innerHeight, scroll:scrollY, bridge:typeof window.cod, ...window.menuProbe })",
+    );
+  const initial = await metrics();
+  expect(initial.scroll).toBe(120);
+  const outside = { x: viewport.x + 24, y: viewport.y + 210 };
+  const outsideClick = () => clickNativeBrowser(outside.x, outside.y);
+  const overlay = () =>
+    shell.app!.evaluate(async ({ BrowserWindow }, readRowsSource) => {
+      for (const view of BrowserWindow.getAllWindows()[0].contentView
+        .children) {
+        if (!view.getVisible() || !("webContents" in view)) continue;
+        const contents = view.webContents as Electron.WebContents;
+        if (!contents.getURL().endsWith("/address-overlay.html")) continue;
+        return contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector("dialog.context-menu:modal");
+        if (!dialog) return null;
+        const { x, y, width, height } = dialog.getBoundingClientRect();
+        return { rect:{x,y,width,height}, rows:(${readRowsSource})(dialog), focused:document.activeElement?.getAttribute("aria-label"), viewportWidth:innerWidth };
+      })()`);
+      }
+      return null;
+    }, readRows.toString());
+  const ready = async (group: string) => {
+    const anchor = (await plus(group).boundingBox())!;
+    await expect
+      .poll(async () => (await overlay())?.rect.y)
+      .toBe(Math.round(anchor.y + anchor.height));
+    const menu = (await overlay())!;
+    expect(menu.rect.x).toBe(
+      Math.min(Math.round(anchor.x), menu.viewportWidth - menu.rect.width - 4),
+    );
+    expect(menu.focused).toBe("New file");
+    return menu;
+  };
+
+  for (const [name, group, sourcePane] of [
+    ["split", left, source.paneId],
+    ["direct", right, browser.paneId],
+  ] as const) {
+    await focus(sourcePane);
+    await plus(group).focus();
+    await plus(group).press("Enter");
+    const menu = await ready(group);
+    expect(menu.rows).toEqual(baseline);
+    const overlap = {
+      x: menu.rect.x + menu.rect.width - 12,
+      y: viewport.y + 32,
+    };
+    expect(overlap.x).toBeGreaterThan(viewport.x);
+    const frame = () => nativeBrowserFrame([outside, overlap]);
+    await expect
+      .poll(async () => (await frame()).colors[0])
+      .toEqual([14, 122, 86]);
+    const visible = await frame();
+    expect(visible.colors[1]).not.toEqual([14, 122, 86]);
+    await writeFile(
+      info.outputPath("plus-" + name + ".png"),
+      Buffer.from(visible.image, "base64"),
+    );
+    expect(await nativeView(route)).toEqual(originalViewport);
+    const current = await metrics();
+    expect(current).toMatchObject({
+      width: initial.width,
+      height: initial.height,
+      scroll: 120,
+      clicks: 0,
+      bridge: "undefined",
+    });
+    expect(current.ticks).toBeGreaterThan(initial.ticks);
+    if (name === "split") await outsideClick();
+    else await execute("xdotool", ["key", "Escape"]);
+    await expect.poll(overlay).toBeNull();
+    await expect(plus(group)).toBeFocused();
+    expect((await metrics()).clicks).toBe(0);
+  }
+
+  await plus(left).click();
+  const menu = await ready(left);
+  const count = (await state()).panes.length;
+  await clickNativeBrowser(menu.rect.x + 32, menu.rect.y + 16);
+  await expect.poll(async () => (await state()).panes.length).toBe(count + 1);
+  const newFile = await focused();
+  expect(newFile).not.toBe(source.paneId);
+  expect(newFile).not.toBe(browser.paneId);
+  await expect(
+    shell.pane(newFile).getByRole("textbox", { name: "File contents" }),
+  ).toBeFocused();
+
+  await focus(browser.paneId);
+  await plus(right).click();
+  await ready(right);
+  await execute("xdotool", ["key", "Down", "Down"]);
+  await expect.poll(async () => (await overlay())?.focused).toBe("Chat");
+  await execute("xdotool", ["key", "Return"]);
+  await expect.poll(focused).not.toBe(browser.paneId);
+  await expect(
+    shell.pane(await focused()).getByRole("textbox", { name: "Message" }),
+  ).toBeFocused();
+  expect((await state()).panes).toHaveLength(count + 2);
+
+  await focus(browser.paneId);
+  await expect.poll(async () => (await nativeView(route))?.visible).toBe(true);
+  await outsideClick();
+  await expect.poll(async () => (await metrics()).clicks).toBe(1);
 });
 
 test("Shell menus and dialogs preserve the view of native background pages", async ({}, info) => {
