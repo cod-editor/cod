@@ -1771,15 +1771,52 @@ test("Overview search stays responsive with 1000 rows, retained history and atta
   await search().evaluate((input) => {
     const measured = window as any;
     measured.overviewTimings = [];
+    measured.overviewPhases = [];
+    measured.overviewBlockingEntries = [];
+    measured.overviewBlockingTypes = [
+      "longtask",
+      "long-animation-frame",
+    ].filter((type) => PerformanceObserver.supportedEntryTypes.includes(type));
+    for (const type of measured.overviewBlockingTypes) {
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          const frame = entry as PerformanceEntry & {
+            blockingDuration?: number;
+            renderStart?: number;
+            styleAndLayoutStart?: number;
+          };
+          measured.overviewBlockingEntries.push({
+            type,
+            start: entry.startTime,
+            duration: entry.duration,
+            blockingDuration: frame.blockingDuration,
+            renderStart: frame.renderStart,
+            styleAndLayoutStart: frame.styleAndLayoutStart,
+          });
+        }
+      }).observe({ type });
+    }
     input.addEventListener(
       "input",
       () => {
         const start = performance.now();
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() =>
-            measured.overviewTimings.push(performance.now() - start),
-          ),
+        const phase = { start, afterInput: 0, firstFrame: 0, secondFrame: 0 };
+        measured.overviewPhases.push(phase);
+        // This listener runs after Cod's synchronous input listener.
+        input.addEventListener(
+          "input",
+          () => {
+            phase.afterInput = performance.now() - start;
+          },
+          { once: true },
         );
+        requestAnimationFrame(() => {
+          phase.firstFrame = performance.now() - start;
+          requestAnimationFrame(() => {
+            phase.secondFrame = performance.now() - start;
+            measured.overviewTimings.push(phase.secondFrame);
+          });
+        });
       },
       { capture: true },
     );
@@ -1816,6 +1853,15 @@ test("Overview search stays responsive with 1000 rows, retained history and atta
     info.outputPath("overview-latency.json"),
     JSON.stringify(metrics, null, 2),
   );
+  const phases = await app.page.evaluate(() => {
+    const measured = window as any;
+    return {
+      phases: measured.overviewPhases,
+      blockingTypes: measured.overviewBlockingTypes,
+      blockingEntries: measured.overviewBlockingEntries,
+    };
+  });
+  console.log("OVERVIEW_LATENCY_PHASES", JSON.stringify(phases));
   console.log("OVERVIEW_LATENCY", JSON.stringify(metrics));
   expect(
     (await app.inspect(stream.id)).messages.some((message) =>
