@@ -748,9 +748,10 @@ for (const outcome of ["saved", "absent", "unknown"]) {
         .toEqual([{ priority: "next", images: 1 }]);
       await button("Stop").click();
       await expect(app.page.getByText("Turn interrupted.")).toBeVisible();
-      const uncertain = app.page.getByText(
-        "Waiting for Claude Code to confirm delivery. Your message is saved.",
-      );
+      const uncertain = () =>
+        app.page.getByText(
+          "Waiting for Claude Code to confirm delivery. Your message is saved.",
+        );
       if (outcome === "saved") {
         await expect
           .poll(async () => (await current()).queuedMessages?.length)
@@ -766,7 +767,7 @@ for (const outcome of ["saved", "absent", "unknown"]) {
           (await current()).messages.filter(({ text }) => text === next),
         ).toHaveLength(1);
       } else {
-        await expect(uncertain).toBeVisible();
+        await expect(uncertain()).toBeVisible();
         await expect(button("Check delivery")).toHaveCount(0);
         await expect(button("Continue queue")).toHaveCount(0);
         expect((await send(followup)).code).not.toBe(0);
@@ -807,11 +808,14 @@ for (const outcome of ["saved", "absent", "unknown"]) {
           .poll(received)
           .toMatchObject([{ priority: "next", images: 1 }, { images: 1 }]);
       } else if (outcome === "unknown") {
-        await expect(uncertain).toBeVisible();
-        await expect(button("Continue queue")).toHaveCount(0);
         expect((await current()).queuedMessages).toMatchObject([
           { text: followup, status: "uncertain", images },
         ]);
+        await expect(uncertain()).toBeVisible();
+        await app.page.screenshot({
+          path: info.outputPath("unconfirmed-after-restart.png"),
+        });
+        await expect(button("Continue queue")).toHaveCount(0);
         expect(await received()).toHaveLength(1);
       }
       const chat = await current();
