@@ -62,9 +62,22 @@ for (const provider of ["codex", "kimi"] as const) {
 
 test("Runtime AC3 help covers actual capabilities and normal file operations remain reachable", async () => {
   const help = (await app.raw("--help")).stdout;
-  const caps = await app.cli<{ operations: string[] }>("capabilities");
+  const caps = await app.cli<{
+    operations: string[];
+    providers: Record<string, unknown>;
+  }>("capabilities");
   for (const operation of caps.operations)
     expect(help).toContain(operation.replace(".", " "));
+  expect(caps.operations).toContain("browser.open");
+  expect(caps.providers.claude).toEqual({
+    available: true,
+    nativeResume: true,
+    permissions: true,
+    cancel: true,
+    images: true,
+    modelSelection: true,
+    toolResults: false,
+  });
   const workspace = await app.create("Runtime file fixture");
   const pane = await app.cli<{ paneId: string }>(
     "file",

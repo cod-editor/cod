@@ -202,6 +202,7 @@ test(
     const host = spawn(process.execPath, [hostEntry, profile], {
       env: {
         ...process.env,
+        COD_CLAUDE_EXECUTABLE: path.join(fixture, "not-installed"),
         COD_TERMINAL_SHELL: "/bin/sh",
         COD_TERMINAL_ARGS: '["-i"]',
         INPUTRC: inputrc,
@@ -233,6 +234,17 @@ test(
       assert(capability, "Host did not start: " + errors);
       assert(capability.operations.includes("file.read"));
       assert(!capability.operations.includes("browser.open"));
+      assert.deepEqual(capability.providers.claude, {
+        available: true,
+        nativeResume: true,
+        permissions: true,
+        cancel: true,
+        images: true,
+        modelSelection: true,
+        toolResults: false,
+      });
+      assert.equal(capability.providers.codex.toolResults, true);
+      assert.equal(capability.providers.kimi.toolResults, false);
       assert.equal((await stat(profile)).mode & 0o777, 0o700);
       assert.equal((await stat(socketPath)).mode & 0o777, 0o600);
       assert.deepEqual(JSON.parse((await endpoint()).stdout), { socketPath });
