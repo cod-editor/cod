@@ -409,11 +409,14 @@ test.beforeEach(async () => {
           const status = document.querySelector("output");
           document.querySelector("#copy").onclick = () => {
             status.value = "pending";
-            const value = new URLSearchParams(location.search).get("value");
+            const parameters = new URLSearchParams(location.search);
+            const value = parameters.get("value");
             navigator.clipboard.writeText(value).then(
               () => status.value = "copied",
               error => status.value = error.name,
             );
+            if (parameters.has("route"))
+              setTimeout(() => location.hash = "changed", 250);
           };
           document.querySelector("#read").onclick = () => {
             status.value = "pending";
@@ -3362,10 +3365,10 @@ test("Browser pickers keep long results readable and let the keyboard target row
   await expect(bookmarkQuery).toBeFocused();
 });
 
-test("Site clipboard write follows tab permissions and keeps clipboard reads separate", async () => {
+test("Ordinary Copy has no clipboard prompt while unsolicited writes and reads stay protected", async ({}, info) => {
   const route = "/clipboard-fixture?value=";
   const workspace = await shell.create("Clipboard permissions");
-  let currentRoute = route + "temporary";
+  let currentRoute = route + "ordinary&route";
   let currentOrigin = origin;
   const otherOrigin = origin.replace("127.0.0.1", "localhost");
   const record = await open(workspace, currentRoute);
@@ -3427,31 +3430,74 @@ test("Site clipboard write follows tab permissions and keeps clipboard reads sep
     );
   };
   const policies = () => shell.cli("browser", "permissions");
+  const setWritePolicy = (site: string, decision: "allow" | "block") =>
+    shell.cli(
+      "browser",
+      "permission-set",
+      "--origin",
+      site,
+      "--permission",
+      "clipboard-sanitized-write",
+      "--decision",
+      decision,
+    );
 
+  await expect(prompt()).toHaveCount(0);
+  await shell
+    .pane(record.paneId)
+    .locator(".browser-permission-requests")
+    .evaluate((host) => {
+      const observer = new MutationObserver((records) => {
+        if (records.some((record) => record.addedNodes.length))
+          host.setAttribute("data-test-request-shown", "yes");
+      });
+      observer.observe(host, { childList: true });
+    });
   await clickPage("copy");
-  await expect(prompt()).toContainText("copy to clipboard");
-  await action("Allow once").click();
+  currentRoute += "#changed";
+  await status();
+  await expect(
+    shell.pane(record.paneId).locator(".browser-permission-requests"),
+  ).not.toHaveAttribute("data-test-request-shown", "yes");
   await expect.poll(status).toBe("copied");
-  expect(await readClipboard()).toBe("temporary");
+  expect(await readClipboard()).toBe("ordinary");
   expect(await policies()).toEqual([]);
+  if (process.platform === "linux") {
+    const { image } = await nativeBrowserFrame([]);
+    await writeFile(
+      info.outputPath("copy-without-prompt.png"),
+      Buffer.from(image, "base64"),
+    );
+  }
 
+  await navigate("unsolicited");
+  await remote(currentRoute, "document.querySelector('#copy').click()");
+  await expect(prompt()).toContainText("read from clipboard");
+  expect(await readClipboard()).toBe("ordinary");
+  await action("Block").click();
+  await expect.poll(status).toBe("NotAllowedError");
+
+  await navigate("ordinary-after-read-block");
+  await clickPage("copy");
+  await expect.poll(status).toBe("copied");
+  await expect(prompt()).toHaveCount(0);
+  expect(await readClipboard()).toBe("ordinary-after-read-block");
+
+  await setWritePolicy(origin, "allow");
   await navigate("remembered");
   await clickPage("copy");
-  await expect(prompt()).toContainText(origin);
-  await action("Always allow").click();
   await expect.poll(status).toBe("copied");
   expect(await readClipboard()).toBe("remembered");
 
   await clickPage("read");
-  await expect(prompt()).toContainText("read from clipboard");
-  await action("Block").click();
   await expect.poll(status).toBe("NotAllowedError");
+  await expect(prompt()).toHaveCount(0);
 
+  await setWritePolicy(otherOrigin, "block");
   await navigate("blocked", otherOrigin);
   await clickPage("copy");
-  await expect(prompt()).toContainText(otherOrigin);
-  await action("Block").click();
   await expect.poll(status).toBe("NotAllowedError");
+  await expect(prompt()).toHaveCount(0);
   expect(await readClipboard()).toBe("remembered");
 
   await shell.stop();

@@ -106,6 +106,16 @@ export class SitePermissions {
             callback(false);
             return;
           }
+          // Chromium uses this permission for sanitized writes with transient
+          // user activation. Other writes share the clipboard-read permission.
+          if (
+            permission === "clipboard-sanitized-write" &&
+            details.isMainFrame &&
+            origin === topOrigin
+          ) {
+            callback(true);
+            return;
+          }
           if (
             permissions.every((key) =>
               this.allowed(contents.id, origin, topOrigin, key),
