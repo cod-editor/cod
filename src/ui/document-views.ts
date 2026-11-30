@@ -480,12 +480,13 @@ export function createDocumentViews(
         !failedLoads.has(pane.id)
       ) {
         const reload = uiButton("Reload from disk");
-        reload.onclick = () =>
-          confirmAction(
+        reload.onclick = () => {
+          const confirmation = confirmAction(
             "Discard local changes?",
             "Reloading replaces your unsaved text with the current file on disk.",
             "Discard and reload",
             async () => {
+              const key = fileKey(pane.id);
               const result = await invoke<{
                 content: string;
                 unavailable?: boolean;
@@ -499,15 +500,39 @@ export function createDocumentViews(
                 content: result.content,
                 expectedContent: result.content,
               });
-              const key = fileKey(pane.id);
               originals.set(key, result.content);
               drafts.delete(key);
               if (result.version) versions.set(key, result.version);
               messages.delete(pane.id);
               syncDocumentViews(key, result.content);
               invalidate();
+
+              // The successful reload removes the confirmation's return
+              // target. Finish directly in the same editor if it still owns
+              // this interaction.
+              if (!confirmation.open) return;
+              confirmation.close();
+              const state = getState();
+              const target = views
+                .get(pane.id)
+                ?.querySelector<HTMLTextAreaElement>("textarea.file-editor");
+              if (
+                state.activeWorkspaceId === workspace.id &&
+                state.workspaces.find((item) => item.id === workspace.id)
+                  ?.activePaneId === pane.id &&
+                target?.dataset.documentKey === key &&
+                !target.disabled &&
+                target.getClientRects().length
+              )
+                focusReadyEditor(
+                  target,
+                  () =>
+                    document.activeElement === document.body ||
+                    confirmation.contains(document.activeElement),
+                );
             },
           );
+        };
         message.append(" ", reload);
       }
       if (
