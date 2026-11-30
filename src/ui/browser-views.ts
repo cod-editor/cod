@@ -74,8 +74,9 @@ export function createBrowserViews(
     if (openDownloads?.revision === revision) closeDownloads(restore);
   });
   let browserLayoutPending = false;
+  let disposed = false;
   function scheduleBrowserLayout(): void {
-    if (browserLayoutPending) return;
+    if (browserLayoutPending || disposed) return;
     browserLayoutPending = true;
     requestAnimationFrame(() => {
       browserLayoutPending = false;
@@ -380,6 +381,7 @@ export function createBrowserViews(
   }
 
   function flushBrowserLayout(): void {
+    if (disposed) return;
     // An HTML modal cannot be stacked over Electron's sibling website view.
     // Reserve the normal viewport rectangles for actual pane geometry. A
     // separate guarded handoff covers browser pixels only while a modal owns
@@ -427,6 +429,7 @@ export function createBrowserViews(
   async function stageBrowserBackdrop(
     dialog: HTMLDialogElement,
   ): Promise<void> {
+    if (disposed) return;
     const slots = visibleSlots();
     if (!slots.size && !getState().browsers.some((item) => item.visible))
       return;
@@ -1021,6 +1024,7 @@ export function createBrowserViews(
       window.cod.browserFocus(id);
     },
     dispose() {
+      disposed = true;
       closeDownloads();
       clearTimeout(downloadCueTimer);
       downloadEvents.abort();
