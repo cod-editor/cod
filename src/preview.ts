@@ -1,6 +1,12 @@
-import { renderMarkdown } from "./markdown-view";
+import { renderMarkdown, type MarkdownImage } from "./markdown-view";
 import { settingsSchema } from "./settings";
 let revision = 0;
+let imageRequest:
+  | {
+      generation: number;
+      resolve: (image?: MarkdownImage) => void;
+    }
+  | undefined;
 let linkReturn: { element: HTMLElement; range?: Range } | undefined;
 function rememberFocus(element = document.activeElement as HTMLElement) {
   const selection = window.getSelection();
@@ -17,6 +23,14 @@ document.addEventListener("focusout", (event) => {
 });
 window.addEventListener("message", (event) => {
   if (event.source !== parent) return;
+  if (event.data?.type === "cod-preview-image-result") {
+    if (imageRequest && event.data.generation === imageRequest.generation) {
+      const { resolve } = imageRequest;
+      imageRequest = undefined;
+      resolve(event.data.image);
+    }
+    return;
+  }
   if (event.data?.type === "cod-preview-text-size") {
     const { size } = event.data;
     const { min, max } = settingsSchema["chat.fontSize"];
@@ -44,12 +58,27 @@ window.addEventListener("message", (event) => {
     typeof event.data.content !== "string"
   )
     return;
+  imageRequest?.resolve();
+  imageRequest = undefined;
   const generation = ++revision;
+  const requestGeneration = event.data.generation;
   const main = document.querySelector("main")!;
   void renderMarkdown(
     main,
     event.data.content,
     () => generation === revision,
+    (reference) =>
+      new Promise<MarkdownImage | undefined>((resolve) => {
+        imageRequest = { generation: requestGeneration, resolve };
+        parent.postMessage(
+          {
+            type: "cod-preview-image",
+            generation: requestGeneration,
+            reference,
+          },
+          "*",
+        );
+      }),
   ).catch((error) => {
     if (generation === revision) main.textContent = String(error);
   });

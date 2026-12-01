@@ -2,6 +2,7 @@ import { imagePreviewPane } from "./ui/image-preview";
 import { appearanceSettings } from "./ui/appearance";
 import type { DiffPane, PreviewPane, WorkspaceState } from "./types";
 import type { Invoke } from "./ui/contracts";
+import type { MarkdownImage } from "./markdown-view";
 export function previewPane(
   workspace: WorkspaceState,
   pane: PreviewPane,
@@ -22,6 +23,46 @@ export function previewPane(
   let ready = false;
   let generation = 0;
   let shown: string | undefined;
+  let shownGeneration = 0;
+  let imageRequestGeneration = 0;
+  const events = new AbortController();
+  // Only the current Preview frame may ask for image bytes for this document.
+  window.addEventListener(
+    "message",
+    (event) => {
+      const request = event.data;
+      if (
+        event.source !== frame.contentWindow ||
+        request?.type !== "cod-preview-image" ||
+        typeof request.reference !== "string" ||
+        !shownGeneration ||
+        request.generation !== shownGeneration ||
+        imageRequestGeneration === shownGeneration
+      )
+        return;
+      const generation = shownGeneration;
+      imageRequestGeneration = generation;
+      void invoke<MarkdownImage>(
+        "file.image",
+        {
+          workspace: workspace.id,
+          document: pane.filePath,
+          path: request.reference,
+        },
+        { reportError: false },
+      )
+        .catch(() => undefined)
+        .then((image) => {
+          if (generation !== shownGeneration || events.signal.aborted) return;
+          imageRequestGeneration = 0;
+          frame.contentWindow?.postMessage(
+            { type: "cod-preview-image-result", generation, image },
+            "*",
+          );
+        });
+    },
+    { signal: events.signal },
+  );
   function updateTextSize() {
     if (!ready) return;
     frame.contentWindow?.postMessage(
@@ -44,8 +85,9 @@ export function previewPane(
         message.textContent = "";
         if (shown === result.content) return;
         shown = result.content;
+        shownGeneration = request;
         frame.contentWindow?.postMessage(
-          { type: "cod-preview", content: result.content },
+          { type: "cod-preview", content: result.content, generation: request },
           "*",
         );
       })
@@ -57,12 +99,16 @@ export function previewPane(
   document.addEventListener("cod:settings-changed", updateTextSize);
   region.addEventListener(
     "cod:dispose-view",
-    () => document.removeEventListener("cod:settings-changed", updateTextSize),
+    () => {
+      events.abort();
+      document.removeEventListener("cod:settings-changed", updateTextSize);
+    },
     { once: true },
   );
   frame.addEventListener("load", () => {
     ready = true;
     shown = undefined;
+    shownGeneration = 0;
     updateTextSize();
     refresh();
   });

@@ -1911,9 +1911,14 @@ browser-action-list::part(action):focus-visible {
   border: 1px solid #454b57;
   padding: 6px 10px;
 }
-.review-markdown svg {
+.review-markdown svg,
+.review-markdown .markdown-block img {
   max-width: 100%;
   height: auto;
+}
+.review-markdown .markdown-image-unavailable::before {
+  content: attr(aria-label);
+  font-style: italic;
 }
 .hljs-section {
   color: #e5c07b;

@@ -1,7 +1,14 @@
 import { test, expect, type Locator } from "@playwright/test";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createConnection } from "node:net";
-import { mkdir, writeFile, realpath, readFile, unlink } from "node:fs/promises";
+import {
+  mkdir,
+  writeFile,
+  realpath,
+  readFile,
+  symlink,
+  unlink,
+} from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { ChatApp, type Provider } from "./helpers/chat-fixture/harness";
@@ -1349,6 +1356,123 @@ test("Markdown review eye switches source and Mermaid preview and preserves exac
       .getByLabel("Draft comment", { exact: true })
       .locator("blockquote"),
   ).toHaveText(["world", "world"]);
+});
+
+test("Markdown Preview and Review render relative images with exact fragment anchors", async ({}, info) => {
+  const workspace = await shell.create("Illustrated notes");
+  const folder = path.join(path.dirname(shell.file), "docs");
+  const assets = path.join(folder, "images");
+  const file = path.join(folder, "notes.md");
+  const outside = path.join(shell.temporary, "outside.png");
+  const image = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
+    "base64",
+  );
+  await mkdir(assets, { recursive: true });
+  await Promise.all([
+    writeFile(path.join(folder, "overview.png"), image),
+    writeFile(path.join(assets, "export #1.png"), image),
+    writeFile(outside, image),
+    writeFile(path.join(folder, "not-an-image.png"), "This is text"),
+  ]);
+  await symlink(outside, path.join(assets, "elsewhere.png"));
+  await writeFile(
+    file,
+    [
+      "# Illustrated export notes",
+      "",
+      "Example of the saved export",
+      "",
+      "![Saved export](./overview.png)",
+      "",
+      "![Nested export](./images/export%20%231.png)",
+      "",
+      "Keep ![Missing export](./missing.png) **this exact text** in the comment.",
+      "",
+      "![Outside](./images/elsewhere.png) ![Remote](https://example.invalid/export.png) ![Invalid](./not-an-image.png)",
+      "",
+      '<img src="./overview.png" alt="Raw markup">',
+      "",
+      "[Read more](./more.md)",
+      "",
+    ].join("\n"),
+  );
+  const review = await open(workspace, file);
+  const reviewHost = pane(review);
+  const eye = reviewHost.getByRole("button", {
+    name: "Preview Markdown",
+    exact: true,
+  });
+  await expect(source(review)).toContainText("./images/export%20%231.png");
+  await eye.click();
+  const rendered = reviewHost.getByRole("document", { name: "Review preview" });
+  async function checkImages(body: Locator) {
+    for (const name of ["Saved export", "Nested export"]) {
+      const shown = body.getByRole("img", { name, exact: true });
+      await expect(shown).toBeVisible();
+      await expect(shown).toHaveJSProperty("naturalWidth", 120);
+      await expect(shown).toHaveAttribute("src", /^data:image\/png;base64,/);
+    }
+    await expect(body.locator("img[src]")).toHaveCount(2);
+    for (const name of ["Missing export", "Outside", "Remote", "Invalid"]) {
+      const fallback = body.getByRole("img", { name, exact: true });
+      await expect(fallback).toBeVisible();
+      await expect(fallback).toHaveClass("markdown-image-unavailable");
+    }
+    await expect(body.getByRole("img", { name: "Raw markup" })).toHaveCount(0);
+    await expect(body.getByRole("link", { name: "Read more" })).toHaveAttribute(
+      "href",
+      "./more.md",
+    );
+  }
+  await checkImages(rendered);
+  await rendered
+    .getByText("this exact text", { exact: true })
+    .evaluate((node) => {
+      node.closest("article")!.focus();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
+  await reviewHost
+    .getByRole("textbox", { name: "Comment", exact: true })
+    .fill("Keep this annotation");
+  await reviewHost
+    .getByRole("button", { name: "Save comment", exact: true })
+    .click();
+  await expect(
+    reviewHost
+      .getByLabel("Draft comment", { exact: true })
+      .locator("blockquote"),
+  ).toHaveText("this exact text");
+  await shell.page.screenshot({
+    path: info.outputPath("markdown-image-review.png"),
+  });
+  const preview = await shell.cli<{ paneId: string }>(
+    "preview",
+    "open",
+    "--workspace",
+    workspace,
+    "--path",
+    file,
+    "--source-pane",
+    review.paneId,
+    "--focus",
+    "true",
+  );
+  const frame = shell.pane(preview.paneId).locator("iframe");
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  const body = frame.contentFrame().locator("body");
+  await checkImages(body);
+  expect(
+    await body.evaluate((node) => typeof node.ownerDocument.defaultView?.cod),
+  ).toBe("undefined");
+  await shell.page.screenshot({
+    path: info.outputPath("markdown-image-preview.png"),
+  });
 });
 
 test("Rendered Markdown Review and Preview follow the chat text size", async ({}, info) => {

@@ -13,9 +13,14 @@ pre {
 code {
   font-family: ui-monospace, monospace;
 }
-svg {
+svg,
+.markdown-block img {
   max-width: 100%;
   height: auto;
+}
+.markdown-image-unavailable::before {
+  content: attr(aria-label);
+  font-style: italic;
 }
 a {
   color: #a6bad4;

@@ -377,12 +377,30 @@ export class FileApplicationService {
   async readImage(
     request: OperationRequest,
   ): Promise<import("../providers/types").ImageAttachment> {
-    const result = await this.resolveFile(request);
-    if (result.candidates.length !== 1)
-      throw new Error(
-        "Image reference must resolve to one file inside workspace folders",
-      );
-    const file = result.candidates[0]!.path;
+    let file: string;
+    if (request.document !== undefined) {
+      const document = requiredString(request, "document");
+      const reference = requiredString(request, "path");
+      if (/[?#]/.test(reference))
+        throw new Error("Markdown images require a relative file reference");
+      const relative = decodeURIComponent(reference);
+      if (
+        !path.isAbsolute(document) ||
+        path.isAbsolute(relative) ||
+        /^[a-z][a-z\d+.-]*:/i.test(relative) ||
+        relative.startsWith("~/") ||
+        relative.includes("\\")
+      )
+        throw new Error("Markdown images require a relative file reference");
+      file = await realpath(path.resolve(path.dirname(document), relative));
+    } else {
+      const result = await this.resolveFile(request);
+      if (result.candidates.length !== 1)
+        throw new Error(
+          "Image reference must resolve to one file inside workspace folders",
+        );
+      file = result.candidates[0]!.path;
+    }
     const roots = await Promise.all(
       this.store
         .workspace(requiredString(request, "workspace"))
