@@ -1,6 +1,7 @@
 import { diffHunks } from "./diff-hunks";
 import { highlight, languageFor } from "./editor-highlight";
 import { isMarkdownDocument } from "./markdown-document";
+import type { MarkdownImage } from "./markdown-view";
 import {
   uiButton,
   actionRow,
@@ -950,9 +951,11 @@ export function reviewPane(
         if (documentSnapshot && documentSnapshot !== snapshot.id && !pending)
           textRange = undefined;
         documentSnapshot = snapshot.id;
+        const document = detail.target.path;
+        const workspace = detail.workspaceId;
         documentView = reviewDocument(
           snapshot.text,
-          detail.target.path,
+          document,
           !previewButton.hidden && previewMode,
           textRange,
           (range) => {
@@ -964,6 +967,14 @@ export function reviewPane(
           (message) => {
             status.textContent = message;
           },
+          state.remoteWorkspace?.ids.includes(workspace)
+            ? undefined
+            : (reference) =>
+                invoke<MarkdownImage>(
+                  "file.image",
+                  { workspace, document, path: reference },
+                  { reportError: false },
+                ),
         );
         content.append(documentView.element);
       } else {

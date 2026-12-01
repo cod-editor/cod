@@ -1,7 +1,25 @@
 import { Marked, type TokensList } from "marked";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 
-const parser = new Marked({ renderer: { html: () => "" } });
+function attribute(value: string) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+const parser = new Marked({
+  renderer: {
+    html: () => "",
+    image({ href, text, tokens }) {
+      const alt = tokens
+        ? this.parser.parseInline(tokens, this.parser.textRenderer)
+        : text;
+      return `<img data-markdown-image="${attribute(href)}" alt="${attribute(alt)}">`;
+    },
+  },
+});
 
 export function isMarkdownDocument(path: string): boolean {
   return /\.md(?:own|arkdown)?$/i.test(path);

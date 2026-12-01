@@ -1,5 +1,5 @@
 import { documentFragment, type TextFragment } from "../markdown-document";
-import { renderMarkdown } from "../markdown-view";
+import { renderMarkdown, type LoadMarkdownImage } from "../markdown-view";
 import type { Range as CommentRange } from "../reviews/snapshots";
 import { menu } from "./controls";
 import { createReviewSource, reviewTextPoint } from "./review-source";
@@ -49,11 +49,13 @@ export function reviewDocument(
   changed: (range: CommentRange) => void,
   comment: (range: CommentRange) => void,
   report: (message: string) => void,
+  loadImage?: LoadMarkdownImage,
 ) {
   const element = document.createElement("div");
   element.className = "review-document";
   const sourceView = createReviewSource(source, path, comment);
   let commenting = false;
+  let disposed = false;
   const rendered = document.createElement("article");
   rendered.className = "review-markdown";
   rendered.setAttribute("aria-label", "Review preview");
@@ -242,8 +244,9 @@ export function reviewDocument(
     rendered.hidden = !preview;
     if (preview && !renderedOnce) {
       renderedOnce = true;
-      void renderMarkdown(rendered, source, () => element.isConnected)
+      void renderMarkdown(rendered, source, () => !disposed, loadImage)
         .then(() => {
+          if (disposed) return;
           positionAnnotations();
           updateDraftMark();
         })
@@ -257,7 +260,10 @@ export function reviewDocument(
   show();
   return {
     element,
-    dispose: sourceView.dispose,
+    dispose() {
+      disposed = true;
+      sourceView.dispose();
+    },
     capture,
     focus,
     setCommenting(enabled: boolean) {

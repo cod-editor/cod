@@ -1,12 +1,19 @@
 import DOMPurify from "dompurify";
 import { markdownDocument } from "./markdown-document";
 import { highlight } from "./editor-highlight";
+import type { ImageAttachment } from "./providers/types";
+
+export type MarkdownImage = Pick<ImageAttachment, "mimeType" | "data">;
+export type LoadMarkdownImage = (
+  reference: string,
+) => Promise<MarkdownImage | undefined>;
 
 /** The normal preview and review use the same Markdown and diagram renderer. */
 export async function renderMarkdown(
   main: HTMLElement,
   source: string,
-  current: () => boolean = () => true,
+  current: () => boolean,
+  loadImage?: LoadMarkdownImage,
 ) {
   if (source.length > 2_000_000) throw new Error("Preview exceeds 2 MB limit");
   const blocks = markdownDocument(source);
@@ -20,16 +27,8 @@ export async function renderMarkdown(
     element.dataset.textStart = String(block.start);
     element.dataset.textEnd = String(block.end);
     element.innerHTML = DOMPurify.sanitize(block.html, {
-      FORBID_TAGS: [
-        "img",
-        "iframe",
-        "style",
-        "form",
-        "input",
-        "object",
-        "embed",
-      ],
-      FORBID_ATTR: ["style"],
+      FORBID_TAGS: ["iframe", "style", "form", "input", "object", "embed"],
+      FORBID_ATTR: ["style", "src", "srcset"],
     });
     main.append(element);
   }
@@ -69,5 +68,34 @@ export async function renderMarkdown(
       code.parentElement!.dataset.diagram = "true";
       code.textContent = "Diagram could not be rendered.";
     }
+  }
+  const images = new Map<string, MarkdownImage | undefined>();
+  for (const image of main.querySelectorAll<HTMLImageElement>(
+    "img[data-markdown-image]",
+  )) {
+    if (!current()) return;
+    const reference = image.dataset.markdownImage!;
+    if (!images.has(reference))
+      images.set(
+        reference,
+        await loadImage?.(reference).catch(() => undefined),
+      );
+    if (!current()) return;
+    const asset = images.get(reference);
+    if (asset) {
+      image.draggable = false;
+      image.src = `data:${asset.mimeType};base64,${asset.data}`;
+      try {
+        await image.decode();
+        continue;
+      } catch {
+        if (!current()) return;
+      }
+    }
+    const fallback = document.createElement("span");
+    fallback.className = "markdown-image-unavailable";
+    fallback.setAttribute("role", "img");
+    fallback.setAttribute("aria-label", image.alt || "Image unavailable");
+    image.replaceWith(fallback);
   }
 }
