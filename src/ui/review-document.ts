@@ -49,6 +49,7 @@ export function reviewDocument(
   changed: (range: CommentRange) => void,
   comment: (range: CommentRange) => void,
   report: (message: string) => void,
+  openLink: (href: string) => void,
   loadImage?: LoadMarkdownImage,
 ) {
   const element = document.createElement("div");
@@ -75,7 +76,33 @@ export function reviewDocument(
       event.preventDefault();
   });
   rendered.addEventListener("click", (event) => {
-    if ((event.target as Element).closest("a")) event.preventDefault();
+    const link = (event.target as Element).closest<HTMLAnchorElement>(
+      ".markdown-block a[href]",
+    );
+    if (!link) return;
+    event.preventDefault();
+    const selection = window.getSelection();
+    if (
+      event.detail &&
+      selection?.rangeCount &&
+      !selection.isCollapsed &&
+      selection.getRangeAt(0).intersectsNode(link)
+    )
+      return;
+    openLink(link.getAttribute("href") ?? "");
+  });
+  rendered.addEventListener("keydown", (event) => {
+    if (
+      event.key === "Enter" &&
+      !event.defaultPrevented &&
+      !event.isComposing &&
+      !event.repeat &&
+      event.target instanceof HTMLAnchorElement &&
+      event.target.closest(".markdown-block")
+    ) {
+      event.preventDefault();
+      event.target.click();
+    }
   });
   element.append(sourceView.element, rendered);
   const anchored = new Map<HTMLElement, CommentRange>();
@@ -244,7 +271,17 @@ export function reviewDocument(
     rendered.hidden = !preview;
     if (preview && !renderedOnce) {
       renderedOnce = true;
-      void renderMarkdown(rendered, source, () => !disposed, loadImage)
+      const rendering = renderMarkdown(
+        rendered,
+        source,
+        () => !disposed,
+        loadImage,
+      );
+      for (const link of rendered.querySelectorAll<HTMLAnchorElement>(
+        ".markdown-block a[href]",
+      ))
+        link.tabIndex = 0;
+      void rendering
         .then(() => {
           if (disposed) return;
           positionAnnotations();

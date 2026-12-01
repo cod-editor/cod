@@ -76,6 +76,7 @@ export function reviewPane(
   initial: AppState,
   invoke: Invoke,
   filesChanged: (source: ReviewFilesSource) => void,
+  openLink: (document: string, href: string) => void,
 ): HTMLElement {
   const host = document.createElement("div");
   host.className = "pane-body review-body";
@@ -967,6 +968,7 @@ export function reviewPane(
           (message) => {
             status.textContent = message;
           },
+          (href) => openLink(document, href),
           state.remoteWorkspace?.ids.includes(workspace)
             ? undefined
             : (reference) =>

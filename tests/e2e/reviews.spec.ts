@@ -3349,3 +3349,126 @@ test("Cancel review leaves history and resolves waiters without delivering to a 
   expect(JSON.parse(reconnected.stdout)).toEqual(cancelled(diff));
   expect(await shell.prompts()).toHaveLength(1);
 });
+
+for (const view of ["Preview", "Review"]) {
+  test(`Rendered Markdown ${view} opens document-relative and web links`, async ({}, info) => {
+    const workspace = await shell.create("Invented Markdown link workspace");
+    const chat = await shell.newChat(workspace, "codex");
+    const [root, otherRoot] = shell.folders;
+    for (const folder of [root, otherRoot])
+      await shell.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        folder,
+      );
+    const docs = path.join(root, "docs");
+    await mkdir(docs);
+    const markdown = path.join(docs, "index.md");
+    const encoded = encodeURIComponent("notes é.md");
+    const url = "https://example.invalid/invented";
+    const siblingContent = "The document's sibling.";
+    const encodedContent = "The document's encoded sibling.\nSecond line.\n";
+    const missing = "./missing.md";
+    const outside = "../../outside.md";
+    await Promise.all([
+      writeFile(path.join(root, "relative.md"), "Workspace root decoy."),
+      writeFile(path.join(otherRoot, "relative.md"), "Other root decoy."),
+      writeFile(path.join(docs, "relative.md"), siblingContent),
+      writeFile(path.join(docs, "notes é.md"), encodedContent),
+      writeFile(path.join(root, "..", "outside.md"), "Outside workspace."),
+      writeFile(
+        markdown,
+        [
+          "[Sibling](./relative.md)",
+          `[Encoded](./${encoded}:2)`,
+          `[Missing](${missing})`,
+          `[Outside](${outside})`,
+          `[Website](${url})`,
+        ].join("\n\n"),
+      ),
+    ]);
+
+    const opened = await shell.cli<{ paneId: string }>(
+      ...(view === "Preview"
+        ? ["preview", "open", "--workspace", workspace, "--path", markdown]
+        : [
+            "review",
+            "open-document",
+            "--workspace",
+            workspace,
+            "--path",
+            markdown,
+            "--conversation",
+            chat.id,
+          ]),
+    );
+    const host = shell.pane(opened.paneId);
+    if (view === "Review") await host.locator("[data-preview-toggle]").click();
+    const rendered =
+      view === "Preview" ? host.locator("iframe").contentFrame() : host;
+    const link = (name: string) =>
+      rendered.getByRole("link", { name, exact: true });
+    const file = shell.page.getByRole("textbox", {
+      name: "File contents",
+      exact: true,
+    });
+    const focusDocument = async () => {
+      await shell.cli(
+        "pane",
+        "focus",
+        "--workspace",
+        workspace,
+        "--id",
+        opened.paneId,
+      );
+      await expect(host).toBeVisible();
+    };
+
+    await link("Sibling").click();
+    await expect(file).toHaveValue(siblingContent);
+    await focusDocument();
+    if (view === "Review") {
+      await host.getByRole("document", { name: "Review preview" }).focus();
+      await tabTo(shell.page, link("Encoded"));
+    } else {
+      await link("Sibling").focus();
+      await shell.page.keyboard.press("Tab");
+    }
+    await expect(link("Encoded")).toBeFocused();
+    await shell.page.screenshot({
+      path: info.outputPath(`markdown-${view.toLowerCase()}-focused-link.png`),
+    });
+    await shell.page.keyboard.press("Enter");
+    await expect(file).toHaveValue(encodedContent);
+    await expect
+      .poll(() =>
+        file.evaluate((editor: HTMLTextAreaElement) => editor.selectionStart),
+      )
+      .toBe(encodedContent.indexOf("\n") + 1);
+
+    await focusDocument();
+    const status = shell.page.locator("#status");
+    for (const [name, reference] of [
+      ["Missing", missing],
+      ["Outside", outside],
+    ]) {
+      await link(name).click();
+      await expect(status).toHaveText(`File not found: ${reference}`);
+      await expect(host).toBeVisible();
+    }
+    await link("Website").click();
+    await expect
+      .poll(async () => {
+        const state = await shell.cli<{
+          browsers: Array<{ url: string; workspaceId: string }>;
+        }>("state");
+        return state.browsers.some(
+          (browser) => browser.url === url && browser.workspaceId === workspace,
+        );
+      })
+      .toBe(true);
+  });
+}
