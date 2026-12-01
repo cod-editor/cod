@@ -262,6 +262,68 @@ test("S3 keyboard tree, highlighted editing, save and reopening preserve the int
   });
 });
 
+test("Editor copy and cut use the logical line when the selection is empty", async () => {
+  const longLine = "A logical line that wraps. ".repeat(80).trimEnd();
+  const content = `first\n${longLine}\n\nfinal`;
+  const file = path.join(app.folders[0], "clipboard.md");
+  await writeFile(file, content);
+  const view = editor(await open(file));
+  await expect(view).toHaveValue(content);
+  await view.focus();
+  const select = (start: number, end = start) =>
+    view.evaluate(
+      (element: HTMLTextAreaElement, range) =>
+        element.setSelectionRange(range.start, range.end),
+      { start, end },
+    );
+  const clipboard = () =>
+    app.app!.evaluate(({ clipboard }) => clipboard.readText());
+  const press = (key: string) => app.page.keyboard.press(`${modifier}+${key}`);
+
+  await select("first\n".length + 150);
+  await press("C");
+  await expect.poll(clipboard).toBe(longLine + "\n");
+  await expect(view).toHaveValue(content);
+  expect(
+    await view.evaluate((element: HTMLTextAreaElement) => [
+      element.selectionStart,
+      element.selectionEnd,
+    ]),
+  ).toEqual([156, 156]);
+
+  await select(0, 3);
+  await press("C");
+  await expect.poll(clipboard).toBe("fir");
+  await press("X");
+  await expect.poll(clipboard).toBe("fir");
+  await expect(view).toHaveValue(content.slice(3));
+  await press("Z");
+  await expect(view).toHaveValue(content);
+
+  await select(content.lastIndexOf("\n"));
+  await press("X");
+  await expect.poll(clipboard).toBe("\n");
+  await expect(view).toHaveValue(`first\n${longLine}\nfinal`);
+  await press("Z");
+  await expect(view).toHaveValue(content);
+
+  await select(content.length);
+  await press("C");
+  await expect.poll(clipboard).toBe("final\n");
+  await press("X");
+  await expect.poll(clipboard).toBe("final\n");
+  await expect(view).toHaveValue(`first\n${longLine}\n`);
+  await press("Z");
+  await expect(view).toHaveValue(content);
+
+  await select(1);
+  await press("X");
+  await expect.poll(clipboard).toBe("first\n");
+  await expect(view).toHaveValue(content.slice("first\n".length));
+  await press("Z");
+  await expect(view).toHaveValue(content);
+});
+
 test("S3 workspace search uses both explicit roots, shows truncation and opens keyboard-selected result", async () => {
   await app.page.keyboard.press(`${modifier}+Shift+f`);
   const query = app.page.getByRole("textbox", {

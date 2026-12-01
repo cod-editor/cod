@@ -33,6 +33,40 @@ export function focusReadyEditor(
     });
   else focus();
 }
+function copyOrCutEditorLine(
+  editor: HTMLTextAreaElement,
+  event: ClipboardEvent,
+): void {
+  if (
+    !event.clipboardData ||
+    editor.disabled ||
+    editor.readOnly ||
+    editor.selectionStart !== editor.selectionEnd ||
+    !editor.value
+  )
+    return;
+
+  const value = editor.value;
+  const caret = editor.selectionStart;
+  const start = caret === 0 ? 0 : value.lastIndexOf("\n", caret - 1) + 1;
+  const next = value.indexOf("\n", caret);
+  const end = next === -1 ? value.length : next;
+  event.preventDefault();
+  if (event.type === "cut") {
+    // At EOF the separator belongs to the preceding line. Remove it with
+    // the final line, and let Chromium track the edit in its undo history.
+    editor.setSelectionRange(
+      next === -1 && start > 0 ? start - 1 : start,
+      next === -1 ? end : end + 1,
+    );
+    if (!editor.ownerDocument.execCommand("delete")) {
+      editor.setSelectionRange(caret, caret);
+      return;
+    }
+  }
+  event.clipboardData.setData("text/plain", value.slice(start, end) + "\n");
+}
+
 export function createDocumentViews(
   getState: () => AppState,
   panes: HTMLElement,
@@ -399,6 +433,10 @@ export function createDocumentViews(
           ? "File unavailable"
           : "Loading file...";
       editor.value = drafts.get(key) ?? originals.get(key) ?? "";
+      for (const action of ["copy", "cut"] as const)
+        editor.addEventListener(action, (event) =>
+          copyOrCutEditorLine(editor, event),
+        );
       editor.addEventListener("input", () => {
         const currentKey = editor.dataset.documentKey!;
         const value = editor.value;
