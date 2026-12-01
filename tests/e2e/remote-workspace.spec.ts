@@ -936,32 +936,6 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
     expect((await linux.state()).activeWorkspaceId).toBe(prepared.id);
     expect((await linux.cli<AppState>("state")).conversations).toHaveLength(0);
 
-    const report = path.join(desktop.folders[0], "local-report.html");
-    await writeFile(
-      report,
-      "<title>Local report</title><p>Invented report</p>",
-    );
-    const linuxDraft = (await linux.workspace(prepared.id)).activePaneId;
-    const remoteComposer = desktop
-      .pane(linuxDraft)
-      .getByRole("textbox", { name: "Message", exact: true });
-    await remoteComposer.click();
-    await desktop.page.keyboard.type("Keep the Linux draft");
-    const page = await desktop.cli<{ paneId: string }>(
-      "page",
-      "open",
-      "--workspace",
-      local.id,
-      "--conversation",
-      origin.id,
-      "--path",
-      report,
-    );
-    await expect(header()).toHaveText("Linux task (invented-linux)");
-    await expect(remoteComposer).toBeFocused();
-    await expect(remoteComposer).toHaveValue("Keep the Linux draft");
-    expect((await desktop.workspace(local.id)).activePaneId).toBe(page.paneId);
-
     const rejected = await desktop.raw(...request, "--conversation", origin.id);
     expect(rejected.code).toBe(1);
     expect(rejected.stderr).toContain("cannot move to a Linux workspace");
@@ -1596,7 +1570,7 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
   }
 });
 
-test("Opening a local registered page while viewing Linux returns to its existing desktop pane", async () => {
+test("Opening a local registered page keeps the Linux composer focused and the local form intact", async () => {
   test.skip(process.platform !== "linux", "The workspace host runs on Linux");
   const desktop = new ChatApp();
   const linux = new ChatApp();
@@ -1685,7 +1659,19 @@ test("Opening a local registered page while viewing Linux returns to its existin
     ).toBe(1);
     await expect(header).toHaveText("Invented Linux work (invented-linux)");
 
+    const remoteComposer = desktop
+      .pane(remoteChat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true });
+    await remoteComposer.click();
+    await desktop.page.keyboard.type("Keep the Linux draft");
     expect(await desktop.cli(...openPage(local, chat.id))).toEqual(opened);
+    await expect(header).toHaveText("Invented Linux work (invented-linux)");
+    await expect(remoteComposer).toBeFocused();
+    await desktop.page.keyboard.type(" here");
+    await expect(remoteComposer).toHaveValue("Keep the Linux draft here");
+
+    await desktop.overview();
+    await desktop.row("Invented local artifact work").click();
     await expect(header).toHaveText("Invented local artifact work");
     await expect(desktop.pane(opened.paneId)).toBeVisible();
     await expect(answer).toHaveValue("Unsent local form input");

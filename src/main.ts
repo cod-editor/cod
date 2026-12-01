@@ -866,7 +866,10 @@ async function start(): Promise<void> {
         return prepareDesktopWorkspace(request);
       if (desktopWorkspaceOperations.has(request?.op))
         return connectWorkspaceFromCommand(request, false);
-      if (request?.op === "conversation.transfer")
+      if (
+        request?.op === "conversation.transfer" ||
+        request?.op === "page.open"
+      )
         return displayCommand(request);
       return operations.dispatch(request);
     });
