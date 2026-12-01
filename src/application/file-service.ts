@@ -476,6 +476,13 @@ export class FileApplicationService {
         requiredString(request, "workspace"),
       ),
       reference = requiredString(request, "path");
+    const document =
+      request.document === undefined
+        ? undefined
+        : requiredString(request, "document");
+    if (document !== undefined && !path.isAbsolute(document))
+      throw new Error("Markdown link document must be an absolute path");
+    const directory = document && path.dirname(document);
     const find = async (reference: string) => {
       if (
         request.workspaceOnly !== true &&
@@ -496,7 +503,9 @@ export class FileApplicationService {
       for (const folder of workspace.folders)
         try {
           const root = await realpath(folder),
-            candidate = await realpath(path.resolve(root, reference));
+            candidate = await realpath(
+              path.resolve(directory || root, reference),
+            );
           if (
             candidate.startsWith(root + path.sep) &&
             (await stat(candidate)).isFile()

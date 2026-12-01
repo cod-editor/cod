@@ -407,6 +407,8 @@ export function createWorkspaceView(
             if (active?.id === workspace.id && active.activePaneId === pane.id)
               projects.update(active, files);
           },
+          (document, href) =>
+            openMarkdownReference(workspace.id, document, href),
         );
     } else if (pane.kind === "preview" || pane.kind === "diff") {
       if (!container.childElementCount)
@@ -440,6 +442,7 @@ export function createWorkspaceView(
     reference: string,
     conversation?: string,
     kind?: "visualization",
+    documentPath?: string,
   ): Promise<void> {
     if (
       kind === "visualization" &&
@@ -460,6 +463,7 @@ export function createWorkspaceView(
       }>("file.resolve", {
         workspace,
         path,
+        ...(documentPath && { document: documentPath }),
         ...(kind === "visualization" && { workspaceOnly: true }),
       });
     let result = await resolve(reference);
@@ -527,6 +531,20 @@ export function createWorkspaceView(
     dialog.showModal();
     dialog.querySelector("button")?.focus();
   }
+  function openMarkdownReference(
+    workspace: string,
+    document: string,
+    href: string,
+  ) {
+    if (/^https?:\/\//i.test(href))
+      void invoke("browser.open", { workspace, url: href }).catch(
+        () => undefined,
+      );
+    else if (href && !/^(?:[a-z][a-z\d+.-]*:|#)/i.test(href))
+      void openReference(workspace, href, undefined, undefined, document).catch(
+        () => undefined,
+      );
+  }
   const events = new AbortController();
   window.addEventListener(
     "message",
@@ -564,13 +582,8 @@ export function createWorkspaceView(
             );
             return;
           }
-          if (/^https?:\/\//.test(href))
-            void invoke("browser.open", {
-              workspace: workspace.id,
-              url: href,
-            }).catch(() => undefined);
-          else if (!/^[a-z]+:/i.test(href) && !href.startsWith("#"))
-            void openReference(workspace.id, href).catch(() => undefined);
+          openMarkdownReference(workspace.id, pane.filePath, href);
+          return;
         }
     },
     { signal: events.signal },
