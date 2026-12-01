@@ -15,6 +15,157 @@ test.afterEach(async () => {
   await shell?.cleanup();
 });
 
+test("Agent opens in another workspace keep the foreground composer focused", async () => {
+  const beta = await shell.create("Beta agent workspace");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    beta,
+    "--path",
+    shell.folders[0],
+  );
+  const agent = await shell.newChat(beta, "codex");
+  const alpha = await shell.create("Alpha writing workspace");
+  const chat = await shell.newChat(alpha, "codex");
+  const composer = shell.pane(chat.paneId).locator(".composer textarea");
+  await composer.click();
+  await shell.page.keyboard.type("Keep this draft");
+
+  const assertForeground = async (value: string) => {
+    expect((await shell.state()).activeWorkspaceId).toBe(alpha);
+    expect((await shell.workspace(alpha)).activePaneId).toBe(chat.paneId);
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue(value);
+  };
+  const pathArgs = ["--workspace", beta, "--path", shell.file];
+  const file = await shell.cli<{ paneId: string }>("file", "open", ...pathArgs);
+  await assertForeground("Keep this draft");
+  const browser = await shell.cli<{ paneId: string }>(
+    "browser",
+    "open",
+    "--workspace",
+    beta,
+    "--url",
+    "about:blank",
+  );
+  await assertForeground("Keep this draft");
+  const review = await shell.cli<{ paneId: string }>(
+    "review",
+    "open-document",
+    ...pathArgs,
+    "--conversation",
+    agent.id,
+  );
+  await assertForeground("Keep this draft");
+
+  const report = path.join(shell.folders[0], "background-report.html");
+  await writeFile(
+    report,
+    "<title>Background report</title><p>Invented report</p>",
+  );
+  const open = (...flags: string[]) =>
+    shell.cli<{ id: string; paneId: string }>(
+      "page",
+      "open",
+      "--workspace",
+      beta,
+      "--conversation",
+      agent.id,
+      "--path",
+      report,
+      ...flags,
+    );
+  const registered = await open();
+  await assertForeground("Keep this draft");
+  await shell.page.keyboard.type(" while the report opens");
+  await assertForeground("Keep this draft while the report opens");
+
+  const betaWorkspace = await shell.workspace(beta);
+  expect(betaWorkspace.panes.map((pane) => pane.id)).toEqual(
+    expect.arrayContaining([
+      file.paneId,
+      browser.paneId,
+      review.paneId,
+      registered.paneId,
+    ]),
+  );
+  await shell.cli("workspace", "focus", "--id", beta);
+  await expect(shell.pane(registered.paneId)).toBeVisible();
+
+  await shell.cli("workspace", "focus", "--id", alpha);
+  await composer.click();
+  expect(await open("--refresh", "true")).toEqual(registered);
+  await assertForeground("Keep this draft while the report opens");
+
+  await shell.cli("workspace", "focus", "--id", beta);
+  await expect(shell.pane(registered.paneId)).toBeVisible();
+  expect((await shell.state()).activeWorkspaceId).toBe(beta);
+});
+
+test("A slow registered page cannot undo a later workspace switch", async () => {
+  const alpha = await shell.create("Alpha writing workspace");
+  const writer = await shell.newChat(alpha, "codex");
+  const beta = await shell.create("Beta agent workspace");
+  const agent = await shell.newChat(beta, "codex");
+  const report = path.join(shell.folders[0], "slow-report.html");
+  await writeFile(report, "<title>Slow report</title><p>Invented report</p>");
+
+  const app = shell.app!;
+  await app.evaluate(({ app }) => {
+    app.once("web-contents-created", (_event, contents) => {
+      const load = contents.loadURL.bind(contents);
+      contents.loadURL = (url, options) => {
+        if (!new URL(url).pathname.endsWith("/slow-report.html"))
+          return load(url, options);
+        return new Promise<void>((resolve, reject) => {
+          Object.assign(globalThis, {
+            releaseSlowReport: () => {
+              delete (globalThis as LoadGate).releaseSlowReport;
+              void load(url, options).then(resolve, reject);
+            },
+          });
+        });
+      };
+    });
+  });
+  const opening = shell.cli<{ paneId: string }>(
+    "page",
+    "open",
+    "--workspace",
+    beta,
+    "--conversation",
+    agent.id,
+    "--path",
+    report,
+  );
+  // Install a rejection handler before waiting for the fixture's load gate.
+  void opening.catch(() => {});
+  type LoadGate = typeof globalThis & { releaseSlowReport?: () => void };
+  const release = () =>
+    app.evaluate(() => (globalThis as LoadGate).releaseSlowReport?.());
+  const composer = shell.pane(writer.paneId).locator(".composer textarea");
+  try {
+    await expect
+      .poll(() =>
+        app.evaluate(() => Boolean((globalThis as LoadGate).releaseSlowReport)),
+      )
+      .toBe(true);
+    await shell.cli("workspace", "focus", "--id", alpha);
+    await composer.click();
+    await shell.page.keyboard.type("Still writing");
+    await release();
+    const registered = await opening;
+    expect((await shell.state()).activeWorkspaceId).toBe(alpha);
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("Still writing");
+    await shell.cli("workspace", "focus", "--id", beta);
+    await expect(shell.pane(registered.paneId)).toBeVisible();
+  } finally {
+    await release();
+  }
+});
+
 test("A native click gives an inactive registered split keyboard focus", async () => {
   test.skip(process.platform !== "linux", "Requires the isolated X11 desktop");
   const workspace = await shell.create("Example split");
@@ -216,14 +367,15 @@ test("Opening a registered file reuses its native form and refreshes only on req
   ).not.toBe(0);
   expect((await shell.raw(...args(), "--refresh", "yes")).code).not.toBe(0);
 
-  await shell.create("Another invented workspace");
+  const foreground = await shell.create("Another invented workspace");
   expect(await open(alias, "--refresh", "false")).toEqual(opened);
-  await expect(shell.pane(opened.paneId)).toBeVisible();
   const state = await shell.state();
-  expect(state.activeWorkspaceId).toBe(workspace);
+  expect(state.activeWorkspaceId).toBe(foreground);
   expect(
     state.workspaces.find(({ id }) => id === workspace)?.activePaneId,
   ).toBe(opened.paneId);
+  await shell.cli("workspace", "focus", "--id", workspace);
+  await expect(shell.pane(opened.paneId)).toBeVisible();
   await expect(answer).toHaveValue("Keep this unsent answer");
   await expect(
     page.getByRole("heading", { name: "First revision" }),

@@ -265,7 +265,6 @@ export class BrowserApplicationService {
           )
         )
           throw new Error("Registered page was closed while opening");
-        this.store.data.activeWorkspaceId = workspaceId;
         workspace.activePaneId = existing.paneId;
         normalizeGroups(workspace);
         return { id: existing.id, paneId: existing.paneId };
@@ -290,7 +289,6 @@ export class BrowserApplicationService {
       return await this.store.change(() => {
         const workspace = this.agentPageWorkspace(workspaceId, conversationId);
         workspace.panes.push({ id: paneId, kind: "browser", browserId: id });
-        this.store.data.activeWorkspaceId = workspaceId;
         workspace.activePaneId = paneId;
         this.store.data.browsers.push(record);
         return { id, paneId };

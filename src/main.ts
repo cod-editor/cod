@@ -656,14 +656,12 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
     !requestBelongsToHost(operations.snapshot(true), request)
   )
     throw new Error("Select a tab or workspace for this operation");
-  const navigation = workspaceNavigation;
   const result = await operations.dispatch(request, true);
   if (
     remoteView &&
-    (["workspace.focus", "workspace.create", "workspace.reopen"].includes(
+    ["workspace.focus", "workspace.create", "workspace.reopen"].includes(
       request.op,
-    ) ||
-      (request.op === "page.open" && navigation === workspaceNavigation))
+    )
   ) {
     remoteView = undefined;
     showWorkspaceState();
