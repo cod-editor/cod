@@ -27,6 +27,7 @@ import {
 import { keyboardPlatform } from "./keyboard-ui";
 import { showActionError } from "./action-feedback";
 import { conversationRemovalReason } from "../conversation-actions";
+import { isReviewFeedbackPending } from "../reviews/delivery";
 
 // Leave retained rows attached so a background update cannot cancel a pressed action.
 function syncChildren(parent: HTMLElement, ordered: HTMLElement[]): void {
@@ -46,7 +47,7 @@ export function createWorkspaceOverview(
   invoke: Invoke,
   navigation: Pick<
     ReturnType<typeof createWorkspaceNavigation>,
-    "items" | "actions" | "close"
+    "items" | "actions" | "close" | "removeReview"
   >,
   focus: ReturnType<typeof createFocusManager>,
   activate: (item: NavigationItem, newShell?: boolean) => Promise<void>,
@@ -288,7 +289,9 @@ export function createWorkspaceOverview(
           // both shortcuts. Show their ordinary close hint once.
           if (
             !action ||
-            (id === "conversation.remove" && selected.kind !== "conversation")
+            (id === "conversation.remove" &&
+              selected.kind !== "conversation" &&
+              selected.kind !== "review")
           )
             continue;
           const close = commands
@@ -337,6 +340,17 @@ export function createWorkspaceOverview(
       const pane = state.workspaces
         .find((workspace) => workspace.id === item.workspaceId)
         ?.panes.find((pane) => pane.id === item.paneId);
+      if (id === "conversation.remove" && item.kind === "review") {
+        const review = state.reviews?.find((review) => review.id === item.id);
+        return !pane?.pinned &&
+          (pane ||
+            review?.status === "draft" ||
+            review?.rounds.some((round) =>
+              isReviewFeedbackPending(round.submission?.delivery.status),
+            ))
+          ? "Remove review"
+          : undefined;
+      }
       if (pane && !pane.pinned) return "Close tab";
     }
     async function closeSelected(id: CommandId) {
@@ -347,8 +361,15 @@ export function createWorkspaceOverview(
       try {
         if (id === "conversation.remove" && item.kind === "conversation")
           await destinations.removeConversation(item.id);
+        else if (id === "conversation.remove" && item.kind === "review")
+          await navigation.removeReview(item.workspaceId, item.id, item.paneId);
         else await navigation.close(item);
         refresh();
+        if (
+          dialog.open &&
+          [...document.querySelectorAll("dialog[open]")].at(-1) === dialog
+        )
+          input.focus({ preventScroll: true });
       } catch (error) {
         showActionError(error, dialog);
       } finally {

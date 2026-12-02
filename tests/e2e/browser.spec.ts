@@ -1898,12 +1898,13 @@ test("Browser navigation can replace a pending initial page and recover after a 
 test("Browser native keyboard closes its own tab and retains the conversation workspace", async () => {
   const workspace = await shell.create("Browser native close");
   const draft = (await shell.workspace(workspace)).activePaneId;
-  const record = await open(workspace);
-  await pageKey("/one", "W", [
-    process.platform === "darwin" ? "meta" : "control",
-  ]);
-  await expect(shell.pane(record.paneId)).toHaveCount(0);
-  await expect.poll(() => nativeView("/one")).toBe(null);
+  const modifier = process.platform === "darwin" ? "meta" : "control";
+  for (const shift of [false, true]) {
+    const record = await open(workspace);
+    await pageKey("/one", "W", shift ? [modifier, "shift"] : [modifier]);
+    await expect(shell.pane(record.paneId)).toHaveCount(0);
+    await expect.poll(() => nativeView("/one")).toBe(null);
+  }
   await expect(
     shell.pane(draft).getByRole("textbox", { name: "Message", exact: true }),
   ).toBeVisible();

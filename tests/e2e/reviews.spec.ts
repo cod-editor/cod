@@ -1106,6 +1106,15 @@ test("Overview cancels only queued feedback from a closed Git Review and preserv
     exact: true,
   });
   await expect(row).toBeVisible();
+  await row.hover();
+  await search.press(`${modifier}+Shift+w`);
+  await expect(overview.getByRole("alert")).toContainText(
+    "Resolve pending feedback",
+  );
+  expect((await inspect(review)).rounds[0].submission?.delivery.status).toBe(
+    "queued",
+  );
+
   const outside = await socketRequest({
     op: "review.cancel-queued",
     id: review.reviewId,
@@ -3141,16 +3150,11 @@ test("Review follows the current round, respects deliberate history, and preserv
   expect(await shell.prompts()).toHaveLength(0);
 });
 
-test("Overview cancels a tabless draft review without opening it", async ({}, info) => {
-  const workspace = await shell.create("Overview review fixture");
+test("Overview remove shortcut dismisses open and tabless reviews without losing comments", async ({}, info) => {
+  const workspace = await shell.create("Review removal fixture");
   const review = await open(workspace);
-  await comment(review, "Saved review note");
-  const closeReview = () =>
-    shell.cli("pane", "close", "--workspace", workspace, "--id", review.paneId);
-  const reviewPanes = async () =>
-    (await shell.workspace(workspace)).panes.filter(
-      (pane) => pane.kind === "review",
-    );
+  const close = `${modifier}+w`;
+  const remove = `${modifier}+Shift+w`;
   const overview = shell.page.getByRole("dialog", {
     name: "Overview",
     exact: true,
@@ -3158,100 +3162,122 @@ test("Overview cancels a tabless draft review without opening it", async ({}, in
   const result = overview.locator(
     `.overview-item[data-navigation-key="review:${review.reviewId}"]`,
   );
-  const rowActions = () =>
-    overview.getByRole("gridcell", {
-      name: `Actions for Review: ${path.basename(shell.file)}`,
-      exact: true,
-    });
-  const actions = shell.page.getByRole("dialog", {
-    name: "Actions",
-    exact: true,
-  });
-  const cancel = actions.getByRole("button", {
-    name: "Cancel review…",
-    exact: true,
-  });
+  const search = overview.getByRole("combobox", { name: "Search Overview" });
   const confirmation = shell.page.getByRole("dialog", {
-    name: "Cancel review?",
+    name: "Remove review?",
     exact: true,
   });
+  const confirm = confirmation.getByRole("button", {
+    name: "Remove review",
+    exact: true,
+  });
+  const keep = confirmation.getByRole("button", {
+    name: "Keep review",
+    exact: true,
+  });
+  const editor = () =>
+    pane(review).getByRole("textbox", { name: "Comment", exact: true });
 
-  await shell.overview();
-  await result.hover();
-  await rowActions().click();
-  await expect(
-    actions.getByRole("button", { name: "Close tab", exact: true }),
-  ).toBeVisible();
-  await expect(cancel).toHaveCount(0);
-  await shell.page.keyboard.press("Escape");
-  await shell.page.keyboard.press("Escape");
-
+  await comment(review, "Saved review note");
   await source(review).focus();
   await source(review).press(`${modifier}+Shift+M`);
-  const editor = pane(review).getByRole("textbox", {
-    name: "Comment",
-    exact: true,
-  });
-  await editor.fill("Unfinished note");
-  await closeReview();
+  await editor().fill("Unfinished note");
   await shell.overview();
   await result.hover();
-  await rowActions().click();
-  await expect(cancel).toBeVisible();
-  await shell.page.screenshot({
-    path: info.outputPath("overview-cancel-review.png"),
-  });
-  await cancel.click();
-  await confirmation
-    .getByRole("button", { name: "Cancel review", exact: true })
-    .click();
+  await search.press(close);
+  await expect(pane(review)).toHaveCount(0);
+  await expect(result).toBeVisible();
+  expect((await inspect(review)).rounds[0].status).toBe("draft");
+
+  await search.press(remove);
+  await expect(confirmation).toBeVisible();
+  await confirm.click();
   await expect(confirmation).toContainText(
-    "save or cancel the unfinished comment",
+    "Save or cancel the unfinished comment",
   );
   expect((await inspect(review)).rounds[0].status).toBe("draft");
-  expect(await reviewPanes()).toHaveLength(0);
-  await confirmation.getByRole("button", { name: "Keep review" }).click();
-  await expect(overview.getByRole("combobox")).toBeFocused();
+  await keep.click();
+  await expect(search).toBeFocused();
+  await expect(result).toBeVisible();
+
   await result.click();
   await expect
     .poll(async () => {
-      const [reopened] = await reviewPanes();
+      const reopened = (await shell.workspace(workspace)).panes.find(
+        (candidate) =>
+          candidate.kind === "review" && candidate.reviewId === review.reviewId,
+      );
       if (reopened) review.paneId = reopened.id;
       return reopened?.id;
     })
     .toBeTruthy();
-  await expect(
-    pane(review).getByRole("textbox", { name: "Comment", exact: true }),
-  ).toHaveValue("Unfinished note");
+  await expect(editor()).toHaveValue("Unfinished note");
   await pane(review)
     .getByRole("button", { name: "Cancel comment", exact: true })
     .click();
-  await closeReview();
-
   await shell.overview();
   await result.hover();
-  const search = overview.getByRole("combobox");
-  await search.press("Shift+F10");
-  await shell.page.keyboard.press("ArrowDown");
-  await expect(cancel).toBeFocused();
-  await shell.page.keyboard.press("Enter");
-  await confirmation
-    .getByRole("button", { name: "Cancel review", exact: true })
-    .click();
+  await expect(overview.locator(".picker-footer")).toContainText(
+    "Remove review",
+  );
+  await shell.page.screenshot({
+    path: info.outputPath("overview-review-remove-open.png"),
+  });
+  await search.press(remove);
+  await expect(confirmation).toBeVisible();
+  await keep.click();
+  await expect(search).toBeFocused();
+  await expect(result).toBeVisible();
+  await search.press(close);
+  await expect(pane(review)).toHaveCount(0);
+  await expect(result).toBeVisible();
+  await expect(overview.locator(".picker-footer")).toContainText(
+    "Remove review",
+  );
+  await shell.page.screenshot({
+    path: info.outputPath("overview-review-remove-tabless.png"),
+  });
+  await search.press(remove);
+  await confirm.click();
   await expect(search).toBeFocused();
   await expect(result).toHaveCount(0);
-  expect(await reviewPanes()).toHaveLength(0);
   expect((await inspect(review)).rounds[0]).toMatchObject({
     status: "cancelled",
     commentCount: 1,
   });
-  expect(await shell.prompts()).toHaveLength(0);
-  await overview
-    .getByRole("button", {
-      name: "Show closed workspaces and cancelled reviews",
-    })
-    .click();
+  const showClosed = overview.getByRole("button", {
+    name: "Show closed workspaces and cancelled reviews",
+    exact: true,
+  });
+  await showClosed.click();
   await expect(result).toHaveAccessibleName(/Cancelled/);
+  await shell.page.keyboard.press("Escape");
+
+  const otherFile = path.join(path.dirname(shell.file), "other.md");
+  await writeFile(otherFile, "Another synthetic document\n");
+  const other = await open(workspace, otherFile);
+  const openResult = overview.locator(
+    `.overview-item[data-navigation-key="review:${other.reviewId}"]`,
+  );
+  await shell.overview();
+  await openResult.hover();
+  await search.press(remove);
+  await confirm.click();
+  await expect(search).toBeFocused();
+  await expect(openResult).toHaveCount(0);
+  await expect(pane(other)).toHaveCount(0);
+  expect((await inspect(other)).rounds[0].status).toBe("cancelled");
+  await shell.page.keyboard.press("Escape");
+
+  const focusedFile = path.join(path.dirname(shell.file), "focused.md");
+  await writeFile(focusedFile, "Focused synthetic document\n");
+  const focused = await open(workspace, focusedFile);
+  await source(focused).focus();
+  await source(focused).press(remove);
+  await confirm.click();
+  await expect(pane(focused)).toHaveCount(0);
+  expect((await inspect(focused)).rounds[0].status).toBe("cancelled");
+  expect(await shell.prompts()).toHaveLength(0);
 });
 
 test("Cancel review leaves history and resolves waiters without delivering to a working chat", async () => {
