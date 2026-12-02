@@ -592,6 +592,143 @@ test("Messenger stores a native tool question and delivers its answer once acros
   expect(payload).toContain("A disposable VM");
 });
 
+test("Messenger keeps approved table images after the source moves and the conversation restarts", async ({}, info) => {
+  const folder = shell.folders[0];
+  const image = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
+    "base64",
+  );
+  const outside = path.join(shell.temporary, "outside.png");
+  const detail = path.join(folder, "detail view.png");
+  await Promise.all([
+    writeFile(path.join(folder, "summary.png"), image),
+    writeFile(detail, image),
+    writeFile(outside, image),
+    writeFile(path.join(folder, "wrong-type.png"), "Invented text"),
+  ]);
+  await symlink(outside, path.join(folder, "external.png"));
+  const report = [
+    "| View | Details |",
+    "| --- | --- |",
+    "| Summary chart | ![Overview screenshot](summary.png) |",
+    "| Detail chart | ![Detailed screenshot](detail%20view.png) |",
+  ].join("\n");
+  await shell.stop();
+  shell.environment.COD_TEST_MESSENGER = "1";
+  shell.environment.COD_TEST_MESSENGER_IMAGES = "1";
+  const reportPrompt = "[messenger-media-fixture] Send report";
+  const question = { kind: "text", prompt: "Which screenshot should we keep?" };
+  const rejected = {
+    "[messenger-media-fixture] Reject side path": {
+      text: "![Valid first](summary.png) ![Not approved](external.png)",
+    },
+    "[messenger-media-fixture] Reject URL": {
+      text: "![Remote](http://127.0.0.1:9/invented.png)",
+    },
+    "[messenger-media-fixture] Reject non-image": {
+      text: "![Wrong type](wrong-type.png)",
+    },
+  };
+  await shell.configure({
+    codex: {
+      messengerMedia: {
+        ...rejected,
+        [reportPrompt]: { text: report, question },
+      },
+    },
+  });
+  await shell.start();
+  const workspace = await shell.create("Illustrated report fixture");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    folder,
+  );
+  const chat = await shell.newChat(workspace, "codex");
+  const current = async () =>
+    (await shell.cli<AppState>("state")).conversations.find(
+      ({ id }) => id === chat.id,
+    )!;
+  const table = () => transcript(chat).getByRole("table");
+  const row = (name: string) => table().getByRole("row", { name });
+  const imageLoaded = (name: string) =>
+    expect
+      .poll(() =>
+        row(name)
+          .locator("img")
+          .evaluate((node) => (node as HTMLImageElement).naturalWidth),
+      )
+      .toBe(120);
+
+  const ready = () => expect.poll(() => status(chat.id)).toBe("ready");
+  const rejectionCount = async () =>
+    (await shell.records()).filter(
+      ({ event }) => event === "messenger-media-rejected",
+    ).length;
+  for (const [index, prompt] of Object.keys(rejected).entries()) {
+    await shell.send(chat.id, prompt);
+    await expect.poll(rejectionCount).toBe(index + 1);
+    await ready();
+    expect((await current()).messengerMessages ?? []).toHaveLength(0);
+  }
+  await shell.send(chat.id, reportPrompt);
+  await imageLoaded("Summary chart");
+  await imageLoaded("Detail chart");
+  const thumbnail = row("Summary chart").getByRole("button", {
+    name: "View Overview screenshot",
+  });
+  await expect(thumbnail).toContainText("Overview screenshot");
+  await thumbnail.press("Enter");
+  const viewer = shell.page.getByRole("dialog");
+  await expect(
+    viewer.getByRole("img", { name: "Overview screenshot" }),
+  ).toBeVisible();
+  await shell.page.keyboard.press("Escape");
+  await expect(thumbnail).toBeFocused();
+  const card = () =>
+    transcript(chat).getByRole("form", { name: question.prompt });
+  const choice = card().getByRole("textbox", { name: "Your answer" });
+  await choice.fill("Keep the detailed screenshot.");
+  await choice.press("Enter");
+  await ready();
+  const original = (await current()).messengerMessages!;
+  expect(original).toMatchObject([
+    {
+      text: report,
+      question,
+      answer: { delivery: "delivered" },
+      images: [
+        { reference: "summary.png" },
+        { reference: "detail%20view.png" },
+      ],
+    },
+  ]);
+  expect(JSON.stringify(original)).not.toContain(image.toString("base64"));
+  await expect(transcript(chat)).toContainText(
+    "Ordinary assistant output still visible",
+  );
+  await table().scrollIntoViewIfNeeded();
+  await shell.page.screenshot({ path: info.outputPath("messenger-media.png") });
+
+  await shell.stop();
+  await rename(detail, path.join(folder, "moved.png"));
+  await shell.start();
+  expect((await current()).messengerMessages).toEqual(original);
+  await imageLoaded("Summary chart");
+  await imageLoaded("Detail chart");
+  await expect(card()).toContainText(
+    "Your answer — Keep the detailed screenshot.",
+  );
+  await shell.send(chat.id, "Continue the invented report");
+  await ready();
+  expect((await current()).nativeId).toBe(chat.nativeId);
+  expect((await current()).messengerMessages).toEqual(original);
+  expect(await shell.prompts()).toHaveLength(5);
+});
+
 test("Git Review finishes from one exact chat answer and protects closed-editor drafts", async ({}, info) => {
   await shell.stop();
   shell.environment.COD_EXPERIMENTAL_REVIEW_APPROVAL_QUESTION = "1";

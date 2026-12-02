@@ -10,7 +10,11 @@ import {
 
 export type WorkspaceDatabaseRequest =
   | { operation: "load" }
-  | { operation: "read"; kind: "archive" | "closed-chat"; id: string }
+  | {
+      operation: "read";
+      kind: "archive" | "closed-chat" | "messenger-image";
+      id: string;
+    }
   | {
       operation: "save";
       rows: WorkspaceRow[];
@@ -50,7 +54,7 @@ function start() {
 
 const db = start();
 const list = db.prepare(
-  "SELECT kind, id, position, body FROM records WHERE kind NOT IN ('archive', 'closed-chat') ORDER BY kind, position, id",
+  "SELECT kind, id, position, body FROM records WHERE kind NOT IN ('archive', 'closed-chat', 'messenger-image') ORDER BY kind, position, id",
 );
 const read = db.prepare("SELECT body FROM records WHERE kind=? AND id=?");
 const existing = db.prepare("SELECT id FROM records WHERE kind=?");

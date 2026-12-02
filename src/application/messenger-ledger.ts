@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { marked } from "marked";
 import { readMessengerAnswer, readMessengerInput } from "../messenger.ts";
 import type {
   MessengerMessage,
@@ -12,6 +13,8 @@ import type {
   DetachedQuestion,
 } from "../providers/detached-messenger";
 import type { ApplicationStateStore } from "./state.ts";
+import type { ImageAttachment } from "../providers/types";
+import type { WorkspaceRow } from "./sqlite-state-rows.ts";
 
 export interface MessengerSource {
   nativeId: string;
@@ -23,13 +26,46 @@ export type AnswerDelivery = NonNullable<
   MessengerMessage["answer"]
 >["delivery"];
 
+export type ReadWorkspaceImage = (
+  workspaceId: string,
+  path: string,
+) => Promise<ImageAttachment>;
+
+function messengerImageReferences(text: string): string[] {
+  const references = new Set<string>();
+  marked.walkTokens(marked.lexer(text), (token) => {
+    if (token.type === "image") references.add(token.href);
+  });
+  if (references.size > 8) throw new Error("At most 8 images may be attached");
+  return [...references];
+}
+
+function imagePath(reference: string): string {
+  const path = decodeURIComponent(reference);
+  if (
+    !path ||
+    path.length > 4_096 ||
+    /^(?:~\/|[a-z][a-z\d+.-]*:|\/)|[\\\0?#]/i.test(path) ||
+    path.split("/").includes("..")
+  )
+    throw new Error(
+      "Messenger images require workspace-relative file references",
+    );
+  return path;
+}
+
 export class MessengerLedger {
   private readonly store: Pick<
     ApplicationStateStore,
     "change" | "conversation"
   >;
-  constructor(store: Pick<ApplicationStateStore, "change" | "conversation">) {
+  private readonly readWorkspaceImage?: ReadWorkspaceImage;
+  constructor(
+    store: Pick<ApplicationStateStore, "change" | "conversation">,
+    readWorkspaceImage?: ReadWorkspaceImage,
+  ) {
     this.store = store;
+    this.readWorkspaceImage = readWorkspaceImage;
   }
 
   publish(
@@ -42,60 +78,100 @@ export class MessengerLedger {
     const input = readMessengerInput(value);
     if (!source.callId || source.callId.length > 256)
       throw new Error("Missing native tool call identity");
-    return this.store.change(() => {
-      assertOwner();
-      const conversation = this.store.conversation(conversationId);
-      if (!source.nativeId || conversation.nativeId !== source.nativeId)
-        throw new Error("The agent session changed");
-      if (
-        reviewApproval &&
-        (reviewApproval.conversationId !== conversation.id ||
-          reviewApproval.workspaceId !== conversation.workspaceId ||
-          input.question?.kind !== "single" ||
-          input.question.allowOther ||
-          !isDeepStrictEqual(input.question.options, [
-            { id: "approve", label: "Approve" },
-            { id: "keep-open", label: "Keep open" },
-          ]))
-      )
-        throw new Error("Invalid Review approval question");
-      const messages = (conversation.messengerMessages ??= []);
-      const previous = messages.find(
-        (message) =>
-          message.nativeId === source.nativeId &&
-          message.callId === source.callId,
-      );
-      if (previous) {
+    const messengerImages: WorkspaceRow[] = [];
+    return this.store.change(
+      async () => {
+        assertOwner();
+        const conversation = this.store.conversation(conversationId);
+        if (!source.nativeId || conversation.nativeId !== source.nativeId)
+          throw new Error("The agent session changed");
         if (
-          previous.text !== input.text ||
-          previous.final !== input.final ||
-          !isDeepStrictEqual(previous.question, input.question) ||
-          !isDeepStrictEqual(previous.reviewApproval, reviewApproval)
+          reviewApproval &&
+          (reviewApproval.conversationId !== conversation.id ||
+            reviewApproval.workspaceId !== conversation.workspaceId ||
+            input.question?.kind !== "single" ||
+            input.question.allowOther ||
+            !isDeepStrictEqual(input.question.options, [
+              { id: "approve", label: "Approve" },
+              { id: "keep-open", label: "Keep open" },
+            ]))
         )
-          throw new Error("The native tool call was already used");
-        return structuredClone(previous);
-      }
-      const turn = conversation.turns?.at(-1);
-      const activeTurnId = turn?.finishedAt ? undefined : turn?.id;
-      const coverage = source.finalCoverage;
-      const message = {
-        id: randomUUID(),
-        nativeId: source.nativeId,
-        callId: source.callId,
-        turnId: activeTurnId,
-        ...(input.final &&
-        coverage?.turnId === activeTurnId &&
-        coverage?.inputId
-          ? { coveredInputId: coverage.inputId }
-          : {}),
-        order: this.nextOrder(conversation),
-        postedAt: new Date().toISOString(),
-        ...input,
-        ...(reviewApproval ? { reviewApproval } : {}),
-      };
-      messages.push(message);
-      return structuredClone(message);
-    });
+          throw new Error("Invalid Review approval question");
+        const messages = (conversation.messengerMessages ??= []);
+        const previous = messages.find(
+          (message) =>
+            message.nativeId === source.nativeId &&
+            message.callId === source.callId,
+        );
+        if (previous) {
+          if (
+            previous.text !== input.text ||
+            previous.final !== input.final ||
+            !isDeepStrictEqual(previous.question, input.question) ||
+            !isDeepStrictEqual(previous.reviewApproval, reviewApproval)
+          )
+            throw new Error("The native tool call was already used");
+          return structuredClone(previous);
+        }
+        const turn = conversation.turns?.at(-1);
+        const activeTurnId = turn?.finishedAt ? undefined : turn?.id;
+        const coverage = source.finalCoverage;
+        const id = randomUUID();
+        const images: NonNullable<MessengerMessage["images"]> = [];
+        if (this.readWorkspaceImage) {
+          const references = messengerImageReferences(input.text);
+          const paths = references.map(imagePath);
+          const workspaceId = conversation.workspaceId;
+          let bytes = 0;
+          for (const [index, reference] of references.entries()) {
+            const image = await this.readWorkspaceImage(
+              workspaceId,
+              paths[index]!,
+            );
+            bytes += Buffer.byteLength(image.data, "base64");
+            if (bytes > 20 * 1024 * 1024)
+              throw new Error("Attachments exceed 20 MB");
+            const imageId = randomUUID();
+            images.push({ id: imageId, reference });
+            messengerImages.push({
+              kind: "messenger-image",
+              id: JSON.stringify([conversationId, id, imageId]),
+              position: 0,
+              body: image,
+            });
+          }
+          if (images.length) {
+            assertOwner();
+            if (
+              !activeTurnId ||
+              turn?.finishedAt ||
+              conversation.turns?.at(-1) !== turn ||
+              conversation.workspaceId !== workspaceId
+            )
+              throw new Error("The agent turn changed while preparing images");
+          }
+        }
+        const message = {
+          id,
+          nativeId: source.nativeId,
+          callId: source.callId,
+          turnId: activeTurnId,
+          ...(input.final &&
+          coverage?.turnId === activeTurnId &&
+          coverage?.inputId
+            ? { coveredInputId: coverage.inputId }
+            : {}),
+          order: this.nextOrder(conversation),
+          postedAt: new Date().toISOString(),
+          ...input,
+          ...(images.length ? { images } : {}),
+          ...(reviewApproval ? { reviewApproval } : {}),
+        };
+        messages.push(message);
+        return structuredClone(message);
+      },
+      { messengerImages },
+    );
   }
 
   private nextOrder(conversation: ConversationState) {

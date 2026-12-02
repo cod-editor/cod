@@ -6,7 +6,7 @@ import type {
   ReviewApprovalTarget,
   MessengerStopOutput,
 } from "../messenger";
-import { MessengerLedger } from "./messenger-ledger";
+import { MessengerLedger, type ReadWorkspaceImage } from "./messenger-ledger";
 import type { ApplicationStateStore } from "./state";
 import { object } from "./request";
 
@@ -51,8 +51,9 @@ export class MessengerBroker {
       conversationId: string,
       request: Record<string, unknown>,
     ) => Promise<BoundReviewQuestion>,
+    readWorkspaceImage?: ReadWorkspaceImage,
   ) {
-    this.ledger = new MessengerLedger(store);
+    this.ledger = new MessengerLedger(store, readWorkspaceImage);
   }
 
   bind(

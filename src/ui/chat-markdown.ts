@@ -1,12 +1,21 @@
-import { Marked, marked } from "marked";
+import { Marked, Renderer, marked } from "marked";
 
 export const visualizationStart = "\ue200visualize\ue202";
 
-export function chatMarkdown(source: string, assistant: boolean) {
+export function chatMarkdown(
+  source: string,
+  assistant: boolean,
+  image?: Renderer["image"],
+) {
   const visualizations: Array<{ path: string; title?: string; raw: string }> =
     [];
+  const renderer = image && new Renderer();
+  if (renderer && image) renderer.image = image;
   if (!assistant || !source.includes(visualizationStart))
-    return { html: marked.parse(source, { async: false }), visualizations };
+    return {
+      html: marked.parse(source, { async: false, renderer: renderer || null }),
+      visualizations,
+    };
 
   const parser = new Marked({
     extensions: [
@@ -52,5 +61,8 @@ export function chatMarkdown(source: string, assistant: boolean) {
       },
     ],
   });
-  return { html: parser.parse(source, { async: false }), visualizations };
+  return {
+    html: parser.parse(source, { async: false, renderer: renderer || null }),
+    visualizations,
+  };
 }
