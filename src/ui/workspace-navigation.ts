@@ -1,6 +1,7 @@
 import { projectNavigation, type NavigationItem } from "./navigation-model";
 import type { MenuAction } from "./controls";
 import { confirmAction } from "./dialogs";
+import { readPreference } from "./preferences";
 import type { AppState, ConversationState, WorkspaceState } from "../types";
 import type { Invoke } from "./contracts";
 type NavigationAction = Exclude<MenuAction, null> & { command?: string };
@@ -269,8 +270,58 @@ export function createWorkspaceNavigation(
             },
           ]
         : [];
+    const draft = review?.rounds.find(
+      (round) => round.id === review.currentRoundId && round.status === "draft",
+    );
+    const cancelDraft: MenuAction[] =
+      review && draft && !pane
+        ? [
+            {
+              label: "Cancel review…",
+              run: () => {
+                const confirmation = confirmAction(
+                  "Cancel review?",
+                  "Saved comments will stay in review history. This round will no longer be sent.",
+                  "Cancel review",
+                  () => {
+                    if (
+                      getState()
+                        .workspaces.find((w) => w.id === item.workspaceId)
+                        ?.panes.some(
+                          (p) =>
+                            p.kind === "review" && p.reviewId === review.id,
+                        )
+                    )
+                      throw new Error(
+                        "Review tab is open. Use Cancel review in its toolbar.",
+                      );
+                    const editor = readPreference<{ body: string } | null>(
+                      `review-editor.${review.id}`,
+                      null,
+                    );
+                    if (editor?.body?.trim())
+                      throw new Error(
+                        "Open the review and save or cancel the unfinished comment first.",
+                      );
+                    return invoke("review.cancel", {
+                      id: review.id,
+                      roundId: draft.id,
+                      expectedVersion: review.version,
+                    });
+                  },
+                  undefined,
+                  "Keep review",
+                );
+                confirmation.addEventListener("close", handlers.restoreFocus, {
+                  once: true,
+                });
+              },
+            },
+          ]
+        : [];
     return [
       { label: "Open review", key: "Enter", run: open },
+      ...cancelDraft,
       ...feedbackActions,
       ...tabActions,
     ];
