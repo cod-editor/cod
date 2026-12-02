@@ -583,7 +583,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
         desktop.page.evaluate(
           async () =>
             ((await window.cod.invoke({ op: "state" })) as AppState)
-              .remoteWorkspace?.claude,
+              .remoteWorkspace?.providers.claude,
         ),
       )
       .toBe("ready");
@@ -774,6 +774,259 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     await stop();
     await linux.cleanup();
     await model.close();
+  }
+});
+
+test("An installed Linux workspace discovers, starts and resumes Kimi from the desktop", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  test.setTimeout(90_000);
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  linux.data = path.join(linux.temporary, ".local/state/cod-host");
+  linux.socket = path.join(linux.data, "cod.sock");
+  const shim = await writeWorkspaceHostInstallerShims(linux.temporary);
+  await writeFile(path.join(linux.temporary, "linger"), "yes\n");
+  const executable = path.join(linux.temporary, "invented-kimi-executable");
+  const launcher = path.join(linux.temporary, ".local/bin/cod-workspace-host");
+  const pidFile = path.join(linux.temporary, "pid");
+  Object.assign(linux.environment, {
+    HOME: linux.temporary,
+    PATH: shim + path.delimiter + linux.environment.PATH,
+    COD_DATA_DIR: linux.data,
+    COD_SOCKET_PATH: linux.socket,
+    COD_KIMI_EXECUTABLE: executable,
+    COD_CLAUDE_EXECUTABLE: path.join(linux.temporary, "invented-no-claude"),
+  });
+  let host: ChildProcess | undefined;
+  const stop = async () => {
+    if (host) {
+      if (host.exitCode === null && host.signalCode === null) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+      }
+      host = undefined;
+    } else {
+      const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));
+      if (pid > 1) {
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+        await unlink(pidFile);
+      }
+    }
+    await expect
+      .poll(async () => !!(await stat(linux.socket).catch(() => undefined)))
+      .toBe(false);
+  };
+  const button = (name: string) =>
+    desktop.page.getByRole("button", { name, exact: true });
+  const composer = () =>
+    desktop.page.getByRole("textbox", { name: "Message", exact: true });
+  const picker = () =>
+    desktop.page.getByRole("dialog", {
+      name: "Open existing session",
+      exact: true,
+    });
+  const send = async (value: string) => {
+    await composer().fill(value);
+    await composer().press(`${modifier}+Enter`);
+  };
+  const waitForReadiness = async (readiness: "ready" | "missing-cli") => {
+    await expect
+      .poll(() =>
+        desktop.page.evaluate(
+          async () =>
+            ((await window.cod.invoke({ op: "state" })) as AppState)
+              .remoteWorkspace?.providers.kimi,
+        ),
+      )
+      .toBe(readiness);
+    await expect(button("Overview")).toHaveText(
+      "Invented Kimi workspace (invented-linux)",
+    );
+  };
+  const restart = async (ready: "ready" | "missing-cli") => {
+    await stop();
+    if (ready === "ready") {
+      await access(executable).catch(() =>
+        symlink(process.execPath, executable),
+      );
+    } else {
+      await unlink(executable);
+    }
+    host = spawn(launcher, ["serve"], {
+      env: linux.environment,
+      stdio: "ignore",
+    });
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+    await desktop.command("Reconnect to Linux workspace");
+    await waitForReadiness(ready);
+  };
+
+  try {
+    execFileSync(process.execPath, ["scripts/install-workspace-host.mjs"], {
+      env: linux.environment,
+      timeout: 15_000,
+      stdio: "pipe",
+    });
+    const { id: workspace } = await linux.cli<{ id: string }>(
+      "workspace",
+      "prepare",
+      "--name",
+      "Invented Kimi workspace",
+      "--folders",
+      JSON.stringify(linux.folders),
+    );
+    await desktop.start();
+    await installWorkspaceRelay(desktop);
+    await connectWorkspace(desktop, linux.socket);
+    await waitForReadiness("missing-cli");
+    await desktop.command("New chat");
+    await button("Provider").click();
+    await expect(button("Kimi")).toBeDisabled();
+    const missing =
+      /Kimi on "invented-linux" needs an executable available to the workspace host service/;
+    await expect(button("Kimi")).toHaveAttribute("title", missing);
+    await desktop.page.screenshot({
+      path: info.outputPath("kimi-linux-missing.png"),
+    });
+    await desktop.page.keyboard.press("Escape");
+    await desktop.command("Open existing native session");
+    await expect(picker().locator("option[value=kimi]")).toBeDisabled();
+    await expect(
+      picker().getByRole("combobox", { name: "Provider" }),
+    ).toHaveAttribute("aria-description", missing);
+    await desktop.page.keyboard.press("Escape");
+    await expect(
+      desktop.page.evaluate(
+        (workspace) =>
+          window.cod.invoke({
+            op: "conversation.discover",
+            workspace,
+            provider: "kimi",
+            scope: "all",
+          }),
+        workspace,
+      ),
+    ).rejects.toThrow(missing);
+    expect(
+      (await linux.records()).filter(({ provider }) => provider === "kimi"),
+    ).toHaveLength(0);
+
+    await restart("ready");
+    await button("Provider").click();
+    await expect(button("Kimi")).toBeEnabled();
+    await desktop.page.screenshot({
+      path: info.outputPath("kimi-linux-ready.png"),
+    });
+    await button("Kimi").click();
+    const first = "Approve the invented Kimi action [approve]";
+    await send(first);
+    await expect(
+      desktop.page.getByText("Pair this desktop to respond to the approval."),
+    ).toBeVisible();
+    await expect(button("Allow once")).toHaveCount(0);
+    const chat = (await linux.cli<AppState>("state")).conversations.find(
+      ({ provider }) => provider === "kimi",
+    )!;
+    expect(chat.workspaceId).toBe(workspace);
+    expect(chat.nativeId).toBeTruthy();
+    const key = path.join(desktop.temporary, "invented-kimi-approval-key");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    await writeFile(
+      path.join(linux.data, "desktop-signers"),
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await button("Allow once").click();
+    await expect(desktop.page.locator(".transcript")).toContainText(
+      "ALLOWED " + first,
+    );
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
+    await linux.configure({
+      kimi: {
+        sessions: [
+          {
+            nativeId: chat.nativeId,
+            cwd: linux.folders[0],
+            name: "Invented saved Kimi chat",
+          },
+        ],
+      },
+    });
+
+    await restart("missing-cli");
+    await expect(
+      desktop.page.getByRole("status", { name: "Conversation status" }),
+    ).toHaveText(missing);
+    const second = "Continue the same invented Kimi chat";
+    await send(second);
+    await expect(composer()).toHaveValue(second);
+    expect(await linux.prompts()).toHaveLength(1);
+    await expect
+      .poll(
+        async () =>
+          (await linux.cli<AppState>("state")).workspaces.find(
+            ({ id }) => id === workspace,
+          )?.chatDrafts?.[chat.paneId]?.text,
+      )
+      .toBe(second);
+    await desktop.command("Open existing native session");
+    await expect(picker().locator("option[value=kimi]")).toBeDisabled();
+    await desktop.page.keyboard.press("Escape");
+    await restart("ready");
+    await desktop.command("Open existing native session");
+    await picker()
+      .getByRole("combobox", { name: "Provider" })
+      .selectOption("kimi");
+    await picker()
+      .getByRole("textbox", { name: "Filter sessions" })
+      .fill(chat.nativeId);
+    await picker()
+      .getByRole("button", { name: /Invented saved Kimi chat/ })
+      .click();
+    await expect(composer()).toBeFocused();
+    expect(await linux.prompts()).toHaveLength(1);
+    await expect(composer()).toHaveValue(second);
+    await composer().press(`${modifier}+Enter`);
+    await expect(desktop.page.locator(".transcript")).toContainText(
+      "DONE " + second,
+    );
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
+    expect((await linux.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+    expect(
+      (await linux.records()).filter(
+        ({ message }) =>
+          message?.method === "session/load" &&
+          message.params?.sessionId === chat.nativeId,
+      ),
+    ).toHaveLength(1);
+    expect(await linux.prompts()).toHaveLength(2);
+    expect(await desktop.prompts()).toHaveLength(0);
+  } finally {
+    await desktop.cleanup();
+    await stop();
+    await linux.cleanup();
   }
 });
 

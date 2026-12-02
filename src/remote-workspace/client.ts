@@ -7,13 +7,14 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { CommandSocketError, invokeCommand } from "../command-client";
 import type { AppState, OperationRequest } from "../types";
+import { providerIds } from "../providers/types";
 import {
   canUsePairedDesktop,
   maximumWorkspaceFrameBytes,
   unconfirmedRemoteSend,
   workspaceBrowserUrl,
   isWorkspaceArtifactPath,
-  type HostClaudeReadiness,
+  type HostProviders,
   type WorkspaceHostFrame,
   type WorkspaceHostSelection,
   type WorkspaceHostTarget,
@@ -85,12 +86,28 @@ async function discoverWorkspaceSocket(
   return response.socketPath;
 }
 
+function readHostProviders(value: unknown): HostProviders {
+  const providers: HostProviders = {};
+  if (!value || typeof value !== "object") return providers;
+  const reported = value as Record<string, unknown>;
+  for (const id of providerIds) {
+    const readiness = reported[id];
+    if (
+      readiness === "ready" ||
+      readiness === "missing-cli" ||
+      readiness === "missing-sdk"
+    )
+      providers[id] = readiness;
+  }
+  return providers;
+}
+
 export interface HostLink {
   selection: WorkspaceHostSelection;
   state: AppState;
   connected: boolean;
   reviewAccess: boolean;
-  claude?: HostClaudeReadiness;
+  providers: HostProviders;
   invoke(request: OperationRequest): Promise<unknown>;
   close(): void;
 }
@@ -313,12 +330,7 @@ export async function attachWorkspaceHost(
                 state: frame.value,
                 connected: true,
                 reviewAccess: false,
-                claude:
-                  frame.claude === "ready" ||
-                  frame.claude === "missing-cli" ||
-                  frame.claude === "missing-sdk"
-                    ? frame.claude
-                    : undefined,
+                providers: readHostProviders(frame.providers),
                 close,
                 async invoke(request) {
                   if (

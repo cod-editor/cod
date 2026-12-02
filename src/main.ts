@@ -318,7 +318,7 @@ function displayState(local = operations.snapshot(true)): AppState {
       alias: link.selection.alias,
       connected: link.connected,
       reviewAccess: link.reviewAccess,
-      claude: link.claude,
+      providers: link.providers,
       viewing: remoteView,
     },
   );
@@ -541,6 +541,7 @@ async function connectRemoteWorkspace(
         alias: link.selection.alias,
         connected: link.connected,
         reviewAccess: link.reviewAccess,
+        providers: link.providers,
       });
       if (remember)
         staged = await stageWorkspaceHostTarget(dataDirectory, selection);
@@ -788,10 +789,17 @@ async function displayCommand(
       request.op !== "workspace-host.artifact-status"
     )
       return link.invoke(request);
-    validateRemoteRequest(request, {
-      alias: link.selection.alias,
-      claude: link.claude,
-    });
+    const sendingProvider =
+      request.op === "conversation.send"
+        ? link.state.conversations.find(({ id }) => id === request.id)?.provider
+        : undefined;
+    validateRemoteRequest(
+      sendingProvider ? { ...request, provider: sendingProvider } : request,
+      {
+        alias: link.selection.alias,
+        providers: link.providers,
+      },
+    );
     if (request.op === "workspace.reopen") {
       const navigation = ++workspaceNavigation;
       const reopened = (await link.invoke(request)) as { id: string };

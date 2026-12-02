@@ -23,6 +23,7 @@ import {
   type LinkedCodexRollout,
 } from "../providers/codex-rollout";
 import { resolveProviderExecutable } from "../provider-executables";
+import { providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
 import { defaultSocketPath } from "../paths";
 import {
@@ -1910,7 +1911,7 @@ export class ConversationApplicationService {
     ) {
       if (request.requireIdle === true)
         throw new Error(
-          "Wait for the active or queued Codex work before sending",
+          `Wait for the active or queued ${providerLabels[conversation.provider]} work before sending`,
         );
       const messageId = randomUUID();
       await this.store.change(() => {

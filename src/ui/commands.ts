@@ -1,5 +1,6 @@
 import { remoteWorkspaceDialog } from "./remote-workspace";
-import { hostClaudeProblem } from "../remote-workspace/view";
+import { hostProviderProblem } from "../remote-workspace/view";
+import { providerIds, providerLabels } from "../providers/types";
 import {
   uiButton,
   selectField,
@@ -723,16 +724,19 @@ export function createCommands(
     provider.setAttribute("aria-label", "Provider");
     const host = getState().remoteWorkspace;
     const remote = host?.ids.includes(workspace.id) ? host : undefined;
-    const claude = new Option("Claude Code", "claude");
-    const claudeProblem = remote && hostClaudeProblem(remote);
-    if (claudeProblem) {
-      claude.disabled = true;
-      claude.title = claudeProblem;
-      provider.setAttribute("aria-description", claudeProblem);
+    const unavailable: string[] = [];
+    for (const id of providerIds) {
+      const option = new Option(providerLabels[id], id);
+      const problem = remote && hostProviderProblem(remote, id);
+      if (problem) {
+        option.disabled = true;
+        option.title = problem;
+        unavailable.push(problem);
+      }
+      provider.append(option);
     }
-    provider.append(new Option("Codex", "codex"));
-    if (!remote) provider.append(new Option("Kimi", "kimi"));
-    provider.append(claude);
+    if (unavailable.length)
+      provider.setAttribute("aria-description", unavailable.join(" "));
     const filter = document.createElement("input");
     filter.setAttribute("aria-label", "Filter sessions");
     filter.placeholder = "Search sessions in all folders…";
@@ -905,6 +909,11 @@ export function createCommands(
       filter.focus();
       const current = ++generation;
       const selectedProvider = provider.value;
+      if (!selectedProvider) {
+        discoveryError = unavailable[0] ?? "Choose a provider";
+        filterRows();
+        return;
+      }
       loading = true;
       discoveryError = "";
       list.replaceChildren();
