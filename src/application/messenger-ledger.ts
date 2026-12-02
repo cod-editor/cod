@@ -7,7 +7,10 @@ import type {
   ReviewApprovalTarget,
 } from "../messenger.ts";
 import type { ConversationState } from "../types";
-import type { DetachedFinalReceipt } from "../providers/detached-messenger";
+import type {
+  DetachedFinalReceipt,
+  DetachedQuestion,
+} from "../providers/detached-messenger";
 import type { ApplicationStateStore } from "./state.ts";
 
 export interface MessengerSource {
@@ -145,6 +148,71 @@ export class MessengerLedger {
       ...input,
     });
     turn.messengerCompletion = { inputId: receipt.inputId, state: "covered" };
+    return true;
+  }
+
+  importDetachedQuestion(
+    conversation: ConversationState,
+    generation: string,
+    receipt: DetachedQuestion,
+  ): boolean {
+    const turn = conversation.turns?.at(-1);
+    if (
+      receipt.conversationId !== conversation.id ||
+      receipt.generation !== generation ||
+      receipt.nativeId !== conversation.nativeId ||
+      !turn ||
+      turn.finishedAt ||
+      turn.id !== receipt.turnId ||
+      turn.acceptedInputId !== receipt.inputId
+    )
+      return false;
+    const input = readMessengerInput({
+      text: receipt.text,
+      question: receipt.question,
+    });
+    const messages = (conversation.messengerMessages ??= []);
+    const previous = messages.find(
+      ({ nativeId, callId }) =>
+        nativeId === receipt.nativeId && callId === receipt.callId,
+    );
+    if (previous)
+      return (
+        previous.id === receipt.messageId &&
+        previous.detachedOwnerGeneration === generation &&
+        previous.text === input.text &&
+        isDeepStrictEqual(previous.question, input.question)
+      );
+    messages.push({
+      id: receipt.messageId,
+      nativeId: receipt.nativeId,
+      callId: receipt.callId,
+      turnId: turn.id,
+      detachedOwnerGeneration: generation,
+      order: this.nextOrder(conversation),
+      postedAt: receipt.postedAt,
+      ...input,
+    });
+    return true;
+  }
+
+  confirmDetachedQuestion(
+    conversation: ConversationState,
+    generation: string,
+    messageId: string,
+  ): boolean {
+    const entry = conversation.messengerMessages?.find(
+      (message) =>
+        message.id === messageId &&
+        message.nativeId === conversation.nativeId &&
+        message.detachedOwnerGeneration === generation,
+    );
+    if (
+      !entry?.answer ||
+      !["sending", "uncertain"].includes(entry.answer.delivery)
+    )
+      return false;
+    entry.answer.delivery = "delivered";
     return true;
   }
 

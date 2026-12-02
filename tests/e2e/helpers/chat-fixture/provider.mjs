@@ -859,6 +859,52 @@ function receive(message, external = false) {
     }
     notifyUserItem(active.turn.items[0], active.turnId);
   }
+  if (provider === "codex" && prompt === "[detached-question-fixture]") {
+    const turnId = active.turnId;
+    const callId = "invented-detached-question";
+    const tool = {
+      id: callId,
+      type: "mcpToolCall",
+      server: "cod_messenger",
+      tool: "send_message",
+    };
+    record("detached-question-fixture-waiting");
+    const ask = async () => {
+      if (active?.turnId !== turnId) return;
+      if (!configuration().offerDetachedQuestion) {
+        later(() => void ask().catch(fail), 20);
+        return;
+      }
+      notify("item/started", { threadId: nativeId, turnId, item: tool });
+      record("detached-question-fixture-offered");
+      const reply = await messengerCall(nativeId, callId, {
+        text: "Invented question from the retained owner",
+        question: { kind: "text", prompt: "What should the fixture keep?" },
+      });
+      record("detached-question-fixture-answer", {
+        answer: reply.structuredContent.answer,
+        messageId: reply.structuredContent.messageId,
+        turnId,
+      });
+      notify("item/completed", {
+        threadId: nativeId,
+        turnId,
+        item: {
+          ...tool,
+          status: "completed",
+          result: { content: reply.content },
+        },
+      });
+      text("Ordinary detached question output still visible");
+      complete();
+    };
+    const fail = (error) => {
+      record("detached-question-fixture-failed", { message: error.message });
+      if (active?.turnId === turnId) complete();
+    };
+    void ask().catch(fail);
+    return;
+  }
   if (provider === "codex" && prompt === "[detached-final-fixture]") {
     const turnId = active.turnId;
     const startCall = (id) =>

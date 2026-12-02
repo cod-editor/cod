@@ -91,6 +91,11 @@ export type ProviderEvent = {
       outcome: TurnOutcome;
       detachedFinal?: import("./detached-messenger").DetachedFinalReceipt;
     }
+  | {
+      type: "detached-question";
+      question: import("./detached-messenger").DetachedQuestion;
+    }
+  | { type: "detached-question-delivered"; messageId: string }
   | { type: "history"; details: unknown }
   | { type: "error"; message: string }
   | { type: "diagnostic"; message: string }
