@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ReviewEditorChecks } from "../../src/application/review-editor-checks.ts";
 import {
   createReviewEditorFence,
   reviewEditorPreference,
@@ -41,5 +42,50 @@ test("Review editor fence preserves unsaved drafts and holds until completion se
       throw new Error("Expected commit failure");
     }),
   );
+  assert.equal(fence.isActive(id), false);
+});
+
+test("desktop accepts one editor response and waits for the completion transaction", async () => {
+  const checks = new ReviewEditorChecks();
+  const id = "example-review";
+  const fence = createReviewEditorFence({ getItem: () => null }, () => false);
+  let release!: () => void;
+  const mutation = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let challenge = "";
+  let reply: Promise<void> | undefined;
+  const completing = checks.request(
+    id,
+    (request) => {
+      assert.equal(request.reviewId, id);
+      challenge = request.challenge;
+      reply = fence.withClearDraft(id, () =>
+        checks.acknowledge(challenge, true, () => fence.isActive(id)),
+      );
+    },
+    async (held) => {
+      assert.equal(held(), true);
+      await mutation;
+      assert.equal(held(), true);
+      return {
+        status: "completed",
+        reason: "approved-in-chat",
+        reviewId: id,
+        snapshotId: "example-snapshot",
+        roundId: "example-round",
+        questionId: "example-question",
+        approvedAt: "2026-01-01T10:00:00.000Z",
+      };
+    },
+  );
+  assert.equal(fence.isActive(id), true);
+  await assert.rejects(
+    checks.acknowledge(challenge, true, () => true),
+    /ended/,
+  );
+  release();
+  assert.equal((await completing).reviewId, id);
+  await reply;
   assert.equal(fence.isActive(id), false);
 });

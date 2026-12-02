@@ -419,6 +419,10 @@ export interface CodBridge {
   ): Promise<{ path: string; expectedContent?: string } | null>;
   invoke<T = unknown>(request: OperationRequest): Promise<T>;
   onState(callback: (state: AppState) => void): void;
+  onReviewCompletion(
+    callback: (request: { challenge: string; reviewId: string }) => void,
+  ): void;
+  reviewCompletionReady(challenge: string, ready: boolean): Promise<void>;
   browserLayout(layout: BrowserLayout): void;
   onBrowserSuggestionPick(
     callback: (id: string, revision: number, index: number) => void,

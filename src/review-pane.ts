@@ -21,6 +21,10 @@ import {
 } from "./ui/keyboard-ui";
 import { conversationLabel } from "./message-label";
 import { readPreference, writePreference } from "./ui/preferences";
+import {
+  createReviewEditorFence,
+  reviewEditorPreference,
+} from "./ui/review-editor-fence";
 import { menu } from "./ui/controls";
 import type { AppState, ReviewSummary } from "./types";
 import type { Invoke } from "./ui/contracts";
@@ -66,6 +70,12 @@ function fileTreeOrder(left: string, right: string): number {
 }
 
 const updates = new WeakMap<HTMLElement, (state: AppState) => void>();
+const unsavedEditors = new Set<string>();
+const editorFence = createReviewEditorFence(
+  { getItem: (key) => localStorage.getItem(key) },
+  (id) => unsavedEditors.has(id),
+);
+export const withReviewEditorFence = editorFence.withClearDraft;
 export function updateReview(element: HTMLElement, state: AppState) {
   updates.get(element)?.(state);
 }
@@ -95,19 +105,19 @@ export function reviewPane(
     editing?: string;
     range?: Range;
   };
-  let pending = readPreference<PendingEditor | null>(
-      `review-editor.${id}`,
-      null,
-    ),
+  const editorKey = reviewEditorPreference(id);
+  let pending = readPreference<PendingEditor | null>(editorKey, null),
     restored = false,
     staleEditor = false;
+  if (pending) unsavedEditors.add(id);
   const markdownDraftRange = () =>
     pending?.range?.fragment?.view === "markdown" ? pending.range : undefined;
   const remember = (range: Range | undefined) => {
     if (!detail) return;
+    unsavedEditors.add(id);
     if (staleEditor && pending) {
       pending = { ...pending, body: input.value };
-      writePreference(`review-editor.${id}`, pending);
+      writePreference(editorKey, pending);
       return;
     }
     pending = {
@@ -119,11 +129,12 @@ export function reviewPane(
       body: input.value,
       ...(editing ? { editing } : {}),
     };
-    writePreference(`review-editor.${id}`, pending);
+    writePreference(editorKey, pending);
   };
   const forget = () => {
     pending = null;
-    writePreference(`review-editor.${id}`, null);
+    unsavedEditors.delete(id);
+    writePreference(editorKey, null);
     staleEditor = false;
   };
   const pendingSubmissionKey = `review-submission.${id}`;
@@ -413,6 +424,10 @@ export function reviewPane(
     }
   });
   function openComment(commentId?: string, body = "", anchor?: Range) {
+    if (editorFence.isActive(id)) {
+      status.textContent = "Wait for Review completion before adding notes";
+      return;
+    }
     if (pending?.body.trim()) {
       if (staleEditor && !commentId) {
         if (documentView) textRange = anchor ?? documentView.capture();

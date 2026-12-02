@@ -54,6 +54,14 @@ const bridge: CodBridge = {
   onState(callback: (state: AppState) => void): void {
     ipcRenderer.on("cod:state", (_event, state: AppState) => callback(state));
   },
+  onReviewCompletion(callback) {
+    ipcRenderer.on("cod:review-completion", (_event, request) =>
+      callback(request),
+    );
+  },
+  reviewCompletionReady(challenge, ready) {
+    return ipcRenderer.invoke("cod:review-completion-ready", challenge, ready);
+  },
   browserSelect(id) {
     ipcRenderer.send("cod:browser-select", id);
   },
