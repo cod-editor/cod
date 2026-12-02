@@ -1890,7 +1890,7 @@ export class ConversationApplicationService {
       const turnId = this.beginTurn(conversation);
       delete conversation.initialSelection;
       const userMessageId = randomUUID();
-      conversation.messages.push({
+      const admittedMessage: ConversationMessage = {
         id:
           conversation.provider === "claude"
             ? `claude/live/${conversation.nativeId}/${userMessageId}`
@@ -1902,7 +1902,8 @@ export class ConversationApplicationService {
         order: this.nextOrder(conversation),
         ...(reviewCommit &&
           conversation.nativeId === reviewCommit.nativeId && { reviewCommit }),
-      });
+      };
+      conversation.messages.push(admittedMessage);
       conversation.error = undefined;
       conversation.acknowledgedCompletionRevision =
         conversation.completionRevision ?? 0;
@@ -1949,11 +1950,15 @@ export class ConversationApplicationService {
         text,
         images,
         skills,
-        conversation.provider === "claude"
+        conversation.provider === "claude" || admittedMessage.reviewCommit
           ? {
               id: userMessageId,
               accepted: () => {
                 nativeAccepted = true;
+                if (admittedMessage.reviewCommit) {
+                  admittedMessage.reviewCommit.delivered = true;
+                  this.store.schedulePersist(true);
+                }
                 confirm?.();
                 this.scheduleQueue(conversation.id);
               },
@@ -2682,19 +2687,6 @@ export class ConversationApplicationService {
           const existing = event.itemId
             ? conversation.messages.find((message) => message.id === id)
             : undefined;
-          if (event.role === "user" && event.itemId) {
-            const turnId = this.currentTurn(conversation);
-            const admitted = conversation.messages.find(
-              (message) =>
-                message.turnId === turnId &&
-                message.reviewCommit &&
-                message.text === event.text,
-            );
-            if (admitted?.reviewCommit && !admitted.reviewCommit.delivered) {
-              admitted.reviewCommit.delivered = true;
-              this.store.schedulePersist(true);
-            }
-          }
           if (
             event.role === "user" &&
             event.itemId &&

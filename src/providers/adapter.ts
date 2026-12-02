@@ -730,6 +730,7 @@ export class NativeAdapter implements ProviderAdapter {
     text: string,
     images: import("./types").ImageAttachment[] = [],
     selectedSkills: Array<{ name: string; path: string }> = [],
+    submission?: { id: string; accepted(): void },
   ): Promise<TurnOutcome> {
     this.ensureOpen();
     const cancellationSequence = this.cancellationSequence;
@@ -793,6 +794,7 @@ export class NativeAdapter implements ProviderAdapter {
           active.id = string(object(started.turn).id);
           if (!active.id)
             throw new Error("Provider omitted native turn identity");
+          submission?.accepted();
           const buffered = active.buffer.splice(0);
           for (const message of buffered) this.receive(message);
           if (this.active === active && active.cancelRequested)
