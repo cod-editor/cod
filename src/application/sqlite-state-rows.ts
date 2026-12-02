@@ -120,6 +120,7 @@ export function workspaceRows(
     transferredCodexSessions,
     pendingCodexImports,
     completedCodexImports,
+    shownReleaseNotesVersions,
   } = state;
   const rows: WorkspaceRow[] = [];
   const add = (kind: string, id: string, body: unknown, position = 0) =>
@@ -133,6 +134,7 @@ export function workspaceRows(
     transferredCodexSessions,
     pendingCodexImports,
     completedCodexImports,
+    shownReleaseNotesVersions,
   });
   workspaces.forEach((workspace, position) => {
     add("workspace", workspace.id, workspaceLayout(workspace), position);

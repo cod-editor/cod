@@ -343,6 +343,7 @@ export interface WorkspaceState {
 }
 
 export interface AppState {
+  shownReleaseNotesVersions?: string[];
   browserDownloads?: import("./browser/download-types").BrowserDownload[];
   sitePermissions?: import("./browser/permission-types").SitePolicy[];
   pinnedSites?: Array<{ url: string; title: string } & SiteIcons>;

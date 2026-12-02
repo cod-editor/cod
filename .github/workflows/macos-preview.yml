@@ -6,6 +6,8 @@ on:
     paths:
       - ".github/workflows/macos-preview.yml"
       - "scripts/package.mjs"
+      - "scripts/release-notes.mjs"
+      - "CHANGELOG.md"
       - "src/macos/release-helper.swift"
       - "scripts/macos-preview.sh"
       - "tests/support/electron/check-package.mjs"
@@ -90,6 +92,7 @@ jobs:
           remote_revision=$(git ls-remote --exit-code origin "$tag_ref" "$tag_ref^{}" |
             awk -v ref="$tag_ref" '$2 == ref { direct = $1 } $2 == ref "^{}" { peeled = $1 } END { print peeled ? peeled : direct }')
           [[ "$remote_revision" == "$revision" ]] || exit 1
+          node scripts/release-notes.mjs CHANGELOG.md "${VERSION_TAG#v}" > release-notes.md
+          test -s release-notes.md
           gh release create "$VERSION_TAG" "$DMG" --verify-tag "${channel[@]}" \
-            --title "$title" \
-            --notes "Apple Silicon build with an ad-hoc signature. GitHub displays the SHA-256 checksum beside the DMG. See the [README](https://github.com/cod-editor/cod/tree/$VERSION_TAG#install-on-macos) for installation and manual updates."
+            --title "$title" --notes-file release-notes.md

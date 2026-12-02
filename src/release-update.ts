@@ -47,6 +47,10 @@ function releaseComponents(tag: unknown): Version | undefined {
   if (match?.[0] === tag) return { core: match.slice(1, 4), preview: match[4] };
 }
 
+export function isReleaseVersion(version: string): boolean {
+  return releaseComponents(`v${version}`) !== undefined;
+}
+
 export function packagedReleaseTag(
   packaged: boolean,
   platform: string,

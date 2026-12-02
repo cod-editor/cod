@@ -859,6 +859,20 @@ async function start(): Promise<void> {
       claudeApi,
     );
     await operations.initialize();
+    const startupUrls = process.argv.filter((argument) =>
+      /^https?:\/\//i.test(argument),
+    );
+    if (app.isPackaged && !pendingUrls.length && !startupUrls.length) {
+      try {
+        await operations.openReleaseNotes(
+          app.getVersion(),
+          path.join(app.getAppPath(), "release-notes.md"),
+        );
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+          console.error("Could not open release notes", error);
+      }
+    }
     initialized = true;
     displayedWorkspace = operations.activeWorkspaceId;
     commandServer = await startCommandSocket(defaultSocketPath(), (request) => {
@@ -1394,10 +1408,7 @@ async function start(): Promise<void> {
     createWindow();
     startReleaseChecks();
     canOpenUrls = true;
-    for (const url of [
-      ...pendingUrls.splice(0),
-      ...process.argv.filter((argument) => /^https?:\/\//i.test(argument)),
-    ])
+    for (const url of [...pendingUrls.splice(0), ...startupUrls])
       void openExternalUrl(url);
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
