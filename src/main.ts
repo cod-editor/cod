@@ -70,6 +70,8 @@ import type {
 } from "./types";
 import {
   canUsePairedDesktop,
+  workspaceBrowserUrl,
+  type WorkspaceHostFrame,
   type WorkspaceHostSelection,
 } from "./remote-workspace/protocol";
 import { attachWorkspaceHost, type HostLink } from "./remote-workspace/client";
@@ -295,17 +297,37 @@ let pendingWorkspace:
 function displayState(local = operations.snapshot(true)): AppState {
   const link = remoteWorkspace;
   if (!link) return local;
-  return combineWorkspaces(local, {
-    state: link.state,
-    alias: link.selection.alias,
-    connected: link.connected,
-    reviewAccess: link.reviewAccess,
-    viewing: remoteView,
-  });
+  const host = workspaceHostIdentity(link);
+  return combineWorkspaces(
+    {
+      ...local,
+      browsers: local.browsers.filter(
+        (browser) =>
+          !browser.desktopPresentation ||
+          browser.desktopPresentation.host === host,
+      ),
+    },
+    {
+      state: link.state,
+      alias: link.selection.alias,
+      connected: link.connected,
+      reviewAccess: link.reviewAccess,
+      viewing: remoteView,
+    },
+  );
 }
 
 function showWorkspaceState(local?: AppState) {
   const state = displayState(local);
+  const link = remoteWorkspace;
+  const workspace = link?.state.workspaces.find(
+    (item) => item.id === remoteView,
+  );
+  operations.showRemoteBrowserWorkspace(
+    link && workspace
+      ? { host: workspaceHostIdentity(link), workspace }
+      : undefined,
+  );
   if (state.activeWorkspaceId !== displayedWorkspace) {
     previousRemoteView =
       remoteView &&
@@ -321,15 +343,105 @@ function showWorkspaceState(local?: AppState) {
     mainWindow.webContents.send("cod:state", state);
 }
 
-function quickTerminalCompanionHost(link: HostLink): string {
+function workspaceHostIdentity(link: HostLink): string {
   return JSON.stringify([link.selection.alias, link.selection.socketPath]);
+}
+
+const pendingBrowserTabs = new Map<string, Promise<unknown>>();
+function placeRemoteBrowserTab(
+  host: string,
+  request: OperationRequest,
+): Promise<unknown> {
+  const link = remoteWorkspace;
+  if (
+    !link ||
+    workspaceHostIdentity(link) !== host ||
+    !requestBelongsToHost(link.state, request)
+  )
+    throw new Error("The browser tab’s Linux workspace is no longer connected");
+  return link.invoke(request);
+}
+
+async function openRemoteBrowser(
+  link: HostLink,
+  request: OperationRequest,
+  delivery?: string,
+): Promise<unknown> {
+  const url = workspaceBrowserUrl(request.url);
+  const key = JSON.stringify([
+    workspaceHostIdentity(link),
+    request.workspace,
+    url,
+  ]);
+  const pending = pendingBrowserTabs.get(key);
+  const opening = (pending ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(() => {
+      if (remoteWorkspace !== link || !link.connected)
+        throw new Error(
+          "Reconnect to the Linux workspace before opening the browser tab",
+        );
+      if (delivery && !link.reviewAccess)
+        throw new Error(
+          "Pair this Linux workspace with a Cod desktop to open the page",
+        );
+      const workspace = link.state.workspaces.find(
+        (item) => item.id === request.workspace,
+      );
+      if (!workspace) throw new Error("The Linux workspace is no longer open");
+      return operations.presentRemoteBrowser(
+        workspaceHostIdentity(link),
+        workspace,
+        url,
+        (record) =>
+          link.invoke({
+            ...request,
+            op: delivery
+              ? "workspace-host.browser-reply"
+              : "workspace-host.browser-place",
+            ...(delivery ? { id: delivery, accepted: true } : {}),
+            url: undefined,
+            browserId: record.id,
+            paneId: record.paneId,
+            focus:
+              remoteView === workspace.id &&
+              request.focus !== false &&
+              request.focus !== "false",
+          }),
+      );
+    });
+  pendingBrowserTabs.set(key, opening);
+  try {
+    return await opening;
+  } finally {
+    if (pendingBrowserTabs.get(key) === opening) pendingBrowserTabs.delete(key);
+  }
+}
+
+function receiveBrowserPresentation(
+  link: HostLink,
+  frame: Extract<WorkspaceHostFrame, { type: "browser-presentation" }>,
+): void {
+  void openRemoteBrowser(
+    link,
+    { op: "browser.open", workspace: frame.workspace, url: frame.url },
+    frame.id,
+  )
+    .catch(() =>
+      link.invoke({
+        op: "workspace-host.browser-reply",
+        id: frame.id,
+        accepted: false,
+      }),
+    )
+    .catch(() => undefined);
 }
 
 function reconcileQuickTerminalCompanions(link: HostLink) {
   if (link.connected)
     void operations
       .closeRemovedQuickTerminalCompanions(
-        quickTerminalCompanionHost(link),
+        workspaceHostIdentity(link),
         link.state,
       )
       .catch((error) =>
@@ -366,6 +478,8 @@ async function connectRemoteWorkspace(
         if (remoteWorkspace !== link) return;
         if (frame?.type === "terminal")
           mainWindow?.webContents.send("cod:terminal", frame.value);
+        else if (frame?.type === "browser-presentation")
+          receiveBrowserPresentation(link, frame);
         else {
           const follow = frame?.type === "state" ? frame.follow : undefined;
           if (
@@ -622,7 +736,7 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
         );
       return operations.openQuickTerminalCompanion(
         request.workspace,
-        quickTerminalCompanionHost(link),
+        workspaceHostIdentity(link),
       );
     }
     return operations.dispatch(request, true);
@@ -639,7 +753,7 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
       typeof request.url === "string" &&
       /^https?:\/\//i.test(request.url)
     )
-      return openExternalUrl(request.url);
+      return openRemoteBrowser(link, request);
     if (canUsePairedDesktop(request) && request.op !== "conversation.send")
       return link.invoke(request);
     validateRemoteRequest(request);
@@ -652,6 +766,24 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
         showWorkspaceState();
       }
       return reopened;
+    }
+    if (request.op === "pane.close") {
+      const workspace = link.state.workspaces.find(
+        (item) => item.id === request.workspace,
+      );
+      const pane = workspace?.panes.find((item) => item.id === request.id);
+      const closesPinned =
+        request.includePinned === true || request.includePinned === "true";
+      if (
+        workspace &&
+        pane?.kind === "browser" &&
+        (!pane.pinned || closesPinned) &&
+        !(await operations.requestRemoteBrowserClose(
+          workspace.id,
+          pane.browserId,
+        ))
+      )
+        return { paneId: pane.id, closed: false };
     }
     if (request.op === "workspace.focus") {
       const navigation = ++workspaceNavigation;
@@ -883,7 +1015,12 @@ async function start(): Promise<void> {
       dataDirectory,
       runningBuild,
       (store, conversations) =>
-        new BrowserApplicationService(store, conversations),
+        new BrowserApplicationService(
+          store,
+          conversations,
+          displayCommand,
+          placeRemoteBrowserTab,
+        ),
       claudeApi,
     );
     await operations.initialize();
@@ -910,7 +1047,10 @@ async function start(): Promise<void> {
         return connectWorkspaceFromCommand(request, false);
       if (
         request?.op === "conversation.transfer" ||
-        request?.op === "page.open"
+        request?.op === "page.open" ||
+        (request?.op === "browser.open" &&
+          remoteWorkspace &&
+          requestBelongsToHost(remoteWorkspace.state, request))
       )
         return displayCommand(request);
       return operations.dispatch(request);
@@ -1130,7 +1270,6 @@ async function start(): Promise<void> {
         event.sender === mainWindow?.webContents &&
         event.senderFrame === event.sender.mainFrame &&
         event.senderFrame.url === rendererUrl &&
-        !remoteView &&
         layout &&
         Array.isArray(layout.rectangles)
       )

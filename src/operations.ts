@@ -32,12 +32,14 @@ import { LocalProviderOwner } from "./providers/local-owner-client";
 import { isReleaseVersion } from "./release-update";
 import type {
   AppState,
+  BrowserState,
   BrowserLayout,
   BrowserModalCover,
   ShellMenuAppearance,
   ShellMenuItem,
   OperationRequest,
   TerminalUiEvent,
+  WorkspaceState,
 } from "./types";
 
 export class ApplicationOperations {
@@ -144,6 +146,28 @@ export class ApplicationOperations {
   }
   browserLayout(layout: BrowserLayout): void {
     this.browsers.browserLayout(layout);
+  }
+  placeDesktopBrowser(request: OperationRequest) {
+    if (this.browserHost)
+      throw new Error("This placement belongs to the Linux workspace host");
+    return this.workspaces.placeDesktopBrowser(request);
+  }
+  showRemoteBrowserWorkspace(presentation?: {
+    host: string;
+    workspace: WorkspaceState;
+  }): void {
+    this.browsers.showRemoteWorkspace(presentation);
+  }
+  requestRemoteBrowserClose(workspace: string, browser: string) {
+    return this.browsers.requestRemoteBrowserClose(workspace, browser);
+  }
+  presentRemoteBrowser(
+    host: string,
+    workspace: WorkspaceState,
+    url: string,
+    place: (record: BrowserState) => Promise<unknown>,
+  ) {
+    return this.browsers.presentRemoteBrowser(host, workspace, url, place);
   }
   clearBrowserPresentation(): void {
     this.browsers.clearBrowserPresentation();

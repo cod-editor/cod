@@ -1,4 +1,5 @@
 import { trustedReviewOperations } from "../command-catalog";
+import { webUrl } from "../browser/address";
 import type { WorkspaceFollow } from "../application/workspace-preparation";
 import type { AppState, OperationRequest, TerminalUiEvent } from "../types";
 
@@ -19,9 +20,20 @@ export interface WorkspaceHostTarget extends WorkspaceHostSelection {
 export type WorkspaceHostFrame =
   | { type: "state"; value: AppState; follow?: WorkspaceFollow }
   | { type: "terminal"; value: TerminalUiEvent }
+  | { type: "browser-presentation"; id: string; workspace: string; url: string }
   | { type: "review-challenge"; value: string }
   | { type: "review-access"; value: boolean }
   | { type: "review-reply"; id: number; result?: unknown; error?: string };
+
+export function workspaceBrowserUrl(value: unknown): string {
+  if (typeof value !== "string" || value.length > 16_384)
+    throw new Error("Choose an HTTP or HTTPS page for desktop presentation");
+  try {
+    return webUrl(value);
+  } catch {
+    throw new Error("Choose an HTTP or HTTPS page for desktop presentation");
+  }
+}
 
 const pairedDesktopOperations = new Set<string>([
   ...trustedReviewOperations,

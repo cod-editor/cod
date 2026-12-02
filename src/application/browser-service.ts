@@ -50,9 +50,11 @@ import type {
   ShellMenuItem,
   OperationRequest,
   PageSubmissionStatus,
+  WorkspaceState,
 } from "../types";
 import { ApplicationStateStore } from "./state";
 import { requiredString } from "./request";
+import { CommandSocketError } from "../command-client";
 const siteZoomSteps = [
   25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
 ];
@@ -61,6 +63,10 @@ export interface BrowserConversationPort {
   enqueuePageResponse(response: BoundSubmission): Promise<void>;
 }
 export class BrowserApplicationService {
+  private presentedRemoteWorkspace?: {
+    host: string;
+    workspace: WorkspaceState;
+  };
   private sitePermissions?: SitePermissions;
   private readonly library: BrowserLibrary;
   private suggestionRequest?: AbortController;
@@ -88,11 +94,111 @@ export class BrowserApplicationService {
     covered?: Set<string>;
   };
   private readonly modalCaptures = new Set<string>();
+  private readonly closingRemoteTabs = new Set<string>();
   constructor(
     private readonly store: ApplicationStateStore,
     private readonly conversations: BrowserConversationPort,
+    private readonly remoteOperation?: (
+      request: OperationRequest,
+    ) => Promise<unknown>,
+    private readonly placeRemoteTab?: (
+      host: string,
+      request: OperationRequest,
+    ) => Promise<unknown>,
   ) {
     this.library = new BrowserLibrary(store.directory);
+  }
+  private get presentedWorkspace(): WorkspaceState | undefined {
+    return (
+      this.presentedRemoteWorkspace?.workspace ??
+      this.store.data.workspaces.find(
+        (workspace) => workspace.id === this.store.data.activeWorkspaceId,
+      )
+    );
+  }
+  private get presentedWorkspaceId(): string | undefined {
+    return (
+      this.presentedRemoteWorkspace?.workspace.id ??
+      this.store.data.activeWorkspaceId ??
+      undefined
+    );
+  }
+  showRemoteWorkspace(presentation?: {
+    host: string;
+    workspace: WorkspaceState;
+  }): void {
+    if (
+      this.presentedRemoteWorkspace?.workspace.id !==
+        presentation?.workspace.id ||
+      this.presentedRemoteWorkspace?.host !== presentation?.host
+    )
+      this.clearBrowserPresentation();
+    this.presentedRemoteWorkspace = presentation;
+  }
+
+  async presentRemoteBrowser(
+    host: string,
+    workspace: WorkspaceState,
+    url: string,
+    place: (record: BrowserState) => Promise<unknown>,
+  ): Promise<BrowserState> {
+    this.requireBrowserService();
+    let record = this.store.data.browsers.find(
+      (browser) =>
+        browser.workspaceId === workspace.id &&
+        browser.desktopPresentation?.host === host &&
+        browser.url === url &&
+        !browser.agentPage,
+    );
+    if (record) {
+      await place(record);
+      return structuredClone(record);
+    }
+    record = {
+      id: randomUUID(),
+      paneId: randomUUID(),
+      workspaceId: workspace.id,
+      desktopPresentation: { host },
+      url,
+      title: "",
+      loading: false,
+      visible: false,
+      canGoBack: false,
+      canGoForward: false,
+    };
+    await this.admitRemoteBrowser(record, place);
+    return structuredClone(record);
+  }
+  private async admitRemoteBrowser(
+    record: BrowserState,
+    place: (record: BrowserState) => Promise<unknown>,
+  ): Promise<void> {
+    await this.store.change(() => this.store.data.browsers.push(record));
+    try {
+      await place(record);
+    } catch (error) {
+      if (!(error instanceof CommandSocketError && error.sent))
+        await this.store.change(() => this.removeBrowser(record));
+      throw error;
+    }
+  }
+  async requestRemoteBrowserClose(
+    workspace: string,
+    id: string,
+  ): Promise<boolean> {
+    const record = this.store.data.browsers.find(
+      (browser) =>
+        browser.id === id &&
+        browser.workspaceId === workspace &&
+        browser.desktopPresentation,
+    );
+    if (!record) return true;
+    this.closingRemoteTabs.add(id);
+    try {
+      return await this.requestClose(record);
+    } finally {
+      this.closingRemoteTabs.delete(id);
+    }
   }
   diagnosticContext(contentsId: number) {
     const page = this.agentPages?.diagnosticContext(contentsId);
@@ -391,11 +497,18 @@ export class BrowserApplicationService {
       selectTab: (contents) => {
         if (this.synchronizingBrowserSelection) return;
         const browser = browserForContents(contents);
-        if (
-          !browser ||
-          browser.workspaceId !== this.store.data.activeWorkspaceId
-        )
+        if (!browser || browser.workspaceId !== this.presentedWorkspaceId)
           return;
+        if (browser.desktopPresentation) {
+          void this.remoteOperation?.({
+            op: "pane.focus",
+            workspace: browser.workspaceId,
+            id: browser.paneId,
+          })
+            .then(() => contents.focus())
+            .catch(() => undefined);
+          return;
+        }
         void this.store
           .change(() => {
             const workspace = this.store.workspace(browser.workspaceId);
@@ -408,6 +521,14 @@ export class BrowserApplicationService {
         // Shutdown destroys native views but must retain their persisted tabs.
         if (this.store.closing) return;
         const browser = browserForContents(contents);
+        if (browser?.desktopPresentation) {
+          void this.remoteOperation?.({
+            op: "pane.close",
+            workspace: browser.workspaceId,
+            id: browser.paneId,
+          }).catch(() => undefined);
+          return;
+        }
         if (browser)
           void this.store
             .change(async () => {
@@ -439,24 +560,41 @@ export class BrowserApplicationService {
       onTabCreated: (tab, openerId, background) => {
         // Chromium needs a WebContents synchronously to preserve opener/POST.
         // Admit its metadata through the same serialized durable mutation as UI operations.
-        void this.store
-          .change(() => {
-            if (this.store.closing) throw new Error("Cod is shutting down");
-            const opener = this.browser(openerId);
+        const admit = async () => {
+          if (this.store.closing) throw new Error("Cod is shutting down");
+          const opener = this.browser(openerId);
+          const contents = this.browserService?.getWebContents(tab.id);
+          if (!contents || contents.isDestroyed())
+            throw new Error("New tab already closed");
+          const paneId = randomUUID();
+          const snapshot = this.requireBrowserService().snapshot(tab.id);
+          const record: BrowserState = {
+            ...tab,
+            ...snapshot,
+            url: snapshot.url || tab.url,
+            paneId,
+            nativeTabId: contents.id,
+            addons: this.browserAddons?.status(tab.url),
+          };
+          if (opener.desktopPresentation && this.placeRemoteTab) {
+            const { host } = opener.desktopPresentation;
+            record.desktopPresentation = { host };
+            await this.admitRemoteBrowser(record, () =>
+              this.placeRemoteTab!(host, {
+                op: "workspace-host.browser-place",
+                workspace: opener.workspaceId,
+                sourcePane: opener.paneId,
+                browserId: record.id,
+                paneId: record.paneId,
+                focus:
+                  !background &&
+                  this.presentedWorkspace?.activePaneId === opener.paneId,
+              }),
+            );
+            return;
+          }
+          await this.store.change(() => {
             const workspace = this.store.workspace(opener.workspaceId);
-            const contents = this.browserService?.getWebContents(tab.id);
-            if (!contents || contents.isDestroyed())
-              throw new Error("New tab already closed");
-            const paneId = randomUUID();
-            const snapshot = this.requireBrowserService().snapshot(tab.id);
-            const record: BrowserState = {
-              ...tab,
-              ...snapshot,
-              url: snapshot.url || tab.url,
-              paneId,
-              nativeTabId: contents.id,
-              addons: this.browserAddons?.status(tab.url),
-            };
             workspace.panes.push({
               id: paneId,
               kind: "browser",
@@ -469,13 +607,13 @@ export class BrowserApplicationService {
             if (
               !background &&
               workspace.activePaneId === opener.paneId &&
-              workspace.id === this.store.data.activeWorkspaceId
+              workspace.id === this.presentedWorkspaceId
             )
               workspace.activePaneId = paneId;
             this.store.data.browsers.push(record);
-            return record;
-          })
-          .catch(() => this.browserService?.close(tab.id));
+          });
+        };
+        void admit().catch(() => this.browserService?.close(tab.id));
       },
       onViewCreated: (contents, id) => {
         // open() has registered the resource before this callback and has not awaited navigation.
@@ -499,8 +637,7 @@ export class BrowserApplicationService {
           const browser = this.store.data.browsers.find(
             (item) => item.id === id,
           );
-          if (browser?.workspaceId !== this.store.data.activeWorkspaceId)
-            return;
+          if (browser?.workspaceId !== this.presentedWorkspaceId) return;
           this.selectBrowserContents(contents);
           this.syncNativeFocus(contents, id);
         });
@@ -525,9 +662,7 @@ export class BrowserApplicationService {
     )
       return;
     const current = this.store.data.browsers.find((item) => item.id === id);
-    const owner = this.store.data.workspaces.find(
-      (item) => item.id === current?.workspaceId,
-    );
+    const owner = this.presentedWorkspace;
     if (source === "focus" && current && !current.visible) {
       // Chromium can focus a newly created hidden WebContents during navigation.
       // Wait until that native focus dispatch finishes, then restore the selected
@@ -540,9 +675,7 @@ export class BrowserApplicationService {
         )
           return;
         const hidden = this.store.data.browsers.find((b) => b.id === id);
-        const active = this.store.data.workspaces.find(
-          (w) => w.id === this.store.data.activeWorkspaceId,
-        );
+        const active = this.presentedWorkspace;
         if (!hidden || hidden.visible || active?.activePaneId === hidden.paneId)
           return;
         const selected = this.store.data.browsers.find(
@@ -565,10 +698,19 @@ export class BrowserApplicationService {
     if (
       !current ||
       !current.visible ||
-      owner?.id !== this.store.data.activeWorkspaceId ||
+      !owner ||
+      owner.id !== current.workspaceId ||
       owner.activePaneId === current.paneId
     )
       return;
+    if (current.desktopPresentation) {
+      void this.remoteOperation?.({
+        op: "pane.focus",
+        workspace: owner.id,
+        id: current.paneId,
+      }).catch(() => undefined);
+      return;
+    }
     void this.store
       .change(() => {
         // Focus notifications may wait behind persistence or another operation.
@@ -584,7 +726,7 @@ export class BrowserApplicationService {
         const workspace = this.store.data.workspaces.find(
           (item) =>
             item.id === browser?.workspaceId &&
-            item.id === this.store.data.activeWorkspaceId,
+            item.id === this.presentedWorkspaceId,
         );
         if (
           workspace &&
@@ -654,11 +796,7 @@ export class BrowserApplicationService {
       }
       if (
         (match.command === "pane.next" || match.command === "pane.previous") &&
-        !this.store.data.workspaces.some(
-          (workspace) =>
-            workspace.id === this.store.data.activeWorkspaceId &&
-            workspace.groups.length > 1,
-        )
+        (this.presentedWorkspace?.groups.length ?? 0) <= 1
       )
         return;
       // Hiding a pane chooses its replacement after layout is committed. Moving
@@ -686,7 +824,7 @@ export class BrowserApplicationService {
     options: { forward?: boolean; findNext?: boolean } = {},
   ): Promise<number> {
     const browser = this.browser(id);
-    if (browser.workspaceId !== this.store.data.activeWorkspaceId)
+    if (browser.workspaceId !== this.presentedWorkspaceId)
       throw new Error("Search target is not in the active workspace");
     if (text.length > 10000) throw new Error("Search text is too long");
     const contents = browser.agentPage
@@ -723,7 +861,7 @@ export class BrowserApplicationService {
       this.store.data.browsers.some(
         (browser) =>
           browser.id === id &&
-          browser.workspaceId === this.store.data.activeWorkspaceId,
+          browser.workspaceId === this.presentedWorkspaceId,
       )
     ) {
       this.activeFindBrowserId = id;
@@ -735,8 +873,7 @@ export class BrowserApplicationService {
     this.findRevisions.set(id, (this.findRevisions.get(id) ?? 0) + 1);
     if (this.store.closing) return;
     const browser = this.store.data.browsers.find((item) => item.id === id);
-    if (!browser || browser.workspaceId !== this.store.data.activeWorkspaceId)
-      return;
+    if (!browser || browser.workspaceId !== this.presentedWorkspaceId) return;
     try {
       const contents = browser.agentPage
         ? this.agentPages?.getWebContents(id)
@@ -756,7 +893,7 @@ export class BrowserApplicationService {
 
   browserDevTools(id: string): void {
     const browser = this.browser(id);
-    if (browser.workspaceId !== this.store.data.activeWorkspaceId)
+    if (browser.workspaceId !== this.presentedWorkspaceId)
       throw new Error("The inspected page is not in the current workspace");
     const contents = browser.agentPage
       ? this.agentPages?.getWebContents(id)
@@ -769,8 +906,7 @@ export class BrowserApplicationService {
     if (this.modalPresentation) return;
     const browser = this.store.data.browsers.find(
       (item) =>
-        item.id === id &&
-        item.workspaceId === this.store.data.activeWorkspaceId,
+        item.id === id && item.workspaceId === this.presentedWorkspaceId,
     );
     if (!browser) return;
     try {
@@ -785,12 +921,13 @@ export class BrowserApplicationService {
     const browser = this.store.data.browsers.find(
       (item) =>
         item.id === id &&
-        item.workspaceId === this.store.data.activeWorkspaceId &&
+        item.workspaceId === this.presentedWorkspaceId &&
         !item.agentPage,
     );
     if (!browser || !this.browserService?.list().some((view) => view.id === id))
       return;
     this.selectBrowserContents(this.browserService.getWebContents(id));
+    if (browser.desktopPresentation) return;
     const workspace = this.store.workspace(browser.workspaceId);
     if (workspace.activePaneId !== browser.paneId) {
       workspace.activePaneId = browser.paneId;
@@ -824,7 +961,7 @@ export class BrowserApplicationService {
       cover.kind !== "shell-modal" ||
       !modal ||
       cover.opening !== modal.opening ||
-      modal.workspace !== this.store.data.activeWorkspaceId
+      modal.workspace !== this.presentedWorkspaceId
     )
       return false;
     // Layout continues to describe viewport geometry. Only the prepared
@@ -852,7 +989,7 @@ export class BrowserApplicationService {
 
   async browserPrepareModal(ids: unknown, opening: number) {
     const service = this.browserService;
-    const workspace = this.store.data.activeWorkspaceId;
+    const workspace = this.presentedWorkspaceId;
     if (
       !workspace ||
       this.store.closing ||
@@ -905,7 +1042,7 @@ export class BrowserApplicationService {
     ]);
     clearTimeout(timer);
     return this.modalPresentation === modal &&
-      workspace === this.store.data.activeWorkspaceId &&
+      workspace === this.presentedWorkspaceId &&
       !this.store.closing
       ? captures.slice()
       : [];
@@ -927,9 +1064,7 @@ export class BrowserApplicationService {
     const service = this.browserService,
       window = this.browserWindow;
     if (!service || !window || window.isDestroyed()) return;
-    const active = this.store.data.workspaces.find(
-      (item) => item.id === this.store.data.activeWorkspaceId,
-    );
+    const active = this.presentedWorkspace;
     const visiblePanes = new Set(
       active?.groups
         ?.filter((group) => !group.hidden)
@@ -937,6 +1072,8 @@ export class BrowserApplicationService {
     );
     const hasViewport = (record: BrowserState) =>
       record.workspaceId === active?.id &&
+      record.desktopPresentation?.host ===
+        this.presentedRemoteWorkspace?.host &&
       visiblePanes.has(record.paneId) &&
       !isBrowserFailure(record) &&
       !isBrowserHome(record);
@@ -1111,6 +1248,13 @@ export class BrowserApplicationService {
   async openLink(id: string, value: string): Promise<BrowserState> {
     const source = this.browser(id);
     const url = contextLinkUrl(value, source.url);
+    if (source.desktopPresentation && this.remoteOperation)
+      return (await this.remoteOperation({
+        op: "browser.open",
+        workspace: source.workspaceId,
+        sourcePane: source.paneId,
+        url,
+      })) as BrowserState;
     return this.openBrowser(
       { op: "browser.open", workspace: source.workspaceId, url },
       { source },
@@ -1468,6 +1612,19 @@ export class BrowserApplicationService {
     );
     if (!record || this.store.closing) return;
     if (event.type === "closed") {
+      if (record.desktopPresentation) {
+        record.visible = false;
+        record.loading = false;
+        record.nativeTabId = undefined;
+        this.store.schedulePersist();
+        if (!this.closingRemoteTabs.has(record.id))
+          void this.remoteOperation?.({
+            op: "pane.close",
+            workspace: record.workspaceId,
+            id: record.paneId,
+          }).catch(() => undefined);
+        return;
+      }
       void this.store
         .change(() => {
           if (
@@ -1549,17 +1706,11 @@ export class BrowserApplicationService {
         : this.browserAddons?.status(browser.url);
     if (this.browserService)
       for (const item of this.browserService.list()) {
-        if (
-          item.visible &&
-          item.workspaceId !== this.store.data.activeWorkspaceId
-        )
+        if (item.visible && item.workspaceId !== this.presentedWorkspaceId)
           this.browserService.setVisible(item.id, false);
       }
     for (const item of this.agentPages?.list() ?? [])
-      if (
-        item.visible &&
-        item.workspaceId !== this.store.data.activeWorkspaceId
-      )
+      if (item.visible && item.workspaceId !== this.presentedWorkspaceId)
         this.agentPages?.setVisible(item.id, false);
   }
 
@@ -1884,7 +2035,7 @@ export class BrowserApplicationService {
       case "browser.continue-certificate": {
         if (!trustedUi) throw new Error("Confirm this action in Cod");
         const record = this.browser(requiredString(request, "id"));
-        if (record.workspaceId !== this.store.data.activeWorkspaceId)
+        if (record.workspaceId !== this.presentedWorkspaceId)
           throw new Error("Select the failed browser tab first");
         const certificate = this.requireBrowserService().takeCertificateOffer(
           record.id,

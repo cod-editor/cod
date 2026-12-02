@@ -1,8 +1,9 @@
 import { lstat, mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import path from "node:path";
 import { ApplicationOperations } from "./operations";
-import type { AppState } from "./types";
+import type { AppState, OperationRequest } from "./types";
 import { startCommandSocket } from "./application/command-socket";
 import { invokeCommand } from "./command-client";
 import {
@@ -12,6 +13,7 @@ import {
 import { serveWorkspaceReview } from "./remote-workspace/review-session";
 import {
   maximumWorkspaceFrameBytes,
+  workspaceBrowserUrl,
   type WorkspaceHostFrame,
 } from "./remote-workspace/protocol";
 
@@ -84,7 +86,23 @@ async function main(): Promise<void> {
   process.env.COD_DATA_DIR = directory;
   process.env.COD_SOCKET_PATH = socketPath;
   const runtime = new ApplicationOperations(directory);
-  const watchers = new Set<Socket>();
+  const watchers = new Map<
+    Socket,
+    {
+      browserPresentation: boolean;
+      review?: ReturnType<typeof serveWorkspaceReview>;
+    }
+  >();
+  const browserRequests = new Map<
+    string,
+    {
+      workspace: string;
+      desktop: Socket;
+      request: OperationRequest;
+      claimed?: boolean;
+      complete(error?: Error, result?: unknown): void;
+    }
+  >();
   const send = (connection: Socket, frame: string) => {
     if (
       connection.writableLength + Buffer.byteLength(frame) >
@@ -96,7 +114,7 @@ async function main(): Promise<void> {
   const broadcast = (update: WorkspaceHostFrame) => {
     if (!watchers.size) return;
     const frame = JSON.stringify(update) + "\n";
-    for (const connection of watchers) send(connection, frame);
+    for (const connection of watchers.keys()) send(connection, frame);
   };
   let newestState: ReturnType<typeof runtime.snapshot>;
   let stateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -120,6 +138,137 @@ async function main(): Promise<void> {
     async (request) => {
       await requireReady();
       if (request?.op === endpointOperation) return { socketPath };
+      if (request?.op === "browser.open") {
+        const url = workspaceBrowserUrl(request.url);
+        const workspace = runtime
+          .snapshot(true)
+          .workspaces.find((item) => item.id === request.workspace);
+        if (!workspace)
+          throw new Error("Choose an open Linux workspace for this page");
+        if (typeof request.conversation === "string") {
+          const origin = (await runtime.dispatch({
+            op: "context",
+            conversation: request.conversation,
+          })) as { workspace: { id: string } };
+          if (origin.workspace.id !== workspace.id)
+            throw new Error(
+              "Open the page in the conversation’s Linux workspace",
+            );
+        }
+        const candidates = [...watchers].filter(
+          ([connection]) => !connection.destroyed,
+        );
+        if (!candidates.length)
+          throw new Error(
+            "Connect a Cod desktop to this Linux host to open the page",
+          );
+        const eligible = (
+          await Promise.all(
+            candidates.map(async ([connection, capabilities]) =>
+              (await capabilities.review?.hasAccess()) ? connection : undefined,
+            ),
+          )
+        ).filter(
+          (connection): connection is Socket =>
+            !!connection && !connection.destroyed,
+        );
+        if (!eligible.length)
+          throw new Error(
+            "Pair this Linux workspace with a Cod desktop to open the page",
+          );
+        const desktops = eligible.filter(
+          (connection) => watchers.get(connection)?.browserPresentation,
+        );
+        if (!desktops.length)
+          throw new Error("Update the paired Cod desktop to open the page");
+        if (desktops.length > 1)
+          throw new Error(
+            "More than one paired desktop is connected. Disconnect the other desktop before opening the page",
+          );
+        const [desktop] = desktops;
+        if (browserRequests.size >= 16)
+          throw new Error(
+            "The paired desktop has too many pending browser requests",
+          );
+        if (
+          request.focus !== undefined &&
+          ![true, false, "true", "false"].includes(request.focus as boolean)
+        )
+          throw new Error("focus must be true or false");
+        const id = randomUUID();
+        return new Promise((resolve, reject) => {
+          const complete = (error?: Error, result?: unknown) => {
+            clearTimeout(timer);
+            browserRequests.delete(id);
+            if (error) reject(error);
+            else resolve(result);
+          };
+          const timer = setTimeout(
+            () =>
+              complete(
+                new Error("The paired desktop did not confirm the browser tab"),
+              ),
+            10_000,
+          );
+          browserRequests.set(id, {
+            workspace: workspace.id,
+            desktop,
+            request,
+            complete,
+          });
+          send(
+            desktop,
+            JSON.stringify({
+              type: "browser-presentation",
+              id,
+              workspace: workspace.id,
+              url,
+            } satisfies WorkspaceHostFrame) + "\n",
+          );
+        });
+      }
+      if (request?.op === "workspace-host.browser-reply") {
+        const pending = browserRequests.get(String(request.id));
+        if (!pending || pending.desktop.destroyed || pending.claimed)
+          throw new Error("The desktop browser request has expired");
+        pending.claimed = true;
+        if (!(await watchers.get(pending.desktop)?.review?.hasAccess())) {
+          const error = new Error("Browser presentation pairing was revoked");
+          pending.complete(error);
+          throw error;
+        }
+        if (request.accepted !== true) {
+          pending.complete(
+            new Error("The paired desktop could not open the browser tab"),
+          );
+          return null;
+        }
+        try {
+          const result = await runtime.placeDesktopBrowser({
+            ...pending.request,
+            browserId: request.browserId,
+            paneId: request.paneId,
+            workspace: pending.workspace,
+            focus:
+              request.focus === true &&
+              (pending.request.focus === undefined
+                ? pending.request.besideConversation === undefined
+                : pending.request.focus === true ||
+                  pending.request.focus === "true"),
+          });
+          pending.complete(undefined, result);
+          return result;
+        } catch (error) {
+          pending.complete(
+            error instanceof Error
+              ? error
+              : new Error("Could not attach the browser tab"),
+          );
+          throw error;
+        }
+      }
+      if (request?.op === "workspace-host.browser-place")
+        return runtime.placeDesktopBrowser(request);
       if (request?.op !== "workspace.prepare") return runtime.dispatch(request);
       const task = workspacePreparation(request, "linux");
       if (task.location !== "linux")
@@ -161,27 +310,41 @@ async function main(): Promise<void> {
     async (connection, request) => {
       await requireReady();
       if (connection.destroyed) return;
-      watchers.add(connection);
-      connection.once("close", () => watchers.delete(connection));
+      const capabilities: {
+        browserPresentation: boolean;
+        review?: ReturnType<typeof serveWorkspaceReview>;
+      } = { browserPresentation: request.browserPresentation === true };
+      watchers.set(connection, capabilities);
+      connection.once("close", () => {
+        watchers.delete(connection);
+        for (const pending of browserRequests.values())
+          if (pending.desktop === connection)
+            pending.complete(
+              new Error(
+                "The paired desktop disconnected before confirming the page",
+              ),
+            );
+      });
       newestState = runtime.snapshot(true);
       send(
         connection,
         JSON.stringify({ type: "state", value: watchState(newestState) }) +
           "\n",
       );
-      if (request.review === true)
-        serveWorkspaceReview(
+      if (request.review === true) {
+        capabilities.review = serveWorkspaceReview(
           connection,
           directory,
           (frame) => send(connection, JSON.stringify(frame) + "\n"),
           (operation) => runtime.dispatch(operation, true),
         );
+      }
     },
   );
   ready = runtime.initialize();
 
   const shutdown = async () => {
-    for (const connection of watchers) connection.end();
+    for (const connection of watchers.keys()) connection.end();
     server.close();
     await ready;
     await runtime.shutdown();

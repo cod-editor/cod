@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { connect } from "node:net";
+import { createServer } from "node:http";
 import {
   mkdir,
   open,
@@ -22,6 +23,7 @@ import { ChatApp, type Chat } from "./helpers/chat-fixture/harness";
 import { modifier } from "./helpers/workspace-app";
 import type { AppState } from "../../src/types";
 import { invokeCommand } from "../../src/command-client";
+import { signWorkspaceReview } from "../../src/remote-workspace/review-signature";
 
 async function readUnpairedWatch(socketPath: string): Promise<AppState> {
   const peer = connect(socketPath);
@@ -163,6 +165,233 @@ async function connectWorkspace(
   await connect.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(connect).not.toBeVisible();
 }
+
+test("Paired Linux agent presents a desktop browser tab in its own workspace", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  test.setTimeout(60_000);
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  linux.socket = path.join(linux.data, "cod.sock");
+  linux.environment.COD_SOCKET_PATH = linux.socket;
+  const host = spawn(
+    process.execPath,
+    ["dist/workspace-host.cjs", linux.data],
+    {
+      env: linux.environment,
+      stdio: "ignore",
+    },
+  );
+  let visits = 0;
+  const fixture = createServer((request, response) => {
+    if (request.url === "/invented-board") visits++;
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(
+      "<!doctype html><title>Invented board</title><p>Invented desktop page</p>",
+    );
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const address = fixture.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing browser fixture address");
+  const url = `http://127.0.0.1:${address.port}/invented-board`;
+  try {
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+    const create = async (name: string) =>
+      (await linux.cli<{ id: string }>("workspace", "create", "--name", name))
+        .id;
+    const workspace = await create("Invented Linux workspace");
+    const other = await create("Invented separate workspace");
+    const chat = await linux.newChat(workspace, "codex");
+    linux.environment.COD_CONVERSATION_ID = chat.id;
+    const browserOpen = (id = workspace, address = url) => [
+      "browser",
+      "open",
+      "--workspace",
+      id,
+      "--url",
+      address,
+    ];
+    expect((await linux.raw(...browserOpen())).stderr).toContain(
+      "Connect a Cod desktop",
+    );
+    await desktop.start();
+    const local = await desktop.create("Invented desktop workspace");
+    const focus = (id: string) =>
+      desktop.page.evaluate(
+        (id) => window.cod.invoke({ op: "workspace.focus", id }),
+        id,
+      );
+    const state = () =>
+      desktop.page.evaluate(() =>
+        window.cod.invoke({ op: "state" }),
+      ) as Promise<AppState>;
+    const key = path.join(desktop.temporary, "invented-desktop-browser");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    await writeFile(
+      path.join(linux.data, "desktop-signers"),
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    const dropReply = path.join(desktop.temporary, "drop-browser-receipt");
+    await installWorkspaceRelay(desktop, dropReply);
+    await connectWorkspace(desktop, linux.socket);
+    expect((await linux.raw(...browserOpen())).stderr).toContain(
+      "Pair this Linux workspace",
+    );
+    expect(visits).toBe(0);
+    // A user on the desktop can navigate the same workspace before pairing.
+    await desktop.cli(
+      "browser",
+      "open",
+      "--workspace",
+      other,
+      "--url",
+      new URL("/invented-user-page", url).href,
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect
+      .poll(async () => (await state()).remoteWorkspace?.reviewAccess)
+      .toBe(true);
+    const secondDesktop = connect(linux.socket);
+    secondDesktop.setEncoding("utf8");
+    try {
+      await once(secondDesktop, "connect");
+      secondDesktop.write(
+        '{"op":"workspace.watch","review":true,"browserPresentation":true}\n',
+      );
+      let input = "";
+      for await (const chunk of secondDesktop.iterator({
+        destroyOnReturn: false,
+      })) {
+        input += chunk;
+        const parts = input.split("\n");
+        input = parts.pop()!;
+        let paired = false;
+        for (const part of parts) {
+          const frame = JSON.parse(part);
+          if (frame.type === "review-challenge") {
+            const signature = await signWorkspaceReview(
+              key + ".pub",
+              frame.value,
+            );
+            secondDesktop.write(
+              JSON.stringify({ type: "review-proof", signature }) + "\n",
+            );
+          } else if (frame.type === "review-access") {
+            expect(frame.value).toBe(true);
+            paired = true;
+          }
+        }
+        if (paired) break;
+      }
+      expect((await linux.raw(...browserOpen())).stderr).toContain(
+        "More than one paired desktop",
+      );
+      expect(visits).toBe(0);
+    } finally {
+      secondDesktop.destroy();
+    }
+    expect((await linux.raw(...browserOpen(other))).stderr).toContain(
+      "conversation’s Linux workspace",
+    );
+    expect(
+      (await linux.raw(...browserOpen(workspace, "file:///invented.html")))
+        .stderr,
+    ).toContain("HTTP or HTTPS");
+    await focus(local);
+    await writeFile(dropReply, "workspace-host.browser-reply");
+    const background = await linux.cli<{
+      id: string;
+      paneId: string;
+      reused: boolean;
+    }>(...browserOpen());
+    expect(background.reused).toBe(false);
+    await expect
+      .poll(async () => (await state()).activeWorkspaceId)
+      .toBe(local);
+    await expect
+      .poll(async () => (await state()).remoteWorkspace?.connected)
+      .toBe(false);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect
+      .poll(async () =>
+        (await state()).workspaces
+          .find((item) => item.id === workspace)
+          ?.panes.some((pane) => pane.id === background.paneId),
+      )
+      .toBe(true);
+    expect((await readUnpairedWatch(linux.socket)).browsers).toEqual([]);
+    await focus(workspace);
+    const reused = await linux.cli<{
+      id: string;
+      paneId: string;
+      reused: boolean;
+    }>(...browserOpen());
+    expect(reused).toEqual({
+      id: background.id,
+      paneId: background.paneId,
+      reused: true,
+    });
+    const nativePage = () =>
+      desktop
+        .app!.context()
+        .pages()
+        .find((page) => page.url() === url);
+    await expect.poll(() => !!nativePage()).toBe(true);
+    await expect(
+      nativePage()!.getByText("Invented desktop page"),
+    ).toBeVisible();
+    await expect(desktop.pane(reused.paneId)).toBeVisible();
+    await desktop.page.screenshot({
+      path: info.outputPath("remote-browser-tab.png"),
+    });
+    await nativePage()!.screenshot({
+      path: info.outputPath("remote-browser-page.png"),
+    });
+    const close = (id: string) =>
+      desktop.page.evaluate(
+        ({ workspace, id }) =>
+          window.cod.invoke({ op: "pane.close", workspace, id }),
+        { workspace, id },
+      );
+    await close(reused.paneId);
+    await expect(desktop.pane(reused.paneId)).not.toBeVisible();
+    await desktop.page.evaluate(
+      (workspace) => window.cod.invoke({ op: "pane.reopen", workspace }),
+      workspace,
+    );
+    await expect(desktop.pane(reused.paneId)).toBeVisible();
+    await desktop.stop();
+    await desktop.start();
+    await installWorkspaceRelay(desktop);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await focus(workspace);
+    expect(await linux.cli(...browserOpen())).toEqual(reused);
+    await expect.poll(() => !!nativePage()).toBe(true);
+  } finally {
+    if (host.exitCode === null && host.signalCode === null) {
+      const exited = once(host, "exit");
+      host.kill("SIGTERM");
+      await exited;
+    }
+    fixture.closeAllConnections();
+    await new Promise<void>((resolve) => fixture.close(() => resolve()));
+    await Promise.all([desktop.cleanup(), linux.cleanup()]);
+  }
+});
 
 test("A saved Codex chat moves to Linux once after a lost reply and restart", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
