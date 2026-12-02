@@ -533,6 +533,41 @@ export class ProjectService {
     return { branch, head, parents };
   }
 
+  async localFastForwardTarget(
+    repoRoot: string,
+    source: string,
+    destination: string,
+  ) {
+    const repo = await this.repository(repoRoot);
+    const localRef = async (name: string) => {
+      if (name.startsWith("refs/") && !name.startsWith("refs/heads/"))
+        throw new Error("Review merge requires local branches");
+      const ref = name.startsWith("refs/heads/") ? name : `refs/heads/${name}`;
+      await git(repo.root, ["check-ref-format", ref], true);
+      return ref;
+    };
+    const sourceBranch = await localRef(source);
+    const destinationBranch = await localRef(destination);
+    const { branch, head: before } = await this.localCommitHead(repo.root);
+    const reviewedHead = (
+      await git(
+        repo.root,
+        ["show-ref", "--verify", "--hash", sourceBranch],
+        true,
+      )
+    ).trim();
+    if (branch !== destinationBranch || before === reviewedHead)
+      throw new Error(
+        "Review merge requires the exact checked-out destination and a source ahead of it",
+      );
+    await git(
+      repo.root,
+      ["merge-base", "--is-ancestor", before, reviewedHead],
+      true,
+    );
+    return { branch, before, sourceBranch, reviewedHead };
+  }
+
   private async reviewTree(
     repoRoot: string,
     revision: string,

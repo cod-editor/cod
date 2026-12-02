@@ -126,8 +126,8 @@ export class ReviewApplicationService {
     request: OperationRequest,
   ): Promise<ReviewChatIntent | undefined> {
     const id = requiredString(request, "id");
-    const action = explicitReviewAction(request.text);
-    if (!action) {
+    const requestAction = explicitReviewAction(request.text);
+    if (!requestAction) {
       this.rendered.delete(id);
       return;
     }
@@ -154,6 +154,7 @@ export class ReviewApplicationService {
       const target = context.snapshots.values().next().value!;
       const intent = { ...target, nativeId: context.nativeId };
       try {
+        const { action } = requestAction;
         if (action === "approve") {
           const review = await this.reviews.inspect(target.reviewId);
           if (
@@ -165,6 +166,19 @@ export class ReviewApplicationService {
           )
             return;
           return { ...intent, action, approvedAt: new Date().toISOString() };
+        }
+        if (action === "merge") {
+          return {
+            ...intent,
+            action,
+            ...(await this.reviews.localFastForwardIntent(
+              target.reviewId,
+              target.roundId,
+              target.snapshotId,
+              requestAction.source,
+              requestAction.destination,
+            )),
+          };
         }
         return {
           ...intent,
@@ -266,7 +280,7 @@ export class ReviewApplicationService {
         const result =
           intent.action === "approve"
             ? await this.reviews.completeApprovedRound(intent, editorFenceHeld)
-            : await this.reviews.completeCommittedRound(
+            : await this.reviews.completeGitRound(
                 intent,
                 instructionId,
                 editorFenceHeld,
@@ -274,7 +288,9 @@ export class ReviewApplicationService {
         return { result, conversationId: chat.id };
       }
       if (questionId === undefined)
-        throw new Error("An exact approval or commit instruction is required");
+        throw new Error(
+          "An exact approval, commit or merge instruction is required",
+        );
       const proof = await this.conversations.requireReviewApproval(
         {
           workspaceId: review.workspaceId,

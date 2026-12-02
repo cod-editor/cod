@@ -21,7 +21,7 @@ import { reviewedGitFile, reviewedGitTree } from "./git-source.ts";
 import type { ReviewDeliveryStatus } from "./delivery.ts";
 import type { ReviewApprovalTarget } from "../messenger.ts";
 import { ProjectService } from "../projects/index.ts";
-import type { ReviewCommitIntent } from "./chat-intent.ts";
+import type { ReviewGitIntent } from "./chat-intent.ts";
 interface Comment {
   id: string;
   body: string;
@@ -52,7 +52,11 @@ type Completion = {
   snapshotId: string;
 } & (
   | ({ reason: "approved-in-chat" } & Approval)
-  | { reason: "committed-from-chat"; instructionId: string; commit: string }
+  | {
+      reason: "committed-from-chat" | "merged-from-chat";
+      instructionId: string;
+      commit: string;
+    }
 );
 interface Round {
   id: string;
@@ -698,8 +702,46 @@ export class ReviewService {
       );
     return { branch: current.branch, before: current.head };
   }
-  completeCommittedRound(
-    intent: ReviewCommitIntent,
+  async localFastForwardIntent(
+    id: string,
+    roundId: string,
+    snapshotId: string,
+    source: string,
+    destination: string,
+  ) {
+    const state = await this.read();
+    const review = this.review(state, id);
+    const round = this.round(review, roundId);
+    const snapshot = state.snapshots[round.snapshotId];
+    if (
+      review.target.kind !== "diff" ||
+      round.status !== "draft" ||
+      round.id !== review.currentRoundId ||
+      round.snapshotId !== snapshotId ||
+      !snapshot.base ||
+      !snapshot.head
+    )
+      throw new Error(
+        "Review is no longer an active comparison between Git revisions",
+      );
+    const roots =
+      review.scopeFolders ??
+      (await this.options.workspaceFolders(review.workspaceId));
+    const project = new ProjectService({ roots });
+    const target = await project.localFastForwardTarget(
+      review.target.repoRoot,
+      source,
+      destination,
+    );
+    if (
+      target.before !== snapshot.base ||
+      target.reviewedHead !== snapshot.head
+    )
+      throw new Error("The named branches differ from the Review snapshot");
+    return target;
+  }
+  completeGitRound(
+    intent: ReviewGitIntent,
     instructionId: string,
     editorFenceHeld: () => boolean,
   ): Promise<Completion> {
@@ -707,19 +749,24 @@ export class ReviewService {
       const review = this.review(state, intent.reviewId);
       const round = this.round(review, intent.roundId);
       const snapshot = state.snapshots[round.snapshotId];
+      const merge = intent.action === "merge" ? intent : undefined;
+      const reason = merge ? "merged-from-chat" : "committed-from-chat";
       if (
         review.target.kind !== "diff" ||
         review.workspaceId !== intent.workspaceId ||
         review.originConversationId !== intent.conversationId ||
         round.id !== review.currentRoundId ||
         round.snapshotId !== intent.snapshotId ||
-        snapshot.workingBase !== intent.before
+        (merge
+          ? snapshot.base !== intent.before ||
+            snapshot.head !== merge.reviewedHead
+          : snapshot.workingBase !== intent.before)
       )
         throw new Error(
-          "The commit instruction belongs to a different Git Review snapshot",
+          `The ${intent.action} instruction belongs to a different Git Review snapshot`,
         );
       if (
-        round.completion?.reason === "committed-from-chat" &&
+        round.completion?.reason === reason &&
         round.completion.instructionId === instructionId
       )
         return round.completion;
@@ -730,13 +777,16 @@ export class ReviewService {
         (await this.options.workspaceFolders(review.workspaceId));
       const project = new ProjectService({ roots });
       const current = await project.localCommitHead(review.target.repoRoot);
-      if (
-        current.branch !== intent.branch ||
-        current.parents.length !== 1 ||
-        current.parents[0] !== intent.before
-      )
-        throw new Error("The checked-out branch has no matching local commit");
-      const committed = await project.diff(
+      const matchesResult = merge
+        ? current.head === merge.reviewedHead
+        : current.parents.length === 1 && current.parents[0] === intent.before;
+      if (current.branch !== intent.branch || !matchesResult)
+        throw new Error(
+          merge
+            ? "The named destination has no matching local fast-forward"
+            : "The checked-out branch has no matching local commit",
+        );
+      const result = await project.diff(
         {
           repoRoot: review.target.repoRoot,
           base: intent.before,
@@ -746,16 +796,18 @@ export class ReviewService {
       );
       const observed = await project.localCommitHead(review.target.repoRoot);
       if (
-        committed.patch !== snapshot.text ||
+        result.patch !== snapshot.text ||
         observed.head !== current.head ||
         observed.branch !== current.branch
       )
-        throw new Error("The local commit does not match the Review snapshot");
+        throw new Error(
+          `The local ${intent.action} does not match the Review snapshot`,
+        );
       if (!editorFenceHeld())
         throw new Error("Could not verify the Review editor has no draft");
       const receipt: Completion = {
         status: "completed",
-        reason: "committed-from-chat",
+        reason,
         reviewId: review.id,
         roundId: round.id,
         snapshotId: round.snapshotId,

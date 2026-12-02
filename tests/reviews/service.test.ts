@@ -336,11 +336,7 @@ test("Local Review commit proof requires the original branch and every exact rev
       delivered: true as const,
     };
     const complete = () =>
-      service.completeCommittedRound(
-        intent,
-        "invented-instruction",
-        () => true,
-      );
+      service.completeGitRound(intent, "invented-instruction", () => true);
     git(root, "switch", "-c", "other");
     git(root, "add", "--all");
     git(root, "commit", "-m", "Exact change on a different branch");
@@ -358,7 +354,7 @@ test("Local Review commit proof requires the original branch and every exact rev
     const receipt = await complete();
     assert.equal(receipt.reason, "committed-from-chat");
     assert.deepEqual(
-      await make().completeCommittedRound(
+      await make().completeGitRound(
         intent,
         "invented-instruction",
         () => false,

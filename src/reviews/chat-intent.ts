@@ -1,14 +1,21 @@
 import type { ReviewApprovalTarget } from "../messenger.ts";
 import type { ConversationMessage } from "../types";
 
-export type ReviewChatIntent = ReviewApprovalTarget & { nativeId: string } & (
-    | { action: "approve"; approvedAt: string }
-    | { action: "commit"; branch: string; before: string }
+type ReviewChatTarget = ReviewApprovalTarget & { nativeId: string };
+export type ReviewGitIntent = ReviewChatTarget & {
+  branch: string;
+  before: string;
+} & (
+    | { action: "commit" }
+    | { action: "merge"; sourceBranch: string; reviewedHead: string }
   );
-export type ReviewCommitIntent = Extract<
-  ReviewChatIntent,
-  { action: "commit" }
->;
+export type ReviewChatIntent =
+  | (ReviewChatTarget & { action: "approve"; approvedAt: string })
+  | ReviewGitIntent;
+
+type ReviewChatAction =
+  | { action: "approve" | "commit" }
+  | { action: "merge"; source: string; destination: string };
 
 export type ReviewChatAdmission = ReviewChatIntent & {
   instructionId: string;
@@ -22,17 +29,22 @@ export const reviewApprovalQuestionEnabled = () =>
 
 export function explicitReviewAction(
   text: unknown,
-): ReviewChatIntent["action"] | undefined {
+): ReviewChatAction | undefined {
   if (typeof text !== "string") return;
   const input = text.trim();
   if (/^(?:(?:ok|okay|ок)[, ]+)?(?:commit|закоммить)[.!]?$/iu.test(input))
-    return "commit";
+    return { action: "commit" };
   if (
     /^(?:(?:ok|okay|ок)[, ]+)?(?:approve (?:(?:this|the) )?review|одобряю (?:это )?ревью)[.!]?$/iu.test(
       input,
     )
   )
-    return "approve";
+    return { action: "approve" };
+  const merge =
+    /^(?:(?:ok|okay|ок)[, ]+)?merge (\S+) into (\S+)$/iu.exec(input) ??
+    /^(?:(?:ok|okay|ок)[, ]+)?влей (\S+) в (\S+)$/iu.exec(input);
+  if (merge)
+    return { action: "merge", source: merge[1], destination: merge[2] };
 }
 
 export function latestUserMessageId(messages: ConversationMessage[]) {
