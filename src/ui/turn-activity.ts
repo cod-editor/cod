@@ -252,7 +252,7 @@ function shortCommand(command: string): string {
 export function turnWorkStatus(
   conversation: Conversation,
   expanded: boolean,
-  toggle: () => void,
+  choose: (open: boolean) => void,
 ): HTMLElement {
   const turn = conversation.turns?.at(-1);
   const calls = conversation.tools
@@ -287,7 +287,12 @@ export function turnWorkStatus(
     current ? shortCommand(String(current.info.command)) : "Calls",
     "quiet",
   );
-  trigger.onclick = toggle;
+  trigger.onclick = (event) =>
+    choose(
+      (event.currentTarget as HTMLButtonElement).getAttribute(
+        "aria-expanded",
+      ) !== "true",
+    );
   trigger.classList.add("chat-work-calls-trigger", "embedded", "compact-text");
   trigger.dataset.focusKey = "work-calls";
   trigger.setAttribute("aria-expanded", String(expanded));

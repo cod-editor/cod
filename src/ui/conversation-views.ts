@@ -2103,8 +2103,8 @@ export function createConversationViews({
       workRow.className = "chat-work-row";
       if (responding)
         workRow.append(
-          turnWorkStatus(conversation, activityKind === "calls", () => {
-            chooseActivity(activityKind === "calls" ? undefined : "calls");
+          turnWorkStatus(conversation, activityKind === "calls", (open) => {
+            chooseActivity(open ? "calls" : undefined);
           }),
         );
       if (activity) workRow.append(activity);
