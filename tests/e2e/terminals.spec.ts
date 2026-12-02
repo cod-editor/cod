@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import path from "node:path";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { WorkspaceApp, modifier, tabTo } from "./helpers/workspace-app";
 import type { AppState } from "../../src/types";
@@ -31,12 +31,33 @@ const alive = (pid: number) => {
 test.beforeEach(async ({}, info) => {
   shell = new WorkspaceApp();
   await shell.prepare();
-  Object.assign(shell.environment, {
-    COD_TERMINAL_SHELL: "/bin/bash",
-    COD_TERMINAL_ARGS: JSON.stringify(["--noprofile", "--norc", "-i"]),
-    BASH_SILENCE_DEPRECATION_WARNING: "1",
-    HISTFILE: "/dev/null",
-  });
+  if (info.tags.includes("@macos-login-path")) {
+    const bin = path.join(shell.temporary, "login-bin");
+    await mkdir(bin);
+    await writeFile(path.join(bin, "cod-login-probe"), "#!/bin/sh\n", {
+      mode: 0o700,
+    });
+    await writeFile(
+      path.join(shell.temporary, ".zprofile"),
+      'export PATH="$COD_FIXTURE_LOGIN_BIN:$PATH"\n',
+    );
+    delete shell.environment.COD_TERMINAL_SHELL;
+    delete shell.environment.COD_TERMINAL_ARGS;
+    Object.assign(shell.environment, {
+      SHELL: "/bin/zsh",
+      ZDOTDIR: shell.temporary,
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      COD_FIXTURE_LOGIN_BIN: bin,
+      HISTFILE: "/dev/null",
+    });
+  } else {
+    Object.assign(shell.environment, {
+      COD_TERMINAL_SHELL: "/bin/bash",
+      COD_TERMINAL_ARGS: JSON.stringify(["--noprofile", "--norc", "-i"]),
+      BASH_SILENCE_DEPRECATION_WARNING: "1",
+      HISTFILE: "/dev/null",
+    });
+  }
   if (info.tags.includes("@software-webgl"))
     shell.launchArguments.push(
       "--use-gl=angle",
@@ -784,6 +805,61 @@ test("T1 AC6 restart restores terminal resources with fresh processes and no she
     `printf '${check}:%s\\n' "\${COD_FIXTURE_OLD-unset}"`,
   );
   await output(terminal.id, new RegExp(`${check}:unset`));
+});
+
+test.describe("macOS login terminals", () => {
+  test.skip(process.platform !== "darwin", "Native macOS login shell");
+
+  test(
+    "local terminals, Quick Terminal and restored tabs use the login PATH",
+    { tag: "@macos-login-path" },
+    async () => {
+      const workspace = await shell.create("Invented login terminal");
+      await shell.page.keyboard.press(`${modifier}+Shift+P`);
+      await shell.page
+        .getByRole("button", { name: "New terminal", exact: true })
+        .click();
+      await expect
+        .poll(async () => (await shell.cli<AppState>("state")).terminals.length)
+        .toBe(1);
+      const terminal = (await shell.cli<AppState>("state")).terminals[0];
+      const probe = path.join(shell.temporary, "login-bin", "cod-login-probe");
+      const resolveProbe = (id: string) =>
+        command(id, "command -v cod-login-probe");
+      expect(await resolveProbe(terminal.id)).toContain(probe);
+
+      await shell.page
+        .locator(".app-header")
+        .getByRole("button", { name: "Quick Terminal", exact: true })
+        .click();
+      const quickInput = shell.page
+        .getByRole("dialog", { name: "Quick Terminal" })
+        .getByRole("textbox", { name: "Terminal input" });
+      await expect(quickInput).toBeFocused();
+      const quick = (await shell.cli<AppState>("state")).quickTerminals!.find(
+        (item) => item.workspaceId === workspace,
+      )!;
+      expect(await resolveProbe(quick.id)).toContain(probe);
+      await quickInput.press("Escape");
+
+      const pid = (await inspect(terminal.id)).pid;
+      await shell.stop();
+      await shell.start();
+      expect((await inspect(terminal.id)).pid).not.toBe(pid);
+      expect(await resolveProbe(terminal.id)).toContain(probe);
+
+      await shell.stop();
+      shell.environment.COD_TERMINAL_ARGS = "[]";
+      await shell.start();
+      expect(await resolveProbe(terminal.id)).not.toContain(probe);
+
+      await shell.stop();
+      delete shell.environment.COD_TERMINAL_ARGS;
+      shell.environment.COD_TERMINAL_SHELL = "/bin/zsh";
+      await shell.start();
+      expect(await resolveProbe(terminal.id)).not.toContain(probe);
+    },
+  );
 });
 
 test("T1 AC7 untrusted remote page cannot inspect or mutate terminals or observe private output", async () => {
