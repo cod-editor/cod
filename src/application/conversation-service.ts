@@ -40,6 +40,7 @@ import {
   messengerServerName,
   messengerTokenVariable,
   messengerToolName,
+  nextConversationOrder,
   type MessengerMcpConfig,
   type ReviewApprovalTarget,
 } from "../messenger";
@@ -1873,6 +1874,11 @@ export class ConversationApplicationService {
       throw new Error("Claude Code already saved that prompt.");
     this.assertStableClaudePermissions(conversation.id);
     const directCodexSend = trustedUi && conversation.provider === "codex";
+    const showPost =
+      trustedUi &&
+      !fromQueue &&
+      !questionId &&
+      process.env.COD_TEST_MESSENGER_POSTS === "1";
     if (
       !fromQueue &&
       (directCodexSend || conversation.provider === "claude") &&
@@ -1918,6 +1924,7 @@ export class ConversationApplicationService {
           { id: randomUUID(), text, images, skills, status: "sending" },
           request.writer as string | undefined,
           questionId,
+          showPost,
         );
         if (steered) return steered;
       }
@@ -1944,6 +1951,7 @@ export class ConversationApplicationService {
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
+          ...(showPost && { post: this.createPost(conversation, messageId) }),
           ...(images.length ? { images } : {}),
           ...(skills.length ? { skills } : {}),
           status: "queued",
@@ -1988,6 +1996,13 @@ export class ConversationApplicationService {
         throw new Error("A turn is already active for this conversation");
       delete conversation.initialSelection;
       const userMessageId = randomUUID();
+      const post = fromQueue
+        ? conversation.queuedMessages?.find(
+            ({ id }) => id === request.queuedMessageId,
+          )?.post
+        : showPost
+          ? this.createPost(conversation, userMessageId)
+          : undefined;
       const admission: ReviewChatAdmission | undefined =
         reviewInstruction &&
         conversation.nativeId === reviewInstruction.nativeId &&
@@ -2006,7 +2021,8 @@ export class ConversationApplicationService {
         role: "user",
         text,
         ...(images.length ? { images } : {}),
-        order: this.nextOrder(conversation),
+        ...(post && { post }),
+        order: post?.order ?? this.nextOrder(conversation),
       });
       conversation.error = undefined;
       conversation.acknowledgedCompletionRevision =
@@ -2036,6 +2052,9 @@ export class ConversationApplicationService {
           delete conversation.reviewInstruction;
           this.store.schedulePersist();
         }
+        this.assertCurrent(conversation);
+      } else if (post) {
+        await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
       } else {
         this.store.schedulePersist();
@@ -2199,6 +2218,7 @@ export class ConversationApplicationService {
     message: QueuedMessage,
     writer?: string,
     questionId?: string,
+    showPost = false,
   ) {
     const isTargetActive = () =>
       this.currentTurn(conversation) === localTurnId &&
@@ -2227,6 +2247,7 @@ export class ConversationApplicationService {
               ]?.version,
         };
         delete conversation.reviewInstruction;
+        if (showPost) message.post = this.createPost(conversation, message.id);
         queue.push(message);
       });
       let status;
@@ -2237,7 +2258,7 @@ export class ConversationApplicationService {
           );
         status = await adapter.steer(message, nativeTurnId, message.id);
       } finally {
-        if (!status || status === "unsupported")
+        if (!status || (status === "unsupported" && !message.post))
           await this.store.change(() => {
             this.assertCurrent(conversation);
             conversation.queuedMessages = conversation.queuedMessages!.filter(
@@ -2247,6 +2268,20 @@ export class ConversationApplicationService {
       }
       if (status === "unsupported") {
         // Method Not Found proves that native input was never admitted.
+        if (message.post)
+          return this.store.change(() => {
+            this.assertCurrent(conversation);
+            if (!conversation.queuedMessages?.includes(message))
+              throw new Error("The pending post changed");
+            this.clearSteeredDraft(conversation, message, writer);
+            delete message.steering;
+            message.status = "queued";
+            return {
+              id: conversation.id,
+              status: "queued",
+              messageId: message.id,
+            };
+          });
         if (this.currentTurn(conversation) !== localTurnId)
           throw new Error(
             "The selected turn has ended. Your message was not sent.",
@@ -2288,12 +2323,17 @@ export class ConversationApplicationService {
     if (existing) {
       existing.text = message.text;
       existing.images = message.images;
+      if (message.post) {
+        existing.post = message.post;
+        existing.order = message.post.order;
+      }
     } else {
       conversation.messages.push({
         id,
         turnId,
         role: "user",
-        order: this.nextOrder(conversation),
+        order: message.post?.order ?? this.nextOrder(conversation),
+        ...(message.post && { post: message.post }),
         text: message.text,
         ...(message.images?.length ? { images: message.images } : {}),
       });
@@ -3091,14 +3131,15 @@ export class ConversationApplicationService {
   }
 
   nextOrder(conversation: ConversationState): number {
-    return (
-      Math.max(
-        0,
-        ...conversation.messages.map((message) => message.order),
-        ...conversation.tools.map((tool) => tool.order),
-        ...(conversation.messengerMessages ?? []).map(({ order }) => order),
-      ) + 1
-    );
+    return nextConversationOrder(conversation);
+  }
+
+  private createPost(conversation: ConversationState, id: string) {
+    return {
+      id,
+      postedAt: new Date().toISOString(),
+      order: this.nextOrder(conversation),
+    };
   }
 
   addApplicationMessage(conversation: ConversationState, text: string): void {

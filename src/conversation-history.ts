@@ -548,6 +548,7 @@ export function commitHistory(
       }
       message.phase ??= cached.phase;
       message.questions ??= cached.questions;
+      message.post ??= cached.post;
       message.interactive ||= cached.interactive;
     }
   }

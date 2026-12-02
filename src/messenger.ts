@@ -1,4 +1,19 @@
 import { reviewApprovalQuestionVariable } from "./reviews/chat-intent.ts";
+import type { ConversationState } from "./types.ts";
+
+export function nextConversationOrder(conversation: ConversationState): number {
+  return (
+    Math.max(
+      0,
+      ...conversation.messages.map(({ order }) => order),
+      ...conversation.tools.map(({ order }) => order),
+      ...(conversation.messengerMessages ?? []).map(({ order }) => order),
+      ...(conversation.queuedMessages ?? []).map(
+        ({ post }) => post?.order ?? 0,
+      ),
+    ) + 1
+  );
+}
 
 export type MessengerQuestion =
   | { kind: "text"; prompt: string }

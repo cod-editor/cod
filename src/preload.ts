@@ -10,6 +10,7 @@ import type {
 
 const bridge: CodBridge = {
   messengerWorkRowFixture: process.env.COD_TEST_MESSENGER_WORK_ROW === "1",
+  messengerPostsFixture: process.env.COD_TEST_MESSENGER_POSTS === "1",
   onReleaseUpdate(callback) {
     ipcRenderer.on("cod:release-update", (_event, notice) => callback(notice));
   },
