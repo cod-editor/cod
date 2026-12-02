@@ -1320,6 +1320,188 @@ test("A named local fast-forward finishes only the exact shown Git Review", asyn
   });
 });
 
+test("A named two-parent merge finishes only the exact shown Git Review", async ({}, info) => {
+  const workspace = await shell.create("Invented two-parent Review");
+  const folder = shell.folders[0];
+  const git = (...args: string[]) =>
+    promisify(execFile)(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd: folder },
+    );
+  const hash = async (ref: string) =>
+    (await git("rev-parse", ref)).stdout.trim();
+  const shared = path.join(folder, "shared.txt");
+  await writeFile(shared, "Original common setting\n");
+  await git("add", "--all");
+  await git("commit", "-qm", "Invented common base");
+  await git("branch", "-m", "topic/main");
+  const common = await hash("HEAD");
+  await writeFile(shared, "Same edit on both branches\n");
+  await git("commit", "-qam", "Invented destination commit");
+  const before = await hash("HEAD");
+  await git("switch", "-qc", "review/feature", common);
+  await writeFile(shared, "Same edit on both branches\n");
+  const contents = "# Invented specification\n\nReviewed merge.\n";
+  await writeFile(shell.file, contents);
+  await git("commit", "-qam", "Invented exact source");
+  const reviewedHead = await hash("HEAD");
+  const expectedMergeTree = await hash("HEAD^{tree}");
+  const sourceBranch = "refs/heads/review/feature";
+  const branch = "refs/heads/topic/main";
+  await git("switch", "-q", "topic/main");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    folder,
+  );
+  const chat = await shell.newChat(workspace, "codex");
+  const review = await shell.cli<ReviewSummary & { paneId: string }>(
+    "review",
+    "open-diff",
+    "--workspace",
+    workspace,
+    "--repo-root",
+    folder,
+    "--base",
+    branch,
+    "--head",
+    sourceBranch,
+    "--conversation",
+    chat.id,
+  );
+  let pane = shell.pane(review.paneId);
+  const changed = () =>
+    pane.locator(".review-line[data-diff-kind=added]").first();
+  await expect(changed()).toContainText("Reviewed merge.");
+  const composer = shell
+    .pane(chat.paneId)
+    .getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill("merge review/feature into topic/main");
+  await composer.press("Enter");
+  const findIntent = async () =>
+    (
+      await shell.cli<ConversationState>(
+        "conversation",
+        "inspect",
+        "--id",
+        chat.id,
+      )
+    ).reviewInstruction;
+  await expect.poll(findIntent).toMatchObject({
+    action: "merge",
+    branch,
+    before,
+    sourceBranch,
+    reviewedHead,
+    expectedMergeTree,
+    reviewId: review.id,
+    roundId: review.currentRoundId,
+    snapshotId: review.snapshotId,
+    delivered: true,
+  });
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const instructionId = (await findIntent())!.instructionId;
+  const finish = [
+    "review",
+    "finish",
+    "--id",
+    review.id,
+    "--round",
+    review.currentRoundId,
+    "--snapshot",
+    review.snapshotId,
+    "--instruction-id",
+    instructionId,
+  ];
+  const inspect = () =>
+    shell.cli<ReviewSummary>("review", "inspect", "--id", review.id);
+  expect(await hash("HEAD")).toBe(before);
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "no matching two-parent merge",
+  );
+  const reversed = (
+    await git(
+      "commit-tree",
+      expectedMergeTree,
+      "-p",
+      reviewedHead,
+      "-p",
+      before,
+      "-m",
+      "Invented swapped parents",
+    )
+  ).stdout.trim();
+  await git("update-ref", branch, reversed, before);
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "no matching two-parent merge",
+  );
+  expect((await inspect()).status).toBe("draft");
+  await git("update-ref", branch, before, reversed);
+
+  await changed().focus();
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
+  const comment = "Keep this unfinished note private";
+  await pane
+    .getByRole("textbox", { name: "Comment", exact: true })
+    .fill(comment);
+  await shell.stop();
+  await shell.start();
+  expect(await findIntent()).toMatchObject({
+    instructionId,
+    expectedMergeTree,
+  });
+  await git("merge", "--no-ff", "--no-edit", sourceBranch);
+  const result = await hash("HEAD");
+  expect(await hash("HEAD^1")).toBe(before);
+  expect(await hash("HEAD^2")).toBe(reviewedHead);
+  expect(await hash("HEAD^{tree}")).toBe(expectedMergeTree);
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "unfinished Review comment",
+  );
+  pane = shell.pane(
+    (await shell.cli<{ paneId: string }>("review", "show", "--id", review.id))
+      .paneId,
+  );
+  await expect(
+    pane.getByRole("textbox", { name: "Comment", exact: true }),
+  ).toHaveValue(comment);
+  await pane
+    .getByRole("button", { name: "Cancel comment", exact: true })
+    .click();
+  const receipt = await shell.cli(...finish);
+  expect(receipt).toMatchObject({
+    reason: "merged-from-chat",
+    commit: result,
+    instructionId,
+  });
+  expect(await shell.cli(...finish)).toEqual(receipt);
+  expect(await readFile(shell.file, "utf8")).toBe(contents);
+  await pane
+    .getByRole("button", { name: "Review actions", exact: true })
+    .click();
+  await shell.page
+    .getByRole("button", { name: "Review details", exact: true })
+    .click();
+  await expect(
+    shell.page
+      .getByRole("dialog", { name: "Review details" })
+      .getByText("Merged from chat", { exact: true }),
+  ).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("review-two-parent-merge.png"),
+  });
+});
+
 test("Review approval questions stay unavailable on a default desktop", async () => {
   shell.environment.COD_EXPERIMENTAL_REVIEW_APPROVAL_QUESTION = "1";
   const disabled = await shell.raw(

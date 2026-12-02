@@ -171,7 +171,7 @@ export class ReviewApplicationService {
           return {
             ...intent,
             action,
-            ...(await this.reviews.localFastForwardIntent(
+            ...(await this.reviews.localMergeIntent(
               target.reviewId,
               target.roundId,
               target.snapshotId,

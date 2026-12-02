@@ -7,7 +7,12 @@ export type ReviewGitIntent = ReviewChatTarget & {
   before: string;
 } & (
     | { action: "commit" }
-    | { action: "merge"; sourceBranch: string; reviewedHead: string }
+    | {
+        action: "merge";
+        sourceBranch: string;
+        reviewedHead: string;
+        expectedMergeTree?: string;
+      }
   );
 export type ReviewChatIntent =
   | (ReviewChatTarget & { action: "approve"; approvedAt: string })

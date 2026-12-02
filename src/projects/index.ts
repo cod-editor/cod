@@ -1,5 +1,16 @@
 import { execFile } from "node:child_process";
-import { realpath, stat, lstat, opendir, open } from "node:fs/promises";
+import {
+  realpath,
+  stat,
+  lstat,
+  opendir,
+  open,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { constants } from "node:fs";
 import { isAbsolute, join, relative, sep, dirname } from "node:path";
 
@@ -67,22 +78,24 @@ function git(
     )
       delete environment[key];
   }
+  return runGit(cwd, args, {
+    ...environment,
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_TERMINAL_PROMPT: "0",
+    ...(noLazyFetch ? { GIT_NO_LAZY_FETCH: "1" } : {}),
+  });
+}
+
+function runGit(
+  cwd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       "git",
       ["--no-pager", ...args],
-      {
-        cwd,
-        encoding: "utf8",
-        maxBuffer: MAX_GIT_BYTES,
-        timeout: 15_000,
-        env: {
-          ...environment,
-          GIT_OPTIONAL_LOCKS: "0",
-          GIT_TERMINAL_PROMPT: "0",
-          ...(noLazyFetch ? { GIT_NO_LAZY_FETCH: "1" } : {}),
-        },
-      },
+      { cwd, encoding: "utf8", maxBuffer: MAX_GIT_BYTES, timeout: 15_000, env },
       (error, stdout) => {
         if (error)
           reject(
@@ -96,6 +109,76 @@ function git(
       },
     );
   });
+}
+
+async function predictedMergeTree(
+  repoRoot: string,
+  before: string,
+  head: string,
+) {
+  const [objectDirectory, format] = await Promise.all([
+    git(
+      repoRoot,
+      ["rev-parse", "--path-format=absolute", "--git-path", "objects"],
+      true,
+    ),
+    git(repoRoot, ["rev-parse", "--show-object-format"], true),
+  ]);
+  const directory = await mkdtemp(join(tmpdir(), "cod-review-merge-"));
+  const repository = join(directory, "repository");
+  const emptyConfig = join(directory, "empty-config");
+  const env = {
+    PATH: process.env.PATH,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: emptyConfig,
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ALLOW_PROTOCOL: "",
+  };
+  try {
+    await writeFile(emptyConfig, "");
+    await runGit(
+      directory,
+      [
+        "init",
+        "--quiet",
+        "--bare",
+        "--template=",
+        `--object-format=${format.trim()}`,
+        repository,
+      ],
+      env,
+    );
+    // Only the input objects are shared. Git writes any predicted objects to the temporary repository.
+    await symlink(
+      objectDirectory.replace(/\r?\n$/, ""),
+      join(directory, "input-objects"),
+      "dir",
+    );
+    await writeFile(
+      join(repository, "objects", "info", "alternates"),
+      "../../input-objects\n",
+    );
+    return (
+      await runGit(
+        repository,
+        [
+          "-c",
+          `core.attributesFile=${emptyConfig}`,
+          "merge-tree",
+          "--write-tree",
+          "--no-messages",
+          before,
+          head,
+        ],
+        env,
+      )
+    ).trim();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 export interface ReviewGitPath {
@@ -465,12 +548,18 @@ export class ProjectService {
     return { repoRoot: repo.root, files };
   }
   async diff(
-    options: { repoRoot: string; base?: string; head?: string },
+    options: {
+      repoRoot: string;
+      base?: string;
+      head?: string;
+      localObjects?: boolean;
+    },
     forReview = false,
   ) {
     const repo = await this.repository(options.repoRoot);
     if ((options.base === undefined) !== (options.head === undefined))
       throw new Error("Both base and head are required");
+    const gitOptions = options.localObjects ? ["--no-replace-objects"] : [];
     const resolve = async (ref: string) => {
       if (
         typeof ref !== "string" ||
@@ -480,12 +569,17 @@ export class ProjectService {
       )
         throw new Error("Invalid Git revision");
       return (
-        await git(repo.root, [
-          "rev-parse",
-          "--verify",
-          "--end-of-options",
-          `${ref}^{commit}`,
-        ])
+        await git(
+          repo.root,
+          [
+            ...gitOptions,
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            `${ref}^{commit}`,
+          ],
+          options.localObjects,
+        )
       ).trim();
     };
     const base =
@@ -495,17 +589,22 @@ export class ProjectService {
     const workingBase =
       repo.head ??
       (await git(repo.root, ["hash-object", "-t", "tree", "/dev/null"])).trim();
-    const output = await git(repo.root, [
-      "diff",
-      ...(forReview ? ["--raw", "-z", "--patch", "--find-renames"] : []),
-      "--no-ext-diff",
-      "--no-textconv",
-      "--no-color",
-      "--src-prefix=a/",
-      "--dst-prefix=b/",
-      ...(base && head ? [base, head] : [workingBase]),
-      "--",
-    ]);
+    const output = await git(
+      repo.root,
+      [
+        ...gitOptions,
+        "diff",
+        ...(forReview ? ["--raw", "-z", "--patch", "--find-renames"] : []),
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        ...(base && head ? [base, head] : [workingBase]),
+        "--",
+      ],
+      options.localObjects,
+    );
     const { patch, paths } = forReview
       ? reviewDiffOutput(output)
       : { patch: output, paths: undefined };
@@ -533,10 +632,11 @@ export class ProjectService {
     return { branch, head, parents };
   }
 
-  async localFastForwardTarget(
+  async localMergeTarget(
     repoRoot: string,
     source: string,
     destination: string,
+    revisions: { base: string; head: string },
   ) {
     const repo = await this.repository(repoRoot);
     const localRef = async (name: string) => {
@@ -560,12 +660,41 @@ export class ProjectService {
       throw new Error(
         "Review merge requires the exact checked-out destination and a source ahead of it",
       );
-    await git(
+    if (before !== revisions.base || reviewedHead !== revisions.head)
+      throw new Error("The named branches differ from the Review snapshot");
+    const target = { branch, before, sourceBranch, reviewedHead };
+    const common = (
+      await git(repo.root, ["merge-base", before, reviewedHead], true)
+    ).trim();
+    if (common === before) return target;
+    if (common === reviewedHead)
+      throw new Error("The destination already contains the reviewed source");
+    const expectedMergeTree = await predictedMergeTree(
       repo.root,
-      ["merge-base", "--is-ancestor", before, reviewedHead],
+      before,
+      reviewedHead,
+    );
+    if (
+      expectedMergeTree !==
+      (await this.localCommitObject(repo.root, reviewedHead)).tree
+    )
+      throw new Error("The predicted merge differs from the shown Review");
+    return { ...target, expectedMergeTree };
+  }
+
+  async localCommitObject(repoRoot: string, commit: string) {
+    const repo = await this.repository(repoRoot);
+    const object = await git(
+      repo.root,
+      ["--no-replace-objects", "cat-file", "commit", commit],
       true,
     );
-    return { branch, before, sourceBranch, reviewedHead };
+    const headers = object.split("\n\n", 1)[0].split("\n");
+    const tree = headers[0].slice("tree ".length);
+    const parents = headers
+      .filter((line) => line.startsWith("parent "))
+      .map((line) => line.slice("parent ".length));
+    return { tree, parents };
   }
 
   private async reviewTree(
