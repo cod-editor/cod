@@ -33,6 +33,7 @@ export interface MessengerMessage {
   turnId?: string;
   coveredInputId?: string;
   detachedOwnerGeneration?: string;
+  detachedOwnerUnavailable?: true;
   order: number;
   postedAt: string;
   text: string;

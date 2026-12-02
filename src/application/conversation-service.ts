@@ -2394,10 +2394,14 @@ export class ConversationApplicationService {
     const message = conversation.messengerMessages?.find(
       (item) => item.id === id,
     );
-    if (message?.detachedOwnerGeneration) {
+    if (
+      message?.detachedOwnerGeneration &&
+      process.env[detachedMessengerFixture] !== "1"
+    )
+      throw new Error("The originating detached agent is unavailable");
+    if (message?.detachedOwnerGeneration && !message.detachedOwnerUnavailable) {
       const adapter = this.controllers.get(conversation.id);
       if (
-        process.env[detachedMessengerFixture] !== "1" ||
         !(adapter instanceof DetachedProviderAdapter) ||
         adapter.cursor.generation !== message.detachedOwnerGeneration ||
         adapter.nativeId !== message.nativeId ||
@@ -3640,6 +3644,16 @@ export class ConversationApplicationService {
             if (error instanceof LocalOwnerUnavailable) {
               delete conversation.detachedOwner;
               if (process.env[detachedMessengerFixture] === "1") {
+                const retired = (conversation.messengerMessages ?? []).filter(
+                  (message) =>
+                    message.question &&
+                    message.nativeId === conversation.nativeId &&
+                    message.detachedOwnerGeneration === cursor.generation &&
+                    !message.detachedOwnerUnavailable,
+                );
+                for (const message of retired)
+                  message.detachedOwnerUnavailable = true;
+                if (retired.length) this.store.schedulePersist(true);
                 try {
                   const receipt = this.detached.owner.readMessengerFinal(
                     conversation.id,
