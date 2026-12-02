@@ -31,6 +31,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createConnection } from "node:net";
+import { invokeCommand } from "../../src/command-client";
 import {
   ChatApp,
   type Chat,
@@ -707,6 +708,14 @@ test("Messenger keeps approved table images after the source moves and the conve
     },
   ]);
   expect(JSON.stringify(original)).not.toContain(image.toString("base64"));
+  await expect(
+    invokeCommand(shell.socket, {
+      op: "conversation.messenger-image",
+      id: chat.id,
+      message: original[0].id,
+      image: original[0].images![0].id,
+    }),
+  ).rejects.toThrow("View the image in Cod");
   await expect(transcript(chat)).toContainText(
     "Ordinary assistant output still visible",
   );
