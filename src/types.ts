@@ -53,7 +53,7 @@ export interface BrowserState {
   permissionDenied?: string;
   agentPage?: {
     path: string;
-    conversationId: string;
+    conversationId?: string;
     location?: string;
     error?: string;
     submission?: {

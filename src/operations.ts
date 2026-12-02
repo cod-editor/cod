@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { readWorkspaceArtifact } from "./artifact-assets";
 import { defaultSearchEngine } from "./browser/address";
 import { suspendPageResponses } from "./agent-pages/submissions";
 import { SettingsService } from "./application/settings-service";
@@ -208,8 +209,22 @@ export class ApplicationOperations {
     workspace: WorkspaceState,
     url: string,
     place: (record: BrowserState) => Promise<unknown>,
+    artifact?: string,
   ) {
-    return this.browsers.presentRemoteBrowser(host, workspace, url, place);
+    return this.browsers.presentRemoteBrowser(
+      host,
+      workspace,
+      url,
+      place,
+      artifact,
+    );
+  }
+  readWorkspaceArtifact(workspaceId: string, entry: string, reference: string) {
+    return readWorkspaceArtifact(
+      this.store.workspace(workspaceId).folders,
+      entry,
+      reference,
+    );
   }
   clearBrowserPresentation(): void {
     this.browsers.clearBrowserPresentation();

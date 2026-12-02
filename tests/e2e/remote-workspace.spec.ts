@@ -189,6 +189,299 @@ async function beforeNextWorkspaceSnapshot(
   }
 }
 
+test("Paired installed host opens an ordinary confined HTML artifact", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  const shim = await writeWorkspaceHostInstallerShims(linux.temporary);
+  const pidFile = path.join(linux.temporary, "pid");
+  await writeFile(path.join(linux.temporary, "linger"), "yes\n");
+  linux.data = path.join(linux.temporary, ".local/state/cod-host");
+  linux.socket = path.join(linux.data, "cod.sock");
+  Object.assign(linux.environment, {
+    HOME: linux.temporary,
+    PATH: shim + path.delimiter + linux.environment.PATH,
+    COD_DATA_DIR: linux.data,
+    COD_SOCKET_PATH: linux.socket,
+    CODEX_HOME: path.join(linux.temporary, "invented-codex-profile"),
+    CLAUDE_CONFIG_DIR: path.join(linux.temporary, "invented-claude-profile"),
+    COD_CLAUDE_EXECUTABLE: path.join(linux.temporary, "invented-no-claude"),
+  });
+  try {
+    execFileSync(process.execPath, ["scripts/install-workspace-host.mjs"], {
+      env: linux.environment,
+      timeout: 15_000,
+      stdio: "pipe",
+    });
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+    const report = path.join(linux.folders[0], "reports/index.html");
+    const asset = path.join(linux.folders[0], "reports/assets/theme.css");
+    const outside = path.join(linux.temporary, "invented-outside.html");
+    const redirected = path.join(
+      linux.folders[0],
+      "reports/assets/redirected.html",
+    );
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2cAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const outsideImage = path.join(linux.temporary, "invented-outside.png");
+    await mkdir(path.dirname(asset), { recursive: true });
+    await writeFile(
+      report,
+      '<!doctype html><link rel="stylesheet" href="assets/theme.css"><h1>Invented host report</h1><img alt="Fixture pixel" src="assets/figure.png"><output></output><script src="assets/report.js"></script>',
+    );
+    await writeFile(asset, "h1 {color: rgb(20, 40, 60)}");
+    await writeFile(
+      path.join(path.dirname(asset), "report.js"),
+      "document.querySelector('output').textContent = 'Invented script loaded';",
+    );
+    await writeFile(outside, "<h1>Invented sibling, outside workspace</h1>");
+    await symlink(outside, redirected);
+    await writeFile(path.join(path.dirname(asset), "figure.png"), png);
+    await writeFile(outsideImage, png);
+    await symlink(
+      outsideImage,
+      path.join(path.dirname(asset), "redirected.png"),
+    );
+    const { id: workspace } = await linux.cli<{ id: string }>(
+      "workspace",
+      "prepare",
+      "--name",
+      "Invented artifact host",
+      "--folders",
+      JSON.stringify(linux.folders),
+    );
+    const origin = await linux.newChat(workspace, "codex");
+    await desktop.start();
+    const local = await desktop.create("Invented local workspace");
+    await installWorkspaceRelay(desktop);
+    const resolve = (reference: string) =>
+      desktop.page.evaluate(
+        ({ workspace, report, reference }) =>
+          window.cod.invoke({
+            op: "file.resolve",
+            workspace,
+            document: report,
+            path: reference,
+            workspaceOnly: true,
+          }),
+        { workspace, report, reference },
+      );
+    const browserOpen = (file = report) =>
+      linux.raw(
+        "browser",
+        "open",
+        "--workspace",
+        workspace,
+        "--url",
+        pathToFileURL(file).href,
+      );
+    const readImage = (reference: string) =>
+      desktop.page.evaluate(
+        ({ workspace, report, reference }) =>
+          window.cod.invoke({
+            op: "file.image",
+            workspace,
+            document: report,
+            path: reference,
+          }),
+        { workspace, report, reference },
+      );
+    const openForm = () =>
+      linux.raw(
+        "page",
+        "open",
+        "--workspace",
+        workspace,
+        "--conversation",
+        origin.id,
+        "--path",
+        report,
+      );
+    await connectWorkspace(desktop, linux.socket);
+    expect(await resolve("assets/theme.css")).toEqual({
+      candidates: [{ path: asset }],
+    });
+    expect(await resolve(path.relative(path.dirname(report), outside))).toEqual(
+      { candidates: [] },
+    );
+    expect(await resolve("assets/redirected.html")).toEqual({ candidates: [] });
+    expect(await readImage("assets/figure.png")).toMatchObject({
+      mimeType: "image/png",
+      data: png.toString("base64"),
+    });
+    await expect(
+      readImage(path.relative(path.dirname(report), outsideImage)),
+    ).rejects.toThrow("limited to workspace folders");
+    await expect(readImage("assets/redirected.png")).rejects.toThrow(
+      "limited to workspace folders",
+    );
+    expect((await browserOpen()).stderr).toContain("Pair this Linux workspace");
+    await expect(
+      invokeCommand(linux.socket, {
+        op: "workspace-host.artifact-read",
+        workspace,
+        entry: report,
+        reference: "assets/theme.css",
+      }),
+    ).rejects.toThrow();
+    expect((await openForm()).stderr).toContain(
+      "Browser operations require the desktop",
+    );
+    const key = path.join(desktop.temporary, "invented-artifact-pairing");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    await writeFile(
+      path.join(linux.data, "desktop-signers"),
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect
+      .poll(
+        async () =>
+          (
+            (await desktop.page.evaluate(() =>
+              window.cod.invoke({ op: "state" }),
+            )) as AppState
+          ).remoteWorkspace?.reviewAccess,
+      )
+      .toBe(true);
+    expect((await browserOpen(outside)).stderr).toContain(
+      "inside the workspace folders",
+    );
+    expect((await browserOpen(redirected)).stderr).toContain(
+      "inside the workspace folders",
+    );
+    await desktop.page.evaluate(
+      (id) => window.cod.invoke({ op: "workspace.focus", id }),
+      local,
+    );
+    const opened = await browserOpen();
+    expect(opened.code, opened.stderr).toBe(0);
+    const tab = JSON.parse(opened.stdout) as { id: string; paneId: string };
+    const state = () =>
+      desktop.page.evaluate(() =>
+        window.cod.invoke({ op: "state" }),
+      ) as Promise<AppState>;
+    expect((await state()).activeWorkspaceId).toBe(local);
+    const reused = JSON.parse((await browserOpen()).stdout);
+    expect(reused).toEqual({ ...tab, reused: true });
+    await desktop.page.evaluate(
+      (id) => window.cod.invoke({ op: "workspace.focus", id }),
+      workspace,
+    );
+    await desktop.page
+      .getByRole("tab", { name: "index.html", exact: true })
+      .click();
+    await expect(desktop.pane(tab.paneId)).toBeVisible();
+    const artifact = () =>
+      desktop
+        .app!.context()
+        .pages()
+        .find((page) => page.url().startsWith("cod-artifact://"));
+    await expect.poll(() => !!artifact()).toBe(true);
+    const page = artifact()!;
+    await expect(
+      page.getByRole("heading", { name: "Invented host report" }),
+    ).toHaveCSS("color", "rgb(20, 40, 60)");
+    await expect(page.locator("output")).toHaveText("Invented script loaded");
+    await expect
+      .poll(() =>
+        page
+          .getByRole("img", { name: "Fixture pixel" })
+          .evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBe(1);
+    expect(
+      await page.evaluate(() => ({
+        bridge: typeof (window as any).codPage,
+        native: typeof (window as any).require,
+        application: typeof window.cod,
+      })),
+    ).toEqual({
+      bridge: "undefined",
+      native: "undefined",
+      application: "undefined",
+    });
+    for (const reference of [
+      "assets/redirected.png",
+      "../../invented-outside.png",
+      "assets/%252e%252e/invented-outside.png",
+    ])
+      expect(
+        await page.evaluate(
+          async (reference) => (await fetch(reference)).status,
+          reference,
+        ),
+      ).toBe(404);
+    await desktop.page.evaluate(
+      ({ workspace, id }) =>
+        window.cod.invoke({ op: "pane.close", workspace, id }),
+      { workspace, id: tab.paneId },
+    );
+    await expect(desktop.pane(tab.paneId)).not.toBeVisible();
+    await expect.poll(() => !!artifact()).toBe(false);
+    await desktop.page.evaluate(
+      (workspace) => window.cod.invoke({ op: "pane.reopen", workspace }),
+      workspace,
+    );
+    await expect(desktop.pane(tab.paneId)).toBeVisible();
+    await expect.poll(() => !!artifact()).toBe(true);
+    await expect(artifact()!.locator("output")).toHaveText(
+      "Invented script loaded",
+    );
+    await desktop.stop();
+    await desktop.start();
+    await installWorkspaceRelay(desktop);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect(desktop.pane(tab.paneId)).toBeVisible();
+    await expect.poll(() => !!artifact()).toBe(true);
+    await expect(artifact()!.locator("output")).toHaveText(
+      "Invented script loaded",
+    );
+    expect(
+      await artifact()!.evaluate(() => typeof (window as any).codPage),
+    ).toBe("undefined");
+    await desktop.page.screenshot({
+      path: info.outputPath("host-artifact-browser.png"),
+    });
+    await artifact()!.screenshot({
+      path: info.outputPath("host-artifact-content.png"),
+    });
+    expect((await openForm()).stderr).toContain(
+      "Browser operations require the desktop",
+    );
+    expect(await linux.prompts()).toHaveLength(0);
+  } finally {
+    await desktop.cleanup();
+    const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));
+    if (pid > 1) {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+      await expect
+        .poll(async () => !!(await stat(linux.socket).catch(() => undefined)))
+        .toBe(false);
+    }
+    await linux.cleanup();
+  }
+});
+
 test("An installed Linux workspace starts and resumes Claude Code from the desktop", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(110_000);
@@ -627,7 +920,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       "conversation’s Linux workspace",
     );
     expect(
-      (await linux.raw(...browserOpen(workspace, "file:///invented.html")))
+      (await linux.raw(...browserOpen(workspace, "data:text/html,invented")))
         .stderr,
     ).toContain("HTTP or HTTPS");
     await focus(local);

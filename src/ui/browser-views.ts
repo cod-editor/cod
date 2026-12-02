@@ -653,8 +653,11 @@ export function createBrowserViews(
       .join(" ");
     const message = container.querySelector<HTMLElement>(".browser-status")!;
     if (record.agentPage) {
-      message.setAttribute("aria-label", "Agent page status");
       const { submission, conversationId, error } = record.agentPage;
+      message.setAttribute(
+        "aria-label",
+        conversationId ? "Agent page status" : "Artifact status",
+      );
       switch (submission?.status) {
         case "queued": {
           const origin = getState().conversations.find(

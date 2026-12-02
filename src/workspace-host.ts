@@ -2,6 +2,8 @@ import { lstat, mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveWorkspaceArtifact } from "./artifact-assets";
 import { ApplicationOperations } from "./operations";
 import type { AppState, OperationRequest } from "./types";
 import {
@@ -108,6 +110,7 @@ async function main(): Promise<void> {
     Socket,
     {
       browserPresentation: boolean;
+      artifactPresentation: boolean;
       review?: ReturnType<typeof serveWorkspaceReview>;
     }
   >();
@@ -157,7 +160,15 @@ async function main(): Promise<void> {
       await requireReady();
       if (request?.op === endpointOperation) return { socketPath };
       if (request?.op === "browser.open") {
-        const url = workspaceBrowserUrl(request.url);
+        if (typeof request.url === "string" && request.url.length > 16_384)
+          throw new Error("Browser address is too long");
+        const fileUrl =
+          typeof request.url === "string" && /^file:/i.test(request.url)
+            ? new URL(request.url)
+            : undefined;
+        if (fileUrl && (fileUrl.host || fileUrl.search || fileUrl.hash))
+          throw new Error("Choose a host-local HTML artifact");
+        const url = fileUrl ? undefined : workspaceBrowserUrl(request.url);
         const workspace = runtime
           .snapshot(true)
           .workspaces.find((item) => item.id === request.workspace);
@@ -194,8 +205,10 @@ async function main(): Promise<void> {
           throw new Error(
             "Pair this Linux workspace with a Cod desktop to open the page",
           );
-        const desktops = eligible.filter(
-          (connection) => watchers.get(connection)?.browserPresentation,
+        const desktops = eligible.filter((connection) =>
+          fileUrl
+            ? watchers.get(connection)?.artifactPresentation
+            : watchers.get(connection)?.browserPresentation,
         );
         if (!desktops.length)
           throw new Error("Update the paired Cod desktop to open the page");
@@ -204,6 +217,12 @@ async function main(): Promise<void> {
             "More than one paired desktop is connected. Disconnect the other desktop before opening the page",
           );
         const [desktop] = desktops;
+        const artifact = fileUrl
+          ? await resolveWorkspaceArtifact(
+              workspace.folders,
+              fileURLToPath(fileUrl),
+            )
+          : undefined;
         if (browserRequests.size >= 16)
           throw new Error(
             "The paired desktop has too many pending browser requests",
@@ -240,7 +259,7 @@ async function main(): Promise<void> {
               type: "browser-presentation",
               id,
               workspace: workspace.id,
-              url,
+              ...(artifact ? { artifact } : { url: url! }),
             } satisfies WorkspaceHostFrame) + "\n",
           );
         });
@@ -332,8 +351,12 @@ async function main(): Promise<void> {
       if (connection.destroyed) return;
       const capabilities: {
         browserPresentation: boolean;
+        artifactPresentation: boolean;
         review?: ReturnType<typeof serveWorkspaceReview>;
-      } = { browserPresentation: request.browserPresentation === true };
+      } = {
+        browserPresentation: request.browserPresentation === true,
+        artifactPresentation: request.artifactPresentation === true,
+      };
       watchers.set(connection, capabilities);
       connection.once("close", () => {
         watchers.delete(connection);
@@ -359,7 +382,21 @@ async function main(): Promise<void> {
           connection,
           directory,
           (frame) => send(connection, JSON.stringify(frame) + "\n"),
-          (operation) => runtime.dispatch(operation, true),
+          (operation) => {
+            if (operation.op !== "workspace-host.artifact-read")
+              return runtime.dispatch(operation, true);
+            if (
+              typeof operation.workspace !== "string" ||
+              typeof operation.entry !== "string" ||
+              typeof operation.reference !== "string"
+            )
+              throw new Error("Artifact asset is unavailable");
+            return runtime.readWorkspaceArtifact(
+              operation.workspace,
+              operation.entry,
+              operation.reference,
+            );
+          },
         );
       }
     },

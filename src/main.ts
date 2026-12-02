@@ -373,8 +373,9 @@ async function openRemoteBrowser(
   link: HostLink,
   request: OperationRequest,
   delivery?: string,
+  artifact?: string,
 ): Promise<unknown> {
-  const url = workspaceBrowserUrl(request.url);
+  const url = artifact ?? workspaceBrowserUrl(request.url);
   const key = JSON.stringify([
     workspaceHostIdentity(link),
     request.workspace,
@@ -415,6 +416,7 @@ async function openRemoteBrowser(
               request.focus !== false &&
               request.focus !== "false",
           }),
+        artifact,
       );
     });
   pendingBrowserTabs.set(key, opening);
@@ -433,6 +435,7 @@ function receiveBrowserPresentation(
     link,
     { op: "browser.open", workspace: frame.workspace, url: frame.url },
     frame.id,
+    frame.artifact,
   )
     .catch(() =>
       link.invoke({

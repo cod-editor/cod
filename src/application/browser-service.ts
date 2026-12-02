@@ -141,14 +141,16 @@ export class BrowserApplicationService {
     workspace: WorkspaceState,
     url: string,
     place: (record: BrowserState) => Promise<unknown>,
+    artifact?: string,
   ): Promise<BrowserState> {
     this.requireBrowserService();
     let record = this.store.data.browsers.find(
       (browser) =>
         browser.workspaceId === workspace.id &&
         browser.desktopPresentation?.host === host &&
-        browser.url === url &&
-        !browser.agentPage,
+        (artifact
+          ? browser.agentPage?.path === artifact
+          : browser.url === url && !browser.agentPage),
     );
     if (record) {
       await place(record);
@@ -160,13 +162,20 @@ export class BrowserApplicationService {
       workspaceId: workspace.id,
       desktopPresentation: { host },
       url,
-      title: "",
+      title: artifact ? path.posix.basename(artifact) : "",
+      ...(artifact && { agentPage: { path: artifact } }),
       loading: false,
       visible: false,
       canGoBack: false,
       canGoForward: false,
     };
-    await this.admitRemoteBrowser(() => record, place);
+    await this.admitRemoteBrowser(
+      () => record,
+      async (browser) => {
+        if (artifact) await this.loadAgentPage(browser);
+        await place(browser);
+      },
+    );
     return structuredClone(record);
   }
   private async admitRemoteBrowser(
@@ -197,6 +206,11 @@ export class BrowserApplicationService {
         browser.desktopPresentation,
     );
     if (!record) return true;
+    if (record.agentPage && !record.agentPage.conversationId) {
+      this.agentPages?.close(id);
+      record.visible = false;
+      return true;
+    }
     this.closingRemoteTabs.add(id);
     try {
       return await this.requestClose(record);
@@ -251,7 +265,7 @@ export class BrowserApplicationService {
       },
     });
     for (const browser of this.store.data.browsers.filter(
-      (item) => item.agentPage,
+      (item) => item.agentPage && !item.desktopPresentation,
     ))
       void this.loadAgentPage(browser).catch((error) => {
         browser.error = String(error);
@@ -279,11 +293,25 @@ export class BrowserApplicationService {
     const binding = record.agentPage;
     if (!this.agentPages || !binding)
       throw new Error("Agent page host unavailable");
+    const host = record.desktopPresentation?.host;
+    const read = host
+      ? (reference: string) => {
+          if (!this.placeRemoteTab)
+            throw new Error("Linux artifact is unavailable");
+          return this.placeRemoteTab(host, {
+            op: "workspace-host.artifact-read",
+            workspace: record.workspaceId,
+            entry: binding.path,
+            reference,
+          }) as Promise<{ data: string; contentType: string }>;
+        }
+      : undefined;
     const page = await this.agentPages.open({
       id: record.id,
       workspaceId: record.workspaceId,
       conversationId: binding.conversationId,
       path: binding.path,
+      read,
     });
     record.url = page.url;
     record.error = undefined;
@@ -1107,6 +1135,20 @@ export class BrowserApplicationService {
     // A restored browser remains dormant until its selected pane reports bounds.
     for (const { id } of bounds.values()) {
       const record = this.store.data.browsers.find((item) => item.id === id);
+      if (
+        record?.agentPage &&
+        record.desktopPresentation &&
+        hasViewport(record) &&
+        !record.error &&
+        !this.agentPages?.has(id) &&
+        !this.browserInitializations.has(id)
+      ) {
+        void this.loadAgentPage(record).catch(() => {
+          record.error =
+            "Reconnect to the paired Linux workspace to reload the artifact.";
+          this.store.notify();
+        });
+      }
       if (
         record &&
         hasViewport(record) &&
@@ -2142,6 +2184,14 @@ export class BrowserApplicationService {
         const browser = this.browser(id);
         await this.browserInitializations.get(id);
         if (browser.agentPage) {
+          if (
+            request.op === "browser.reload" &&
+            browser.desktopPresentation &&
+            !this.agentPages?.has(id)
+          ) {
+            await this.loadAgentPage(browser);
+            return { id };
+          }
           const contents = this.agentPages?.getWebContents(id);
           if (!contents || contents.isDestroyed())
             throw new Error("Agent page is not loaded");

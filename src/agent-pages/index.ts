@@ -13,6 +13,12 @@ import {
 import { randomUUID } from "node:crypto";
 import { realpath, stat, open } from "node:fs/promises";
 import path from "node:path";
+import {
+  artifactPathInside,
+  artifactTypes,
+  maximumArtifactBytes,
+  validArtifactReference,
+} from "../artifact-assets";
 import { installPageContextMenu } from "../browser/context-menu";
 const SCHEME = "cod-artifact";
 let schemeRegistered = false;
@@ -58,10 +64,14 @@ interface Options {
   onSubmit: (submission: BoundSubmission) => Promise<void> | void;
   onVisibilityChange?: (id: string, visible: boolean) => void;
 }
+export type ArtifactReader = (
+  reference: string,
+) => Promise<{ data: string; contentType: string }>;
 interface Record {
   id: string;
   workspaceId: string;
-  conversationId: string;
+  conversationId?: string;
+  read?: ArtifactReader;
   path: string;
   url: string;
   host: string;
@@ -69,29 +79,6 @@ interface Record {
   view: WebContentsView;
   visible: boolean;
 }
-const inside = (root: string, file: string) =>
-  file === root ||
-  (!path.relative(root, file).startsWith(".." + path.sep) &&
-    path.relative(root, file) !== ".." &&
-    !path.isAbsolute(path.relative(root, file)));
-const mime: globalThis.Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".htm": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json",
-  ".jsonl": "text/plain; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
-  ".txt": "text/plain; charset=utf-8",
-};
 function jsonPayload(payload: unknown) {
   const seen = new Set<object>();
   let nodes = 0;
@@ -240,18 +227,42 @@ export class AgentPageService {
         /%(?:2e|2f|5c|00)/i.test(decoded)
       )
         return new Response("Not found", { status: 404 });
+      if (page.read) {
+        const reference = decoded.slice(1);
+        if (!validArtifactReference(reference))
+          return new Response("Not found", { status: 404 });
+        const asset = await page.read(reference);
+        if (
+          typeof asset?.data !== "string" ||
+          asset.data.length > Math.ceil(maximumArtifactBytes / 3) * 4 ||
+          !Object.values(artifactTypes).includes(asset.contentType)
+        )
+          return new Response("Not found", { status: 404 });
+        const body = Uint8Array.from(Buffer.from(asset.data, "base64"));
+        if (body.length > maximumArtifactBytes)
+          return new Response("Not found", { status: 404 });
+        return new Response(body, {
+          headers: {
+            "Content-Type": asset.contentType,
+            "X-Content-Type-Options": "nosniff",
+            "Access-Control-Allow-Origin": "*",
+            "Content-Security-Policy":
+              "sandbox allow-scripts; default-src cod-artifact:; script-src cod-artifact: 'unsafe-inline'; style-src cod-artifact: 'unsafe-inline'; img-src cod-artifact: data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+          },
+        });
+      }
       const target = await realpath(
         path.resolve(page.directory, "." + decoded),
       );
-      if (!inside(page.directory, target))
+      if (!artifactPathInside(page.directory, target))
         return new Response("Not found", { status: 404 });
       const info = await stat(target);
-      if (!info.isFile() || info.size > 8 * 1024 * 1024)
+      if (!info.isFile() || info.size > maximumArtifactBytes)
         return new Response("Not found", { status: 404 });
       const handle = await open(target, "r");
       let body: Buffer<ArrayBuffer>;
       try {
-        const buffer = Buffer.alloc(8 * 1024 * 1024 + 1);
+        const buffer = Buffer.alloc(maximumArtifactBytes + 1);
         let used = 0;
         while (used < buffer.length) {
           const chunk = await handle.read(
@@ -263,7 +274,7 @@ export class AgentPageService {
           if (!chunk.bytesRead) break;
           used += chunk.bytesRead;
         }
-        if (used > 8 * 1024 * 1024)
+        if (used > maximumArtifactBytes)
           return new Response("Not found", { status: 404 });
         body = buffer.subarray(0, used);
       } finally {
@@ -272,7 +283,7 @@ export class AgentPageService {
       return new Response(body, {
         headers: {
           "Content-Type":
-            mime[path.extname(target).toLowerCase()] ??
+            artifactTypes[path.extname(target).toLowerCase()] ??
             "application/octet-stream",
           "X-Content-Type-Options": "nosniff",
           "Access-Control-Allow-Origin": "*",
@@ -293,7 +304,7 @@ export class AgentPageService {
       const page = this.owners.get(event.sender.id);
       if (
         this.disposed ||
-        !page ||
+        !page?.conversationId ||
         event.sender.isDestroyed() ||
         event.sender !== page.view.webContents ||
         event.senderFrame !== event.sender.mainFrame
@@ -327,41 +338,53 @@ export class AgentPageService {
   async open(input: {
     id: string;
     workspaceId: string;
-    conversationId: string;
+    conversationId?: string;
     path: string;
+    read?: ArtifactReader;
   }) {
     await this.ready;
     if (this.disposed) throw new Error("Agent page service is closed");
     if (
-      ![input.id, input.workspaceId, input.conversationId].every(
+      ![
+        input.id,
+        input.workspaceId,
+        ...(input.read ? [] : [input.conversationId]),
+      ].every(
         (value) =>
           typeof value === "string" && value.length > 0 && value.length <= 256,
       ) ||
-      !path.isAbsolute(input.path)
+      !(input.read
+        ? path.posix.isAbsolute(input.path) &&
+          input.conversationId === undefined
+        : path.isAbsolute(input.path))
     )
       throw new Error("Explicit page identity and absolute HTML path required");
     if (this.pages.has(input.id))
       throw new Error("Agent page ID already exists");
-    const file = await resolveAgentPageFile(input.path);
+    const file = input.read
+      ? input.path
+      : await resolveAgentPageFile(input.path);
     const host = randomUUID(),
-      url = `${SCHEME}://${host}/${encodeURIComponent(path.basename(file))}`;
+      url = `${SCHEME}://${host}/${encodeURIComponent((input.read ? path.posix : path).basename(file))}`;
     // Recheck after asynchronous filesystem validation; never replace a concurrent registration.
     if (this.disposed || this.pages.has(input.id))
       throw new Error("Agent registration no longer available");
     const view = new WebContentsView({
       webPreferences: {
         session: this.options.session,
-        preload: this.options.preloadPath,
+        ...(input.read ? {} : { preload: this.options.preloadPath }),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
         nodeIntegrationInSubFrames: false,
         webviewTag: false,
-        additionalArguments: [
-          `--cod-page-channel=${this.channel}`,
-          `--cod-page-host=${host}`,
-          `--cod-page-entry=${new URL(url).pathname}`,
-        ],
+        additionalArguments: input.read
+          ? []
+          : [
+              `--cod-page-channel=${this.channel}`,
+              `--cod-page-host=${host}`,
+              `--cod-page-entry=${new URL(url).pathname}`,
+            ],
       },
     });
     view.setVisible(false);
@@ -397,6 +420,8 @@ export class AgentPageService {
     const allowed = (value: string) => {
       try {
         const candidate = new URL(value);
+        if (input.read)
+          return candidate.protocol === SCHEME + ":" && candidate.host === host;
         return (
           ["http:", "https:", SCHEME + ":"].includes(candidate.protocol) ||
           candidate.href === "about:blank"
