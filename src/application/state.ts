@@ -42,6 +42,7 @@ export class ApplicationStateStore {
     transferredCodexSessions: [],
     pendingCodexImports: {},
     completedCodexImports: {},
+    shownReleaseNotesVersions: [],
   };
   private readonly database: WorkspaceDatabase;
   private readonly unloadedArchives = new WeakSet<ArchivedWorkspace>();
@@ -223,6 +224,7 @@ export class ApplicationStateStore {
       pendingCodexImports: undefined,
       completedCodexImports: undefined,
       transferredCodexSessions: undefined,
+      shownReleaseNotesVersions: undefined,
       reviewPresentation: this.reviewPresentation,
       // Editors read their resource through file.read; unrelated navigation does
       // not need every open or recoverable file buffer's text.

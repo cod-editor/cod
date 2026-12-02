@@ -111,13 +111,14 @@ export class WorkspaceApp {
     };
   }
 
-  async start() {
+  async start(packaged?: { executable: string; application: string }) {
     // Missing scaffold is an execution prerequisite, not an application behavior assertion.
     await access(path.join(this.root, "dist/main.cjs"));
     await access(path.join(this.root, "dist/cli.cjs"));
     this.app = await _electron.launch({
+      executablePath: packaged?.executable,
       args: [
-        path.join(this.root, "dist/main.cjs"),
+        ...(packaged ? [] : [path.join(this.root, "dist/main.cjs")]),
         ...this.launchArguments,
         `--user-data-dir=${path.join(this.temporary, "chromium")}`,
       ],
@@ -164,7 +165,7 @@ export class WorkspaceApp {
     });
     // Restored native browser views can appear before the trusted app renderer.
     const rendererUrl = pathToFileURL(
-      path.join(this.root, "dist/index.html"),
+      path.join(packaged?.application ?? this.root, "dist/index.html"),
     ).href;
     await expect
       .poll(() => {

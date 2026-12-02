@@ -1,3 +1,4 @@
+import { readReleaseNotes, releaseNotesFile } from "./release-notes.mjs";
 import { publishPackage } from "./release-retention.mjs";
 import { bitwardenRelease, extractBitwarden } from "./bitwarden-release.mjs";
 // Local host-platform packaging from prebuilt Electron; ad-hoc macOS signing only.
@@ -48,6 +49,10 @@ if (
     "Expected a macOS version of the form X.Y.Z or X.Y.Z-preview.N",
   );
 const applicationVersion = releaseVersion ?? manifest.version;
+const releaseNotes =
+  releaseVersion && releaseVersion !== "0.0.0"
+    ? await readReleaseNotes(path.join(root, "CHANGELOG.md"), releaseVersion)
+    : undefined;
 
 const electron = JSON.parse(
   await readFile(path.join(root, "node_modules/electron/package.json"), "utf8"),
@@ -243,6 +248,8 @@ try {
   await rm(path.join(resources, "default_app.asar"), { force: true });
   const app = path.join(resources, "app");
   await mkdir(path.join(app, "dist"), { recursive: true });
+  if (releaseNotes)
+    await writeFile(path.join(app, releaseNotesFile), releaseNotes);
   await extractBitwarden(
     extensionArchive,
     path.join(app, "extensions/bitwarden"),
@@ -321,7 +328,13 @@ try {
         notarized: false,
         asar: false,
         sourceHashes: before,
-        includedAppRoots: ["dist", "plugins", "package.json", "node_modules"],
+        includedAppRoots: [
+          "dist",
+          "plugins",
+          "package.json",
+          "node_modules",
+          ...(releaseNotes ? [releaseNotesFile] : []),
+        ],
         verification: "Packaging only; launch/PTY/CLI smoke required",
       },
       null,

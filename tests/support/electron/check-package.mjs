@@ -1,6 +1,10 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFile, access, mkdtemp, rm } from "node:fs/promises";
+import {
+  readReleaseNotes,
+  releaseNotesFile,
+} from "../../../scripts/release-notes.mjs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -47,6 +51,15 @@ if (
   throw new Error(
     "Packaged application version does not match the release tag",
   );
+if (expectedVersion && expectedVersion !== "0.0.0") {
+  const bundled = await readFile(path.join(app, releaseNotesFile), "utf8");
+  const expected = await readReleaseNotes(
+    new URL("../../../CHANGELOG.md", import.meta.url),
+    expectedVersion,
+  );
+  if (bundled !== expected)
+    throw new Error("Packaged notes differ from the tagged changelog");
+}
 const schemes = (plist.CFBundleURLTypes ?? []).flatMap(
   (entry) => entry.CFBundleURLSchemes ?? [],
 );
@@ -133,6 +146,9 @@ console.log(
       workspaceState: "PASS packaged SQLite worker opens a workspace profile",
       originalLogoSha256: logoHash,
       agentPlugin: "PASS included",
+      ...(expectedVersion && expectedVersion !== "0.0.0"
+        ? { releaseNotes: "PASS exact tagged changelog section" }
+        : {}),
       macOSGui: "BLOCKED: active desktop must not be used",
       notarization: "NOT_PERFORMED",
     },

@@ -1,3 +1,14 @@
+import { randomUUID } from "node:crypto";
+import { isUtf8 } from "node:buffer";
+import {
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import path from "node:path";
 import { defaultSearchEngine } from "./browser/address";
 import { suspendPageResponses } from "./agent-pages/submissions";
 import { SettingsService } from "./application/settings-service";
@@ -18,6 +29,7 @@ import type { BrowserWindow, Session } from "electron";
 import { desktopWorkspaceOperations, operations } from "./command-catalog";
 import type { BuildInfo } from "./build-info";
 import { LocalProviderOwner } from "./providers/local-owner-client";
+import { isReleaseVersion } from "./release-update";
 import type {
   AppState,
   BrowserLayout,
@@ -192,6 +204,50 @@ export class ApplicationOperations {
     this.terminals.restoreAll();
     await this.reviews.reconcileOrigins();
     await this.reviews.refreshReviews();
+  }
+
+  async openReleaseNotes(version: string, bundledPath: string): Promise<void> {
+    if (
+      !isReleaseVersion(version) ||
+      version === "0.0.0" ||
+      this.store.data.shownReleaseNotesVersions?.includes(version)
+    )
+      return;
+    const markdown = await readFile(bundledPath);
+    if (
+      !isUtf8(markdown) ||
+      markdown.includes(0) ||
+      !markdown.toString().trim()
+    )
+      return;
+    const directory = path.join(this.store.directory, "release-notes");
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const filePath = path.join(
+      await realpath(directory),
+      `Release Notes ${version}.md`,
+    );
+    const temporary = path.join(path.dirname(filePath), `.${randomUUID()}.md`);
+    try {
+      await writeFile(temporary, markdown, { flag: "wx", mode: 0o600 });
+      await rename(temporary, filePath);
+    } finally {
+      await rm(temporary, { force: true });
+    }
+    await this.store.changeLayout(() => {
+      const workspace = this.store.workspace(
+        this.activeWorkspaceId ??
+          this.workspaces.createWorkspace("Release Notes").id,
+      );
+      this.store.insertPane(
+        workspace,
+        { id: randomUUID(), kind: "preview", filePath },
+        { op: "preview.open", focus: true },
+      );
+      this.store.data.shownReleaseNotesVersions = [
+        ...(this.store.data.shownReleaseNotesVersions ?? []),
+        version,
+      ];
+    });
   }
 
   diagnosticContext(contentsId: number) {
