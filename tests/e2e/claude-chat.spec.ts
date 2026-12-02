@@ -2117,6 +2117,128 @@ test("Claude composer shows foreground and background subagent activity exactly 
   }
 });
 
+test("Claude Messenger work row keeps Bash arguments in Calls", async ({}, info) => {
+  test.skip(process.platform !== "linux", "Uses isolated native Claude");
+  const app = new WorkspaceApp();
+  const prompt = "Inspect the invented shell work row";
+  const command =
+    "printf invented > invented-marker; for step in $(seq 1 50); do test -f invented-finish && exit 0; sleep 0.1; done; exit 1";
+  const model = await loopbackModel(
+    "Bearer invented-work-row-token",
+    new Map(),
+    undefined,
+    {
+      trigger: prompt,
+      tools: [
+        {
+          name: "Bash",
+          input: { command, description: "Invented shell", timeout: 6_000 },
+        },
+      ],
+    },
+  );
+  try {
+    await app.prepare();
+    const executable = path.resolve(
+      "node_modules",
+      "@anthropic-ai",
+      `claude-agent-sdk-${process.platform}-${process.arch}`,
+      "claude",
+    );
+    await access(executable);
+    for (const name of [
+      "CLAUDECODE",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_VERTEX",
+      "CLAUDE_CODE_USE_FOUNDRY",
+      "ANTHROPIC_API_KEY",
+      "COD_CLAUDE_ARGS",
+    ])
+      delete app.environment[name];
+    Object.assign(app.environment, {
+      COD_TEST_MESSENGER_WORK_ROW: "1",
+      COD_CLAUDE_EXECUTABLE: executable,
+      CLAUDE_CONFIG_DIR: path.join(app.temporary, "native-work-row"),
+      ANTHROPIC_AUTH_TOKEN: "invented-work-row-token",
+      ANTHROPIC_BASE_URL: model.endpoint,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      ENABLE_TOOL_SEARCH: "false",
+    });
+    await app.start();
+    const workspace = await app.create("Invented Claude work row");
+    await app.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      app.folders[0],
+    );
+    await app.page
+      .getByRole("button", { name: "Provider", exact: true })
+      .click();
+    await app.page
+      .getByRole("button", { name: "Claude Code", exact: true })
+      .click();
+    const input = app.page.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    await input.fill(prompt);
+    await input.press("Enter");
+    const approval = app.page
+      .locator(".permission-card")
+      .filter({ hasText: command });
+    await expect(approval).toBeVisible();
+    const chat = () =>
+      app
+        .cli<AppState>("state")
+        .then((state) =>
+          state.conversations.find((item) => item.workspaceId === workspace),
+        );
+    await expect
+      .poll(async () => (await chat())?.tools)
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            phase: "started",
+            details: expect.objectContaining({
+              kind: "Bash",
+              input: expect.objectContaining({ command }),
+            }),
+          }),
+        ]),
+      );
+    const row = app.page.locator(".chat-work-row");
+    const calls = row.getByRole("button", { name: "printf", exact: true });
+    await expect(calls).toBeVisible();
+    await expect(row).not.toContainText("invented-marker");
+    await approval
+      .getByRole("button", { name: "Allow once", exact: true })
+      .click();
+    await expect(row.getByRole("status", { name: "Turn activity" })).toHaveText(
+      "Working",
+    );
+    await expect(calls).toBeVisible();
+    await calls.press("Enter");
+    const details = row.getByRole("list", { name: "Current calls" });
+    await expect(details).toContainText(command);
+    await app.page.screenshot({
+      path: info.outputPath("claude-short-shell-call.png"),
+    });
+    await writeFile(path.join(app.folders[0], "invented-finish"), "");
+    await expect.poll(async () => (await chat())?.status).toBe("ready");
+    await expect(row).toHaveCount(0);
+  } finally {
+    try {
+      await app.cleanup();
+    } finally {
+      await model.close();
+    }
+  }
+});
+
 test("Claude composer tracks native background tasks across task completion and app restart", async ({}, info) => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
   test.setTimeout(90_000);
