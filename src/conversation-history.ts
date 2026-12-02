@@ -419,6 +419,28 @@ export function commitHistory(
     }
   }
   const matches = new Map<string, string>();
+  const admittedOrder =
+    !earlier && conversation.messages.some(({ post }) => post)
+      ? new Map(
+          [...conversation.messages, ...conversation.tools].map(
+            ({ id, order }) => [id, order],
+          ),
+        )
+      : undefined;
+  const preserveAdmittedOrder = () => {
+    if (!admittedOrder) return;
+    // The provider can read a locally visible post in a later turn. Replay
+    // still preserves the order in which the user already saw those rows.
+    let order = Math.max(0, ...admittedOrder.values());
+    for (const { message, tool } of orderedRows(
+      conversation.messages,
+      conversation.tools,
+    )) {
+      const current = message ?? tool;
+      current.order =
+        admittedOrder.get(matches.get(current.id) ?? current.id) ?? ++order;
+    }
+  };
   const turnLinks = new Map<string, string>();
   const ambiguous = new Set<string>();
   const link = (
@@ -558,6 +580,7 @@ export function commitHistory(
   }
   if (staged.partial && codex) {
     mergeCodexPage(conversation, staged, matches, earlier);
+    preserveAdmittedOrder();
     conversation.historyPartial = true;
     return;
   }
@@ -575,5 +598,6 @@ export function commitHistory(
     })),
   ];
   conversation.tools = tools;
+  preserveAdmittedOrder();
   conversation.historyPartial = staged.partial;
 }

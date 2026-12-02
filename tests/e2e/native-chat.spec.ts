@@ -6516,6 +6516,18 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   shell.environment.COD_TEST_MESSENGER_POSTS = "1";
   shell.environment.COD_TEST_MESSENGER_WORK_ROW = "1";
   await shell.start();
+  const useTwentyFourHourLocale = async () => {
+    const cdp = await shell.page.context().newCDPSession(shell.page);
+    await cdp.send("Emulation.setLocaleOverride", { locale: "en_GB" });
+    const hourCycle = await shell.page.evaluate(
+      () =>
+        new Intl.DateTimeFormat(undefined, {
+          hour: "2-digit",
+        }).resolvedOptions().hourCycle,
+    );
+    expect(hourCycle).toBe("h23");
+  };
+  await useTwentyFourHourLocale();
   await shell.configure({
     codex: { options: true, reasoningOptions: true, steering: "reject" },
   });
@@ -6570,6 +6582,8 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   });
   const time = () => bubble().locator("time");
   await expect(time()).toHaveAttribute("datetime", original!.postedAt);
+  await expect(time()).toHaveText(/^\d{2}:\d{2}$/);
+  expect(await bubble().locator(".message-text").innerText()).toBe(followup);
   expect(Date.parse(original!.postedAt)).toBeGreaterThanOrEqual(
     Date.parse(firstTime!),
   );
@@ -6593,6 +6607,15 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   expect(await shell.prompts()).toHaveLength(2);
   await expect(bubble()).toHaveCount(1);
   await expect(time()).toHaveAttribute("datetime", original!.postedAt);
+  const checkOrder = async () => {
+    const laterReply = transcript(chat).getByText(`ALLOWED ${first}`, {
+      exact: true,
+    });
+    expect((await bubble().boundingBox())!.y).toBeLessThan(
+      (await laterReply.boundingBox())!.y,
+    );
+  };
+  await checkOrder();
   await bubble().scrollIntoViewIfNeeded();
   await shell.page.screenshot({
     path: info.outputPath("messenger-post-wide.png"),
@@ -6601,8 +6624,10 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   await input().fill("Invented independent draft");
   await shell.stop();
   await shell.start();
+  await useTwentyFourHourLocale();
   await expect(input()).toHaveValue("Invented independent draft");
   await expect(time()).toHaveAttribute("datetime", original!.postedAt);
+  await checkOrder();
   await shell.page.setViewportSize({ width: 640, height: 800 });
   await bubble().scrollIntoViewIfNeeded();
   await shell.page.screenshot({
