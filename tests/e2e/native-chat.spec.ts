@@ -6511,6 +6511,143 @@ test("Short composer input with 25 MB state writes only small draft data", async
   ).toHaveValue(expected);
 });
 
+test("Messenger Enter shows a durable timestamped post before native intake", async ({}, info) => {
+  await shell.stop();
+  shell.environment.COD_TEST_MESSENGER_POSTS = "1";
+  shell.environment.COD_TEST_MESSENGER_WORK_ROW = "1";
+  await shell.start();
+  const useTwentyFourHourLocale = async () => {
+    const cdp = await shell.page.context().newCDPSession(shell.page);
+    await cdp.send("Emulation.setLocaleOverride", { locale: "en_GB" });
+    const hourCycle = await shell.page.evaluate(
+      () =>
+        new Intl.DateTimeFormat(undefined, {
+          hour: "2-digit",
+        }).resolvedOptions().hourCycle,
+    );
+    expect(hourCycle).toBe("h23");
+  };
+  await useTwentyFourHourLocale();
+  await shell.configure({
+    codex: { options: true, reasoningOptions: true, steering: "reject" },
+  });
+  const workspace = await shell.create("Invented Messenger posts");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = () => shell.pane(chat.paneId);
+  const input = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const userPost = (text: string) =>
+    transcript(chat).locator(".chat-message.user").filter({ hasText: text });
+  const state = () => inspectQueuedChat(chat.id);
+  const first = "Prepare release notes [approve]";
+  const followup = "Include the keyboard controls\nShow the summary first";
+  await input().fill(first);
+  await input().press("Enter");
+  await expect.poll(() => status(chat.id)).toBe("waiting");
+  const firstTime = await userPost(first)
+    .locator("time")
+    .getAttribute("datetime");
+  expect(Date.parse(firstTime!)).toBeGreaterThan(0);
+
+  await input().fill("Include the keyboard controls");
+  await input().press("Shift+Enter");
+  await input().pressSequentially("Show the summary first");
+  await expect(input()).toHaveValue(followup);
+  expect(await shell.prompts()).toHaveLength(1);
+  await input().press("Enter");
+  await expect(
+    pane().getByRole("status", { name: "Conversation status" }),
+  ).toContainText("Fixture turn no longer active");
+  await expect(input()).toHaveValue(followup);
+  await expect(userPost("Include the keyboard controls")).toHaveCount(0);
+  expect((await state()).queuedMessages ?? []).toHaveLength(0);
+
+  await shell.configure({
+    codex: { options: true, reasoningOptions: true, steering: "unsupported" },
+  });
+  await input().press("Enter");
+  const bubble = () => userPost("Include the keyboard controls");
+  await expect(bubble()).toHaveCount(1);
+  await expect(input()).toHaveValue("");
+  await expect(pane().locator(".message-queue")).toHaveCount(0);
+  await expect(
+    pane().getByRole("button", { name: "Send", exact: true }),
+  ).toHaveCount(0);
+  expect(await shell.prompts()).toHaveLength(1);
+  const original = readWorkspaceState(shell.data).conversations.find(
+    ({ id }) => id === chat.id,
+  )?.queuedMessages?.[0]?.post;
+  expect(original).toMatchObject({
+    id: await bubble().getAttribute("data-message-id"),
+  });
+  const time = () => bubble().locator("time");
+  await expect(time()).toHaveAttribute("datetime", original!.postedAt);
+  await expect(time()).toHaveText(/^\d{2}:\d{2}$/);
+  expect(await bubble().locator(".message-text").innerText()).toBe(followup);
+  expect(Date.parse(original!.postedAt)).toBeGreaterThanOrEqual(
+    Date.parse(firstTime!),
+  );
+  const timeBox = (await time().boundingBox())!;
+  const bubbleBox = (await bubble().boundingBox())!;
+  expect(timeBox.y + timeBox.height).toBeLessThanOrEqual(bubbleBox.y);
+  expect(
+    Math.abs(timeBox.x + timeBox.width - bubbleBox.x - bubbleBox.width),
+  ).toBeLessThanOrEqual(1);
+
+  await pane().getByRole("button", { name: "Allow once" }).click();
+  await expect(transcript(chat)).toContainText(
+    "DONE Include the keyboard controls",
+  );
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const received = (await state()).messages.filter(
+    ({ post }) => post?.id === original!.id,
+  );
+  expect(received).toHaveLength(1);
+  expect(received[0]?.post).toEqual(original);
+  expect(await shell.prompts()).toHaveLength(2);
+  await expect(bubble()).toHaveCount(1);
+  await expect(time()).toHaveAttribute("datetime", original!.postedAt);
+  const checkOrder = async () => {
+    const laterReply = transcript(chat).getByText(`ALLOWED ${first}`, {
+      exact: true,
+    });
+    expect((await bubble().boundingBox())!.y).toBeLessThan(
+      (await laterReply.boundingBox())!.y,
+    );
+  };
+  await checkOrder();
+  await bubble().scrollIntoViewIfNeeded();
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-post-wide.png"),
+  });
+
+  await input().fill("Invented independent draft");
+  await shell.stop();
+  await shell.start();
+  await useTwentyFourHourLocale();
+  await expect(input()).toHaveValue("Invented independent draft");
+  await expect(time()).toHaveAttribute("datetime", original!.postedAt);
+  await checkOrder();
+  await shell.page.setViewportSize({ width: 640, height: 800 });
+  await bubble().scrollIntoViewIfNeeded();
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-post-narrow.png"),
+  });
+  await input().press("Enter");
+  await expect(transcript(chat)).toContainText(
+    "DONE Invented independent draft",
+  );
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const restored = await state();
+  expect(restored.nativeId).toBe(chat.nativeId);
+  expect(
+    restored.messages.filter(({ post }) => post?.id === original!.id),
+  ).toHaveLength(1);
+  await expect(bubble()).toHaveCount(1);
+  await expect(time()).toHaveAttribute("datetime", original!.postedAt);
+  expect(await shell.prompts()).toHaveLength(3);
+});
+
 test("Enter sends chat, Shift Enter inserts a line and IME and model controls do not send", async () => {
   await shell.configure({ kimi: { options: true, multipleModels: true } });
   const workspace = await shell.create("Chat Enter behavior");

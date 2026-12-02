@@ -181,7 +181,14 @@ export interface ConversationMessage {
   role: "user" | "assistant" | "system";
   text: string;
   order: number;
+  post?: MessengerPost;
   origin?: "application";
+}
+
+export interface MessengerPost {
+  id: string;
+  postedAt: string;
+  order: number;
 }
 
 export interface ToolActivity {
@@ -206,6 +213,7 @@ export interface QueuedMessage {
   images?: import("./providers/types").ImageAttachment[];
   skills?: Array<{ name: string; path: string }>;
   status: "queued" | "sending" | "uncertain";
+  post?: MessengerPost;
   steering?: {
     nativeTurnId: string;
     localTurnId: string;
@@ -407,6 +415,7 @@ export interface OperationRequest {
 
 export interface CodBridge {
   readonly messengerWorkRowFixture: boolean;
+  readonly messengerPostsFixture: boolean;
   onReleaseUpdate(
     callback: (
       notice: import("./release-update").ReleaseUpdateNotice | null,

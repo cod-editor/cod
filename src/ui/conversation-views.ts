@@ -1209,8 +1209,31 @@ export function createConversationViews({
   const historyRequests = new Map<string, HistoryRequest>();
   const earlierThreshold = 100;
   function visibleMessagesFor(conversation: ConversationState) {
+    const showPosts = window.cod.messengerPostsFixture;
+    const messages = showPosts
+      ? conversation.messages.slice()
+      : conversation.messages;
+    if (showPosts) {
+      const admitted = new Set(messages.map(({ post }) => post?.id));
+      for (const {
+        post,
+        text,
+        images,
+        steering,
+      } of conversation.queuedMessages ?? [])
+        if (post && !admitted.has(post.id))
+          messages.push({
+            id: post.id,
+            role: "user",
+            text,
+            images,
+            post,
+            order: post.order,
+            turnId: steering?.localTurnId,
+          });
+    }
     const messenger = conversation.messengerMessages;
-    if (!messenger?.length) return conversation.messages;
+    if (!messenger?.length) return messages;
     const answerPrompts = new Set(
       messenger.flatMap(({ id, question, answer }) =>
         question && answer
@@ -1218,7 +1241,7 @@ export function createConversationViews({
           : [],
       ),
     );
-    return conversation.messages.filter(
+    return messages.filter(
       (message) => message.role !== "user" || !answerPrompts.has(message.text),
     );
   }
@@ -1600,7 +1623,11 @@ export function createConversationViews({
           continue;
         const row = document.createElement("div");
         row.className = `chat-message ${entry.message.role}`;
-        row.dataset.messageId = entry.message.id;
+        const post = window.cod.messengerPostsFixture
+          ? entry.message.post
+          : undefined;
+        const messageId = post?.id ?? entry.message.id;
+        row.dataset.messageId = messageId;
         if (entry.message.turnId) row.dataset.turnId = entry.message.turnId;
         if (entry.message.interactive) row.dataset.actionRequired = "true";
         const role = document.createElement("div");
@@ -1622,9 +1649,9 @@ export function createConversationViews({
         const structured = answers.length
           ? undefined
           : structuredMessageLabel(source, getState());
-        const prior = old?.contents.get(entry.message.id);
-        const existing = oldText.get(entry.message.id);
-        contents.set(entry.message.id, { source, label: structured });
+        const prior = old?.contents.get(messageId);
+        const existing = oldText.get(messageId);
+        contents.set(messageId, { source, label: structured });
         if (
           existing &&
           prior?.source === source &&
@@ -1656,11 +1683,21 @@ export function createConversationViews({
             text,
             source,
             conversation.workspaceId,
-            entry.message.id,
+            messageId,
             conversation.id,
             entry.message.role === "assistant",
           );
         if (entry.message.role === "system") row.append(role);
+        if (post) {
+          const time = document.createElement("time");
+          time.className = "chat-post-time";
+          time.dateTime = post.postedAt;
+          time.textContent = new Date(post.postedAt).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          row.append(time);
+        }
         row.append(text);
         for (const question of entry.message.questions ?? []) {
           const status = questions?.wasAnswered(question)
@@ -1830,7 +1867,9 @@ export function createConversationViews({
     const queueMessages = conversation.queuedMessages ?? [];
     const claudeQueue = conversation.provider === "claude";
     const waiting = queueMessages.filter(
-      (m) => claudeQueue || m.status !== "sending" || m.steering,
+      (m) =>
+        (!window.cod.messengerPostsFixture || !m.post) &&
+        (claudeQueue || m.status !== "sending" || m.steering),
     );
     if (waiting.length) {
       const queue = document.createElement("section");

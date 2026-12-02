@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { marked } from "marked";
-import { readMessengerAnswer, readMessengerInput } from "../messenger.ts";
+import {
+  nextConversationOrder,
+  readMessengerAnswer,
+  readMessengerInput,
+} from "../messenger.ts";
 import type {
   MessengerMessage,
   ReviewApprovalProof,
@@ -161,7 +165,7 @@ export class MessengerLedger {
           coverage?.inputId
             ? { coveredInputId: coverage.inputId }
             : {}),
-          order: this.nextOrder(conversation),
+          order: nextConversationOrder(conversation),
           postedAt: new Date().toISOString(),
           ...input,
           ...(images.length ? { images } : {}),
@@ -171,17 +175,6 @@ export class MessengerLedger {
         return structuredClone(message);
       },
       { messengerImages },
-    );
-  }
-
-  private nextOrder(conversation: ConversationState) {
-    return (
-      Math.max(
-        0,
-        ...conversation.messages.map(({ order }) => order),
-        ...conversation.tools.map(({ order }) => order),
-        ...(conversation.messengerMessages ?? []).map(({ order }) => order),
-      ) + 1
     );
   }
 
@@ -219,7 +212,7 @@ export class MessengerLedger {
       callId: receipt.callId,
       turnId: turn.id,
       coveredInputId: receipt.inputId,
-      order: this.nextOrder(conversation),
+      order: nextConversationOrder(conversation),
       postedAt: receipt.postedAt,
       ...input,
     });
@@ -265,7 +258,7 @@ export class MessengerLedger {
       callId: receipt.callId,
       turnId: turn.id,
       detachedOwnerGeneration: generation,
-      order: this.nextOrder(conversation),
+      order: nextConversationOrder(conversation),
       postedAt: receipt.postedAt,
       ...input,
     });

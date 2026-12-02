@@ -431,6 +431,21 @@ body {
 .chat-message.user .message-role {
   display: none;
 }
+.chat-message.user:has(> .chat-post-time) {
+  position: relative;
+  margin-block-start: calc(var(--font-small) * 1.65 + var(--space-1));
+}
+.chat-message.user:has(> .chat-post-time) .message-text > p {
+  white-space: pre-wrap;
+}
+.chat-post-time {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: calc(100% + var(--space-1));
+  color: var(--text-muted);
+  font-size: var(--font-small);
+  white-space: nowrap;
+}
 .chat-message.system {
   color: #e5c07b;
 }
