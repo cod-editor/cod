@@ -29,6 +29,7 @@ import { menu } from "./ui/controls";
 import type { AppState, ReviewSummary } from "./types";
 import type { Invoke } from "./ui/contracts";
 import type { ReviewService } from "./reviews/index";
+import { latestUserMessageId } from "./reviews/commit-intent";
 import type { ReviewedGitFile } from "./reviews/git-source";
 import { FileTree, type ReviewFilesSource } from "./ui/files";
 type Detail = Awaited<ReturnType<ReviewService["detail"]>>;
@@ -1679,16 +1680,21 @@ export function reviewPane(
     recordRenderedReview();
   }
   function recordRenderedReview() {
-    if (!state.reviewChatCompletion) return;
     const round = detail?.rounds.find(({ id }) => id === selectedRound);
+    const origin = state.conversations.find(
+      ({ id }) => id === detail?.originConversationId,
+    );
     if (
       detail?.target.kind !== "diff" ||
+      state.remoteWorkspace?.ids.includes(detail.workspaceId) ||
+      origin?.provider !== "codex" ||
       !round ||
       !gitFile?.complete ||
       !buttons.length
     )
       return;
-    const key = `${round.id}/${round.snapshotId}/${presentationToken ?? ""}`;
+    const anchor = latestUserMessageId(origin.messages);
+    const key = `${round.id}/${round.snapshotId}/${presentationToken ?? ""}/${anchor ?? ""}`;
     if (key === recordedPresentation) return;
     requestAnimationFrame(() => {
       if (

@@ -27,7 +27,7 @@ import { providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
 import { defaultSocketPath } from "../paths";
 import {
-  reviewChatCompletionVariable,
+  reviewApprovalQuestionVariable,
   type ReviewCommitAdmission,
   type ReviewCommitIntent,
 } from "../reviews/commit-intent";
@@ -1208,7 +1208,7 @@ export class ConversationApplicationService {
           checkCompletion,
         ),
         ...(this.prepareReviewApproval && {
-          [reviewChatCompletionVariable]: "1",
+          [reviewApprovalQuestionVariable]: "1",
         }),
       },
     };
@@ -1227,9 +1227,9 @@ export class ConversationApplicationService {
         env_vars: [messengerTokenVariable],
         "env.ELECTRON_RUN_AS_NODE": "1",
         "env.COD_SOCKET_PATH": config.env.COD_SOCKET_PATH,
-        ...(config.env[reviewChatCompletionVariable] && {
-          [`env.${reviewChatCompletionVariable}`]:
-            config.env[reviewChatCompletionVariable],
+        ...(config.env[reviewApprovalQuestionVariable] && {
+          [`env.${reviewApprovalQuestionVariable}`]:
+            config.env[reviewApprovalQuestionVariable],
         }),
         enabled_tools: [messengerToolName],
         [`tools.${messengerToolName}.approval_mode`]: "approve",

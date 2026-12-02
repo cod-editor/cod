@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { ReviewService } from "../reviews";
 import { isReviewFeedbackPending } from "../reviews/delivery";
-import type { ConversationMessage, OperationRequest } from "../types";
+import type { OperationRequest } from "../types";
 import type { MessengerQuestion, ReviewApprovalTarget } from "../messenger";
 import {
   isExplicitReviewCommit,
+  latestUserMessageId,
   type ReviewCommitIntent,
 } from "../reviews/commit-intent";
 import { ApplicationStateStore } from "./state";
@@ -26,10 +27,6 @@ type ReviewConversationPort = Pick<
   | "isCurrent"
   | "requireReviewApproval"
 >;
-function latestUserMessage(messages: ConversationMessage[]) {
-  for (let index = messages.length - 1; index >= 0; index--)
-    if (messages[index].role === "user") return messages[index].id;
-}
 export class ReviewApplicationService {
   private readonly reviews: ReviewService;
   private readonly reviewDispatches = new Set<string>();
@@ -98,7 +95,7 @@ export class ReviewApplicationService {
         this.rendered.delete(conversation.id);
         return;
       }
-      const anchor = latestUserMessage(conversation.messages);
+      const anchor = latestUserMessageId(conversation.messages);
       let context = this.rendered.get(conversation.id);
       if (
         !context ||
@@ -128,14 +125,16 @@ export class ReviewApplicationService {
   async takeCommitIntent(
     request: OperationRequest,
   ): Promise<ReviewCommitIntent | undefined> {
+    const id = requiredString(request, "id");
+    if (!isExplicitReviewCommit(request.text)) {
+      this.rendered.delete(id);
+      return;
+    }
     return this.store.serialize(async () => {
-      const conversation = this.store.conversation(
-        requiredString(request, "id"),
-      );
+      const conversation = this.store.conversation(id);
       const context = this.rendered.get(conversation.id);
       this.rendered.delete(conversation.id);
       if (
-        !isExplicitReviewCommit(request.text) ||
         (Array.isArray(request.images) && request.images.length > 0) ||
         (Array.isArray(request.skills) && request.skills.length > 0) ||
         !context ||
@@ -143,7 +142,7 @@ export class ReviewApplicationService {
         context.nativeId !== conversation.nativeId ||
         context.workspaceId !== conversation.workspaceId ||
         this.store.data.activeWorkspaceId !== conversation.workspaceId ||
-        context.anchor !== latestUserMessage(conversation.messages) ||
+        context.anchor !== latestUserMessageId(conversation.messages) ||
         conversation.provider !== "codex" ||
         this.conversations.isActive(conversation.id) ||
         conversation.queuedMessages?.length ||

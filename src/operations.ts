@@ -27,7 +27,7 @@ import { FileApplicationService } from "./application/file-service";
 import { TerminalApplicationService } from "./application/terminal-service";
 import { ApplicationStateStore } from "./application/state";
 import { requiredString } from "./application/request";
-import { reviewChatCompletionEnabled } from "./reviews/commit-intent";
+import { reviewApprovalQuestionEnabled } from "./reviews/commit-intent";
 import type { BrowserWindow, Session } from "electron";
 import { desktopWorkspaceOperations, operations } from "./command-catalog";
 import type { BuildInfo } from "./build-info";
@@ -144,7 +144,7 @@ export class ApplicationOperations {
         : undefined,
       claudeApi,
       this.browserHost ? () => this.settings.claudePermissions : undefined,
-      this.browserHost && reviewChatCompletionEnabled()
+      this.browserHost && reviewApprovalQuestionEnabled()
         ? (conversation, request) =>
             this.reviews.approvalQuestion(conversation, request)
         : undefined,
@@ -374,8 +374,6 @@ export class ApplicationOperations {
   }
 
   private withDesktopState(state: AppState): AppState {
-    if (this.browserHost && reviewChatCompletionEnabled())
-      state.reviewChatCompletion = true;
     for (const conversation of state.conversations) {
       const mode = this.conversations.claudePermissionMode(conversation.id);
       if (mode) conversation.claudePermissionMode = mode;

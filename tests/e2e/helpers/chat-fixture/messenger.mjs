@@ -22,7 +22,7 @@ export function messengerStop(sessionId, turnId, active) {
 }
 
 export async function messengerCall(threadId, callId, args) {
-  const reviewFlag = "COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION";
+  const reviewFlag = "COD_EXPERIMENTAL_REVIEW_APPROVAL_QUESTION";
   const values = new Map(
     process.argv.flatMap((argument, index) => {
       if (argument !== "-c") return [];

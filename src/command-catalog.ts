@@ -1,5 +1,4 @@
 import type { OperationRequest } from "./types";
-import { reviewChatCompletionEnabled } from "./reviews/commit-intent.ts";
 
 // One catalog supplies CLI validation, help and advertised application operations.
 export const commands = {
@@ -238,9 +237,7 @@ export const trustedReviewOperations = [
 ] as const;
 export type OperationName =
   keyof typeof commands | (typeof trustedReviewOperations)[number];
-export const operations = Object.keys(commands).filter(
-  (op) => op !== "review.finish" || reviewChatCompletionEnabled(),
-);
+export const operations = Object.keys(commands);
 export const desktopWorkspaceOperations = new Set<string>([
   "workspace.connect",
   "workspace.reconnect",
@@ -250,7 +247,6 @@ export const help = `Cod local workspace CLI
 Usage: codctl OPERATION [arguments]
 
 ${Object.entries(commands)
-  .filter(([op]) => operations.includes(op))
   .map(
     ([op, flags]) =>
       `  ${op.replace(".", " ")}${flags.map((flag) => (flag.endsWith("?") ? ` [--${flag.slice(0, -1)} VALUE]` : ` --${flag} ${flag.toUpperCase().replaceAll("-", "_")}`)).join("")}`,
