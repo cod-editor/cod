@@ -159,6 +159,11 @@ export interface FileDraft {
 
 export interface ConversationTurn {
   id: string;
+  acceptedInputId?: string;
+  messengerCompletion?: {
+    inputId: string;
+    state: "covered" | "reminded" | "missing" | "unconfirmed";
+  };
   startedAt: string;
   finishedAt?: string;
   /** Observed working intervals, excluding native waiting/permission time. */

@@ -27,6 +27,99 @@ const execute = promisify(execFile);
 
 const pixel =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
+
+test("Claude native completion hook asks for a missing final inside the provider", async () => {
+  const app = new ChatApp();
+  const reason =
+    "Send the conclusion for the latest user message with send_message(final=true).";
+  const model = await loopbackModel(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    new Map([
+      [
+        reason,
+        { text: "An explicit final from the native continuation", final: true },
+      ],
+    ]),
+  );
+  try {
+    await app.prepare();
+    const executable = path.resolve(
+      "node_modules",
+      "@anthropic-ai",
+      `claude-agent-sdk-${process.platform}-${process.arch}`,
+      "claude",
+    );
+    await access(executable);
+    for (const name of [
+      "CLAUDECODE",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_VERTEX",
+      "CLAUDE_CODE_USE_FOUNDRY",
+      "ANTHROPIC_API_KEY",
+      "COD_CLAUDE_ARGS",
+    ])
+      delete app.environment[name];
+    Object.assign(app.environment, {
+      COD_TEST_MESSENGER: "1",
+      COD_TEST_MESSENGER_FINAL: "1",
+      COD_CLAUDE_EXECUTABLE: executable,
+      CLAUDE_CONFIG_DIR: path.join(app.temporary, "final-claude"),
+      ANTHROPIC_AUTH_TOKEN: "invented-final-token",
+      ANTHROPIC_BASE_URL: model.endpoint,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    });
+    await app.start();
+    const workspace = await app.create("Claude final coverage");
+    const chat = await app.cli<{ id: string; paneId: string }>(
+      "conversation",
+      "create",
+      "--workspace",
+      workspace,
+      "--provider",
+      "claude",
+      "--cwd",
+      app.folders[0],
+    );
+    await app.send(chat.id, "Invented initial reply without an explicit final");
+    const current = async () =>
+      (await app.cli<AppState>("state")).conversations.find(
+        ({ id }) => id === chat.id,
+      )!;
+    await expect
+      .poll(
+        async () => (await current()).turns?.at(-1)?.messengerCompletion?.state,
+      )
+      .toBe("covered");
+    const saved = await current();
+    expect(saved.messengerMessages).toHaveLength(1);
+    expect(saved.messengerMessages?.[0]?.coveredInputId).toBe(
+      saved.turns?.at(-1)?.acceptedInputId,
+    );
+    expect(model.messengerAnswers.some((item) => item.includes(reason))).toBe(
+      true,
+    );
+    await expect(app.pane(chat.paneId)).toContainText(
+      "An explicit final from the native continuation",
+    );
+    await expect(app.pane(chat.paneId)).not.toContainText(reason);
+    await app.send(chat.id, "Invented request whose final will remain absent");
+    await expect
+      .poll(
+        async () => (await current()).turns?.at(-1)?.messengerCompletion?.state,
+      )
+      .toBe("missing");
+    expect((await current()).messengerMessages).toHaveLength(1);
+    await expect(app.pane(chat.paneId)).not.toContainText(reason);
+  } finally {
+    await app.cleanup();
+    await model.close();
+  }
+});
+
 test("Claude native messenger keeps a pending question across a full process restart", async () => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
   const app = new WorkspaceApp();

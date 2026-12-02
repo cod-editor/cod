@@ -1,5 +1,25 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+
+export function messengerStop(sessionId, turnId, active) {
+  return JSON.parse(
+    execFileSync(
+      process.env.COD_NODE_PATH,
+      [process.env.COD_CLI_PATH, "--cod-messenger-stop"],
+      {
+        timeout: 5000,
+        encoding: "utf8",
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        input: JSON.stringify({
+          hook_event_name: "Stop",
+          session_id: sessionId,
+          turn_id: turnId,
+          stop_hook_active: active,
+        }),
+      },
+    ),
+  );
+}
 
 export async function messengerCall(threadId, callId, args) {
   const reviewFlag = "COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION";

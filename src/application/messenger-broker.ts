@@ -4,6 +4,7 @@ import type {
   MessengerQuestion,
   MessengerMessage,
   ReviewApprovalTarget,
+  MessengerStopOutput,
 } from "../messenger";
 import { MessengerLedger } from "./messenger-ledger";
 import type { ApplicationStateStore } from "./state";
@@ -11,7 +12,13 @@ import { object } from "./request";
 
 type Owner = {
   token: string;
-  session: () => { nativeId: string; provider: "codex" | "claude" };
+  session: () => {
+    nativeId: string;
+    provider: "codex" | "claude";
+    finalCoverage?: { turnId: string; inputId: string };
+    nativeTurnId?: string;
+  };
+  checkCompletion: boolean;
 };
 
 type MessengerReply = { messageId: string; answer?: MessengerAnswer };
@@ -48,11 +55,71 @@ export class MessengerBroker {
     this.ledger = new MessengerLedger(store);
   }
 
-  bind(conversationId: string, session: Owner["session"]): string {
+  bind(
+    conversationId: string,
+    session: Owner["session"],
+    checkCompletion = false,
+  ): string {
     this.release(conversationId);
     const token = randomUUID();
-    this.owners.set(conversationId, { token, session });
+    this.owners.set(conversationId, { token, session, checkCompletion });
     return token;
+  }
+
+  async stop(token: unknown, source: unknown): Promise<MessengerStopOutput> {
+    const owner = [...this.owners.entries()].find(
+      ([, candidate]) => candidate.token === token,
+    );
+    if (!owner?.[1].checkCompletion) return {};
+    const [conversationId, binding] = owner;
+    const event = object(source);
+    return this.store.change(() => {
+      if (this.owners.get(conversationId) !== binding) return {};
+      const session = binding.session();
+      const coverage = session.finalCoverage;
+      if (
+        !coverage ||
+        event.session_id !== session.nativeId ||
+        (session.provider === "codex" &&
+          (!session.nativeTurnId || event.turn_id !== session.nativeTurnId))
+      )
+        return {};
+      const conversation = this.store.conversation(conversationId);
+      const turn = conversation.turns?.at(-1);
+      if (!turn || turn.id !== coverage.turnId || turn.finishedAt) return {};
+      const { inputId } = coverage;
+      const save = (
+        state: NonNullable<typeof turn.messengerCompletion>["state"],
+      ) => {
+        turn.messengerCompletion = { inputId, state };
+      };
+      if (
+        conversation.queuedMessages?.some(
+          ({ steering }) => steering?.localTurnId === turn.id,
+        )
+      ) {
+        save("unconfirmed");
+        return {};
+      }
+      if (this.ledger.hasFinal(conversationId, turn.id, inputId)) {
+        save("covered");
+        return {};
+      }
+      if (
+        event.stop_hook_active === true ||
+        (turn.messengerCompletion?.inputId === inputId &&
+          ["reminded", "missing"].includes(turn.messengerCompletion.state))
+      ) {
+        save("missing");
+        return {};
+      }
+      save("reminded");
+      return {
+        decision: "block",
+        reason:
+          "Send the conclusion for the latest user message with send_message(final=true).",
+      };
+    });
   }
 
   hasWaiting(conversationId: string): boolean {
@@ -124,7 +191,11 @@ export class MessengerBroker {
     }
     const published = await this.ledger.publish(
       conversationId,
-      { nativeId: session.nativeId, callId },
+      {
+        nativeId: session.nativeId,
+        callId,
+        finalCoverage: session.finalCoverage,
+      },
       approval?.input ?? input,
       verify,
       approval?.target,

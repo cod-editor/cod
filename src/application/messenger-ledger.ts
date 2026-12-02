@@ -11,6 +11,7 @@ import type { ApplicationStateStore } from "./state.ts";
 export interface MessengerSource {
   nativeId: string;
   callId: string;
+  finalCoverage?: { turnId: string; inputId: string };
 }
 
 export type AnswerDelivery = NonNullable<
@@ -70,11 +71,18 @@ export class MessengerLedger {
         return structuredClone(previous);
       }
       const turn = conversation.turns?.at(-1);
+      const activeTurnId = turn?.finishedAt ? undefined : turn?.id;
+      const coverage = source.finalCoverage;
       const message = {
         id: randomUUID(),
         nativeId: source.nativeId,
         callId: source.callId,
-        turnId: turn?.finishedAt ? undefined : turn?.id,
+        turnId: activeTurnId,
+        ...(input.final &&
+        coverage?.turnId === activeTurnId &&
+        coverage?.inputId
+          ? { coveredInputId: coverage.inputId }
+          : {}),
         order:
           Math.max(
             0,
@@ -111,6 +119,19 @@ export class MessengerLedger {
       questionId: message.id,
       approvedAt: answer.submittedAt,
     };
+  }
+
+  hasFinal(conversationId: string, turnId: string, inputId: string): boolean {
+    const conversation = this.store.conversation(conversationId);
+    return (
+      conversation.messengerMessages?.some(
+        (message) =>
+          message.final &&
+          message.nativeId === conversation.nativeId &&
+          message.turnId === turnId &&
+          message.coveredInputId === inputId,
+      ) ?? false
+    );
   }
 
   answer(

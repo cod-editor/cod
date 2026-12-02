@@ -113,6 +113,7 @@ type ClaudeSessionOptions = {
   allowBypass?: boolean;
   canUseTool?: Options["canUseTool"];
   messengerMcp?: MessengerMcpConfig;
+  messengerStop?: import("./types").AdapterOptions["messengerStop"];
 };
 
 type AppliedClaudeSettings = {
@@ -228,6 +229,20 @@ export async function openClaudeSession(
       // Pass only the user model while keeping project settings and hooks isolated.
       ...(model && { settings: { model } }),
       strictMcpConfig: true,
+      ...(options.messengerStop && {
+        hooks: {
+          Stop: [
+            {
+              hooks: [
+                async (event) => {
+                  if (event.hook_event_name !== "Stop") return {};
+                  return options.messengerStop!(event);
+                },
+              ],
+            },
+          ],
+        },
+      }),
       ...(options.messengerMcp && {
         mcpServers: {
           [messengerServerName]: {

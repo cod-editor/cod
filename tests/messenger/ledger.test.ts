@@ -201,3 +201,89 @@ test("renderer approval receipts match their original Review and native session 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("a final covers only its bound user post even when the native turn is reused", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "cod-messenger-final-"),
+  );
+  const store = new ApplicationStateStore(directory);
+  const reopened = new ApplicationStateStore(directory);
+  try {
+    await store.load();
+    await store.change(() => {
+      store.data.conversations.push({
+        id: "chat",
+        nativeId: "native-chat",
+        paneId: "chat",
+        workspaceId: "workspace",
+        provider: "codex",
+        status: "working",
+        cwd: directory,
+        messages: [],
+        tools: [],
+        pendingPermissions: [],
+        turns: [{ id: "turn", startedAt: new Date().toISOString() }],
+      });
+    });
+    const ledger = new MessengerLedger(store);
+    const assertOwner = () => undefined;
+    const initial = { turnId: "turn", inputId: "first-post" };
+    const steer = { ...initial, inputId: "later-steer" };
+    const first = {
+      nativeId: "native-chat",
+      callId: "first-final",
+      finalCoverage: initial,
+    };
+    await ledger.publish(
+      "chat",
+      first,
+      { text: "First result", final: true },
+      assertOwner,
+    );
+    assert.equal(
+      ledger.hasFinal("chat", initial.turnId, initial.inputId),
+      true,
+    );
+    assert.equal(ledger.hasFinal("chat", steer.turnId, steer.inputId), false);
+    const duplicate = await ledger.publish(
+      "chat",
+      { ...first, finalCoverage: steer },
+      { text: "First result", final: true },
+      assertOwner,
+    );
+    assert.equal(duplicate.coveredInputId, initial.inputId);
+    assert.equal(ledger.hasFinal("chat", steer.turnId, steer.inputId), false);
+    await ledger.publish(
+      "chat",
+      { ...first, callId: "progress", finalCoverage: steer },
+      { text: "Still working" },
+      assertOwner,
+    );
+    await ledger.publish(
+      "chat",
+      {
+        ...first,
+        callId: "unbound",
+        finalCoverage: { ...steer, turnId: "older" },
+      },
+      { text: "Old result", final: true },
+      assertOwner,
+    );
+    assert.equal(ledger.hasFinal("chat", steer.turnId, steer.inputId), false);
+    await ledger.publish(
+      "chat",
+      { ...first, callId: "second-final", finalCoverage: steer },
+      { text: "Updated result", final: true },
+      assertOwner,
+    );
+    await reopened.load();
+    const restored = new MessengerLedger(reopened);
+    assert.equal(restored.hasFinal("chat", steer.turnId, steer.inputId), true);
+    assert.equal(restored.hasFinal("chat", "next-turn", steer.inputId), false);
+  } finally {
+    store.beginShutdown();
+    reopened.beginShutdown();
+    await Promise.all([store.close(), reopened.close()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+});

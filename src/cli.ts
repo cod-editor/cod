@@ -2,8 +2,8 @@
 import { readFile } from "node:fs/promises";
 import { invokeCommand } from "./command-client";
 import { defaultSocketPath } from "./paths";
-import { runMessengerMcp } from "./messenger-mcp";
-import { messengerMcpArgument } from "./messenger";
+import { runMessengerMcp, runMessengerStop } from "./messenger-mcp";
+import { messengerMcpArgument, messengerStopArgument } from "./messenger";
 import {
   desktopWorkspaceOperations,
   help,
@@ -27,6 +27,8 @@ async function main(): Promise<void> {
   try {
     if (process.argv[2] === messengerMcpArgument)
       return await runMessengerMcp();
+    if (process.argv[2] === messengerStopArgument)
+      return await runMessengerStop();
     const request = parseArguments(process.argv.slice(2));
     if (!request) {
       process.stdout.write(help);
