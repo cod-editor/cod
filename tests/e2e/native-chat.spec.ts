@@ -4950,6 +4950,9 @@ test("Messenger work row uses live calls and keeps counters still when Stop disa
     "git clone https://example.invalid/invented",
   );
   await expect(list).not.toContainText("Fixture detail");
+  expect(
+    Math.abs((await list.boundingBox())!.x - (await calls.boundingBox())!.x),
+  ).toBeLessThanOrEqual(1);
   await list.focus();
   await shell.page.screenshot({
     path: info.outputPath("messenger-work-calls.png"),

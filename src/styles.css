@@ -2574,6 +2574,7 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 
 .chat-work-row {
   position: relative;
+  anchor-scope: --chat-work-calls;
   display: flex;
   flex: none;
   align-items: center;
@@ -2619,9 +2620,13 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 }
 
 .chat-work-calls {
-  inset-inline: var(--space-2) auto;
-  width: max-content;
-  max-width: calc(100% - 2 * var(--space-2));
+  inset-inline: anchor(--chat-work-calls start, var(--space-2)) var(--space-2);
+  width: auto;
+  max-width: 64ch;
+}
+
+.chat-work-calls-trigger[aria-expanded="true"] {
+  anchor-name: --chat-work-calls;
 }
 
 .chat-work-calls code {
