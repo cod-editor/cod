@@ -2637,10 +2637,10 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 .review-body[data-git-review] .review-diff-comparison {
   margin-inline: var(--space-3);
 }
-.review-change-controls .review-previous-change svg {
+.review-change-controls .review-previous-file svg {
   transform: rotate(-90deg);
 }
-.review-change-controls .review-next-change svg {
+.review-change-controls .review-next-file svg {
   transform: rotate(90deg);
 }
 .review-git-source {

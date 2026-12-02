@@ -8,6 +8,8 @@ import {
   selectField,
   toolbar,
   iconButton,
+  dialogRegions,
+  dialogSurface,
 } from "./ui-kit";
 import { reviewDocument } from "./ui/review-document";
 import { formatBinding } from "./keyboard";
@@ -148,6 +150,7 @@ export function reviewPane(
   type Change = { file: string; line: number; side: "old" | "new" };
   type ChangeFocus = { signal: AbortSignal; origin: Element | null };
   let navigation: Change[] = [],
+    changedPaths: string[] = [],
     jump: (Change & { focus?: ChangeFocus }) | undefined;
   function showGitFile(
     file: string,
@@ -180,6 +183,18 @@ export function reviewPane(
         point,
         signal && { signal, origin: document.activeElement },
       );
+  }
+  function adjacentFile(direction: 1 | -1): string | undefined {
+    const path = gitPath;
+    if (!path) return direction > 0 ? changedPaths[0] : changedPaths.at(-1);
+    const matches = (file: string) => direction * fileTreeOrder(file, path) > 0;
+    if (direction > 0) return changedPaths.find(matches);
+    for (let index = changedPaths.length - 1; index >= 0; index--)
+      if (matches(changedPaths[index])) return changedPaths[index];
+  }
+  function stepFile(direction: 1 | -1) {
+    const file = adjacentFile(direction);
+    if (file) showGitFile(file);
   }
   let ranges: Range[] = [],
     buttons: HTMLButtonElement[] = [];
@@ -582,6 +597,11 @@ export function reviewPane(
   form.className = "review-comment-editor review-annotation ui-stack";
   const originLabel = document.createElement("span");
   originLabel.className = "review-origin";
+  const reviewDetails = dialogSurface("Review details");
+  const details = dialogRegions(reviewDetails, "Review details");
+  const done = uiButton("Done");
+  done.onclick = () => reviewDetails.close();
+  details.actions.append(done);
   const more = iconButton("more", "Review actions", () =>
     menu(more, [
       {
@@ -600,6 +620,35 @@ export function reviewPane(
           ]
         : []),
       { label: "Refresh round", run: () => refresh.click() },
+      ...(detail?.target.kind === "diff"
+        ? ([
+            {
+              label: "Review details",
+              run: () => reviewDetails.showModal(),
+            },
+            {
+              label: "First change",
+              disabled: !navigation.some((point) => point.file === gitPath),
+              run: () => {
+                if (gitPath) showGitFile(gitPath);
+              },
+            },
+            {
+              label: "Previous change",
+              command: "review.previousChange",
+              surface: "git-review",
+              disabled: !adjacentChange(-1),
+              run: () => stepChange(-1),
+            },
+            {
+              label: "Next change",
+              command: "review.nextChange",
+              surface: "git-review",
+              disabled: !adjacentChange(1),
+              run: () => stepChange(1),
+            },
+          ] as const)
+        : []),
       {
         label: "Changes since previous round",
         disabled: compare.disabled,
@@ -607,6 +656,7 @@ export function reviewPane(
       },
     ]),
   );
+  reviewDetails.onclose = () => more.focus({ preventScroll: true });
   const previewButton = iconButton("eye", "Preview Markdown", () => {
     if (!documentView) return;
     previewMode = documentView.toggle();
@@ -636,44 +686,32 @@ export function reviewPane(
   });
   toggleReviewFiles.setAttribute("aria-controls", filesPanel.id);
   toggleReviewFiles.setAttribute("aria-expanded", String(filesOpen));
-  const previousChange = iconButton("chevron", "Previous change", () =>
-    stepChange(-1),
+  const previousFile = iconButton("chevron", "Previous changed file", () =>
+    stepFile(-1),
   );
-  previousChange.classList.add("review-previous-change");
+  previousFile.classList.add("review-previous-file");
   host.addEventListener("cod:previous-change", (event) =>
     stepChange(-1, (event as CustomEvent<AbortSignal>).detail),
   );
-  const nextChange = iconButton("chevron", "Next change", () => stepChange(1));
-  nextChange.classList.add("review-next-change");
+  const nextFile = iconButton("chevron", "Next changed file", () =>
+    stepFile(1),
+  );
+  nextFile.classList.add("review-next-file");
   host.addEventListener("cod:next-change", (event) =>
     stepChange(1, (event as CustomEvent<AbortSignal>).detail),
   );
   function updateShortcutTitles() {
     addComment.title = shortcutTitle("review.addComment", "Add comment");
-    previousChange.title = shortcutTitle(
-      "review.previousChange",
-      "Previous change",
-    );
-    nextChange.title = shortcutTitle("review.nextChange", "Next change");
   }
   updateShortcutTitles();
   document.addEventListener("cod:keymap-changed", updateShortcutTitles);
-  const firstChange = button("First change", () => {
-    const first = navigation.find((point) => point.file === gitPath);
-    if (first) showGitFile(first.file, first);
-  });
   const position = document.createElement("span");
-  gitControls.append(
-    toggleReviewFiles,
-    previousChange,
-    position,
-    nextChange,
-    firstChange,
-  );
+  position.setAttribute("role", "status");
+  gitControls.append(toggleReviewFiles, previousFile, position, nextFile);
   header.append(context, gitControls, controls, delivery);
   sourceArea.append(status, content, form, comments, feedback, changes);
   workbench.append(filesPanel, sourceArea);
-  host.append(header, workbench);
+  host.append(header, workbench, reviewDetails);
   function chooseRound(roundId: string) {
     selectedRound = roundId;
     selection = end = 0;
@@ -716,10 +754,16 @@ export function reviewPane(
     const snapshot = detail.snapshots[round.snapshotId];
     gitControls.hidden = detail.target.kind !== "diff";
     host.toggleAttribute("data-git-review", !gitControls.hidden);
+    if (!gitControls.hidden && context.parentElement !== details.body)
+      details.body.append(context);
     filesPanel.hidden = gitControls.hidden || !filesOpen;
     const gitHunks =
       detail.target.kind === "diff" ? diffHunks(snapshot.text) : [];
     if (detail.target.kind === "diff") {
+      changedPaths = snapshot.files
+        .map(({ newPath, oldPath }) => newPath ?? oldPath)
+        .filter((file) => file !== null)
+        .sort(fileTreeOrder);
       const enteringRound = lastGitRound !== round.id;
       if (enteringRound) {
         lastGitRound = round.id;
@@ -734,10 +778,7 @@ export function reviewPane(
         gitPath =
           snapshot.files.find(({ oldPath }) => oldPath === original)?.newPath ??
           original ??
-          snapshot.files
-            .map(({ newPath, oldPath }) => newPath ?? oldPath)
-            .filter((file) => file !== null)
-            .sort(fileTreeOrder)[0];
+          changedPaths[0];
       }
       navigation = snapshot.files
         .flatMap((file, index) => {
@@ -832,13 +873,16 @@ export function reviewPane(
         select: (path) => showGitFile(path),
       };
       updateReviewTree();
-      position.textContent =
-        changeIndex >= 0 ? `${changeIndex + 1}/${navigation.length}` : "—";
-      previousChange.disabled = !adjacentChange(-1);
-      nextChange.disabled = !adjacentChange(1);
-      firstChange.disabled = !navigation.some(
-        (point) => point.file === gitPath,
+      const currentFile = gitPath ? changedPaths.indexOf(gitPath) : -1;
+      position.textContent = `${currentFile >= 0 ? currentFile + 1 : "—"}/${changedPaths.length}`;
+      position.setAttribute(
+        "aria-label",
+        currentFile < 0
+          ? `${changedPaths.length} changed files`
+          : `Changed file ${currentFile + 1} of ${changedPaths.length}`,
       );
+      previousFile.disabled = !adjacentFile(-1);
+      nextFile.disabled = !adjacentFile(1);
     }
 
     if (pending && !restored) {
@@ -1290,8 +1334,9 @@ export function reviewPane(
       (detail.target.kind === "diff" && !buttons.length);
     documentView?.setCommenting(!addComment.disabled);
     submit.textContent = round.comments.length ? "Send feedback" : "Approve";
+    const headerFocus = gitControls.hidden ? roundSelect : more;
     if (round.status !== "draft" && focused === submit)
-      roundSelect.focus({ preventScroll: true });
+      headerFocus.focus({ preventScroll: true });
     submit.disabled =
       round.status !== "draft" ||
       round.id !== detail.currentRoundId ||
@@ -1337,7 +1382,7 @@ export function reviewPane(
         }[deliveryState]
       : "";
     if (!canDeliver && focused === deliveryAction) {
-      const target = deliveryState ? deliveryText : roundSelect;
+      const target = deliveryState ? deliveryText : headerFocus;
       target.focus({ preventScroll: true });
     }
     deliveryAction.hidden = !canDeliver;

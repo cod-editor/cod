@@ -809,6 +809,21 @@ const deliveryStatus = (review: Opened) =>
 const deliveryAttempt = (review: Opened) =>
   deliveryStatus(review).getByRole("status", { name: "Delivery attempt" });
 
+async function openReviewActions(host: Locator) {
+  await host
+    .getByRole("button", { name: "Review actions", exact: true })
+    .click();
+  return shell.page.getByRole("dialog", { name: "Actions", exact: true });
+}
+
+async function openReviewDetails(host: Locator) {
+  const actions = await openReviewActions(host);
+  await actions
+    .getByRole("button", { name: "Review details", exact: true })
+    .click();
+  return host.getByRole("dialog", { name: "Review details", exact: true });
+}
+
 async function sendReviewFromKeyboard(review: Opened) {
   const send = pane(review).getByRole("button", {
     name: "Send feedback",
@@ -1219,9 +1234,11 @@ test("Overview cancels only queued feedback from a closed Git Review and preserv
     review.reviewId,
   );
   const host = pane(reopened);
-  const round = host.getByRole("combobox", { name: "Round", exact: true });
+  const details = await openReviewDetails(host);
+  const round = details.getByRole("combobox", { name: "Round", exact: true });
   await expect(round).toHaveValue(latest.currentRoundId);
   await round.selectOption(review.roundId);
+  await details.getByRole("button", { name: "Done", exact: true }).click();
   await expect(
     host.getByRole("region", { name: "Delivery status", exact: true }),
   ).toContainText("Feedback cancelled before sending");
@@ -2194,10 +2211,25 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(tree).toBeHidden();
-  await host.getByRole("button", { name: "Previous change" }).click();
+  await host.getByRole("button", { name: "Previous changed file" }).click();
   await expect(
     content.getByRole("heading", { name: "app.txt", exact: true }),
   ).toBeVisible();
+  await expect(
+    host.getByRole("status", { name: "Changed file 2 of 2" }),
+  ).toHaveText("2/2");
+  await expect(
+    host.getByRole("button", { name: "Next changed file" }),
+  ).toBeDisabled();
+  const details = await openReviewDetails(host);
+  await expect(
+    details.getByRole("combobox", { name: "Round", exact: true }),
+  ).toHaveValue(review.roundId);
+  await expect(details.getByText(/^Feedback to /)).toBeVisible();
+  await details.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(
+    host.getByRole("button", { name: "Review actions" }),
+  ).toBeFocused();
 
   await shell.page
     .getByRole("button", { name: "Toggle files", exact: true })
@@ -2333,13 +2365,19 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   const firstLine = line("src/aaa.js", 3, "Old");
   const laterLine = line("src/ccc.js", 24, "Old");
   const deletedLine = line("000-deleted.txt", 1, "Old");
-  const nextButton = host.getByRole("button", { name: "Next change" });
-  const previousButton = host.getByRole("button", { name: "Previous change" });
-  await expect(nextButton).toHaveAttribute("title", /Next change.*↓/);
-  await expect(previousButton).toHaveAttribute("title", /Previous change.*↑/);
+  const nextButton = host.getByRole("button", { name: "Next changed file" });
+  const previousButton = host.getByRole("button", {
+    name: "Previous changed file",
+  });
 
   await add(line("src/aaa.js", 3), "Discuss the saved addition");
-  await host.getByRole("button", { name: "First change" }).click();
+  const initialActions = await openReviewActions(host);
+  await expect(
+    initialActions.getByRole("button", { name: "Next change", exact: true }),
+  ).toContainText("↓");
+  await initialActions
+    .getByRole("button", { name: "First change", exact: true })
+    .click();
   await expect(firstLine).toHaveAttribute("aria-pressed", "true");
   await firstLine.focus();
   await shell.page.keyboard.press(previous);
@@ -2455,15 +2493,16 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
     path.join(shell.data, "keymap.json"),
     JSON.stringify({ "review.nextChange": ["Mod+Shift+Down"] }),
   );
-  await expect(nextButton).toHaveAttribute(
-    "title",
-    /Next change.*(?:Shift|⇧).*↓/,
-  );
   await shell.page.keyboard.press(next);
   await expect(file("aaa.js")).toHaveAttribute("aria-selected", "true");
   await expect(laterLine).toHaveCount(0);
   await shell.page.keyboard.press(`${modifier}+Shift+ArrowDown`);
   await expect(laterLine).toBeFocused();
+  const updatedActions = await openReviewActions(host);
+  await expect(
+    updatedActions.getByRole("button", { name: "Next change", exact: true }),
+  ).toContainText(/(?:Shift|⇧).*↓/);
+  await shell.page.keyboard.press("Escape");
 
   await file("aaa.js").focus();
   await file("aaa.js").press("ArrowDown");
@@ -2471,13 +2510,13 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   await file("bbb.js").press("Enter");
   await expect(file("bbb.js")).toHaveAttribute("aria-selected", "true");
   await expect(line("src/bbb.js", 1)).toHaveText(/original = 42/);
-  await host.getByRole("button", { name: "Previous change" }).click();
+  await previousButton.click();
   await expect(line("src/aaa.js", 3, "Old")).toHaveAttribute(
     "aria-pressed",
     "true",
   );
   await file("bbb.js").click();
-  await host.getByRole("button", { name: "Next change" }).click();
+  await nextButton.click();
   await expect(line("src/ccc.js", 24, "Old")).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -3655,9 +3694,13 @@ test("Cancel review leaves history and resolves waiters without delivering to a 
   ).toBeEnabled();
   await actions(diff).click();
   await cancelItem().click();
-  await expect(round(diff).locator("option:checked")).toHaveText(
-    "Round 1 (cancelled)",
-  );
+  const diffDetails = await openReviewDetails(pane(diff));
+  await expect(
+    diffDetails
+      .getByRole("combobox", { name: "Round", exact: true })
+      .locator("option:checked"),
+  ).toHaveText("Round 1 (cancelled)");
+  await diffDetails.getByRole("button", { name: "Done", exact: true }).click();
   await expect(
     pane(diff).getByRole("button", { name: "Approve", exact: true }),
   ).toBeHidden();
