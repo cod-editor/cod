@@ -52,6 +52,7 @@ const pairedDesktopOperations = new Set<string>([
   "review.submit",
   "review.deliver",
   "conversation.permission",
+  "conversation.answer-question",
   "conversation.send",
   "conversation.check-steer",
   "conversation.accept-transfer",

@@ -1434,11 +1434,18 @@ export function createConversationViews({
       ? questionHistory(conversation)
       : undefined;
     const hosting = getState().remoteWorkspace;
+    const questionUnavailable = hosting?.ids.includes(conversation.workspaceId)
+      ? !hosting.connected
+        ? "Reconnect to answer this question."
+        : !hosting.reviewAccess
+          ? "Pair this desktop to answer this question."
+          : undefined
+      : undefined;
     const canAnswer =
       conversation.provider === "codex" &&
       !conversation.handoffTerminalId &&
       !conversation.transfer &&
-      (!hosting?.ids.includes(conversation.workspaceId) || hosting.connected);
+      !questionUnavailable;
     bindHistoryNavigation(transcript, conversation.id);
     const request = historyRequests.get(conversation.id);
     const unavailable =
@@ -1616,7 +1623,13 @@ export function createConversationViews({
                 ? "Question closed"
                 : "";
           row.append(
-            renderQuestion(conversation.id, question, status, !!canAnswer),
+            renderQuestion(
+              conversation.id,
+              question,
+              status,
+              canAnswer,
+              questionUnavailable,
+            ),
           );
         }
         if (entry.message.images?.length)
