@@ -353,6 +353,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         resume: Boolean(history),
         allowBypass: this.options.claudeBypassAllowed,
         canUseTool: this.canUseTool,
+        messengerMcp: this.options.messengerMcp,
       },
       this.inputs(),
     );

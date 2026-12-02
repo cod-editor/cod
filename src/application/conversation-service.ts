@@ -25,6 +25,15 @@ import {
 import { resolveProviderExecutable } from "../provider-executables";
 import type { ClaudeApiSettings } from "./claude-api-settings";
 import { defaultSocketPath } from "../paths";
+import { MessengerBroker } from "./messenger-broker";
+import {
+  messengerMcpArgument,
+  messengerServerName,
+  messengerTokenVariable,
+  messengerToolName,
+  type MessengerMcpConfig,
+} from "../messenger";
+
 import {
   DetachedProviderAdapter,
   LocalOwnerUnavailable,
@@ -299,6 +308,7 @@ export class ConversationApplicationService {
   private resumeContexts = new Map<string, StagedHistory>();
   private readonly replays = new Set<ProviderAdapter>();
   private readonly claudeRevisions = new WeakMap<ProviderAdapter, number>();
+  private readonly messenger: MessengerBroker;
   constructor(
     private readonly store: ApplicationStateStore,
     private readonly terminals: Pick<
@@ -312,7 +322,9 @@ export class ConversationApplicationService {
     },
     private readonly claudeApi?: ClaudeApiSettings,
     private readonly claudePermissionPreference?: () => ClaudePermissionChoice,
-  ) {}
+  ) {
+    this.messenger = new MessengerBroker(store);
+  }
   selection(
     id: string,
   ): import("../providers/types").ProviderOptions["current"] {
@@ -512,6 +524,14 @@ export class ConversationApplicationService {
   }
 
   async shutdown(leaveRunning = false): Promise<void> {
+    await Promise.allSettled(
+      [...this.controllers].flatMap(([id, adapter]) =>
+        adapter.provider === "claude" && this.messenger.hasWaiting(id)
+          ? [adapter.cancel()]
+          : [],
+      ),
+    );
+    for (const id of this.controllers.keys()) this.messenger.release(id);
     for (const id of this.activeTurns) {
       const conversation = this.store.data.conversations.find(
         (item) => item.id === id,
@@ -1010,18 +1030,44 @@ export class ConversationApplicationService {
       COD_CLI_PATH: path.join(__dirname, "cli.cjs"),
       COD_NODE_PATH: process.execPath,
     };
+    let adapter: ProviderAdapter;
+    const provider = conversation.provider;
+    // Keep the tool in isolated acceptance until chat can render and answer it.
+    const messengerMcp =
+      !onEvent && process.env.COD_TEST_MESSENGER === "1" && provider !== "kimi"
+        ? this.messengerConfig(conversation.id, () => {
+            if (
+              this.controllers.get(conversation.id) !== adapter ||
+              !this.isActive(conversation.id) ||
+              !adapter.nativeId
+            )
+              throw new Error("The agent session is no longer active");
+            return { provider, nativeId: adapter.nativeId };
+          })
+        : undefined;
     const auth =
       conversation.provider === "claude" ? this.claudeApi : undefined;
     const revision = auth?.revision;
     const options = {
       cwd: conversation.cwd,
       executable: resolved.executable,
-      args: resolved.args,
+      args:
+        messengerMcp && provider === "codex"
+          ? this.codexMessengerArguments(resolved.args, messengerMcp)
+          : resolved.args,
+      messengerMcp,
       unrecordedClaudeId:
         object(conversation.metadata).unrecorded === true
           ? conversation.nativeId
           : undefined,
-      env,
+      env:
+        messengerMcp && provider === "codex"
+          ? {
+              ...env,
+              [messengerTokenVariable]:
+                messengerMcp.env[messengerTokenVariable],
+            }
+          : env,
       ...(auth && { claudeEnvironment: () => auth.environment(env) }),
       ...(conversation.provider === "claude" && {
         claudeBypassAllowed: allowClaudeBypass,
@@ -1031,9 +1077,46 @@ export class ConversationApplicationService {
         onEvent ??
         ((event: ProviderEvent) => this.providerEvent(conversation.id, event)),
     };
-    const adapter = createProviderAdapter(conversation.provider, options);
+    adapter = createProviderAdapter(conversation.provider, options);
     if (revision !== undefined) this.claudeRevisions.set(adapter, revision);
     return adapter;
+  }
+
+  private messengerConfig(
+    id: string,
+    session: Parameters<MessengerBroker["bind"]>[1],
+  ): MessengerMcpConfig {
+    return {
+      command: process.execPath,
+      args: [path.join(__dirname, "cli.cjs"), messengerMcpArgument],
+      env: {
+        ELECTRON_RUN_AS_NODE: "1",
+        COD_SOCKET_PATH: defaultSocketPath(),
+        [messengerTokenVariable]: this.messenger.bind(id, session),
+      },
+    };
+  }
+
+  private codexMessengerArguments(
+    args: string[] | undefined,
+    config: MessengerMcpConfig,
+  ): string[] {
+    const prefix = `mcp_servers.${messengerServerName}`;
+    return [
+      ...(args ?? ["app-server", "--stdio"]),
+      ...Object.entries({
+        command: config.command,
+        args: config.args,
+        env_vars: [messengerTokenVariable],
+        "env.ELECTRON_RUN_AS_NODE": "1",
+        "env.COD_SOCKET_PATH": config.env.COD_SOCKET_PATH,
+        enabled_tools: [messengerToolName],
+        [`tools.${messengerToolName}.approval_mode`]: "approve",
+      }).flatMap(([key, value]) => [
+        "-c",
+        `${prefix}.${key}=${JSON.stringify(value)}`,
+      ]),
+    ];
   }
 
   async handoffConversation(
@@ -1622,6 +1705,7 @@ export class ConversationApplicationService {
     fromQueue = false,
     trustedUi = false,
     questionId?: string,
+    answerReceipt?: (received: boolean) => void,
   ): Promise<{ id: string; status: string; messageId?: string }> {
     const conversation = this.store.conversation(requiredString(request, "id"));
     this.assertStableClaudePermissions(conversation.id);
@@ -1859,6 +1943,11 @@ export class ConversationApplicationService {
       void turn.then(
         (outcome) => {
           if (this.store.closing) return;
+          answerReceipt?.(
+            conversation.provider === "claude"
+              ? nativeAccepted
+              : outcome.status === "completed",
+          );
           if (
             outcome.status === "completed" &&
             nativeAccepted &&
@@ -1885,6 +1974,7 @@ export class ConversationApplicationService {
         },
         (error) => {
           if (this.store.closing) return;
+          answerReceipt?.(nativeAccepted);
           if (this.turnClocks.get(conversation.id)?.id !== turnId) return;
           this.finishTurn(conversation, "failed");
           this.activeTurns.delete(conversation.id);
@@ -2156,6 +2246,67 @@ export class ConversationApplicationService {
           conversation.queuedMessages?.some((message) => message.text === text);
         if (!hasAdmissionRecord) this.releaseQuestionAnswer(conversation, id);
       });
+      throw error;
+    }
+  }
+
+  private async answerMessenger(request: OperationRequest) {
+    const conversation = this.store.conversation(requiredString(request, "id"));
+    if (conversation.handoffTerminalId || conversation.transfer)
+      throw new Error("Return to the agent chat before answering");
+    const id = requiredString(request, "messageId");
+    const saved = await this.messenger.answer(
+      conversation.id,
+      id,
+      request.answer,
+    );
+    if (saved.answer?.delivery !== "recorded" || this.isActive(conversation.id))
+      return saved;
+    if (
+      !(await this.messenger.ledger.delivery(
+        conversation.id,
+        id,
+        "recorded",
+        "sending",
+      ))
+    )
+      return saved;
+    try {
+      await this.sendConversation(
+        {
+          op: "conversation.send",
+          id: conversation.id,
+          text: `Cod question answer: ${JSON.stringify({
+            questionId: id,
+            prompt: saved.question!.prompt,
+            answer: saved.answer.value,
+          })}`,
+          expectedTurn: null,
+          requireIdle: true,
+        },
+        false,
+        true,
+        id,
+        (received) => {
+          void this.messenger.ledger
+            .delivery(
+              conversation.id,
+              id,
+              "sending",
+              received ? "delivered" : "uncertain",
+            )
+            .catch(() => undefined);
+        },
+      );
+      saved.answer.delivery = "sending";
+      return saved;
+    } catch (error) {
+      await this.messenger.ledger.delivery(
+        conversation.id,
+        id,
+        "sending",
+        "recorded",
+      );
       throw error;
     }
   }
@@ -2462,6 +2613,12 @@ export class ConversationApplicationService {
         }
         conversation.status = event.state;
         if (
+          event.state === "ready" ||
+          event.state === "failed" ||
+          event.state === "closed"
+        )
+          this.messenger.cancelWaiting(id);
+        if (
           conversation.provider === "claude" &&
           conversation.queuedMessages?.length &&
           (event.state === "ready" || event.state === "working")
@@ -2575,7 +2732,29 @@ export class ConversationApplicationService {
         break;
       }
       case "tool":
-        if (!event.replay) this.mergeLiveTool(conversation, event);
+        if (!event.replay) {
+          this.mergeLiveTool(conversation, event);
+          if (
+            event.phase === "completed" &&
+            conversation.messengerMessages?.length
+          ) {
+            const details = object(event.details);
+            const codex =
+              event.provider === "codex" &&
+              details.type === "mcpToolCall" &&
+              details.server === messengerServerName &&
+              details.tool === messengerToolName;
+            const callId = codex ? details.id : details.toolCallId;
+            if (details.status === "completed" && typeof callId === "string")
+              void this.messenger
+                .acknowledge(
+                  id,
+                  callId,
+                  codex ? object(details.result).content : details.output,
+                )
+                .catch(() => undefined);
+          }
+        }
         break;
       case "permission":
         conversation.pendingPermissions.push({
@@ -2716,6 +2895,7 @@ export class ConversationApplicationService {
     removedOwner?: ConversationState["detachedOwner"],
   ): Promise<void> {
     const adapter = this.controllers.get(id);
+    this.messenger.release(id);
     if (adapter?.provider === "claude") await adapter.dispose();
     this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
     if (this.controllers.get(id) === adapter) this.controllers.delete(id);
@@ -3037,6 +3217,17 @@ export class ConversationApplicationService {
 
       case "conversation.answer-question":
         return this.answerQuestion(request);
+
+      case "conversation.messenger-call":
+        return this.messenger.call(
+          request.token,
+          request.source,
+          request.input,
+        );
+
+      case "conversation.messenger-answer":
+        if (!trustedUi) throw new Error("Answer from the chat in Cod");
+        return this.answerMessenger(request);
 
       case "conversation.check-steer":
         return this.checkSteeredMessage(request);

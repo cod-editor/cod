@@ -55,10 +55,12 @@ async function loopbackModel(
   fixtureTools: ReadonlyMap<string, string> = new Map(),
   fixtureAgents?: AgentFixture,
   fixtureBackground?: BackgroundFixture,
+  fixtureMessenger?: ReadonlyMap<string, string>,
 ) {
   let requests = 0;
   const turns: Array<{ text: string; model: string; effort?: string }> = [];
   const offeredTools = new Set<string>();
+  const messengerAnswers: string[] = [];
   let imageSent = false;
   let previousImageSent = false;
   let agentsOffered = false;
@@ -163,7 +165,31 @@ async function loopbackModel(
           }))
         : [];
     if (backgroundTools.length) backgroundOffered = true;
-    const output = [...(tool ? [tool] : []), ...agentTools, ...backgroundTools];
+    const messengerPrompt =
+      fixtureMessenger &&
+      [...fixtureMessenger.keys()].find(
+        (trigger) => text.includes(trigger) && !offeredTools.has(trigger),
+      );
+    const messenger = messengerPrompt && {
+      type: "tool_use",
+      id: "toolu_" + randomUUID().replaceAll("-", ""),
+      name: "mcp__cod_messenger__send_message",
+      input: {
+        text: "An explicit provider message",
+        question: {
+          kind: "text",
+          prompt: fixtureMessenger.get(messengerPrompt),
+        },
+      },
+    };
+    if (messengerPrompt) offeredTools.add(messengerPrompt);
+    if (fixtureMessenger) messengerAnswers.push(JSON.stringify(body.messages));
+    const output = [
+      ...(tool ? [tool] : []),
+      ...agentTools,
+      ...backgroundTools,
+      ...(messenger ? [messenger] : []),
+    ];
     const stopReason = output.length ? "tool_use" : "end_turn";
     const contentBlocks = output.length
       ? output
@@ -212,6 +238,7 @@ async function loopbackModel(
   return {
     endpoint: `http://127.0.0.1:${address.port}`,
     turns,
+    messengerAnswers,
     get requests() {
       return requests;
     },
@@ -227,6 +254,120 @@ async function loopbackModel(
     },
   };
 }
+
+test("Claude native messenger keeps a pending question across a full process restart", async () => {
+  test.skip(process.platform !== "linux", "Uses isolated native Claude");
+  const app = new WorkspaceApp();
+  const model = await loopbackModel(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    new Map([
+      ["Invented live chat question", "What did you choose?"],
+      ["Invented restart chat question", "What should happen after restart?"],
+    ]),
+  );
+  try {
+    await app.prepare();
+    const executable = path.resolve(
+      "node_modules",
+      "@anthropic-ai",
+      `claude-agent-sdk-${process.platform}-${process.arch}`,
+      "claude",
+    );
+    await access(executable);
+    for (const name of [
+      "CLAUDECODE",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_VERTEX",
+      "CLAUDE_CODE_USE_FOUNDRY",
+      "ANTHROPIC_API_KEY",
+      "COD_CLAUDE_ARGS",
+    ])
+      delete app.environment[name];
+    Object.assign(app.environment, {
+      COD_TEST_MESSENGER: "1",
+      COD_CLAUDE_EXECUTABLE: executable,
+      CLAUDE_CONFIG_DIR: path.join(app.temporary, "messenger-claude"),
+      ANTHROPIC_AUTH_TOKEN: "invented-messenger-token",
+      ANTHROPIC_BASE_URL: model.endpoint,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    });
+    await app.start();
+    const workspace = await app.create("Claude messenger fixture");
+    const chat = await app.cli<{
+      id: string;
+      paneId: string;
+      nativeId: string;
+    }>(
+      "conversation",
+      "create",
+      "--workspace",
+      workspace,
+      "--provider",
+      "claude",
+      "--cwd",
+      app.folders[0],
+    );
+    const current = async () =>
+      (await app.cli<AppState>("state")).conversations.find(
+        ({ id }) => id === chat.id,
+      )!;
+    const messages = async () => (await current()).messengerMessages ?? [];
+    const submit = (messageId: string, text: string) =>
+      app.page.evaluate((request) => window.cod.invoke(request), {
+        op: "conversation.messenger-answer",
+        id: chat.id,
+        messageId,
+        answer: { kind: "text", text },
+      });
+    const send = (text: string) =>
+      app.cli("conversation", "send", "--id", chat.id, "--text", text);
+    await send("Invented live chat question");
+    await expect.poll(async () => (await messages()).length).toBe(1);
+    const first = (await messages())[0];
+    await submit(first.id, "An answer in the active response.");
+    await expect
+      .poll(async () => (await messages())[0]?.answer?.delivery)
+      .toBe("delivered");
+    await expect.poll(async () => (await current()).status).toBe("ready");
+    expect(
+      model.messengerAnswers.some((item) =>
+        item.includes("An answer in the active response."),
+      ),
+    ).toBe(true);
+    await send("Invented restart chat question");
+    await expect.poll(async () => (await messages()).length).toBe(2);
+    const second = (await messages())[1];
+    await app.quitWithChoice("Stop");
+    const afterShutdown = model.requests;
+    await app.start();
+    expect((await current()).nativeId).toBe(chat.nativeId);
+    expect((await messages())[1]).toEqual(second);
+    expect(model.requests).toBe(afterShutdown);
+    await submit(second.id, "A recovered structured answer.");
+    await expect
+      .poll(async () => (await messages())[1]?.answer?.delivery)
+      .toBe("delivered");
+    expect(
+      model.messengerAnswers.some(
+        (item) =>
+          item.includes("A recovered structured answer.") &&
+          item.includes(second.id),
+      ),
+    ).toBe(true);
+    await submit(second.id, "A recovered structured answer.");
+    expect((await messages()).length).toBe(2);
+  } finally {
+    try {
+      await app.cleanup();
+    } finally {
+      await model.close();
+    }
+  }
+});
 
 test("Claude permission Settings apply on the first safe local send", async ({}, info) => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");

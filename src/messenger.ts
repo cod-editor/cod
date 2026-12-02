@@ -31,7 +31,16 @@ export type MessengerInput = Pick<
   "text" | "final" | "question"
 >;
 
+export const messengerServerName = "cod_messenger";
+export const messengerMcpArgument = "--cod-messenger-mcp";
+export const messengerTokenVariable = "COD_MESSENGER_OWNER";
 export const messengerToolName = "send_message";
+
+export interface MessengerMcpConfig {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
 export const messengerToolDescription =
   "Send a message to the person using Cod. Optionally ask one question. Set final only when the text gives the outcome and no answer is needed.";
 

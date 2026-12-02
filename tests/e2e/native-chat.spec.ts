@@ -62,6 +62,68 @@ const status = (id: string) => shell.inspect(id).then((chat) => chat.status);
 const text = (chat: Pick<Chat, "messages">) =>
   chat.messages.map((message) => message.text).join("\n");
 
+test("Messenger stores a native tool question and delivers its answer once across restart", async () => {
+  await shell.stop();
+  shell.environment.COD_TEST_MESSENGER = "1";
+  await shell.start();
+  const workspace = await shell.create("Messenger fixture");
+  const chat = await shell.newChat(workspace, "codex");
+  const current = async () =>
+    (await shell.cli<AppState>("state")).conversations.find(
+      ({ id }) => id === chat.id,
+    )!;
+  const messages = async () => (await current()).messengerMessages ?? [];
+  const answer = (messageId: string, text: string) =>
+    shell.page.evaluate((request) => window.cod.invoke(request), {
+      op: "conversation.messenger-answer",
+      id: chat.id,
+      messageId,
+      answer: { kind: "text", text },
+    });
+  await shell.send(chat.id, "[messenger-question] Which platform?");
+  await expect.poll(async () => (await messages()).length).toBe(1);
+  const first = (await messages())[0];
+  expect(first.question).toEqual({ kind: "text", prompt: "Which platform?" });
+  await expect(transcript(chat)).toContainText(
+    "Ordinary assistant output still visible",
+  );
+  await answer(first.id, "The fixture uses Linux.");
+  await expect
+    .poll(async () => (await messages())[0]?.answer?.delivery)
+    .toBe("delivered");
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await answer(first.id, "The fixture uses Linux.");
+
+  await shell.send(chat.id, "[messenger-question] How will you verify?");
+  await expect.poll(async () => (await messages()).length).toBe(2);
+  const second = (await messages())[1];
+  const draft = () =>
+    shell
+      .pane(chat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true });
+  await draft().fill("Unsent independent draft");
+  await shell.quitWithChoice("Stop");
+  await shell.start();
+  expect((await current()).nativeId).toBe(chat.nativeId);
+  expect((await messages())[1]).toEqual(second);
+  await expect(draft()).toHaveValue("Unsent independent draft");
+  await answer(second.id, "Use an isolated fixture.");
+  await expect
+    .poll(async () => (await messages())[1]?.answer?.delivery)
+    .toBe("delivered");
+  await expect(transcript(chat)).toContainText(
+    "Recovered messenger answer received",
+  );
+  await answer(second.id, "Use an isolated fixture.");
+  expect((await messages()).length).toBe(2);
+  await expect(draft()).toHaveValue("Unsent independent draft");
+  const continuation = (await shell.prompts()).filter((record) =>
+    JSON.stringify(record.message?.params).includes("Cod question answer:"),
+  );
+  expect(continuation).toHaveLength(1);
+  expect(JSON.stringify(continuation[0])).toContain(second.id);
+});
+
 test("Routine collaboration stays in ordered activity details through completion and reopen", async ({}, info) => {
   const workspace = await shell.create("Invented collaboration workspace");
   const chat = await shell.newChat(workspace, "codex");
