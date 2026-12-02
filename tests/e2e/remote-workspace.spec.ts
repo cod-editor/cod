@@ -30,7 +30,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ChatApp, type Chat } from "./helpers/chat-fixture/harness";
 import { modifier } from "./helpers/workspace-app";
-import type { AppState } from "../../src/types";
+import type { AppState, ConversationState } from "../../src/types";
+import { questionAnswers } from "../../src/codex-questions";
 import { invokeCommand } from "../../src/command-client";
 import { signWorkspaceReview } from "../../src/remote-workspace/review-signature";
 
@@ -3704,6 +3705,207 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     if (host?.exitCode === null) host.kill("SIGTERM");
     await exited;
     await linux.cleanup();
+  }
+});
+
+test("Paired desktop answers the installed host native Codex question once across reconnect", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  test.setTimeout(75_000);
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await desktop.prepare();
+  await linux.prepare();
+  linux.data = path.join(linux.temporary, ".local/state/cod-host");
+  linux.socket = path.join(linux.data, "cod.sock");
+  const installerShim = await writeWorkspaceHostInstallerShims(linux.temporary);
+  await writeFile(path.join(linux.temporary, "linger"), "yes\n");
+  Object.assign(linux.environment, {
+    HOME: linux.temporary,
+    PATH: installerShim + path.delimiter + linux.environment.PATH,
+    COD_DATA_DIR: linux.data,
+    COD_SOCKET_PATH: linux.socket,
+    CODEX_HOME: path.join(linux.temporary, "native-history"),
+  });
+  const replyFile = path.join(desktop.temporary, "drop-answer-reply");
+  const readChat = (id: string) =>
+    linux.cli<ConversationState>("conversation", "inspect", "--id", id);
+  const nativeAnswers = async () =>
+    (await linux.records()).flatMap(({ message }) => {
+      if (message?.method !== "turn/steer" && message?.method !== "turn/start")
+        return [];
+      const input = message.params?.input;
+      return Array.isArray(input)
+        ? input.flatMap(({ text }) =>
+            typeof text === "string" ? questionAnswers(text) : [],
+          )
+        : [];
+    });
+  const answerRequest = (id: string, questionId: string) =>
+    desktop.page.evaluate(
+      async ({ id, questionId }) => {
+        try {
+          await window.cod.invoke({
+            op: "conversation.answer-question",
+            id,
+            questionId,
+            answer: "Invented rejected answer",
+          });
+          return "unexpectedly accepted";
+        } catch (error) {
+          return String(error);
+        }
+      },
+      { id, questionId },
+    );
+
+  try {
+    execFileSync(process.execPath, ["scripts/install-workspace-host.mjs"], {
+      env: linux.environment,
+      timeout: 15_000,
+      stdio: "pipe",
+    });
+    const { id: workspace } = await linux.cli<{ id: string }>(
+      "workspace",
+      "prepare",
+      "--name",
+      "Invented question workspace",
+      "--folders",
+      JSON.stringify(linux.folders),
+    );
+    const wrongChat = await linux.newChat(workspace, "codex");
+    const chat = await linux.newChat(workspace, "codex");
+    await linux.configure({ codex: { asyncQuestionHold: true } });
+    await linux.send(chat.id, "[async-question] Prepare invented checks");
+    const questions = async () =>
+      (await readChat(chat.id)).messages.flatMap(
+        ({ questions }) => questions ?? [],
+      );
+    await expect.poll(async () => (await questions()).length).toBe(2);
+
+    await desktop.start();
+    await installWorkspaceRelay(desktop, replyFile);
+    await connectWorkspace(desktop, linux.socket);
+    const pane = desktop.pane(chat.paneId);
+    const first = pane.getByRole("form", { name: "Which test environment?" });
+    const second = pane.getByRole("form", {
+      name: "Where should the test report go?",
+    });
+    const draft = pane.getByRole("textbox", { name: "Message", exact: true });
+    const selector = desktop.page.getByRole("button", {
+      name: "Overview",
+      exact: true,
+    });
+    const [firstQuestion, secondQuestion] = await questions();
+    await expect(first.getByRole("status")).toHaveText(
+      "Pair this desktop to answer this question.",
+    );
+    await expect(
+      first.getByRole("button", { name: "Send answer" }),
+    ).toBeDisabled();
+    await desktop.page.screenshot({
+      path: info.outputPath("native-codex-question-unpaired.png"),
+    });
+    expect(await answerRequest(chat.id, firstQuestion!.id)).toContain(
+      "Pair this desktop",
+    );
+    expect(await nativeAnswers()).toHaveLength(0);
+
+    const key = path.join(desktop.temporary, "invented-question-key");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    await writeFile(
+      path.join(linux.data, "desktop-signers"),
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    expect(await answerRequest(wrongChat.id, firstQuestion!.id)).toContain(
+      "This question is no longer pending",
+    );
+    expect(await answerRequest(chat.id, "invented-stale-question")).toContain(
+      "This question is no longer pending",
+    );
+    expect((await readChat(wrongChat.id)).messages).toHaveLength(0);
+    expect(await nativeAnswers()).toHaveLength(0);
+
+    await draft.fill("Keep the unsent Linux composer draft");
+    const preview = first.getByRole("radio", { name: "Preview" });
+    await preview.check();
+    await expect(
+      first.getByRole("button", { name: "Send answer" }),
+    ).toBeEnabled();
+    await desktop.page.screenshot({
+      path: info.outputPath("native-codex-question-paired.png"),
+    });
+    await preview.press("Enter");
+    await expect(first.getByRole("status")).toHaveText("Answered");
+    await expect(draft).toHaveValue("Keep the unsent Linux composer draft");
+    await expect
+      .poll(nativeAnswers)
+      .toMatchObject([
+        { questionItemId: firstQuestion!.id, answer: "Preview" },
+      ]);
+
+    await second.getByRole("radio", { name: "Other" }).check();
+    const answer = second.getByRole("textbox", { name: "Your answer" });
+    await answer.fill("Send it to the invented report.");
+    await writeFile(replyFile, "conversation.answer-question");
+    await answer.press("Enter");
+    await expect(selector).toHaveText(
+      "Invented question workspace (invented-linux, disconnected)",
+    );
+    await expect(second.getByRole("status")).toHaveText(
+      "Reconnect to answer this question.",
+    );
+    await expect(answer).toHaveValue("Send it to the invented report.");
+    await expect(draft).toHaveValue("Keep the unsent Linux composer draft");
+    await expect.poll(nativeAnswers).toMatchObject([
+      { questionItemId: firstQuestion!.id, answer: "Preview" },
+      {
+        questionItemId: secondQuestion!.id,
+        answer: "Send it to the invented report.",
+      },
+    ]);
+
+    await desktop.command("Reconnect to Linux workspace");
+    await expect(selector).toHaveText(
+      "Invented question workspace (invented-linux)",
+    );
+    await expect(first.getByRole("status")).toHaveText("Answered");
+    await expect(second.getByRole("status")).toHaveText("Answered");
+    await expect(draft).toHaveValue("Keep the unsent Linux composer draft");
+    expect(await answerRequest(chat.id, secondQuestion!.id)).toContain(
+      "An answer was already submitted",
+    );
+    expect(await nativeAnswers()).toHaveLength(2);
+    expect((await readChat(chat.id)).nativeId).toBe(chat.nativeId);
+    expect(await desktop.prompts()).toHaveLength(0);
+  } finally {
+    try {
+      await desktop.cleanup();
+    } finally {
+      const pidFile = path.join(linux.temporary, "pid");
+      const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));
+      if (pid > 1) {
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+        await expect
+          .poll(async () => !!(await stat(linux.socket).catch(() => undefined)))
+          .toBe(false);
+      }
+      await linux.cleanup();
+    }
   }
 });
 

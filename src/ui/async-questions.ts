@@ -28,6 +28,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       status?: string;
       answer?: MessengerMessage["answer"];
       canRetry?: boolean;
+      unavailable?: string;
     } = {},
   ) {
     const form = document.createElement("form");
@@ -211,7 +212,8 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
     };
     field.disabled = !enabled || !!draft.sending;
     field.append(text, actionRow(send));
-    if (draft.error) status(draft.error, true);
+    if (state.unavailable) status(state.unavailable);
+    else if (draft.error) status(draft.error, true);
     else if (draft.sending) status("Sending answer…");
     form.onsubmit = (event) => {
       event.preventDefault();
@@ -230,6 +232,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       question: CodexQuestion,
       status: string,
       enabled: boolean,
+      unavailable?: string,
     ) {
       const options = question.options.map((label, index) => ({
         id: String(index),
@@ -259,7 +262,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
             },
             { reportError: false },
           ),
-        { status, selected: options[0]?.id },
+        { status, selected: options[0]?.id, unavailable },
       );
     },
     renderMessengerQuestion(
