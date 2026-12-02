@@ -754,8 +754,7 @@ export function reviewPane(
   const reviewDetails = dialogSurface("Review details");
   const details = dialogRegions(reviewDetails, "Review details");
   const completionLabel = document.createElement("p");
-  completionLabel.className = "review-origin";
-  details.body.append(completionLabel);
+  completionLabel.className = "review-completion-label";
   const done = uiButton("Done");
   done.onclick = () => reviewDetails.close();
   details.actions.append(done);
@@ -1593,13 +1592,13 @@ export function reviewPane(
       round.id !== detail.currentRoundId ||
       !!pending?.body.trim();
     submit.hidden = round.status !== "draft";
-    completionLabel.hidden = !round.completion;
-    completionLabel.textContent =
-      round.completion?.reason === "committed-from-chat"
-        ? "Committed from chat"
-        : round.completion
-          ? "Approved in chat"
-          : "";
+    if (round.completion) {
+      completionLabel.textContent =
+        round.completion.reason === "committed-from-chat"
+          ? "Committed from chat"
+          : "Approved in chat";
+      if (!completionLabel.isConnected) details.body.prepend(completionLabel);
+    } else completionLabel.remove();
     feedback.replaceChildren();
     if (round.submission) {
       const details = document.createElement("details");
