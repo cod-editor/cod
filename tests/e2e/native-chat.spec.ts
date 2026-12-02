@@ -374,9 +374,6 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     (await shell.cli<AppState>("state")).conversations.find(
       ({ id }) => id === chat.id,
     )!;
-  await shell.send(chat.id, "ok, commit");
-  await expect.poll(() => status(chat.id)).toBe("ready");
-  expect((await current()).reviewCommit).toBeUndefined();
   await shell.app!.evaluate(({ ipcMain }) => {
     const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
     ipcMain.removeHandler("cod:invoke");
@@ -407,6 +404,15 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
       shell.app!.evaluate(() => (globalThis as any).reviewRenderCount),
     )
     .toBe(1);
+  await shell.send(chat.id, "ok, commit");
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  expect((await current()).reviewCommit).toBeUndefined();
+  await shell.cli("review", "show", "--id", review.id);
+  await expect
+    .poll(() =>
+      shell.app!.evaluate(() => (globalThis as any).reviewRenderCount),
+    )
+    .toBeGreaterThan(1);
   const group = (await shell.workspace(workspace)).groups.find(({ paneIds }) =>
     paneIds.includes(review.paneId),
   )!;

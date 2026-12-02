@@ -134,6 +134,8 @@ export class ReviewApplicationService {
       this.rendered.delete(conversation.id);
       if (
         !isExplicitReviewCommit(request.text) ||
+        (Array.isArray(request.images) && request.images.length > 0) ||
+        (Array.isArray(request.skills) && request.skills.length > 0) ||
         !context ||
         context.snapshots.size !== 1 ||
         context.nativeId !== conversation.nativeId ||
