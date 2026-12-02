@@ -139,20 +139,24 @@ export function createWorkspaceNavigation(
     };
     if (review.status !== "draft") return remove();
     return new Promise((resolve) => {
-      let removed = false;
+      let removal: Promise<boolean> | undefined;
       const confirmation = confirmAction(
         "Remove review?",
         "This cancels the current draft round. Saved comments will stay in review history.",
         "Remove review",
-        async () => {
-          removed = await remove();
-        },
+        () => (removal = remove()),
         undefined,
         "Keep review",
       );
-      confirmation.addEventListener("close", () => resolve(removed), {
-        once: true,
-      });
+      // Native close restores focus before delivering the queued close event.
+      confirmation.addEventListener(
+        "beforetoggle",
+        () => {
+          if (removal) void removal.then(resolve, () => resolve(false));
+          else resolve(false);
+        },
+        { once: true },
+      );
     });
   }
   async function closeItem(item: NavigationItem, includePinned = false) {
