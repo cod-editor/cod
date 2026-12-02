@@ -16,6 +16,7 @@ import {
 import { rollbackState } from "../state-rollback.ts";
 import { requiredString } from "./request.ts";
 import { WorkspaceDatabase } from "./sqlite-state.ts";
+import type { ImageAttachment } from "../providers/types";
 import {
   archiveSummary,
   workspacePaneRowId,
@@ -433,7 +434,7 @@ export class ApplicationStateStore {
   }
   change<T>(
     mutation: () => T | Promise<T>,
-    options: { notify?: boolean } = {},
+    options: { notify?: boolean; messengerImages?: WorkspaceRow[] } = {},
   ): Promise<T> {
     return this.serialize(() => this.commitChange(mutation, options));
   }
@@ -462,7 +463,7 @@ export class ApplicationStateStore {
   }
   private async commitChange<T>(
     mutation: () => T | Promise<T>,
-    options: { notify?: boolean },
+    options: { notify?: boolean; messengerImages?: WorkspaceRow[] },
     layoutOnly = false,
   ): Promise<T> {
     this.data.workspaces.forEach(normalizeGroups);
@@ -512,7 +513,10 @@ export class ApplicationStateStore {
       // Display layout selections while the existing checkpoint is saved.
       // The operation and subsequent mutations still wait for that checkpoint.
       if (notify && layoutOnly) this.notify();
-      await this.persist(layoutOnly ? "layout" : "all");
+      await this.persist(
+        layoutOnly ? "layout" : "all",
+        options.messengerImages,
+      );
       if (notify && !layoutOnly) this.notify();
       return result;
     } catch (error) {
@@ -585,6 +589,7 @@ export class ApplicationStateStore {
   }
   async persist(
     scope: "all" | "layout" | "conversation" = "all",
+    messengerImages: WorkspaceRow[] = [],
   ): Promise<void> {
     const captured =
       scope === "layout" ? new Set<string>() : this.pendingConversations;
@@ -615,13 +620,35 @@ export class ApplicationStateStore {
           });
         return;
       }
-      await this.saveWorkspace(scope);
+      await this.saveWorkspace(scope, messengerImages);
     } catch (error) {
       for (const id of captured) this.scheduleConversationCheckpoint(id);
       throw error;
     }
   }
-  private async saveWorkspace(scope: "all" | "layout"): Promise<void> {
+  async readMessengerImage(
+    conversationId: string,
+    messageId: string,
+    id: string,
+  ) {
+    const message = this.conversation(conversationId).messengerMessages?.find(
+      (item) => item.id === messageId,
+    );
+    if (!message?.images?.some((image) => image.id === id))
+      throw new Error("This image is unavailable in the conversation");
+    const image = await this.database.request<ImageAttachment | undefined>({
+      operation: "read",
+      kind: "messenger-image",
+      id: JSON.stringify([conversationId, messageId, id]),
+    });
+    if (!image)
+      throw new Error("This image is unavailable in the conversation");
+    return image;
+  }
+  private async saveWorkspace(
+    scope: "all" | "layout",
+    messengerImages: WorkspaceRow[],
+  ): Promise<void> {
     const pendingArchives =
       scope === "all"
         ? (this.data.closedWorkspaces?.filter(
@@ -652,6 +679,7 @@ export class ApplicationStateStore {
         position: 0,
         body: archive,
       });
+    rows.push(...messengerImages);
     await this.database.request({ operation: "save", scope, rows });
     if (scope === "layout") return;
     for (const workspace of this.data.workspaces)

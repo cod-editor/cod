@@ -38,6 +38,7 @@ export interface MessengerMessage {
   postedAt: string;
   text: string;
   final: boolean;
+  images?: Array<{ id: string; reference: string }>;
   question?: MessengerQuestion;
   reviewApproval?: ReviewApprovalTarget;
   answer?: {

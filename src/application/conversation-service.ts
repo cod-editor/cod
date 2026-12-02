@@ -398,8 +398,15 @@ export class ConversationApplicationService {
     private readonly prepareReviewApproval?: ConstructorParameters<
       typeof MessengerBroker
     >[1],
+    readMessengerWorkspaceImage?: ConstructorParameters<
+      typeof MessengerBroker
+    >[2],
   ) {
-    this.messenger = new MessengerBroker(store, prepareReviewApproval);
+    this.messenger = new MessengerBroker(
+      store,
+      prepareReviewApproval,
+      readMessengerWorkspaceImage,
+    );
   }
   requireReviewApproval(target: ReviewApprovalTarget, questionId: string) {
     return this.messenger.ledger.requireReviewApproval(target, questionId);
@@ -3457,6 +3464,14 @@ export class ConversationApplicationService {
       case "conversation.messenger-answer":
         if (!trustedUi) throw new Error("Answer from the chat in Cod");
         return this.answerMessenger(request);
+
+      case "conversation.messenger-image":
+        if (!trustedUi) throw new Error("View the image in Cod");
+        return this.store.readMessengerImage(
+          requiredString(request, "id"),
+          requiredString(request, "message"),
+          requiredString(request, "image"),
+        );
 
       case "conversation.check-steer":
         return this.checkSteeredMessage(request);

@@ -5,6 +5,116 @@ import path from "node:path";
 import { test } from "node:test";
 import { MessengerLedger } from "../../src/application/messenger-ledger.ts";
 import { ApplicationStateStore } from "../../src/application/state.ts";
+import { openWorkspaceState } from "../support/workspace-state.ts";
+
+test("messenger commits approved image bytes with a single native call", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "cod-messenger-image-"),
+  );
+  const store = new ApplicationStateStore(directory);
+  const reopened = new ApplicationStateStore(directory);
+  const source = { nativeId: "native-first", callId: "image-call" };
+  const input = {
+    text: "![First](chart.png) ![Repeat](chart.png) `![Example](relative.png)`",
+  };
+  const image = {
+    mimeType: "image/png" as const,
+    data: "aW52ZW50ZWQ=",
+    name: "chart.png",
+  };
+  let reads = 0;
+  let sourceExists = true;
+  const readImage = async (workspace: string, file: string) => {
+    reads++;
+    assert.equal(workspace, "workspace");
+    if (!sourceExists || file !== "chart.png") throw new Error("Unavailable");
+    return image;
+  };
+  const ledger = new MessengerLedger(store, readImage);
+  const owner = () => undefined;
+  try {
+    await store.load();
+    await store.change(() => {
+      for (const id of ["first", "second"])
+        store.data.conversations.push({
+          id,
+          nativeId: `native-${id}`,
+          paneId: id,
+          workspaceId: "workspace",
+          provider: "codex",
+          status: "working",
+          cwd: directory,
+          messages: [],
+          tools: [],
+          turns: [{ id: `${id}-turn`, startedAt: new Date().toISOString() }],
+          pendingPermissions: [],
+        });
+    });
+
+    await assert.rejects(
+      ledger.publish(
+        "first",
+        source,
+        {
+          text: "![Admitted first](chart.png) ![Unavailable](missing.png)",
+        },
+        owner,
+      ),
+      /Unavailable/,
+    );
+    using db = openWorkspaceState(directory, true);
+    const savedImages = () =>
+      db
+        .prepare(
+          "SELECT count(*) AS count FROM records WHERE kind='messenger-image'",
+        )
+        .get()?.count;
+    assert.equal(savedImages(), 0);
+    assert.equal(store.conversation("first").messengerMessages, undefined);
+    assert.equal(reads, 2);
+
+    const [message, duplicate] = await Promise.all([
+      ledger.publish("first", source, input, owner),
+      ledger.publish("first", source, input, owner),
+    ]);
+    assert.deepEqual(duplicate, message);
+    assert.equal(reads, 3);
+    assert.equal(savedImages(), 1);
+    assert.equal(message.images?.length, 1);
+    const [asset] = message.images!;
+    assert.deepEqual(
+      await store.readMessengerImage("first", message.id, asset.id),
+      image,
+    );
+    await assert.rejects(
+      store.readMessengerImage("second", message.id, asset.id),
+    );
+    await assert.rejects(store.readMessengerImage("first", "other", asset.id));
+    await assert.rejects(
+      store.readMessengerImage("first", message.id, "unknown"),
+    );
+
+    sourceExists = false;
+    await reopened.load();
+    const restored = new MessengerLedger(reopened, readImage);
+    assert.deepEqual(
+      await restored.publish("first", source, input, owner),
+      message,
+    );
+    assert.deepEqual(
+      await reopened.readMessengerImage("first", message.id, asset.id),
+      image,
+    );
+    assert.equal(reads, 3);
+    assert.equal(savedImages(), 1);
+    assert.ok(!JSON.stringify(reopened.snapshot()).includes(image.data));
+  } finally {
+    store.beginShutdown();
+    reopened.beginShutdown();
+    await Promise.all([store.close(), reopened.close()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("messenger deduplicates native calls and restores the original question and answer", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cod-messenger-"));

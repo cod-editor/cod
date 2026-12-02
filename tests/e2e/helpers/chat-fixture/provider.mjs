@@ -1008,12 +1008,18 @@ function receive(message, external = false) {
   }
   const messengerQuestion =
     /^\[messenger-(question|single|multiple)\] (.*)$/.exec(prompt);
+  const messengerMedia = prompt.startsWith("[messenger-media-fixture]")
+    ? configuration().messengerMedia?.[prompt]
+    : undefined;
   const reviewApproval =
     prompt === "Can we finish reviewing these settings?" &&
     process.env.COD_TEST_REVIEW_TARGET
       ? JSON.parse(readFileSync(process.env.COD_TEST_REVIEW_TARGET, "utf8"))
       : undefined;
-  if (provider === "codex" && (messengerQuestion || reviewApproval)) {
+  if (
+    provider === "codex" &&
+    (messengerQuestion || reviewApproval || messengerMedia)
+  ) {
     const turnId = active.turnId;
     const [, format, title] = messengerQuestion ?? [];
     const question =
@@ -1036,7 +1042,10 @@ function receive(message, external = false) {
       status: "inProgress",
       arguments: reviewApproval
         ? { reviewApproval }
-        : { text: "Describe the selected platform.", question },
+        : (messengerMedia ?? {
+            text: "Describe the selected platform.",
+            question,
+          }),
     };
     text("Ordinary assistant output still visible");
     active.turn.items.push(tool);
@@ -1054,6 +1063,7 @@ function receive(message, external = false) {
       },
       (error) => {
         if (active?.turnId !== turnId) return;
+        if (messengerMedia) record("messenger-media-rejected", { prompt });
         tool.status = "failed";
         tool.error = { message: error.message };
         persist();

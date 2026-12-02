@@ -1533,6 +1533,10 @@ async function start(): Promise<void> {
       ) {
         throw new Error("Operation rejected from an untrusted renderer");
       }
+      if (request.op === "conversation.messenger-image") {
+        requireShellRenderer(event);
+        return operations.dispatch(request, true);
+      }
       if (
         request.op === "conversation.send" ||
         request.op === "review.rendered"

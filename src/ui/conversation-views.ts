@@ -712,22 +712,64 @@ export function createConversationViews({
     messageId: string,
     conversationId: string,
     assistant: boolean,
+    savedImages?: import("../messenger").MessengerMessage["images"],
   ): void {
     target.classList.add("markdown-message");
     const imageReferences = new Set<string>();
-    source = source.replace(
-      /!\[([^\]]*)\]\(([^)]+)\)/g,
-      (_match, label: string, reference: string) => {
-        if (!/^[a-z]+:/i.test(reference) || reference.startsWith("file:"))
-          imageReferences.add(reference);
-        return `[${label || reference}](${reference})`;
-      },
+    if (!savedImages)
+      source = source.replace(
+        /!\[([^\]]*)\]\(([^)]+)\)/g,
+        (_match, label: string, reference: string) => {
+          if (!/^[a-z]+:/i.test(reference) || reference.startsWith("file:"))
+            imageReferences.add(reference);
+          return `[${label || reference}](${reference})`;
+        },
+      );
+    const savedSlots: Array<{ href: string; label: string }> = [];
+    const { html, visualizations } = chatMarkdown(
+      source,
+      assistant,
+      savedImages &&
+        (({ href, text }) => {
+          const index = savedSlots.push({ href, label: text || href }) - 1;
+          return `<span data-cod-messenger-image="${index}"></span>`;
+        }),
     );
-    const { html, visualizations } = chatMarkdown(source, assistant);
     target.innerHTML = DOMPurify.sanitize(html, {
       FORBID_TAGS: ["img", "iframe", "style", "form", "input", "button"],
       FORBID_ATTR: ["style"],
     });
+    for (const slot of target.querySelectorAll<HTMLElement>(
+      "[data-cod-messenger-image]",
+    )) {
+      const saved = savedSlots[Number(slot.dataset.codMessengerImage)];
+      slot.removeAttribute("data-cod-messenger-image");
+      if (!saved) continue;
+      slot.textContent = saved.label;
+      const image = savedImages?.find(
+        ({ reference }) => reference === saved.href,
+      );
+      if (!image) continue;
+      void invoke<ChatImage>(
+        "conversation.messenger-image",
+        { id: conversationId, message: messageId, image: image.id },
+        { reportError: false },
+      ).then(
+        (value) => {
+          if (slot.isConnected)
+            slot.replaceWith(
+              imageStrip(
+                [{ ...value, name: saved.label }],
+                undefined,
+                saved.label,
+              ),
+            );
+        },
+        () => {
+          slot.title = "Image unavailable";
+        },
+      );
+    }
     const ownerWorkspace = () =>
       getState().conversations.find((item) => item.id === conversationId)
         ?.workspaceId ?? workspace;
@@ -848,6 +890,7 @@ export function createConversationViews({
   function imageStrip(
     images: ChatImage[],
     remove?: (index: number) => void,
+    captionText?: string,
   ): HTMLElement {
     const strip = document.createElement("div");
     strip.className = remove ? "composer-images" : "message-images";
@@ -885,7 +928,8 @@ export function createConversationViews({
       };
       const caption = document.createElement("span");
       caption.className = "image-reference";
-      caption.textContent = `[Image ${image.reference ?? index + 1}]`;
+      caption.textContent =
+        captionText ?? `[Image ${image.reference ?? index + 1}]`;
       preview.append(img, caption);
       item.append(preview);
       if (remove) {
@@ -1520,6 +1564,7 @@ export function createConversationViews({
               message.id,
               conversation.id,
               true,
+              message.images,
             );
           }
           row.append(text);
