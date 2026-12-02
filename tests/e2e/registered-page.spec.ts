@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { rename, symlink, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
+import { pathToFileURL } from "node:url";
 import type { AppState } from "../../src/types";
 import path from "node:path";
 import { ChatApp } from "./helpers/chat-fixture/harness";
@@ -13,6 +14,130 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => {
   await shell?.cleanup();
+});
+
+test("Local HTML uses browser controls with chat binding only for explicit forms", async ({}, info) => {
+  const workspace = await shell.create("Invented report workspace");
+  const origin = await shell.newChat(workspace, "codex");
+  const folder = shell.folders[0];
+  const file = path.join(folder, "example report.html");
+  const next = path.join(folder, "details.html");
+  await writeFile(
+    file,
+    `<!doctype html><title>Invented report</title><h1>Invented report</h1>
+     <label>Comment <input></label>
+     <button onclick="document.querySelector('output').textContent='Ready'">Preview</button>
+     <output></output><p><a href="details.html">Details</a></p>`,
+  );
+  await writeFile(
+    next,
+    "<!doctype html><title>Details</title><h1>Details</h1>",
+  );
+  const url = pathToFileURL(file).href;
+  const args = ["--workspace", workspace];
+  const plain = await shell.cli<{ paneId: string }>(
+    "browser",
+    "open",
+    ...args,
+    "--beside-conversation",
+    origin.id,
+    "--url",
+    url,
+  );
+  const plainPane = shell.pane(plain.paneId);
+  const plainAddress = plainPane.getByLabel("Address", { exact: true });
+  await expect(plainAddress).toBeVisible();
+  await expect(plainAddress).toBeEditable();
+  await expect(plainAddress).toHaveValue(url);
+  await expect(plainPane.getByRole("button", { name: "Reload" })).toBeVisible();
+  const nativePage = (location: string) =>
+    shell
+      .app!.context()
+      .pages()
+      .find((page) => page.url() === location);
+  await expect.poll(() => !!nativePage(url)).toBe(true);
+  await nativePage(url)!.getByRole("button", { name: "Preview" }).click();
+  await expect(nativePage(url)!.locator("output")).toHaveText("Ready");
+  expect(
+    await nativePage(url)!.evaluate(() => [
+      typeof (window as any).codPage,
+      typeof window.cod,
+    ]),
+  ).toEqual(["undefined", "undefined"]);
+  await shell.page.screenshot({ path: info.outputPath("ordinary-html.png") });
+
+  const openBound = () =>
+    shell.cli<{ id: string; paneId: string }>(
+      "page",
+      "open",
+      ...args,
+      "--conversation",
+      origin.id,
+      "--path",
+      file,
+    );
+  const bound = await openBound();
+  const boundPane = shell.pane(bound.paneId);
+  const address = boundPane.getByLabel("Address", { exact: true });
+  const reload = boundPane.getByRole("button", { name: "Reload" });
+  const back = boundPane.getByRole("button", { name: "Back" });
+  await expect(address).toBeVisible();
+  await expect(address).toHaveValue(url);
+  await expect(address).toHaveJSProperty("readOnly", true);
+  await expect(back).toBeDisabled();
+  await expect(reload).toBeVisible();
+  await expect(
+    boundPane.getByRole("button", { name: "Downloads" }),
+  ).toBeHidden();
+  const { url: boundUrl } = await shell.cli<{ url: string }>(
+    "browser",
+    "inspect",
+    "--id",
+    bound.id,
+  );
+  await expect.poll(() => !!nativePage(boundUrl)).toBe(true);
+  const form = nativePage(boundUrl)!;
+  const comment = form.getByLabel("Comment");
+  await comment.fill("Unsaved feedback");
+  expect(await openBound()).toEqual(bound);
+  await expect(comment).toHaveValue("Unsaved feedback");
+  expect(
+    await form.evaluate(() => typeof (window as any).codPage?.submit),
+  ).toBe("function");
+  await comment.click();
+  await shell.app!.evaluate(({ webContents }, location) => {
+    const contents = webContents
+      .getAllWebContents()
+      .find((item) => item.getURL() === location)!;
+    const modifiers: ("meta" | "control")[] = [
+      process.platform === "darwin" ? "meta" : "control",
+    ];
+    contents.sendInputEvent({ type: "keyDown", keyCode: "L", modifiers });
+    contents.sendInputEvent({ type: "keyUp", keyCode: "L", modifiers });
+  }, boundUrl);
+  await expect(address).toBeFocused();
+  await address.press("Enter");
+  await expect(comment).toHaveValue("Unsaved feedback");
+  await expect(address).toHaveValue(url);
+  await shell.page.screenshot({ path: info.outputPath("bound-html.png") });
+  await form.getByText("Details", { exact: true }).click();
+  await expect(form.getByRole("heading", { name: "Details" })).toBeVisible();
+  await expect(address).toHaveValue(pathToFileURL(next).href);
+  expect(await form.evaluate(() => typeof (window as any).codPage)).toBe(
+    "undefined",
+  );
+  await back.click();
+  await expect(
+    form.getByRole("heading", { name: "Invented report" }),
+  ).toBeVisible();
+  await expect(address).toHaveValue(url);
+  await comment.fill("Reload this page");
+  await reload.click();
+  await expect(comment).toHaveValue("");
+  expect(
+    await form.evaluate(() => typeof (window as any).codPage?.submit),
+  ).toBe("function");
+  expect(await shell.prompts()).toHaveLength(0);
 });
 
 test("Agent opens in another workspace keep the foreground composer focused", async () => {

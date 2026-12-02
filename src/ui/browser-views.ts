@@ -1,5 +1,9 @@
 import { browserLabel } from "./browser-label";
-import { isBrowserFailure, isBrowserHome } from "../browser/view-state";
+import {
+  browserAddress,
+  isBrowserFailure,
+  isBrowserHome,
+} from "../browser/view-state";
 import { actionRow, uiSwitch, icon } from "../ui-kit";
 import { isInsecureSite } from "../browser/address";
 import { createDownloadPanel } from "./browser-downloads";
@@ -501,8 +505,12 @@ export function createBrowserViews(
     const address = container.querySelector<HTMLInputElement>(
       'input[aria-label="Address"]',
     )!;
-    if (document.activeElement !== address)
-      address.value = record.url === "about:blank" ? "" : record.url;
+    const location = browserAddress(record);
+    if (
+      (address.readOnly || document.activeElement !== address) &&
+      address.value !== location
+    )
+      address.value = location;
     container.querySelector<HTMLButtonElement>(
       'button[aria-label="Back"]',
     )!.disabled = !record.canGoBack;
@@ -512,14 +520,14 @@ export function createBrowserViews(
     const browserActions = container.querySelector("browser-action-list");
     browserActions?.toggleAttribute(
       "hidden",
-      Boolean(record.temporaryCertificate),
+      Boolean(record.agentPage || record.temporaryCertificate),
     );
     if (record.nativeTabId)
       browserActions?.setAttribute("tab", String(record.nativeTabId));
     const blocking = container.querySelector<HTMLButtonElement>(
       '[aria-label="Ad blocking"]',
     )!;
-    blocking.hidden = Boolean(record.temporaryCertificate);
+    blocking.hidden = Boolean(record.agentPage || record.temporaryCertificate);
     const warning = !!(
       record.addons?.adblock.error || record.addons?.bitwarden.error
     );
@@ -680,7 +688,6 @@ export function createBrowserViews(
     container.dataset.browserPane = record.id;
     const navigation = document.createElement("form");
     navigation.className = "browser-navigation";
-    navigation.hidden = !!record.agentPage;
     for (const [label, op] of [
       ["Back", "back"],
       ["Forward", "forward"],
@@ -698,8 +705,9 @@ export function createBrowserViews(
     }
     const address = document.createElement("input");
     address.setAttribute("aria-label", "Address");
-    address.value = record.url === "about:blank" ? "" : record.url;
-    address.placeholder = "Search or enter address";
+    address.value = browserAddress(record);
+    address.readOnly = Boolean(record.agentPage);
+    if (!address.readOnly) address.placeholder = "Search or enter address";
     address.spellcheck = false;
     const insecure = document.createElement("span");
     insecure.id = `browser-insecure-${record.id}`;
@@ -711,24 +719,35 @@ export function createBrowserViews(
     zoom.setAttribute("aria-label", "Page zoom");
     zoom.hidden = true;
     navigation.append(insecure, address, zoom);
-    const suggestions = addressSuggestions(
-      address,
-      invoke,
-      (url, search) => {
-        void invoke("browser.navigate", { id: record.id, url, search }).catch(
-          () => {},
-        );
-      },
-      scheduleBrowserLayout,
-      () => {
-        const url = getState().browsers.find(
-          (item) => item.id === record.id,
-        )?.url;
-        return url === "about:blank" ? "" : (url ?? "");
-      },
-    );
-    addressLists.set(record.id, suggestions);
-    resizeObserver.observe(suggestions.element);
+    if (!address.readOnly) {
+      const suggestions = addressSuggestions(
+        address,
+        invoke,
+        (url, search) => {
+          void invoke("browser.navigate", { id: record.id, url, search }).catch(
+            () => {},
+          );
+        },
+        scheduleBrowserLayout,
+        () => {
+          const current = getState().browsers.find(
+            (item) => item.id === record.id,
+          );
+          return current ? browserAddress(current) : "";
+        },
+      );
+      addressLists.set(record.id, suggestions);
+      resizeObserver.observe(suggestions.element);
+      navigation.addEventListener("submit", () => {
+        container.querySelector(".action-error")?.remove();
+        suggestions.close();
+        void invoke("browser.navigate", {
+          id: record.id,
+          url: address.value,
+        }).catch(() => undefined);
+      });
+    }
+    navigation.addEventListener("submit", (event) => event.preventDefault());
     const blocking = paneButton("Ad blocking", async () => {
       const dialog = document.createElement("dialog");
       dialog.className = "browser-protection";
@@ -854,6 +873,7 @@ export function createBrowserViews(
       showDownloads(downloads, record.id);
     });
     downloads.type = "button";
+    downloads.hidden = Boolean(record.agentPage);
     downloads.classList.add("icon-button");
     downloads.setAttribute("aria-label", "Downloads");
     downloads.title = "Downloads";
@@ -875,15 +895,6 @@ export function createBrowserViews(
     );
     actions.setAttribute("partition", "persist:cod-browser");
     navigation.append(actions);
-    navigation.addEventListener("submit", (event) => {
-      event.preventDefault();
-      container.querySelector(".action-error")?.remove();
-      suggestions.close();
-      void invoke("browser.navigate", {
-        id: record.id,
-        url: address.value,
-      }).catch(() => undefined);
-    });
     const body = document.createElement("div");
     body.className = "pane-body browser-body";
     const content = document.createElement("div");
@@ -948,7 +959,9 @@ export function createBrowserViews(
     permissionRequests.hidden = true;
     const viewport = document.createElement("div");
     viewport.className = "browser-viewport";
-    viewport.append(suggestions.element, home.element, content, failure);
+    const suggestions = addressLists.get(record.id);
+    if (suggestions) viewport.append(suggestions.element);
+    viewport.append(home.element, content, failure);
     body.append(navigation, permissionRequests, viewport, message);
     container.append(body);
     browserPanes.set(record.id, container);

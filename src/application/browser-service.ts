@@ -29,6 +29,7 @@ import { isPlainEscape, nativeKeyInput, resolveKeybinding } from "../keyboard";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { realpath } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { app, shell, type BrowserWindow, type Session } from "electron";
 import { BrowserService, type BrowserEvent } from "../browser";
 import type { CertificateIdentity } from "../browser/temporary-certificate";
@@ -165,24 +166,47 @@ export class BrowserApplicationService {
   }
 
   private async initializeAgentPage(record: BrowserState): Promise<void> {
-    if (!this.agentPages || !record.agentPage)
+    const binding = record.agentPage;
+    if (!this.agentPages || !binding)
       throw new Error("Agent page host unavailable");
     const page = await this.agentPages.open({
       id: record.id,
       workspaceId: record.workspaceId,
-      conversationId: record.agentPage.conversationId,
-      path: record.agentPage.path,
+      conversationId: binding.conversationId,
+      path: binding.path,
     });
     record.url = page.url;
     record.error = undefined;
     record.loading = false;
     const syncSubmission = () => this.syncPageSubmission(record);
     const contents = this.agentPages.getWebContents(record.id);
+    const registered = new URL(page.url);
+    const directory = new URL(".", pathToFileURL(binding.path));
+    const syncNavigation = () => {
+      const current = new URL(contents.getURL());
+      if (
+        current.protocol === registered.protocol &&
+        current.host === registered.host
+      ) {
+        const local = new URL(directory);
+        local.pathname += current.pathname.slice(1);
+        local.search = current.search;
+        local.hash = current.hash;
+        binding.location = local.href;
+      } else binding.location = current.href;
+      record.canGoBack = contents.navigationHistory.canGoBack();
+      record.canGoForward = contents.navigationHistory.canGoForward();
+      this.store.notify();
+    };
+    contents.on("did-navigate", syncNavigation);
+    contents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+      if (isMainFrame) syncNavigation();
+    });
     contents.on("did-finish-load", syncSubmission);
     this.routeNativeKeys(contents, record.id, "agent-page");
     contents.on("focus", () => this.syncNativeFocus(contents, record.id));
     syncSubmission();
-    this.store.notify();
+    syncNavigation();
   }
 
   private agentPageWorkspace(workspaceId: string, conversationId: string) {
