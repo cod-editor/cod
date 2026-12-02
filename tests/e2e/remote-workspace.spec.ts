@@ -401,6 +401,40 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         );
       })
       .toBe(true);
+    expect(await linux.cli(...browserOpen())).toEqual(reused);
+    await expect(desktop.pane(reused.paneId)).toBeVisible();
+    const workspaceAction = (op: "workspace.close" | "workspace.reopen") =>
+      desktop.page.evaluate(({ op, id }) => window.cod.invoke({ op, id }), {
+        op,
+        id: workspace,
+      });
+    await workspaceAction("workspace.close");
+    await expect
+      .poll(async () => {
+        const current = await state();
+        return (
+          current.activeWorkspaceId !== workspace &&
+          current.closedWorkspaces?.some(
+            ({ workspace: item }) => item.id === workspace,
+          )
+        );
+      })
+      .toBe(true);
+    await expect(desktop.pane(reused.paneId)).not.toBeVisible();
+    await expect
+      .poll(
+        async () =>
+          (await state()).browsers.find((browser) => browser.id === reused.id)
+            ?.visible,
+      )
+      .toBe(false);
+    await workspaceAction("workspace.reopen");
+    await expect
+      .poll(async () => (await state()).activeWorkspaceId)
+      .toBe(workspace);
+    expect(await linux.cli(...browserOpen())).toEqual(reused);
+    await expect(desktop.pane(reused.paneId)).toBeVisible();
+    await expect.poll(() => !!nativePage()).toBe(true);
   } finally {
     if (host.exitCode === null && host.signalCode === null) {
       const exited = once(host, "exit");
