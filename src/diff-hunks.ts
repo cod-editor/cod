@@ -10,6 +10,29 @@ export interface DiffHunk {
   header: string;
   rows: DiffRow[];
 }
+
+export function splitDiffRows(rows: DiffRow[]) {
+  const aligned: Array<{ old?: DiffRow; new?: DiffRow }> = [];
+  let removed: DiffRow[] = [];
+  let added: DiffRow[] = [];
+  function flush() {
+    for (let index = 0; index < Math.max(removed.length, added.length); index++)
+      aligned.push({ old: removed[index], new: added[index] });
+    removed = [];
+    added = [];
+  }
+  for (const row of rows) {
+    if (row.kind === "removed") removed.push(row);
+    else if (row.kind === "added") added.push(row);
+    else {
+      flush();
+      aligned.push({ old: row, new: row });
+    }
+  }
+  flush();
+  return aligned;
+}
+
 export function diffHunks(text: string): DiffHunk[][] {
   const files: DiffHunk[][] = [];
   let file: DiffHunk[] | undefined, hunk: DiffHunk | undefined;

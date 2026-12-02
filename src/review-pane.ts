@@ -1,4 +1,4 @@
-import { diffHunks } from "./diff-hunks";
+import { diffHunks, splitDiffRows, type DiffRow } from "./diff-hunks";
 import { highlight, languageFor } from "./editor-highlight";
 import { isMarkdownDocument } from "./markdown-document";
 import type { MarkdownImage } from "./markdown-view";
@@ -8,8 +8,11 @@ import {
   selectField,
   toolbar,
   iconButton,
+  dialogRegions,
+  dialogSurface,
 } from "./ui-kit";
 import { reviewDocument } from "./ui/review-document";
+import { reviewTextPoint } from "./ui/review-source";
 import { formatBinding } from "./keyboard";
 import {
   isReviewCommentSave,
@@ -23,7 +26,7 @@ import type { AppState, ReviewSummary } from "./types";
 import type { Invoke } from "./ui/contracts";
 import type { ReviewService } from "./reviews/index";
 import type { ReviewedGitFile } from "./reviews/git-source";
-import type { ReviewFilesSource } from "./ui/files";
+import { FileTree, type ReviewFilesSource } from "./ui/files";
 type Detail = Awaited<ReturnType<ReviewService["detail"]>>;
 type Range = import("./reviews/snapshots").Range;
 type Submission = NonNullable<Detail["rounds"][number]["submission"]>;
@@ -63,10 +66,6 @@ function fileTreeOrder(left: string, right: string): number {
 }
 
 const updates = new WeakMap<HTMLElement, (state: AppState) => void>();
-const fileTrees = new WeakMap<HTMLElement, ReviewFilesSource>();
-export function reviewFileTree(element?: HTMLElement | null) {
-  if (element) return fileTrees.get(element);
-}
 export function updateReview(element: HTMLElement, state: AppState) {
   updates.get(element)?.(state);
 }
@@ -75,7 +74,6 @@ export function reviewPane(
   paneId: string,
   initial: AppState,
   invoke: Invoke,
-  filesChanged: (source: ReviewFilesSource) => void,
   openLink: (document: string, href: string) => void,
 ): HTMLElement {
   const host = document.createElement("div");
@@ -141,6 +139,7 @@ export function reviewPane(
   let documentView: ReturnType<typeof reviewDocument> | undefined;
   let documentSnapshot = "";
   let previewMode = readPreference<boolean>(`review-preview.${id}`, false);
+  let splitView = readPreference<boolean>(`review-split.${id}`, false);
   let shownError = false;
   let diskTimer: ReturnType<typeof setTimeout> | undefined;
   let diffAnchors: Array<{ old?: Range; new?: Range }> = [];
@@ -150,9 +149,13 @@ export function reviewPane(
     gitError = "",
     changeIndex = -1,
     lastGitRound = "";
+  let deletingGitComment:
+    | { id: string; roundId: string; anchor: Range; focused: Element }
+    | undefined;
   type Change = { file: string; line: number; side: "old" | "new" };
   type ChangeFocus = { signal: AbortSignal; origin: Element | null };
   let navigation: Change[] = [],
+    changedPaths: string[] = [],
     jump: (Change & { focus?: ChangeFocus }) | undefined;
   function showGitFile(
     file: string,
@@ -165,7 +168,7 @@ export function reviewPane(
     jump = point && { ...point, focus };
     changeIndex = point ? navigation.indexOf(point) : -1;
     draw();
-    if (!point) host.scrollTop = 0;
+    if (!point) sourceArea.scrollTop = 0;
   }
   function adjacentChange(direction: 1 | -1): Change | undefined {
     if (changeIndex >= 0) return navigation[changeIndex + direction];
@@ -186,8 +189,36 @@ export function reviewPane(
         signal && { signal, origin: document.activeElement },
       );
   }
+  function adjacentFile(direction: 1 | -1): string | undefined {
+    const path = gitPath;
+    if (!path) return direction > 0 ? changedPaths[0] : changedPaths.at(-1);
+    const matches = (file: string) => direction * fileTreeOrder(file, path) > 0;
+    if (direction > 0) return changedPaths.find(matches);
+    for (let index = changedPaths.length - 1; index >= 0; index--)
+      if (matches(changedPaths[index])) return changedPaths[index];
+  }
+  function stepFile(direction: 1 | -1) {
+    const file = adjacentFile(direction);
+    if (file) showGitFile(file);
+  }
   let ranges: Range[] = [],
     buttons: HTMLButtonElement[] = [];
+  function pickDiffLayout(split: boolean) {
+    if (split === splitView) return;
+    const active = ranges[end];
+    if (gitPath && active?.side)
+      jump = { file: gitPath, line: active.endLine, side: active.side };
+    splitView = split;
+    writePreference(`review-split.${id}`, splitView);
+    draw();
+  }
+  function selectedLine(index: number, anchor = ranges[index]) {
+    return (
+      index >= Math.min(selection, end) &&
+      index <= Math.max(selection, end) &&
+      (!splitView || anchor?.side === ranges[selection]?.side)
+    );
+  }
   const header = toolbar(),
     content = region("Review content"),
     comments = region("Draft comments"),
@@ -195,6 +226,49 @@ export function reviewPane(
     delivery = region("Delivery status"),
     changes = region("Document changes"),
     status = document.createElement("div");
+  const workbench = document.createElement("div");
+  workbench.className = "review-workbench";
+  const sourceArea = document.createElement("div");
+  sourceArea.className = "review-source-area";
+  const filesPanel = document.createElement("aside");
+  filesPanel.className = "review-files-panel";
+  filesPanel.id = `review-files-${paneId}`;
+  filesPanel.hidden = true;
+  const filesMode = select("Review file filter");
+  filesMode.append(
+    new Option("Changed files", "changed"),
+    new Option("All files", "all"),
+  );
+  const filesList = document.createElement("div");
+  filesList.className = "review-files-list";
+  const filesTree = new FileTree(filesList, invoke);
+  let reviewFiles: ReviewFilesSource | undefined;
+  let filesOpen = true;
+  function updateReviewTree() {
+    const source = reviewFiles;
+    if (!source || !filesOpen) return;
+    const changedOnly = filesMode.value === "changed";
+    filesTree.update(undefined, {
+      ...source,
+      key: JSON.stringify([source.key, filesMode.value]),
+      list: async (path) => {
+        const entries = await source.list(path);
+        return changedOnly
+          ? entries.filter(
+              (entry) =>
+                source.changes.has(entry.path) ||
+                source.changedFolders.has(entry.path),
+            )
+          : entries;
+      },
+    });
+  }
+  filesMode.onchange = updateReviewTree;
+  const treeControls = toolbar(selectField(filesMode));
+  treeControls.classList.add("review-files-controls");
+  filesPanel.append(treeControls, filesList);
+  const sourceViewport = () =>
+    host.hasAttribute("data-git-review") ? sourceArea : host;
   status.setAttribute("role", "status");
   content.className = "review-content";
   const deliveryText = document.createElement("p");
@@ -254,6 +328,7 @@ export function reviewPane(
   const roundSelect = select("Round");
   const form = document.createElement("div"),
     formHeading = document.createElement("div"),
+    gitDraftQuote = document.createElement("blockquote"),
     input = document.createElement("textarea");
   formHeading.className = "review-comment-heading";
   input.setAttribute("aria-label", "Comment");
@@ -262,6 +337,7 @@ export function reviewPane(
   const save = button("Save comment", async () => {
     if (!detail || staleEditor || savingComment) return;
     savingComment = true;
+    const edited = editing;
     let restoreSelection = form.contains(document.activeElement);
     const movedFocus = (event: FocusEvent) => {
       if (
@@ -289,13 +365,25 @@ export function reviewPane(
       editing = undefined;
       input.value = "";
       await reload();
-      if (restoreSelection) focusSelection();
+      if (restoreSelection && !focusGitComment(edited)) focusSelection();
       status.textContent = "";
     } finally {
       document.removeEventListener("focusin", movedFocus, true);
       savingComment = false;
     }
   });
+  const cancel = button("Cancel comment", () => {
+    const edited = editing;
+    forget();
+    editing = undefined;
+    form.hidden = true;
+    shownError = false;
+    status.textContent = "";
+    draw();
+    if (!focusGitComment(edited)) focusSelection();
+  });
+  cancel.setAttribute("aria-label", "Cancel comment");
+  save.setAttribute("aria-label", "Save comment");
   const saveShortcut = formatBinding(
     { code: "Enter", mod: true, surfaces: ["review"] },
     keyboardPlatform,
@@ -311,21 +399,7 @@ export function reviewPane(
     event.stopPropagation();
     if (!event.repeat) save.click();
   });
-  form.append(
-    formHeading,
-    input,
-    actionRow(
-      button("Cancel comment", () => {
-        forget();
-        form.hidden = true;
-        shownError = false;
-        status.textContent = "";
-        draw();
-        focusSelection();
-      }),
-      save,
-    ),
-  );
+  form.append(formHeading, input, actionRow(cancel, save));
   input.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !event.isComposing) {
       event.preventDefault();
@@ -384,7 +458,9 @@ export function reviewPane(
     save.disabled = false;
     restored = true;
     remember(
-      documentView ? textRange : (existingComment?.anchor ?? selectedRange()),
+      documentView
+        ? textRange
+        : (existingComment?.anchor ?? anchor ?? selectedRange()),
     );
     form.hidden = false;
     formHeading.textContent = editing ? "Edit comment" : "Add comment";
@@ -398,7 +474,7 @@ export function reviewPane(
               .comments.find((c) => c.id === commentId)!.anchor
           : selectedRange(),
       );
-    else buttons[end]?.after(form);
+    else draw();
     input.focus();
   }
   input.addEventListener("input", () => {
@@ -416,6 +492,15 @@ export function reviewPane(
     line.focus({ preventScroll: true });
     delete line.dataset.rangeMove;
   }
+  function focusGitComment(commentId?: string) {
+    if (!commentId) return false;
+    const item = host.querySelector<HTMLElement>(
+      `.review-inline-git-comment[data-comment-id="${CSS.escape(commentId)}"]`,
+    );
+    if (!item) return false;
+    item.focus({ preventScroll: true });
+    return true;
+  }
   function selectedRange(): Range {
     if (documentView) {
       const range = textRange ?? documentView.capture();
@@ -423,11 +508,20 @@ export function reviewPane(
       return range;
     }
     if (diffAnchors.length) {
-      const rows = diffAnchors.slice(
+      const fragment = captureGitSelection();
+      if (fragment) return fragment;
+      let rows = diffAnchors.slice(
         Math.min(selection, end),
         Math.max(selection, end) + 1,
       );
-      const side = rows.some((row) => !row.new) ? "old" : "new";
+      const side = splitView
+        ? ranges[selection]?.side
+        : rows.some((row) => !row.new)
+          ? "old"
+          : "new";
+      if (!side || (splitView && ranges[end]?.side !== side))
+        throw new Error("Select consecutive lines on the same file and side");
+      if (splitView) rows = rows.filter((row) => row[side]);
       if (
         !rows.length ||
         rows.some(
@@ -445,6 +539,103 @@ export function reviewPane(
     if (!a || !b || a.path !== b.path || a.side !== b.side)
       throw new Error("Select lines on the same file and side");
     return { ...a, endLine: b.endLine };
+  }
+  function gitAnchorIndex(anchor: Range) {
+    const side = anchor.side;
+    return side
+      ? diffAnchors.findIndex(
+          (row) =>
+            row[side]?.endLine === anchor.endLine &&
+            row[side]?.path === anchor.path,
+        )
+      : -1;
+  }
+  function captureGitSelection(): Range | undefined {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const selected = selection.getRangeAt(0);
+    const point = (node: Node, offset: number) => {
+      const text = (
+        node instanceof Element ? node : node.parentElement
+      )?.closest<HTMLElement>(".review-git-text");
+      if (!text || !content.contains(text)) return undefined;
+      const index = buttons.indexOf(text.parentElement as HTMLButtonElement);
+      const anchor = ranges[index];
+      if (!anchor?.side) return undefined;
+      const prefix = document.createRange();
+      prefix.selectNodeContents(text);
+      prefix.setEnd(node, offset);
+      return { anchor, column: prefix.toString().length };
+    };
+    const first = point(selected.startContainer, selected.startOffset);
+    const last = point(selected.endContainer, selected.endOffset);
+    if (!first || !last) return;
+    if (
+      first.anchor.side !== last.anchor.side ||
+      first.anchor.path !== last.anchor.path
+    )
+      throw new Error("Select a text fragment on the same file and side");
+    return {
+      ...first.anchor,
+      endLine: last.anchor.endLine,
+      columns: { start: first.column, end: last.column },
+    };
+  }
+  const gitMarks: globalThis.Range[] = [];
+  function clearGitMarks() {
+    const mark = CSS.highlights?.get("cod-review-git-anchor");
+    if (!mark) return;
+    for (const range of gitMarks.splice(0)) mark.delete(range);
+    if (!mark.size) CSS.highlights.delete("cod-review-git-anchor");
+  }
+  function gitSourceFragments(anchor: Range) {
+    if (!anchor.columns || !anchor.side) return [];
+    const { side, columns } = anchor;
+    const fragments: globalThis.Range[] = [];
+    for (let index = 0; index < diffAnchors.length; index++) {
+      const line = diffAnchors[index][side];
+      if (
+        !line ||
+        line.path !== anchor.path ||
+        line.startLine < anchor.startLine ||
+        line.endLine > anchor.endLine
+      )
+        continue;
+      const text =
+        buttons[index].querySelector<HTMLElement>(".review-git-text")!;
+      const start = reviewTextPoint(
+        text,
+        line.startLine === anchor.startLine ? columns.start : 0,
+      );
+      const end = reviewTextPoint(
+        text,
+        line.endLine === anchor.endLine ? columns.end : text.textContent.length,
+      );
+      const fragment = document.createRange();
+      fragment.setStart(start.node, start.offset);
+      fragment.setEnd(end.node, end.offset);
+      fragments.push(fragment);
+    }
+    return fragments;
+  }
+  function markGitAnchor(fragments: globalThis.Range[]) {
+    if (!fragments.length || !CSS.highlights) return;
+    const mark = CSS.highlights.get("cod-review-git-anchor") ?? new Highlight();
+    for (const fragment of fragments) mark.add(fragment);
+    gitMarks.push(...fragments);
+    CSS.highlights.set("cod-review-git-anchor", mark);
+  }
+  function showGitDraftQuote(anchor?: Range) {
+    const fragments = anchor ? gitSourceFragments(anchor) : [];
+    if (!fragments.length) {
+      gitDraftQuote.remove();
+      return;
+    }
+    gitDraftQuote.textContent = fragments
+      .map((fragment) => fragment.toString())
+      .join("\n");
+    formHeading.after(gitDraftQuote);
+    markGitAnchor(fragments);
   }
   host.addEventListener("cod:add-comment", () => {
     const round = detail?.rounds.find((r) => r.id === selectedRound);
@@ -544,6 +735,11 @@ export function reviewPane(
   form.className = "review-comment-editor review-annotation ui-stack";
   const originLabel = document.createElement("span");
   originLabel.className = "review-origin";
+  const reviewDetails = dialogSurface("Review details");
+  const details = dialogRegions(reviewDetails, "Review details");
+  const done = uiButton("Done");
+  done.onclick = () => reviewDetails.close();
+  details.actions.append(done);
   const more = iconButton("more", "Review actions", () =>
     menu(more, [
       {
@@ -562,6 +758,45 @@ export function reviewPane(
           ]
         : []),
       { label: "Refresh round", run: () => refresh.click() },
+      ...(detail?.target.kind === "diff"
+        ? ([
+            {
+              label: "Review details",
+              run: () => reviewDetails.showModal(),
+            },
+            {
+              label: "Inline",
+              selected: !splitView,
+              run: () => pickDiffLayout(false),
+            },
+            {
+              label: "Split",
+              selected: splitView,
+              run: () => pickDiffLayout(true),
+            },
+            {
+              label: "First change",
+              disabled: !navigation.some((point) => point.file === gitPath),
+              run: () => {
+                if (gitPath) showGitFile(gitPath);
+              },
+            },
+            {
+              label: "Previous change",
+              command: "review.previousChange",
+              surface: "git-review",
+              disabled: !adjacentChange(-1),
+              run: () => stepChange(-1),
+            },
+            {
+              label: "Next change",
+              command: "review.nextChange",
+              surface: "git-review",
+              disabled: !adjacentChange(1),
+              run: () => stepChange(1),
+            },
+          ] as const)
+        : []),
       {
         label: "Changes since previous round",
         disabled: compare.disabled,
@@ -569,6 +804,7 @@ export function reviewPane(
       },
     ]),
   );
+  reviewDetails.onclose = () => more.focus({ preventScroll: true });
   const previewButton = iconButton("eye", "Preview Markdown", () => {
     if (!documentView) return;
     previewMode = documentView.toggle();
@@ -590,36 +826,40 @@ export function reviewPane(
   controls.append(more, previewButton, submit);
   const gitControls = document.createElement("div");
   gitControls.className = "review-change-controls";
-  const previousChange = iconButton("chevron", "Previous change", () =>
-    stepChange(-1),
+  const toggleReviewFiles = iconButton("folder", "Review files", () => {
+    filesOpen = !filesOpen;
+    filesPanel.hidden = !filesOpen;
+    toggleReviewFiles.setAttribute("aria-expanded", String(filesOpen));
+    updateReviewTree();
+  });
+  toggleReviewFiles.setAttribute("aria-controls", filesPanel.id);
+  toggleReviewFiles.setAttribute("aria-expanded", String(filesOpen));
+  const previousFile = iconButton("chevron", "Previous changed file", () =>
+    stepFile(-1),
   );
-  previousChange.classList.add("review-previous-change");
+  previousFile.classList.add("review-previous-file");
   host.addEventListener("cod:previous-change", (event) =>
     stepChange(-1, (event as CustomEvent<AbortSignal>).detail),
   );
-  const nextChange = iconButton("chevron", "Next change", () => stepChange(1));
-  nextChange.classList.add("review-next-change");
+  const nextFile = iconButton("chevron", "Next changed file", () =>
+    stepFile(1),
+  );
+  nextFile.classList.add("review-next-file");
   host.addEventListener("cod:next-change", (event) =>
     stepChange(1, (event as CustomEvent<AbortSignal>).detail),
   );
   function updateShortcutTitles() {
     addComment.title = shortcutTitle("review.addComment", "Add comment");
-    previousChange.title = shortcutTitle(
-      "review.previousChange",
-      "Previous change",
-    );
-    nextChange.title = shortcutTitle("review.nextChange", "Next change");
   }
   updateShortcutTitles();
   document.addEventListener("cod:keymap-changed", updateShortcutTitles);
-  const firstChange = button("First change", () => {
-    const first = navigation.find((point) => point.file === gitPath);
-    if (first) showGitFile(first.file, first);
-  });
   const position = document.createElement("span");
-  gitControls.append(previousChange, position, nextChange, firstChange);
+  position.setAttribute("role", "status");
+  gitControls.append(toggleReviewFiles, previousFile, position, nextFile);
   header.append(context, gitControls, controls, delivery);
-  host.append(header, status, content, form, comments, feedback, changes);
+  sourceArea.append(status, content, form, comments, feedback, changes);
+  workbench.append(filesPanel, sourceArea);
+  host.append(header, workbench, reviewDetails);
   function chooseRound(roundId: string) {
     selectedRound = roundId;
     selection = end = 0;
@@ -641,7 +881,8 @@ export function reviewPane(
     const focusedSource = focused?.matches(
       ".review-source-editor, .review-markdown",
     );
-    const { scrollTop, scrollLeft } = host;
+    const { scrollTop, scrollLeft } = sourceViewport();
+    clearGitMarks();
     const round =
       detail.rounds.find((r) => r.id === selectedRound) ??
       detail.rounds.at(-1)!;
@@ -662,9 +903,18 @@ export function reviewPane(
     const snapshot = detail.snapshots[round.snapshotId];
     gitControls.hidden = detail.target.kind !== "diff";
     host.toggleAttribute("data-git-review", !gitControls.hidden);
+    cancel.textContent = gitControls.hidden ? "Cancel comment" : "Cancel";
+    save.textContent = gitControls.hidden ? "Save comment" : "Save";
+    if (!gitControls.hidden && context.parentElement !== details.body)
+      details.body.append(context);
+    filesPanel.hidden = gitControls.hidden || !filesOpen;
     const gitHunks =
       detail.target.kind === "diff" ? diffHunks(snapshot.text) : [];
     if (detail.target.kind === "diff") {
+      changedPaths = snapshot.files
+        .map(({ newPath, oldPath }) => newPath ?? oldPath)
+        .filter((file) => file !== null)
+        .sort(fileTreeOrder);
       const enteringRound = lastGitRound !== round.id;
       if (enteringRound) {
         lastGitRound = round.id;
@@ -679,10 +929,7 @@ export function reviewPane(
         gitPath =
           snapshot.files.find(({ oldPath }) => oldPath === original)?.newPath ??
           original ??
-          snapshot.files
-            .map(({ newPath, oldPath }) => newPath ?? oldPath)
-            .filter((file) => file !== null)
-            .sort(fileTreeOrder)[0];
+          changedPaths[0];
       }
       navigation = snapshot.files
         .flatMap((file, index) => {
@@ -739,13 +986,20 @@ export function reviewPane(
         gitFile = undefined;
       }
       const changes = new Map<string, string>();
+      const changedFolders = new Set<string>();
       for (const { oldPath, newPath } of snapshot.files) {
         const path = newPath ?? oldPath;
-        if (path)
-          changes.set(
-            path,
-            !oldPath ? "A" : !newPath ? "D" : oldPath === newPath ? "M" : "R",
-          );
+        if (!path) continue;
+        changes.set(
+          path,
+          !oldPath ? "A" : !newPath ? "D" : oldPath === newPath ? "M" : "R",
+        );
+        let parent = path.slice(0, path.lastIndexOf("/")) || "/";
+        while (parent.length >= root.length && !changedFolders.has(parent)) {
+          changedFolders.add(parent);
+          if (parent === root) break;
+          parent = parent.slice(0, parent.lastIndexOf("/")) || "/";
+        }
       }
       const commentsByFile = new Map<string, number>();
       for (const comment of round.comments) {
@@ -754,11 +1008,12 @@ export function reviewPane(
             ?.newPath ?? comment.anchor.path;
         commentsByFile.set(path, (commentsByFile.get(path) ?? 0) + 1);
       }
-      const files: ReviewFilesSource = {
+      reviewFiles = {
         key: JSON.stringify([id, round.id, snapshot.id]),
         root,
         selected: gitPath,
         changes,
+        changedFolders,
         comments: commentsByFile,
         list: (path) =>
           invoke(
@@ -768,15 +1023,17 @@ export function reviewPane(
           ),
         select: (path) => showGitFile(path),
       };
-      fileTrees.set(host, files);
-      filesChanged(files);
-      position.textContent =
-        changeIndex >= 0 ? `${changeIndex + 1}/${navigation.length}` : "—";
-      previousChange.disabled = !adjacentChange(-1);
-      nextChange.disabled = !adjacentChange(1);
-      firstChange.disabled = !navigation.some(
-        (point) => point.file === gitPath,
+      updateReviewTree();
+      const currentFile = gitPath ? changedPaths.indexOf(gitPath) : -1;
+      position.textContent = `${currentFile >= 0 ? currentFile + 1 : "—"}/${changedPaths.length}`;
+      position.setAttribute(
+        "aria-label",
+        currentFile < 0
+          ? `${changedPaths.length} changed files`
+          : `Changed file ${currentFile + 1} of ${changedPaths.length}`,
       );
+      previousFile.disabled = !adjacentFile(-1);
+      nextFile.disabled = !adjacentFile(1);
     }
 
     if (pending && !restored) {
@@ -861,71 +1118,94 @@ export function reviewPane(
         name: string,
         range: Range,
         highlightSource: boolean,
+        parent = sourceRows,
       ) {
         const index = buttons.length;
         const line = document.createElement("button");
         line.type = "button";
         line.tabIndex = index === end ? 0 : -1;
         line.className = "review-line";
-        line.textContent = prefix + text;
+        const source = document.createElement("span");
+        source.className = "review-git-text";
+        source.textContent = text;
+        line.append(prefix, source);
         if (highlightSource && range.path && text.length <= 4_000) {
           const language = languageFor(range.path);
           if (language !== "plaintext") {
-            const source = document.createElement("span");
             // The shared highlighter escapes source text. Keep the original
             // row if the HTML parser normalizes any source characters.
             source.innerHTML = highlight(text, language);
-            if (source.childElementCount && source.textContent === text)
-              line.replaceChildren(prefix, source);
+            if (source.textContent !== text) source.textContent = text;
           }
         }
         line.setAttribute("aria-label", name);
-        line.setAttribute(
-          "aria-pressed",
-          String(
-            index >= Math.min(selection, end) &&
-              index <= Math.max(selection, end),
-          ),
-        );
+        line.setAttribute("aria-pressed", String(selectedLine(index, range)));
         ranges.push(range);
         buttons.push(line);
         line.addEventListener("focus", () => {
           for (const item of buttons) item.tabIndex = item === line ? 0 : -1;
-          if (!line.dataset.rangeMove) selection = end = index;
+          if (!line.dataset.rangeMove) {
+            selection = end = index;
+            if (splitView)
+              buttons.forEach((button, current) =>
+                button.setAttribute("aria-pressed", String(current === index)),
+              );
+          }
         });
         line.addEventListener("keydown", (event) => {
           if (event.isComposing) return;
+          if (splitView && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+            const side = event.key === "ArrowLeft" ? "old" : "new";
+            if (side === range.side || event.shiftKey) return;
+            event.preventDefault();
+            line
+              .closest(".review-split-row")
+              ?.querySelector<HTMLButtonElement>(
+                `[data-review-side="${side}"] > .review-line`,
+              )
+              ?.focus();
+            return;
+          }
           if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
             event.preventDefault();
-            const next = Math.max(
-              0,
-              Math.min(
-                buttons.length - 1,
+            const direction =
+              event.key === "Home" || event.key === "ArrowUp" ? -1 : 1;
+            const whole = event.key === "Home" || event.key === "End";
+            let next = index;
+            for (
+              let candidate =
                 event.key === "Home"
                   ? 0
                   : event.key === "End"
                     ? buttons.length - 1
-                    : index + (event.key === "ArrowDown" ? 1 : -1),
-              ),
-            );
+                    : index + direction;
+              candidate >= 0 && candidate < buttons.length;
+              candidate += whole ? -direction : direction
+            ) {
+              if (!splitView || ranges[candidate].side === range.side) {
+                next = candidate;
+                break;
+              }
+            }
             if (event.shiftKey) end = next;
             else selection = end = next;
             buttons[next].dataset.rangeMove = "true";
             buttons[next].focus();
             delete buttons[next].dataset.rangeMove;
             buttons.forEach((b, i) =>
-              b.setAttribute(
-                "aria-pressed",
-                String(
-                  i >= Math.min(selection, end) &&
-                    i <= Math.max(selection, end),
-                ),
-              ),
+              b.setAttribute("aria-pressed", String(selectedLine(i))),
             );
           }
         });
         line.oncontextmenu = (event) => {
           event.preventDefault();
+          let selectedFragment: Range | undefined;
+          try {
+            selectedFragment = captureGitSelection();
+          } catch (error) {
+            showError(error);
+            return;
+          }
           selection = end = index;
           menu({ x: event.clientX, y: event.clientY }, [
             {
@@ -934,11 +1214,12 @@ export function reviewPane(
               surface: "review",
               disabled:
                 round.status !== "draft" || round.id !== detail!.currentRoundId,
-              run: () => openComment(),
+              run: () => openComment(undefined, "", selectedFragment),
             },
           ]);
         };
-        sourceRows.append(line);
+        parent.append(line);
+        return line;
       }
       previewButton.hidden =
         snapshot.kind !== "document" ||
@@ -981,9 +1262,10 @@ export function reviewPane(
       } else {
         documentView = undefined;
         if (gitFile && gitPath) {
+          const { oldPath, newPath } = gitFile;
           const heading = document.createElement("h3");
           heading.className = "review-diff-file";
-          const paths = [...new Set([gitFile.oldPath, gitFile.newPath])].filter(
+          const paths = [...new Set([oldPath, newPath])].filter(
             (path) => path !== null,
           );
           paths.forEach((path, index) => {
@@ -1008,45 +1290,82 @@ export function reviewPane(
           sourceRows = document.createElement("div");
           sourceRows.className = "review-git-source";
           content.append(sourceRows);
-          for (const row of rows) {
+          function addGitLine(
+            row: DiffRow,
+            side?: "old" | "new",
+            parent = sourceRows,
+          ) {
             const old =
-              row.oldLine !== undefined && gitFile.oldPath
+              row.oldLine !== undefined && oldPath
                 ? {
-                    path: gitFile.oldPath,
+                    path: oldPath,
                     side: "old" as const,
                     startLine: row.oldLine,
                     endLine: row.oldLine,
                   }
                 : undefined;
             const next =
-              row.newLine !== undefined && gitFile.newPath
+              row.newLine !== undefined && newPath
                 ? {
-                    path: gitFile.newPath,
+                    path: newPath,
                     side: "new" as const,
                     startLine: row.newLine,
                     endLine: row.newLine,
                   }
                 : undefined;
-            const anchor = next ?? old;
-            if (!anchor) continue;
+            const anchor =
+              side === "old" ? old : side === "new" ? next : (next ?? old);
+            if (!anchor) return;
             const mark =
               row.kind === "removed" ? "-" : row.kind === "added" ? "+" : " ";
-            add(
-              `${mark}${String(row.oldLine ?? "").padStart(4)} ${String(row.newLine ?? "").padStart(4)}  `,
+            const line = add(
+              side
+                ? `${mark}${String(anchor.startLine).padStart(4)}  `
+                : `${mark}${String(row.oldLine ?? "").padStart(4)} ${String(row.newLine ?? "").padStart(4)}  `,
               row.text,
               `${anchor.side === "old" ? "Old" : "New"} line ${anchor.startLine} ${anchor.path}`,
               anchor,
               syntax,
+              parent,
             );
-            buttons.at(-1)!.dataset.diffKind = row.kind;
-            diffAnchors.push({ old, new: next });
+            line.dataset.diffKind = row.kind;
+            diffAnchors.push({
+              old: side === "new" ? undefined : old,
+              new: side === "old" ? undefined : next,
+            });
             if (row.noNewline) {
               const note = document.createElement("div");
               note.className = "review-diff-note";
               note.textContent = "No newline at end of file";
-              sourceRows.append(note);
+              parent.append(note);
             }
           }
+          if (splitView) {
+            sourceRows.classList.add("review-split-source");
+            const labels = document.createElement("div");
+            labels.className = "review-split-row review-split-labels";
+            labels.append(labelPart("Before"), labelPart("After"));
+            sourceRows.append(labels);
+            for (const pair of splitDiffRows(rows)) {
+              const aligned = document.createElement("div");
+              aligned.className = "review-split-row";
+              for (const side of ["old", "new"] as const) {
+                const column = document.createElement("div");
+                column.className = "review-split-column";
+                column.dataset.reviewSide = side;
+                const row = pair[side];
+                if (row) addGitLine(row, side, column);
+                aligned.append(column);
+              }
+              sourceRows.append(aligned);
+            }
+          } else {
+            for (const row of rows) addGitLine(row);
+          }
+          if (splitView)
+            buttons.forEach((line, index) =>
+              line.setAttribute("aria-pressed", String(selectedLine(index))),
+            );
           const requested = jump;
           const target = requested
             ? diffAnchors.findIndex(
@@ -1080,7 +1399,9 @@ export function reviewPane(
           content.append(
             labelPart(
               gitError ||
-                (gitPath ? "Loading saved source…" : "Choose a file in Files"),
+                (gitPath
+                  ? "Loading saved source…"
+                  : "Choose a file in Review files"),
             ),
           );
       }
@@ -1095,6 +1416,12 @@ export function reviewPane(
           comment.anchor.path
       )
         continue;
+      const anchorIndex =
+        detail.target.kind === "diff" && !comment.outdated
+          ? gitAnchorIndex(comment.anchor)
+          : -1;
+      const gitInline = anchorIndex >= 0;
+      if (gitInline && !form.hidden && editing === comment.id) continue;
       const item = document.createElement("div"),
         body = document.createElement("p");
       item.className = "review-comment review-annotation";
@@ -1116,24 +1443,64 @@ export function reviewPane(
         ? `${commentState} · Outdated anchor`
         : commentState;
       body.textContent = comment.body;
-      commentHeader.append(caption);
-      item.append(commentHeader, body);
-      if (comment.quote) {
+      if (!gitInline) {
+        commentHeader.append(caption);
+        item.append(commentHeader, body);
+      }
+      if (comment.quote && (!gitInline || comment.anchor.columns)) {
         const quote = document.createElement("blockquote");
         quote.textContent = comment.quote;
         item.append(quote);
       }
+      if (gitInline) {
+        item.classList.add("review-inline-git-comment");
+        item.dataset.commentId = comment.id;
+        item.append(body);
+        markGitAnchor(gitSourceFragments(comment.anchor));
+      }
       if (round.status === "draft" && round.id === detail.currentRoundId) {
-        const edit = uiButton("Edit", "quiet");
-        edit.classList.add("embedded", "compact-text");
-        edit.onclick = (event) => {
-          event.stopPropagation();
-          openComment(comment.id, comment.body);
+        const removeComment = () => {
+          const focused = document.activeElement;
+          if (gitInline && focused && item.contains(focused))
+            deletingGitComment = {
+              id: comment.id,
+              roundId: round.id,
+              anchor: comment.anchor,
+              focused,
+            };
+          void invoke("review.comment-delete", {
+            id,
+            roundId: round.id,
+            expectedVersion: detail!.version,
+            commentId: comment.id,
+          })
+            .then(reload)
+            .catch((error) => {
+              if (deletingGitComment?.id === comment.id)
+                deletingGitComment = undefined;
+              showError(error);
+            });
         };
-        commentHeader.append(edit);
+        if (gitInline) {
+          const remove = iconButton("close", "Delete comment", removeComment);
+          remove.addEventListener("click", (event) => event.stopPropagation());
+          item.classList.add("editable");
+          item.append(remove);
+        } else {
+          const edit = uiButton("Edit", "quiet");
+          edit.classList.add("embedded", "compact-text");
+          edit.onclick = (event) => {
+            event.stopPropagation();
+            openComment(comment.id, comment.body);
+          };
+          commentHeader.append(edit);
+        }
         item.onclick = () => openComment(comment.id, comment.body);
         item.onkeydown = (event) => {
-          if (event.target === item && event.key === "Enter") {
+          if (
+            event.target === item &&
+            (event.key === "Enter" || event.key === " ")
+          ) {
             event.preventDefault();
             openComment(comment.id, comment.body);
           }
@@ -1147,16 +1514,7 @@ export function reviewPane(
             },
             {
               label: "Delete comment",
-              run: () => {
-                void invoke("review.comment-delete", {
-                  id,
-                  roundId: round.id,
-                  expectedVersion: detail!.version,
-                  commentId: comment.id,
-                })
-                  .then(reload)
-                  .catch(showError);
-              },
+              run: removeComment,
             },
             {
               label: "Re-anchor to selected lines",
@@ -1175,18 +1533,6 @@ export function reviewPane(
           ]);
         };
       }
-      const anchorIndex = comment.outdated
-        ? -1
-        : ranges.findIndex((range, index) => {
-            const candidate = comment.anchor?.side
-              ? (diffAnchors[index]?.[comment.anchor.side] ?? range)
-              : range;
-            return (
-              candidate.endLine === comment.anchor?.endLine &&
-              (!candidate.path || candidate.path === comment.anchor.path) &&
-              candidate.side === comment.anchor?.side
-            );
-          });
       if (documentView && !comment.outdated)
         documentView.place(item, comment.anchor);
       else if (anchorIndex >= 0) buttons[anchorIndex].after(item);
@@ -1205,14 +1551,8 @@ export function reviewPane(
         );
       else {
         const saved = pending?.range;
-        const index = saved
-          ? diffAnchors.findIndex(
-              (row) =>
-                saved.side &&
-                row[saved.side]?.path === saved.path &&
-                row[saved.side]?.endLine === saved.endLine,
-            )
-          : end;
+        const index = saved ? gitAnchorIndex(saved) : end;
+        showGitDraftQuote(saved);
         const line = buttons[index];
         if (line) line.after(form);
         else comments.after(form);
@@ -1226,8 +1566,9 @@ export function reviewPane(
       (detail.target.kind === "diff" && !buttons.length);
     documentView?.setCommenting(!addComment.disabled);
     submit.textContent = round.comments.length ? "Send feedback" : "Approve";
+    const headerFocus = gitControls.hidden ? roundSelect : more;
     if (round.status !== "draft" && focused === submit)
-      roundSelect.focus({ preventScroll: true });
+      headerFocus.focus({ preventScroll: true });
     submit.disabled =
       round.status !== "draft" ||
       round.id !== detail.currentRoundId ||
@@ -1273,7 +1614,7 @@ export function reviewPane(
         }[deliveryState]
       : "";
     if (!canDeliver && focused === deliveryAction) {
-      const target = deliveryState ? deliveryText : roundSelect;
+      const target = deliveryState ? deliveryText : headerFocus;
       target.focus({ preventScroll: true });
     }
     deliveryAction.hidden = !canDeliver;
@@ -1281,6 +1622,19 @@ export function reviewPane(
       deliveryState === "uncertain"
         ? "Reconcile native history"
         : "Deliver queued feedback";
+    const deletion = deletingGitComment;
+    if (deletion && deletion.roundId !== round.id)
+      deletingGitComment = undefined;
+    else if (deletion && !round.comments.some(({ id }) => id === deletion.id)) {
+      deletingGitComment = undefined;
+      if (
+        document.activeElement === deletion.focused ||
+        document.activeElement === document.body
+      )
+        buttons[gitAnchorIndex(deletion.anchor)]?.focus({
+          preventScroll: true,
+        });
+    }
     // Refreshing saved comments can replace diff rows or temporarily detach the
     // retained comment form. Keep keyboard focus on the same visible control.
     if (focused && document.activeElement === document.body) {
@@ -1295,8 +1649,8 @@ export function reviewPane(
         target.focus({ preventScroll: true });
       else if (focusedSource) documentView?.focus(textRange);
     }
-    host.scrollTop = scrollTop;
-    host.scrollLeft = scrollLeft;
+    sourceViewport().scrollTop = scrollTop;
+    sourceViewport().scrollLeft = scrollLeft;
   }
   async function reload() {
     const generation = ++loading;
@@ -1419,6 +1773,8 @@ export function reviewPane(
       clearTimeout(diskTimer);
       documentView?.clearAnnotations();
       documentView?.dispose();
+      clearGitMarks();
+      filesTree.dispose();
       document.removeEventListener("cod:keymap-changed", updateShortcutTitles);
       updates.delete(host);
     },

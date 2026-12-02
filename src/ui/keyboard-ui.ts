@@ -29,9 +29,7 @@ export function keyboardSurface(
   if (element?.closest(".terminal-body")) return "terminal";
   if (element?.matches(".composer textarea")) return "composer";
   if (
-    element?.closest(
-      '.review-body[data-git-review], #project-panel[aria-label="Review files"]',
-    ) &&
+    element?.closest(".review-body[data-git-review]") &&
     !element.closest(
       'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
     )

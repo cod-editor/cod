@@ -17,18 +17,27 @@ export interface ReviewFilesSource {
   root: string;
   selected?: string;
   changes: Map<string, string>;
+  changedFolders: ReadonlySet<string>;
   comments: Map<string, number>;
   list: (directory: string) => Promise<Array<Omit<Entry, "root">>>;
   select: (file: string) => void;
 }
+interface ProjectTreeActions {
+  addFolder: (workspace: string) => void;
+  focus: Pick<ReturnType<typeof createFocusManager>, "capture" | "restore">;
+}
+let fileGroupSequence = 0;
+const fileExpansion = readPreference<Record<string, boolean>>(
+  "file-expansion",
+  {},
+);
 
 export class FileTree {
-  private timer: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setInterval>;
   private workspace?: WorkspaceState;
   private review?: ReviewFilesSource;
   private key = "";
   private generation = 0;
-  private groupSequence = 0;
   private changes = new Map<string, string>();
   private refreshing = false;
   private directories = new Set<{
@@ -37,18 +46,10 @@ export class FileTree {
     reveal: () => void;
     refresh: () => Promise<void>;
   }>();
-  private expanded = readPreference<Record<string, boolean>>(
-    "file-expansion",
-    {},
-  );
   constructor(
     private host: HTMLElement,
     private invoke: Invoke,
-    private addFolder: (workspace: string) => void,
-    private focus: Pick<
-      ReturnType<typeof createFocusManager>,
-      "capture" | "restore"
-    >,
+    private project?: ProjectTreeActions,
   ) {
     host.tabIndex = 0;
     host.addEventListener("focusin", (event) => {
@@ -72,26 +73,27 @@ export class FileTree {
         host.querySelector<HTMLElement>('[role="treeitem"]')?.focus();
       }
     });
-    host.oncontextmenu = (event) => {
-      if (event.defaultPrevented || !this.workspace || this.review) return;
-      event.preventDefault();
-      const id = this.workspace.id;
-      menu({ x: event.clientX, y: event.clientY }, [
-        {
-          label: "Add folder...",
-          command: "folders.add",
-          run: () => this.addFolder(id),
-        },
-      ]);
-    };
-    this.timer = setInterval(() => {
-      if (this.review) return;
-      void this.refreshChanges();
-      for (const directory of this.directories) {
-        if (directory.element.isConnected) void directory.refresh();
-        else this.directories.delete(directory);
-      }
-    }, 3000);
+    if (project) {
+      host.oncontextmenu = (event) => {
+        if (event.defaultPrevented || !this.workspace) return;
+        event.preventDefault();
+        const id = this.workspace.id;
+        menu({ x: event.clientX, y: event.clientY }, [
+          {
+            label: "Add folder...",
+            command: "folders.add",
+            run: () => project.addFolder(id),
+          },
+        ]);
+      };
+      this.timer = setInterval(() => {
+        void this.refreshChanges();
+        for (const directory of this.directories) {
+          if (directory.element.isConnected) void directory.refresh();
+          else this.directories.delete(directory);
+        }
+      }, 3000);
+    }
   }
   dispose(): void {
     clearInterval(this.timer);
@@ -134,8 +136,7 @@ export class FileTree {
     void this.refreshChanges();
     this.host.setAttribute("role", "tree");
     this.host.setAttribute("aria-label", review ? "Review files" : "File tree");
-    if (!workspace) return;
-    for (const root of review ? [review.root] : workspace.folders)
+    for (const root of review ? [review.root] : (workspace?.folders ?? []))
       this.host.append(
         this.directory(root, root.split("/").pop() || root, 0, true),
       );
@@ -169,18 +170,22 @@ export class FileTree {
     children.style.setProperty("--guide-offset", `${16 + depth * 16}px`);
     children.hidden = true;
     children.setAttribute("role", "group");
-    children.id = `file-group-${++this.groupSequence}`;
+    children.id = `file-group-${++fileGroupSequence}`;
     row.setAttribute("aria-owns", children.id);
     group.append(row, children);
     let signature = "",
       refreshing = false,
       enterAfterRefresh = false;
-    const workspaceId = this.workspace!.id,
+    const workspaceId = this.workspace?.id,
       expansionKey = this.review
         ? `review:${this.review.root}:${path}`
         : `${workspaceId}:${path}`,
       review = this.review,
       generation = this.generation;
+    if (review?.changedFolders.has(path)) {
+      row.setAttribute("data-review-changed", "");
+      row.setAttribute("aria-description", "Contains changed files");
+    }
     const refresh = async () => {
       if (children.hidden || refreshing) return;
       refreshing = true;
@@ -254,8 +259,8 @@ export class FileTree {
     };
     const toggle = async (force?: boolean) => {
       const open = force ?? Boolean(children.hidden);
-      this.expanded[expansionKey] = open;
-      writePreference("file-expansion", this.expanded);
+      fileExpansion[expansionKey] = open;
+      writePreference("file-expansion", fileExpansion);
       children.hidden = !open;
       if (!open) enterAfterRefresh = false;
       row.setAttribute("aria-expanded", String(open));
@@ -331,7 +336,7 @@ export class FileTree {
               null,
               {
                 label: "Add folder...",
-                run: () => this.addFolder(workspaceId),
+                run: () => this.project?.addFolder(workspaceId!),
               },
               {
                 label: "Remove from workspace",
@@ -351,7 +356,7 @@ export class FileTree {
         context(e.clientX, e.clientY);
       };
     const revealed = review?.selected?.startsWith(path + "/");
-    if ((this.expanded[expansionKey] ?? root) || revealed) void toggle(true);
+    if ((fileExpansion[expansionKey] ?? root) || revealed) void toggle(true);
     return group;
   }
   private file(entry: Entry, depth: number): HTMLElement {
@@ -426,6 +431,7 @@ export class FileTree {
       row.append(badge);
     }
     if (this.review) {
+      row.toggleAttribute("data-review-changed", Boolean(status));
       row.setAttribute("aria-selected", String(this.review.selected === file));
       const count = this.review.comments.get(file);
       const badge = document.createElement("span");
@@ -580,8 +586,9 @@ export class FileTree {
   }
   private openPicker(files: boolean, path?: string): void {
     const workspace = this.workspace;
-    if (!workspace) return;
-    const previous = this.focus.capture();
+    const focus = this.project?.focus;
+    if (!workspace || !focus) return;
+    const previous = focus.capture();
     let performed = false;
     const dialog = document.createElement("dialog");
     dialog.className = "picker search-picker";
@@ -596,7 +603,7 @@ export class FileTree {
     const footer = pickerShortcuts("Open");
     dialog.append(input, results, footer);
     document.body.append(dialog);
-    const restore = () => this.focus.restore(previous);
+    const restore = () => focus.restore(previous);
     dialog.oncancel = (event) => {
       event.preventDefault();
       dialog.close();

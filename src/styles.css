@@ -971,8 +971,8 @@ a {
   padding: 2px 8px;
   line-height: 1.6;
 }
-.review-body > [role="status"]:empty,
-.review-body > [role="region"]:empty {
+.review-source-area > [role="status"]:empty,
+.review-source-area > [role="region"]:empty {
   display: none;
 }
 .image-viewer {
@@ -1179,6 +1179,28 @@ dialog .form-field {
 .review-comment p {
   margin: var(--space-1) 0 0;
   white-space: pre-wrap;
+}
+.review-inline-git-comment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--space-2);
+}
+.review-inline-git-comment > :is(blockquote, p) {
+  grid-column: 1;
+}
+.review-inline-git-comment > .icon-button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.review-inline-git-comment.editable > p {
+  cursor: text;
+}
+.review-git-text {
+  user-select: text;
+}
+::highlight(cod-review-git-anchor) {
+  background-color: color-mix(in srgb, var(--focus) 42%, transparent);
 }
 .review-annotation blockquote {
   margin: var(--space-1) 0 0;
@@ -1914,11 +1936,11 @@ browser-action-list::part(action):focus-visible {
 .review-source {
   margin: var(--space-2) 0;
 }
-.review-body > [role="status"]:not(:empty) {
+.review-source-area > [role="status"]:not(:empty) {
   padding: var(--space-1) var(--space-3);
   color: var(--muted);
 }
-.review-body > [role="region"]:not(.review-content):not(:empty) {
+.review-source-area > [role="region"]:not(.review-content):not(:empty) {
   padding: var(--space-2) var(--space-3);
 }
 .review-delivery {
@@ -2584,21 +2606,63 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 .review-body[data-git-review] {
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
-.review-body[data-git-review] > .review-content {
+.review-workbench,
+.review-source-area {
+  display: contents;
+}
+.review-body[data-git-review] .review-workbench {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.review-body[data-git-review] .review-source-area {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  flex-direction: column;
+}
+.review-body[data-git-review] .review-content {
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
   padding: 0;
 }
+.review-files-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: min(210px, 42%);
+  min-height: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.review-files-controls {
+  padding: var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+.review-files-controls .ui-select {
+  width: 100%;
+}
+.review-files-list {
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-1);
+}
+.review-files-list [data-review-changed] > .tree-label {
+  color: #e5c07b;
+}
 .review-body[data-git-review] .review-diff-file,
 .review-body[data-git-review] .review-diff-comparison {
   margin-inline: var(--space-3);
 }
-.review-change-controls .review-previous-change svg {
+.review-change-controls .review-previous-file svg {
   transform: rotate(-90deg);
 }
-.review-change-controls .review-next-change svg {
+.review-change-controls .review-next-file svg {
   transform: rotate(90deg);
 }
 .review-git-source {
@@ -2622,8 +2686,51 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 .review-git-source > .review-line {
   background-image: var(--review-gutters);
 }
-.review-git-source > .review-annotation {
+.review-git-source > .review-annotation,
+.review-split-column > .review-annotation {
   --comment-indent: min(calc(8px + 7.2 * var(--editor-font-size)), 24%);
   margin-inline-start: var(--comment-indent);
   inline-size: min(68ch, calc(100% - var(--comment-indent) - var(--space-2)));
+}
+.review-split-source {
+  --review-gutters: linear-gradient(
+    to right,
+    transparent calc(8px + 5.5ch),
+    var(--line) calc(8px + 5.5ch),
+    var(--line) calc(9px + 5.5ch),
+    transparent calc(9px + 5.5ch)
+  );
+  background-image:
+    var(--review-gutters), var(--review-gutters),
+    linear-gradient(
+      to right,
+      transparent 50%,
+      var(--line) 50%,
+      var(--line) calc(50% + 1px),
+      transparent calc(50% + 1px)
+    );
+  background-size:
+    50% 100%,
+    50% 100%,
+    100% 100%;
+  background-position: left, right, center;
+  background-repeat: no-repeat;
+}
+.review-split-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.review-split-labels > span {
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
+  font: var(--font-small) var(--ui-font-family);
+  padding: var(--space-1) var(--space-3);
+}
+.review-split-column > .review-line {
+  background-image: var(--review-gutters);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-split-column > .review-annotation {
+  --comment-indent: min(calc(8px + 5.5ch), 24%);
 }

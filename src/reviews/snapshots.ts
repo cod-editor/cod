@@ -257,6 +257,7 @@ export async function capture(
 }
 export interface Range {
   fragment?: import("../markdown-document").TextFragment;
+  columns?: { start: number; end: number };
   startLine: number;
   endLine: number;
   path?: string;
@@ -264,6 +265,7 @@ export interface Range {
 }
 export interface Anchor {
   fragment?: import("../markdown-document").TextFragment;
+  columns?: Range["columns"];
   snapshotId: string;
   path: string;
   startLine: number;
@@ -277,6 +279,9 @@ export function anchor(
   range: Range,
   source?: import("./git-source.ts").ReviewedGitFile,
 ): { anchor: Anchor; quote: string } {
+  const { columns } = range;
+  if (columns && (target.kind !== "diff" || range.fragment))
+    throw new Error("Column ranges require saved diff source");
   if (range.fragment) {
     if (
       target.kind !== "document" ||
@@ -358,7 +363,25 @@ export function anchor(
       }
     }
   }
+  if (columns) {
+    const first = values[0],
+      last = values.at(-1)!;
+    if (
+      !Number.isInteger(columns.start) ||
+      !Number.isInteger(columns.end) ||
+      columns.start < 0 ||
+      columns.end < 0 ||
+      columns.start > first.length ||
+      columns.end > last.length ||
+      (values.length === 1 && columns.end <= columns.start)
+    )
+      throw new Error("Invalid diff source column range");
+    values[values.length - 1] = last.slice(0, columns.end);
+    values[0] = values[0].slice(columns.start);
+  }
   const quote = values.join("\n");
+  if (columns && !quote.trim())
+    throw new Error("Select a non-empty text fragment");
   return {
     quote,
     anchor: {
@@ -368,6 +391,7 @@ export function anchor(
       endLine: range.endLine,
       selectedTextHash: hash(quote),
       ...(range.side ? { side: range.side } : {}),
+      ...(columns ? { columns: { ...columns } } : {}),
     },
   };
 }
