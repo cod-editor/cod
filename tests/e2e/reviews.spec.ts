@@ -3270,11 +3270,26 @@ test("Overview remove shortcut dismisses open and tabless reviews without losing
   });
   await search.press(remove);
   await expect(confirmation).toBeVisible();
+  // Delay the close notification while the browser restores Overview focus.
+  await confirmation.evaluate((dialog) => {
+    dialog.addEventListener(
+      "close",
+      (event) => {
+        event.stopImmediatePropagation();
+        dialog.setAttribute("data-close-deferred", "");
+      },
+      { capture: true, once: true },
+    );
+  });
   await keep.click();
   await expect(search).toBeFocused();
   await expect(result).toBeVisible();
   await search.press(close);
   await expect(pane(review)).toHaveCount(0);
+  const deferred = shell.page.locator("[data-close-deferred]");
+  await expect(deferred).toHaveCount(1);
+  await deferred.dispatchEvent("close");
+  await expect(deferred).toHaveCount(0);
   await expect(result).toBeVisible();
   await expect(overview.locator(".picker-footer")).toContainText(
     "Remove review",
