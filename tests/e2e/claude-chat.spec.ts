@@ -28,7 +28,7 @@ const execute = promisify(execFile);
 const pixel =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
 
-test("Claude native completion hook asks for a missing final inside the provider", async () => {
+test("Claude native completion hook asks for a missing final inside the provider without exposing ordinary output in the explicit fixture", async () => {
   const app = new ChatApp();
   const reason =
     "Send the conclusion for the latest user message with send_message(final=true).";
@@ -66,6 +66,10 @@ test("Claude native completion hook asks for a missing final inside the provider
     Object.assign(app.environment, {
       COD_TEST_MESSENGER: "1",
       COD_TEST_MESSENGER_FINAL: "1",
+      COD_TEST_MESSENGER_EXPLICIT: "1",
+      COD_TEST_MESSENGER_IMAGES: "1",
+      COD_TEST_MESSENGER_POSTS: "1",
+      COD_TEST_MESSENGER_WORK_ROW: "1",
       COD_CLAUDE_EXECUTABLE: executable,
       CLAUDE_CONFIG_DIR: path.join(app.temporary, "final-claude"),
       ANTHROPIC_AUTH_TOKEN: "invented-final-token",
@@ -99,6 +103,13 @@ test("Claude native completion hook asks for a missing final inside the provider
     expect(saved.messengerMessages?.[0]?.coveredInputId).toBe(
       saved.turns?.at(-1)?.acceptedInputId,
     );
+    const nativeCall = saved.tools.find(({ id }) =>
+      id.endsWith(`/${saved.messengerMessages?.[0]?.callId}`),
+    );
+    expect(nativeCall?.phase).toBe("completed");
+    await expect(app.pane(chat.paneId).locator(".tool-activity")).toHaveCount(
+      0,
+    );
     expect(model.messengerAnswers.some((item) => item.includes(reason))).toBe(
       true,
     );
@@ -106,6 +117,10 @@ test("Claude native completion hook asks for a missing final inside the provider
       "An explicit final from the native continuation",
     );
     await expect(app.pane(chat.paneId)).not.toContainText(reason);
+    expect(saved.messages.some(({ text }) => text.includes(imageReply))).toBe(
+      true,
+    );
+    await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
     await app.send(chat.id, "Invented request whose final will remain absent");
     await expect
       .poll(
@@ -114,6 +129,7 @@ test("Claude native completion hook asks for a missing final inside the provider
       .toBe("missing");
     expect((await current()).messengerMessages).toHaveLength(1);
     await expect(app.pane(chat.paneId)).not.toContainText(reason);
+    await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
   } finally {
     await app.cleanup();
     await model.close();

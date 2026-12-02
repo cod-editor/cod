@@ -1051,26 +1051,46 @@ function receive(message, external = false) {
     active.turn.items.push(tool);
     persist();
     notify("item/started", { threadId: nativeId, turnId, item: tool });
-    void messengerCall(nativeId, tool.id, tool.arguments).then(
-      (result) => {
-        if (active?.turnId !== turnId) return;
-        tool.status = "completed";
-        tool.result = result;
-        persist();
-        notify("item/completed", { threadId: nativeId, turnId, item: tool });
-        text("Explicit tool answer received");
-        complete();
-      },
-      (error) => {
-        if (active?.turnId !== turnId) return;
-        if (messengerMedia) record("messenger-media-rejected", { prompt });
-        tool.status = "failed";
-        tool.error = { message: error.message };
-        persist();
-        notify("item/completed", { threadId: nativeId, turnId, item: tool });
-        complete();
-      },
-    );
+    void messengerCall(nativeId, tool.id, tool.arguments)
+      .then(
+        async (result) => {
+          if (active?.turnId !== turnId) return;
+          tool.status = "completed";
+          tool.result = result;
+          persist();
+          notify("item/completed", { threadId: nativeId, turnId, item: tool });
+          if (messengerMedia && configuration().messengerExplicitOnly) {
+            text("Ordinary provider narration after answering");
+            const first = messengerStop(nativeId, turnId, false);
+            record("messenger-stop-decision", {
+              decision: first.decision ?? "allow",
+            });
+            if (first.decision === "block")
+              await messengerCall(nativeId, randomUUID(), {
+                text: "The invented chart choice is saved.",
+                final: true,
+              });
+            const second = messengerStop(nativeId, turnId, true);
+            record("messenger-stop-decision", {
+              decision: second.decision ?? "allow",
+            });
+          } else text("Explicit tool answer received");
+          complete();
+        },
+        (error) => {
+          if (active?.turnId !== turnId) return;
+          if (messengerMedia) record("messenger-media-rejected", { prompt });
+          tool.status = "failed";
+          tool.error = { message: error.message };
+          persist();
+          notify("item/completed", { threadId: nativeId, turnId, item: tool });
+          complete();
+        },
+      )
+      .catch((error) => {
+        record("messenger-test-error", { message: error.message });
+        if (active?.turnId === turnId) complete();
+      });
     return;
   }
   if (provider === "codex" && prompt.startsWith("Cod question answer:")) {
