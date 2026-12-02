@@ -1594,10 +1594,11 @@ export function reviewPane(
       !!pending?.body.trim();
     submit.hidden = round.status !== "draft";
     if (round.completion) {
-      completionLabel.textContent =
-        round.completion.reason === "committed-from-chat"
-          ? "Committed from chat"
-          : "Approved in chat";
+      completionLabel.textContent = {
+        "approved-in-chat": "Approved in chat",
+        "committed-from-chat": "Committed from chat",
+        "merged-from-chat": "Merged from chat",
+      }[round.completion.reason];
       if (!completionLabel.isConnected) details.body.prepend(completionLabel);
     } else completionLabel.remove();
     feedback.replaceChildren();

@@ -1029,6 +1029,174 @@ test("A direct approval finishes only one exact shown Review without Git", async
   });
 });
 
+test("A named local fast-forward finishes only the exact shown Git Review", async ({}, info) => {
+  const workspace = await shell.create("Invented local merge Review");
+  const folder = shell.folders[0];
+  const git = (...args: string[]) =>
+    promisify(execFile)(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd: folder },
+    );
+  await git("add", "--all");
+  await git("commit", "-qm", "Invented base");
+  await git("branch", "-m", "topic/main");
+  const before = (await git("rev-parse", "HEAD")).stdout.trim();
+  await git("branch", "other-target");
+  await git("switch", "-qc", "review/feature");
+  const contents = "# Invented specification\n\nReviewed merge.\n";
+  await writeFile(shell.file, contents);
+  await git("commit", "-qam", "Invented exact source");
+  const sourceBranch = "refs/heads/review/feature";
+  const branch = "refs/heads/topic/main";
+  const reviewedHead = (await git("rev-parse", "HEAD")).stdout.trim();
+  await git("switch", "-q", "topic/main");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    folder,
+  );
+  const chat = await shell.newChat(workspace, "codex");
+  const current = () =>
+    shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+  const findIntent = async () => (await current()).reviewInstruction;
+  const composer = shell
+    .pane(chat.paneId)
+    .getByRole("textbox", { name: "Message", exact: true });
+  const send = async (text: string) => {
+    await composer.fill(text);
+    await composer.press("Enter");
+    await expect(transcript(chat)).toContainText(text);
+    await expect.poll(() => status(chat.id)).toBe("ready");
+  };
+  const review = await shell.cli<ReviewSummary & { paneId: string }>(
+    "review",
+    "open-diff",
+    "--workspace",
+    workspace,
+    "--repo-root",
+    folder,
+    "--base",
+    branch,
+    "--head",
+    sourceBranch,
+    "--conversation",
+    chat.id,
+  );
+  let pane = shell.pane(review.paneId);
+  await expect(
+    pane.locator(".review-line[data-diff-kind=added]"),
+  ).toContainText("Reviewed merge.");
+  await send("ok, merge");
+  expect(await findIntent()).toBeUndefined();
+  await send("merge review/feature into other-target");
+  expect(await findIntent()).toBeUndefined();
+  await send("ок, влей review/feature в topic/main");
+  await expect.poll(findIntent).toMatchObject({
+    action: "merge",
+    branch,
+    before,
+    sourceBranch,
+    reviewedHead,
+    reviewId: review.id,
+    roundId: review.currentRoundId,
+    snapshotId: review.snapshotId,
+    delivered: true,
+  });
+  const instructionId = (await findIntent())!.instructionId;
+  const finish = [
+    "review",
+    "finish",
+    "--id",
+    review.id,
+    "--round",
+    review.currentRoundId,
+    "--snapshot",
+    review.snapshotId,
+    "--instruction-id",
+    instructionId,
+  ];
+  const inspect = () =>
+    shell.cli<ReviewSummary>("review", "inspect", "--id", review.id);
+  expect((await git("rev-parse", "HEAD")).stdout.trim()).toBe(before);
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "no matching local fast-forward",
+  );
+  await git("switch", "-q", "other-target");
+  await git("merge", "--ff-only", sourceBranch);
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "no matching local fast-forward",
+  );
+  expect((await inspect()).status).toBe("draft");
+  await git("switch", "-q", "topic/main");
+  await git("merge", "--squash", sourceBranch);
+  await git("commit", "-qm", "Invented same-tree squash");
+  expect((await git("rev-parse", "HEAD^{tree}")).stdout).toBe(
+    (await git("rev-parse", `${reviewedHead}^{tree}`)).stdout,
+  );
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "no matching local fast-forward",
+  );
+  await git("reset", "--hard", before);
+
+  await pane.locator(".review-line[data-diff-kind=added]").first().focus();
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
+  const comment = "Keep this unfinished note private";
+  await pane
+    .getByRole("textbox", { name: "Comment", exact: true })
+    .fill(comment);
+  await shell.stop();
+  await shell.start();
+  expect((await findIntent())?.instructionId).toBe(instructionId);
+  await git("merge", "--ff-only", sourceBranch);
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "unfinished Review comment",
+  );
+  expect((await inspect()).status).toBe("draft");
+  pane = shell.pane(
+    (await shell.cli<{ paneId: string }>("review", "show", "--id", review.id))
+      .paneId,
+  );
+  await expect(
+    pane.getByRole("textbox", { name: "Comment", exact: true }),
+  ).toHaveValue(comment);
+  await pane
+    .getByRole("button", { name: "Cancel comment", exact: true })
+    .click();
+  const receipt = await shell.cli(...finish);
+  expect(receipt).toMatchObject({
+    reason: "merged-from-chat",
+    commit: reviewedHead,
+    instructionId,
+  });
+  expect(await shell.cli(...finish)).toEqual(receipt);
+  expect((await git("rev-parse", "HEAD")).stdout.trim()).toBe(reviewedHead);
+  expect(await readFile(shell.file, "utf8")).toBe(contents);
+  await pane
+    .getByRole("button", { name: "Review actions", exact: true })
+    .click();
+  await shell.page
+    .getByRole("button", { name: "Review details", exact: true })
+    .click();
+  await expect(
+    shell.page
+      .getByRole("dialog", { name: "Review details" })
+      .getByText("Merged from chat", { exact: true }),
+  ).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("review-merged-from-chat.png"),
+  });
+});
+
 test("Review approval questions stay unavailable on a default desktop", async () => {
   shell.environment.COD_EXPERIMENTAL_REVIEW_APPROVAL_QUESTION = "1";
   const disabled = await shell.raw(
