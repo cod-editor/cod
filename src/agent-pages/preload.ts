@@ -6,6 +6,7 @@ const argument = (name: string) =>
 const channel = argument("cod-page-channel"),
   host = argument("cod-page-host"),
   entry = argument("cod-page-entry");
+const requiresActivation = argument("cod-page-activation") === "true";
 if (
   process.isMainFrame &&
   channel &&
@@ -16,6 +17,36 @@ if (
   let locked = false;
   let submitting = false;
   let receipt: string | null = null;
+  let activatedUntil = 0;
+  if (requiresActivation) {
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (
+          event.isTrusted &&
+          event.target instanceof Element &&
+          event.target.closest(
+            "button, input[type=submit], input[type=image], [role=button]",
+          )
+        )
+          activatedUntil = performance.now() + 1000;
+      },
+      true,
+    );
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (
+          event.isTrusted &&
+          event.key === "Enter" &&
+          event.target instanceof Element &&
+          event.target.closest("input, button")
+        )
+          activatedUntil = performance.now() + 1000;
+      },
+      true,
+    );
+  }
   const applyLock = (state: string | null) => {
     locked = state !== null;
     for (const element of document.querySelectorAll<
@@ -52,6 +83,13 @@ if (
           error:
             "This page response is already submitted or awaiting confirmation.",
         };
+      if (
+        requiresActivation &&
+        (!navigator.userActivation.isActive ||
+          activatedUntil <= performance.now())
+      )
+        return { ok: false, error: "Submit the form using its controls." };
+      activatedUntil = 0;
       submitting = true;
       applyLock("sending");
       try {

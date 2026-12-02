@@ -12,6 +12,7 @@ import {
   maximumWorkspaceFrameBytes,
   unconfirmedRemoteSend,
   workspaceBrowserUrl,
+  isWorkspaceArtifactPath,
   type HostClaudeReadiness,
   type WorkspaceHostFrame,
   type WorkspaceHostSelection,
@@ -271,6 +272,8 @@ export async function attachWorkspaceHost(
           JSON.stringify({
             op: "workspace.watch",
             browserPresentation: true,
+            artifactPresentation: true,
+            boundArtifactPresentation: true,
             ...(target.publicKey ? { review: true } : {}),
           }) + "\n",
         ),
@@ -349,12 +352,30 @@ export async function attachWorkspaceHost(
             if (!link.reviewAccess) continue;
             if (
               typeof frame.id !== "string" ||
-              typeof frame.workspace !== "string" ||
-              typeof frame.url !== "string"
+              typeof frame.workspace !== "string"
             )
               continue;
             try {
-              frame.url = workspaceBrowserUrl(frame.url);
+              if (frame.artifact !== undefined) {
+                if (
+                  !isWorkspaceArtifactPath(frame.artifact) ||
+                  frame.url !== undefined ||
+                  (frame.conversation !== undefined &&
+                    (typeof frame.conversation !== "string" ||
+                      !frame.conversation ||
+                      frame.conversation.length > 256)) ||
+                  (frame.refresh !== undefined &&
+                    (typeof frame.refresh !== "boolean" || !frame.conversation))
+                )
+                  continue;
+              } else {
+                if (
+                  frame.conversation !== undefined ||
+                  frame.refresh !== undefined
+                )
+                  continue;
+                frame.url = workspaceBrowserUrl(frame.url);
+              }
             } catch {
               continue;
             }

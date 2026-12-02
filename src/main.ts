@@ -373,12 +373,14 @@ async function openRemoteBrowser(
   link: HostLink,
   request: OperationRequest,
   delivery?: string,
+  artifact?: { path: string; conversationId?: string; refresh?: boolean },
 ): Promise<unknown> {
-  const url = workspaceBrowserUrl(request.url);
+  const url = artifact?.path ?? workspaceBrowserUrl(request.url);
   const key = JSON.stringify([
     workspaceHostIdentity(link),
     request.workspace,
     url,
+    artifact?.conversationId,
   ]);
   const pending = pendingBrowserTabs.get(key);
   const opening = (pending ?? Promise.resolve())
@@ -415,6 +417,7 @@ async function openRemoteBrowser(
               request.focus !== false &&
               request.focus !== "false",
           }),
+        artifact,
       );
     });
   pendingBrowserTabs.set(key, opening);
@@ -433,6 +436,13 @@ function receiveBrowserPresentation(
     link,
     { op: "browser.open", workspace: frame.workspace, url: frame.url },
     frame.id,
+    frame.artifact
+      ? {
+          path: frame.artifact,
+          conversationId: frame.conversation,
+          refresh: frame.refresh,
+        }
+      : undefined,
   )
     .catch(() =>
       link.invoke({
@@ -488,6 +498,11 @@ async function connectRemoteWorkspace(
         else if (frame?.type === "browser-presentation")
           receiveBrowserPresentation(link, frame);
         else {
+          if (link.connected && link.reviewAccess)
+            operations.refreshRemoteArtifactResponses(
+              workspaceHostIdentity(link),
+              link.state,
+            );
           const follow = frame?.type === "state" ? frame.follow : undefined;
           if (
             follow &&
@@ -543,6 +558,8 @@ async function connectRemoteWorkspace(
     pendingWorkspace = undefined;
     previousRemoteView = undefined;
     remoteWorkspace = link;
+    if (link.reviewAccess)
+      operations.refreshRemoteArtifactResponses(workspaceHostIdentity(link));
     reconcileQuickTerminalCompanions(link);
     if (select) remoteView = link.state.activeWorkspaceId ?? undefined;
     else if (!link.state.workspaces.some(({ id }) => id === remoteView))
@@ -764,7 +781,12 @@ async function displayCommand(
       /^https?:\/\//i.test(request.url)
     )
       return openRemoteBrowser(link, request);
-    if (canUsePairedDesktop(request) && request.op !== "conversation.send")
+    if (
+      canUsePairedDesktop(request) &&
+      request.op !== "conversation.send" &&
+      request.op !== "workspace-host.artifact-submit" &&
+      request.op !== "workspace-host.artifact-status"
+    )
       return link.invoke(request);
     validateRemoteRequest(request, {
       alias: link.selection.alias,

@@ -42,6 +42,17 @@ export interface BrowserPane {
 export type PageSubmissionStatus =
   "queued" | "sending" | "completed" | "uncertain";
 
+export interface PageSubmissionReceipt {
+  id: string;
+  status: PageSubmissionStatus;
+}
+
+export interface HostArtifactForm {
+  path: string;
+  conversationId: string;
+  submission?: PageSubmissionReceipt;
+}
+
 export interface BrowserState {
   desktopPresentation?: { host: string };
   certificateOffer?: string;
@@ -53,14 +64,10 @@ export interface BrowserState {
   permissionDenied?: string;
   agentPage?: {
     path: string;
-    conversationId: string;
+    conversationId?: string;
     location?: string;
     error?: string;
-    submission?: {
-      id: string;
-      payload: unknown;
-      status: PageSubmissionStatus;
-    };
+    submission?: PageSubmissionReceipt & { payload?: unknown };
   };
   lastSuccessfulUrl?: string;
   nativeTabId?: number;
@@ -304,6 +311,8 @@ export interface WorkspaceSettings {
   filesWidth?: number;
 }
 export interface WorkspaceState {
+  /** Private Linux host receipt data. Excluded from connected desktop snapshots. */
+  artifactForms?: Record<string, HostArtifactForm>;
   untitledSequence?: number;
   closedTabs?: Array<{
     pane: PaneState;

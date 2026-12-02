@@ -27,7 +27,15 @@ export type WorkspaceHostFrame =
       claude?: HostClaudeReadiness;
     }
   | { type: "terminal"; value: TerminalUiEvent }
-  | { type: "browser-presentation"; id: string; workspace: string; url: string }
+  | ({ type: "browser-presentation"; id: string; workspace: string } & (
+      | { url: string; artifact?: never; conversation?: never; refresh?: never }
+      | {
+          artifact: string;
+          url?: never;
+          conversation?: string;
+          refresh?: boolean;
+        }
+    ))
   | { type: "review-challenge"; value: string }
   | { type: "review-access"; value: boolean }
   | { type: "review-reply"; id: number; result?: unknown; error?: string };
@@ -56,7 +64,20 @@ const pairedDesktopOperations = new Set<string>([
   "conversation.send",
   "conversation.check-steer",
   "conversation.accept-transfer",
+  "workspace-host.artifact-read",
+  "workspace-host.artifact-submit",
+  "workspace-host.artifact-status",
 ]);
+
+export function isWorkspaceArtifactPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.startsWith("/") &&
+    value.length <= 16_384 &&
+    /\.html?$/i.test(value) &&
+    !value.includes("\0")
+  );
+}
 
 export function canUsePairedDesktop(request: OperationRequest): boolean {
   return pairedDesktopOperations.has(request?.op);
