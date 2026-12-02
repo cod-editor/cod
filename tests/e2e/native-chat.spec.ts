@@ -66,6 +66,80 @@ const status = (id: string) => shell.inspect(id).then((chat) => chat.status);
 const text = (chat: Pick<Chat, "messages">) =>
   chat.messages.map((message) => message.text).join("\n");
 
+test("Codex completion hook requires a new final after a native steer", async () => {
+  await shell.stop();
+  shell.environment.COD_TEST_MESSENGER = "1";
+  shell.environment.COD_TEST_MESSENGER_FINAL = "1";
+  await shell.start();
+  const workspace = await shell.create("Codex final coverage");
+  const chat = await shell.newChat(workspace, "codex");
+  const current = async () =>
+    (await shell.cli<AppState>("state")).conversations.find(
+      ({ id }) => id === chat.id,
+    )!;
+  await shell.send(
+    chat.id,
+    "[messenger-final-then-steer] Initial invented request",
+  );
+  await expect(transcript(chat)).toContainText("Initial result");
+  const initial = (await current()).messengerMessages?.[0]?.coveredInputId;
+  expect(initial).toBeTruthy();
+  const composer = shell
+    .pane(chat.paneId)
+    .getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill("Invented follow-up reached the active provider");
+  await composer.press("Enter");
+  await expect(transcript(chat)).toContainText(
+    "Invented follow-up reached the active provider",
+  );
+  await expect
+    .poll(async () => {
+      const input = (await current()).turns?.at(-1)?.acceptedInputId;
+      return !!input && input !== initial;
+    })
+    .toBe(true);
+  await shell.configure({ codex: { completeMessengerAfterSteer: true } });
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const finished = await current();
+  const turn = finished.turns?.at(-1);
+  expect(
+    finished.messengerMessages?.map(({ coveredInputId }) => coveredInputId),
+  ).toEqual([initial, turn?.acceptedInputId]);
+  expect(turn?.messengerCompletion).toEqual({
+    inputId: turn?.acceptedInputId,
+    state: "covered",
+  });
+  expect(
+    (await shell.records()).filter(
+      ({ event }) => event === "messenger-stop-decision",
+    ),
+  ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
+  await expect(transcript(chat)).toContainText(
+    "Ordinary assistant output still visible",
+  );
+  await expect(transcript(chat)).not.toContainText(
+    "Send the conclusion for the latest user message",
+  );
+
+  await shell.configure({
+    codex: { completeMessengerAfterSteer: true, holdMessengerAfterFinal: true },
+  });
+  await shell.send(
+    chat.id,
+    "[messenger-final-then-steer] Invented request that will be interrupted",
+  );
+  await expect
+    .poll(
+      async () => (await current()).turns?.at(-1)?.messengerCompletion?.state,
+    )
+    .toBe("covered");
+  await shell.cli("conversation", "interrupt", "--id", chat.id);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const interrupted = (await current()).turns?.at(-1);
+  expect(interrupted?.outcome).toBe("cancelled");
+  expect(interrupted?.messengerCompletion).toBeUndefined();
+});
+
 test("Messenger stores a native tool question and delivers its answer once across restart", async ({}, info) => {
   await shell.stop();
   shell.environment.COD_TEST_MESSENGER = "1";

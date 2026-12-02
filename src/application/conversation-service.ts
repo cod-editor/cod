@@ -427,10 +427,14 @@ export class ConversationApplicationService {
       );
     return selection;
   }
-  private beginTurn(conversation: ConversationState): string {
+  private beginTurn(
+    conversation: ConversationState,
+    acceptedInputId?: string,
+  ): string {
     const id = randomUUID();
     (conversation.turns ??= []).push({
       id,
+      ...(acceptedInputId && { acceptedInputId }),
       startedAt: new Date().toISOString(),
     });
     this.turnClocks.set(conversation.id, {
@@ -460,6 +464,7 @@ export class ConversationApplicationService {
     if (outcome) {
       turn.finishedAt = new Date(at).toISOString();
       turn.outcome = outcome;
+      if (outcome !== "completed") delete turn.messengerCompletion;
     }
   }
   private currentTurn(conversation: ConversationState): string | undefined {
@@ -496,7 +501,7 @@ export class ConversationApplicationService {
     if (this.store.closing) throw new Error("Cod is shutting down");
     const adapter = this.controllers.get(conversation.id);
     if (!adapter) throw new Error("Conversation controller unavailable");
-    const turnId = this.beginTurn(conversation);
+    const turnId = this.beginTurn(conversation, messageId);
     conversation.messages.push({
       id: messageId,
       turnId,
@@ -1109,18 +1114,36 @@ export class ConversationApplicationService {
     };
     let adapter: ProviderAdapter;
     const provider = conversation.provider;
+    const checkMessengerCompletion =
+      process.env.COD_TEST_MESSENGER_FINAL === "1";
     // Keep the tool in isolated acceptance until chat can render and answer it.
     const messengerMcp =
       !onEvent && process.env.COD_TEST_MESSENGER === "1" && provider !== "kimi"
-        ? this.messengerConfig(conversation.id, () => {
-            if (
-              this.controllers.get(conversation.id) !== adapter ||
-              !this.isActive(conversation.id) ||
-              !adapter.nativeId
-            )
-              throw new Error("The agent session is no longer active");
-            return { provider, nativeId: adapter.nativeId };
-          })
+        ? this.messengerConfig(
+            conversation.id,
+            () => {
+              if (
+                this.controllers.get(conversation.id) !== adapter ||
+                !this.isActive(conversation.id) ||
+                !adapter.nativeId
+              )
+                throw new Error("The agent session is no longer active");
+              const turn = conversation.turns?.at(-1);
+              const finalCoverage =
+                turn?.acceptedInputId &&
+                turn.id === this.currentTurn(conversation) &&
+                !turn.finishedAt
+                  ? { turnId: turn.id, inputId: turn.acceptedInputId }
+                  : undefined;
+              return {
+                provider,
+                nativeId: adapter.nativeId,
+                finalCoverage,
+                nativeTurnId: adapter.activeTurnIdentity(),
+              };
+            },
+            checkMessengerCompletion,
+          )
         : undefined;
     const auth =
       conversation.provider === "claude" ? this.claudeApi : undefined;
@@ -1133,6 +1156,15 @@ export class ConversationApplicationService {
           ? this.codexMessengerArguments(resolved.args, messengerMcp)
           : resolved.args,
       messengerMcp,
+      ...(messengerMcp &&
+        provider === "claude" &&
+        checkMessengerCompletion && {
+          messengerStop: (event: import("../messenger").MessengerStopInput) =>
+            this.messenger.stop(
+              messengerMcp.env[messengerTokenVariable],
+              event,
+            ),
+        }),
       unrecordedClaudeId:
         object(conversation.metadata).unrecorded === true
           ? conversation.nativeId
@@ -1162,6 +1194,7 @@ export class ConversationApplicationService {
   private messengerConfig(
     id: string,
     session: Parameters<MessengerBroker["bind"]>[1],
+    checkCompletion: boolean,
   ): MessengerMcpConfig {
     return {
       command: process.execPath,
@@ -1169,7 +1202,11 @@ export class ConversationApplicationService {
       env: {
         ELECTRON_RUN_AS_NODE: "1",
         COD_SOCKET_PATH: defaultSocketPath(),
-        [messengerTokenVariable]: this.messenger.bind(id, session),
+        [messengerTokenVariable]: this.messenger.bind(
+          id,
+          session,
+          checkCompletion,
+        ),
         ...(this.prepareReviewApproval && {
           [reviewChatCompletionVariable]: "1",
         }),
@@ -1966,7 +2003,6 @@ export class ConversationApplicationService {
         throw queuedApprovalPending;
       if (this.externalTurns.has(conversation.id))
         throw new Error("A turn is already active for this conversation");
-      const turnId = this.beginTurn(conversation);
       delete conversation.initialSelection;
       const userMessageId = randomUUID();
       const admission: ReviewCommitAdmission | undefined =
@@ -1977,6 +2013,7 @@ export class ConversationApplicationService {
           : undefined;
       if (admission) conversation.reviewCommit = admission;
       else delete conversation.reviewCommit;
+      const turnId = this.beginTurn(conversation, userMessageId);
       conversation.messages.push({
         id:
           conversation.provider === "claude"
@@ -2255,15 +2292,18 @@ export class ConversationApplicationService {
       ? `claude/live/${conversation.nativeId}/${itemId}`
       : `codex/${conversation.nativeId}/${steering.nativeTurnId}/${itemId}`;
     const existing = conversation.messages.find((item) => item.id === id);
+    const turnId = claude
+      ? (this.currentTurn(conversation) ?? steering.localTurnId)
+      : steering.localTurnId;
+    const turn = conversation.turns?.find((item) => item.id === turnId);
+    if (turn && !turn.finishedAt) turn.acceptedInputId = message.id;
     if (existing) {
       existing.text = message.text;
       existing.images = message.images;
     } else {
       conversation.messages.push({
         id,
-        turnId: claude
-          ? (this.currentTurn(conversation) ?? steering.localTurnId)
-          : steering.localTurnId,
+        turnId,
         role: "user",
         order: this.nextOrder(conversation),
         text: message.text,
@@ -3338,6 +3378,8 @@ export class ConversationApplicationService {
           request.source,
           request.input,
         );
+      case "conversation.messenger-stop":
+        return this.messenger.stop(request.token, request.source);
 
       case "conversation.messenger-answer":
         if (!trustedUi) throw new Error("Answer from the chat in Cod");

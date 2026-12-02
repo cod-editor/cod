@@ -29,6 +29,7 @@ export interface MessengerMessage {
   nativeId: string;
   callId: string;
   turnId?: string;
+  coveredInputId?: string;
   order: number;
   postedAt: string;
   text: string;
@@ -61,8 +62,16 @@ export type MessengerInput = Pick<
 
 export const messengerServerName = "cod_messenger";
 export const messengerMcpArgument = "--cod-messenger-mcp";
+export const messengerStopArgument = "--cod-messenger-stop";
 export const messengerTokenVariable = "COD_MESSENGER_OWNER";
 export const messengerToolName = "send_message";
+
+export type MessengerStopInput = {
+  session_id: string;
+  turn_id?: string;
+  stop_hook_active?: boolean;
+};
+export type MessengerStopOutput = { decision?: "block"; reason?: string };
 
 export interface MessengerMcpConfig {
   command: string;

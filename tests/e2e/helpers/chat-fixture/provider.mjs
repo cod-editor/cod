@@ -1,6 +1,6 @@
 // Invented native-protocol subprocess; opt-in actions use the actual packaged Cod CLI.
 import { inspectionResponse, moveConversation } from "./actions.mjs";
-import { messengerCall } from "./messenger.mjs";
+import { messengerCall, messengerStop } from "./messenger.mjs";
 import { createInterface } from "node:readline";
 import {
   appendFileSync,
@@ -858,6 +858,44 @@ function receive(message, external = false) {
       return;
     }
     notifyUserItem(active.turn.items[0], active.turnId);
+  }
+  if (
+    provider === "codex" &&
+    prompt.startsWith("[messenger-final-then-steer]")
+  ) {
+    const turnId = active.turnId;
+    const sendFinal = (text) =>
+      messengerCall(nativeId, randomUUID(), { text, final: true });
+    const fail = (error) => {
+      record("messenger-test-error", { message: error.message });
+      complete();
+    };
+    const verify = async () => {
+      await sendFinal("Initial result");
+      record("messenger-initial-final", { turnId });
+      const finish = async () => {
+        if (active?.turnId !== turnId) return;
+        if (!configuration().completeMessengerAfterSteer) {
+          later(() => void finish().catch(fail), 20);
+          return;
+        }
+        const first = messengerStop(nativeId, turnId, false);
+        record("messenger-stop-decision", {
+          decision: first.decision ?? "allow",
+        });
+        if (first.decision === "block")
+          await sendFinal("Result covering the follow-up");
+        const second = messengerStop(nativeId, turnId, true);
+        record("messenger-stop-decision", {
+          decision: second.decision ?? "allow",
+        });
+        text("Ordinary assistant output still visible");
+        if (!configuration().holdMessengerAfterFinal) complete();
+      };
+      await finish();
+    };
+    void verify().catch(fail);
+    return;
   }
   const messengerQuestion =
     /^\[messenger-(question|single|multiple)\] (.*)$/.exec(prompt);

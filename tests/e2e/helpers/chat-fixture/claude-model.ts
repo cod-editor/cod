@@ -35,7 +35,10 @@ export async function loopbackModel(
   fixtureTools: ReadonlyMap<string, string> = new Map(),
   fixtureAgents?: AgentFixture,
   fixtureBackground?: BackgroundFixture,
-  fixtureMessenger?: ReadonlyMap<string, string>,
+  fixtureMessenger?: ReadonlyMap<
+    string,
+    string | { text: string; final: true }
+  >,
 ) {
   let requests = 0;
   let rejectedRequests = 0;
@@ -162,17 +165,22 @@ export async function loopbackModel(
       [...fixtureMessenger.keys()].find(
         (trigger) => text.includes(trigger) && !offeredTools.has(trigger),
       );
-    const messenger = messengerPrompt && {
+    const messengerInput =
+      messengerPrompt && fixtureMessenger?.get(messengerPrompt);
+    const messenger = messengerInput && {
       type: "tool_use",
       id: "toolu_" + randomUUID().replaceAll("-", ""),
       name: "mcp__cod_messenger__send_message",
-      input: {
-        text: "An explicit provider message",
-        question: {
-          kind: "text",
-          prompt: fixtureMessenger.get(messengerPrompt),
-        },
-      },
+      input:
+        typeof messengerInput === "string"
+          ? {
+              text: "An explicit provider message",
+              question: {
+                kind: "text",
+                prompt: messengerInput,
+              },
+            }
+          : messengerInput,
     };
     if (messengerPrompt) offeredTools.add(messengerPrompt);
     if (fixtureMessenger) messengerAnswers.push(JSON.stringify(body.messages));

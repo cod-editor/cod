@@ -11,6 +11,39 @@ import {
 import { defaultSocketPath } from "./paths";
 import { reviewChatCompletionEnabled } from "./reviews/commit-intent";
 
+export async function runMessengerStop(): Promise<void> {
+  let input = "";
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) {
+    input += chunk;
+    if (Buffer.byteLength(input) > 1024 * 1024)
+      throw new Error("Stop hook input is too large");
+  }
+  const event = JSON.parse(input);
+  const token = process.env[messengerTokenVariable];
+  const result =
+    token &&
+    event?.hook_event_name === "Stop" &&
+    !event.agent_id &&
+    !event.subagent_id &&
+    !event.is_subagent
+      ? await invokeCommand(
+          defaultSocketPath(),
+          {
+            op: "conversation.messenger-stop",
+            token,
+            source: {
+              session_id: event.session_id,
+              turn_id: event.turn_id,
+              stop_hook_active: event.stop_hook_active,
+            },
+          },
+          { timeoutMs: 2000 },
+        )
+      : {};
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+}
+
 export async function runMessengerMcp(): Promise<void> {
   const token = process.env[messengerTokenVariable];
   if (!token) throw new Error("A Cod messenger owner is required");

@@ -93,6 +93,9 @@ export type ProviderEvent = {
 );
 export interface AdapterOptions {
   messengerMcp?: import("../messenger").MessengerMcpConfig;
+  messengerStop?: (
+    input: import("../messenger").MessengerStopInput,
+  ) => Promise<import("../messenger").MessengerStopOutput>;
   claudeBypassAllowed?: boolean;
   claudeEnvironment?: () => Promise<NodeJS.ProcessEnv>;
   claudeSelection?: ProviderOptions["current"];
