@@ -72,8 +72,14 @@ export class ApplicationStateStore {
     saved.workspaces?.forEach(assertWorkspaceLayout);
     // A crash during upload cannot have started a host import. Only a transfer
     // that reached the commit request can keep the source fenced on restart.
-    for (const chat of saved.conversations ?? [])
+    for (const chat of saved.conversations ?? []) {
       if (chat.transfer?.committing === false) delete chat.transfer;
+      // The process that was waiting for this native receipt did not survive.
+      // Keep the accepted answer and require reconciliation before another send.
+      for (const message of chat.messengerMessages ?? [])
+        if (message.answer?.delivery === "sending")
+          message.answer.delivery = "uncertain";
+    }
     for (const archive of saved.closedWorkspaces ?? [])
       this.unloadedArchives.add(archive);
     Object.assign(this.data, saved, {

@@ -537,6 +537,9 @@ body {
   width: 100%;
   resize: vertical;
 }
+.async-question-reply {
+  white-space: pre-wrap;
+}
 .async-question-status {
   color: var(--text-muted);
 }

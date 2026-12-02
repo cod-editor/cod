@@ -1,0 +1,66 @@
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+
+export async function messengerCall(threadId, callId, args) {
+  const values = new Map(
+    process.argv.flatMap((argument, index) => {
+      if (argument !== "-c") return [];
+      const config = process.argv[index + 1];
+      const prefix = "mcp_servers.cod_messenger.";
+      if (!config?.startsWith(prefix)) return [];
+      const equals = config.indexOf("=");
+      return [
+        [
+          config.slice(prefix.length, equals),
+          JSON.parse(config.slice(equals + 1)),
+        ],
+      ];
+    }),
+  );
+  for (const key of ["command", "args", "env.COD_SOCKET_PATH"]) {
+    if (!values.has(key))
+      throw new Error("Missing messenger configuration " + key);
+  }
+  if (values.get("tools.send_message.approval_mode") !== "approve")
+    throw new Error("Missing exact messenger tool approval");
+  const child = spawn(values.get("command"), values.get("args"), {
+    env: {
+      ...process.env,
+      COD_SOCKET_PATH: values.get("env.COD_SOCKET_PATH"),
+      ELECTRON_RUN_AS_NODE: values.get("env.ELECTRON_RUN_AS_NODE"),
+    },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const reader = createInterface({ input: child.stdout });
+  const iterator = reader[Symbol.asyncIterator]();
+  const send = async (id, method, params) => {
+    child.stdin.write(
+      JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n",
+    );
+    const { value, done } = await iterator.next();
+    if (done) throw new Error("Messenger subprocess exited");
+    return JSON.parse(value);
+  };
+  try {
+    await send(1, "initialize", { protocolVersion: "2025-03-26" });
+    const listing = await send(2, "tools/list", {});
+    if (
+      listing.result.tools.length !== 1 ||
+      listing.result.tools[0].name !== "send_message"
+    )
+      throw new Error("Unexpected messenger tool listing");
+    const response = await send(3, "tools/call", {
+      name: "send_message",
+      arguments: args,
+      _meta: { threadId, callId },
+    });
+    if (response.error || response.result.isError)
+      throw new Error(
+        response.error?.message ?? response.result.content[0]?.text,
+      );
+    return response.result;
+  } finally {
+    child.stdin.end();
+    reader.close();
+  }
+}

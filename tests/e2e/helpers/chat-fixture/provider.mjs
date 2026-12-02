@@ -1,5 +1,6 @@
 // Invented native-protocol subprocess; opt-in actions use the actual packaged Cod CLI.
 import { inspectionResponse, moveConversation } from "./actions.mjs";
+import { messengerCall } from "./messenger.mjs";
 import { createInterface } from "node:readline";
 import {
   appendFileSync,
@@ -857,6 +858,64 @@ function receive(message, external = false) {
       return;
     }
     notifyUserItem(active.turn.items[0], active.turnId);
+  }
+  const messengerQuestion =
+    /^\[messenger-(question|single|multiple)\] (.*)$/.exec(prompt);
+  if (provider === "codex" && messengerQuestion) {
+    const turnId = active.turnId;
+    const [, format, title] = messengerQuestion;
+    const question =
+      format === "question"
+        ? { kind: "text", prompt: title }
+        : {
+            kind: format,
+            prompt: title,
+            options: [
+              { id: "linux", label: "Linux" },
+              { id: "mac", label: "macOS" },
+            ],
+            allowOther: true,
+          };
+    const tool = {
+      id: randomUUID(),
+      type: "mcpToolCall",
+      server: "cod_messenger",
+      tool: "send_message",
+      status: "inProgress",
+      arguments: {
+        text: "Describe the selected platform.",
+        question,
+      },
+    };
+    text("Ordinary assistant output still visible");
+    active.turn.items.push(tool);
+    persist();
+    notify("item/started", { threadId: nativeId, turnId, item: tool });
+    void messengerCall(nativeId, tool.id, tool.arguments).then(
+      (result) => {
+        if (active?.turnId !== turnId) return;
+        tool.status = "completed";
+        tool.result = result;
+        persist();
+        notify("item/completed", { threadId: nativeId, turnId, item: tool });
+        text("Explicit tool answer received");
+        complete();
+      },
+      (error) => {
+        if (active?.turnId !== turnId) return;
+        tool.status = "failed";
+        tool.error = { message: error.message };
+        persist();
+        notify("item/completed", { threadId: nativeId, turnId, item: tool });
+        complete();
+      },
+    );
+    return;
+  }
+  if (provider === "codex" && prompt.startsWith("Cod question answer:")) {
+    text("Recovered messenger answer received");
+    complete();
+    return;
   }
   if (provider === "codex" && prompt.startsWith("[async-question]")) {
     const turnId = active.turnId;

@@ -1,10 +1,16 @@
 import type { CodexQuestion } from "../codex-questions";
+import type {
+  MessengerAnswer,
+  MessengerMessage,
+  MessengerQuestion,
+} from "../messenger";
 import { actionRow, uiButton } from "../ui-kit";
 import type { Invoke } from "./contracts";
 
 interface QuestionDraft {
-  selected: number;
-  answer: string;
+  selected: Set<string>;
+  other: boolean;
+  text: string;
   sending?: boolean;
   error?: string;
 }
@@ -12,140 +18,56 @@ interface QuestionDraft {
 export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
   const drafts = new Map<string, QuestionDraft>();
 
-  return function renderQuestion(
-    conversationId: string,
-    question: CodexQuestion,
-    status: string,
+  function render(
+    key: string,
+    question: MessengerQuestion,
     enabled: boolean,
+    sendAnswer: (answer: MessengerAnswer) => Promise<unknown>,
+    state: {
+      selected?: string;
+      status?: string;
+      answer?: MessengerMessage["answer"];
+      canRetry?: boolean;
+    } = {},
   ) {
-    const key = JSON.stringify([conversationId, question.id]);
     const form = document.createElement("form");
     form.className = "async-question-card";
     form.dataset.focusKey = key;
-    form.setAttribute("aria-label", question.title);
+    form.setAttribute("aria-label", question.prompt);
     const field = document.createElement("fieldset");
     const legend = document.createElement("legend");
-    legend.textContent = question.title;
+    legend.textContent = question.prompt;
     field.append(legend);
     form.append(field);
-    if (status) {
-      const receipt = document.createElement("span");
-      receipt.className = "async-question-status";
-      receipt.setAttribute("role", "status");
-      receipt.textContent = status;
-      field.append(receipt);
-      if (status === "Answered" || status === "Question closed")
+    const status = (text: string, error = false) => {
+      const element = document.createElement("div");
+      element.className = error ? "action-error" : "async-question-status";
+      element.setAttribute("role", error ? "alert" : "status");
+      element.textContent = text;
+      field.append(element);
+    };
+    if (state.status) {
+      status(state.status);
+      if (state.status === "Answered" || state.status === "Question closed")
         drafts.delete(key);
       return form;
     }
 
     const draft = drafts.get(key) ?? {
-      selected: 0,
-      answer: "",
+      selected: new Set(state.selected ? [state.selected] : []),
+      other: false,
+      text: "",
     };
-    const save = () => drafts.set(key, draft);
-    const options = document.createElement("div");
-    options.className = "async-question-options";
-    const otherIndex = question.options.length;
-    const ownAnswer = document.createElement("textarea");
-    ownAnswer.setAttribute("aria-label", "Your answer");
-    ownAnswer.dataset.focusKey = `${key}:answer`;
-    ownAnswer.rows = 2;
-    ownAnswer.value = draft.answer;
-    ownAnswer.maxLength = 16_384;
-    ownAnswer.hidden = draft.selected !== otherIndex;
-    ownAnswer.oninput = (event) => {
-      draft.answer = (event.currentTarget as HTMLTextAreaElement).value;
-      save();
-    };
-    ownAnswer.onkeydown = (event) => {
-      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-      event.preventDefault();
-      if (!event.repeat) ownAnswer.form?.requestSubmit();
-    };
-    if (otherIndex) {
-      const labels = [
-        ...question.options,
-        question.options.includes("Other") ? "Write my own answer" : "Other",
-      ];
-      for (const [index, caption] of labels.entries()) {
-        const label = document.createElement("label");
-        label.dataset.focusKey = `${key}:label:${index}`;
-        const radio = document.createElement("input");
-        radio.type = "radio";
-        radio.name = key;
-        radio.checked = index === draft.selected;
-        radio.dataset.focusKey = `${key}:option:${index}`;
-        radio.onchange = () => {
-          draft.selected = index;
-          save();
-          const current = radio.form?.querySelector("textarea");
-          if (current) current.hidden = index !== otherIndex;
-        };
-        radio.onkeydown = (event) => {
-          if (event.key !== "Enter" || event.isComposing) return;
-          event.preventDefault();
-          if (event.repeat) return;
-          if (draft.selected === otherIndex)
-            radio.form?.querySelector("textarea")?.focus();
-          else radio.form?.requestSubmit();
-        };
-        const text = document.createElement("span");
-        text.textContent = caption;
-        label.append(radio, text);
-        options.append(label);
-      }
-      field.append(options);
-    }
-    const submit = uiButton("Send answer", "primary");
-    submit.type = "submit";
-    field.disabled = !enabled || !!draft.sending;
-    field.append(ownAnswer, actionRow(submit));
-    if (draft.error || draft.sending) {
-      const state = document.createElement("div");
-      state.className = draft.error ? "action-error" : "async-question-status";
-      state.setAttribute("role", draft.error ? "alert" : "status");
-      state.textContent = draft.error ?? "Sending answer…";
-      field.append(state);
-    }
-    form.onsubmit = (event) => {
-      event.preventDefault();
-      const current = event.currentTarget as HTMLFormElement;
-      if (draft.sending || current.querySelector("fieldset")?.disabled) return;
-      const answer = (
-        draft.selected === otherIndex
-          ? draft.answer
-          : (question.options[draft.selected] ?? "")
-      ).trim();
-      if (!answer) {
-        current.querySelector("textarea")?.focus();
-        return;
-      }
-      draft.sending = true;
-      draft.error = undefined;
-      save();
+    drafts.set(key, draft);
+    const submit = (answer: MessengerAnswer, current: HTMLFormElement) => {
+      if (draft.sending) return;
       const pane = current.closest(".chat-body");
       const restore = current.contains(document.activeElement);
-      void invoke(
-        "conversation.answer-question",
-        {
-          id: conversationId,
-          questionId: question.id,
-          answer,
-        },
-        { reportError: false },
-      )
+      draft.sending = true;
+      draft.error = undefined;
+      void sendAnswer(answer)
         .then(() => {
-          if (!restore) return;
-          requestAnimationFrame(() => {
-            if (!pane?.isConnected || document.activeElement !== document.body)
-              return;
-            (
-              pane.querySelector<HTMLInputElement>(
-                ".async-question-card fieldset:not(:disabled) input:checked, .async-question-card fieldset:not(:disabled) textarea:not([hidden])",
-              ) ?? pane.querySelector<HTMLTextAreaElement>(".composer textarea")
-            )?.focus();
-          });
+          if (restore) restoreQuestionFocus(pane);
         })
         .catch((error: unknown) => {
           draft.error = error instanceof Error ? error.message : String(error);
@@ -156,6 +78,219 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
         });
       invalidate();
     };
+
+    if (state.answer) {
+      const { value, delivery } = state.answer;
+      const reply = document.createElement("div");
+      reply.className = "async-question-reply";
+      const caption = document.createElement("span");
+      caption.className = "async-question-status";
+      caption.textContent = "Your answer — ";
+      const answer = document.createElement("span");
+      const labels = question.kind === "text" ? [] : question.options;
+      answer.textContent =
+        value.kind === "text"
+          ? value.text
+          : [
+              ...labels
+                .filter(({ id }) => value.selected.includes(id))
+                .map(({ label }) => label),
+              ...(value.other === undefined ? [] : [value.other]),
+            ].join(", ");
+      reply.append(caption, answer);
+      field.append(reply);
+      if (delivery === "recorded") {
+        status("Answer saved. Delivery is pending.");
+        const retry = uiButton("Send saved answer");
+        retry.disabled = !state.canRetry || !!draft.sending;
+        retry.onclick = (event) => {
+          const current = (event.currentTarget as HTMLButtonElement).form;
+          if (current) submit(value, current);
+        };
+        field.append(actionRow(retry));
+      } else if (delivery === "sending") {
+        status("Sending answer…");
+      } else if (delivery === "uncertain") {
+        status("Answer delivery unconfirmed.");
+      }
+      if (draft.error) status(draft.error, true);
+      if (delivery === "delivered" || delivery === "uncertain")
+        drafts.delete(key);
+      return form;
+    }
+
+    const text = document.createElement("textarea");
+    text.setAttribute(
+      "aria-label",
+      question.kind === "text" || state.selected
+        ? "Your answer"
+        : "Other answer",
+    );
+    text.dataset.focusKey = `${key}:answer`;
+    text.rows = 2;
+    text.maxLength = 16_384;
+    text.value = draft.text;
+    const send = uiButton("Send answer", "primary");
+    send.type = "submit";
+    send.dataset.focusKey = `${key}:send`;
+    const answerValue = (): MessengerAnswer | undefined => {
+      const value = draft.text.trim();
+      if (question.kind === "text")
+        return value ? { kind: "text", text: value } : undefined;
+      if (draft.other && !value) return undefined;
+      if (!draft.selected.size && !draft.other) return undefined;
+      return {
+        kind: question.kind,
+        selected: question.options
+          .filter(({ id }) => draft.selected.has(id))
+          .map(({ id }) => id),
+        ...(draft.other ? { other: value } : {}),
+      };
+    };
+    const sync = (target: HTMLFormElement) => {
+      const own = target.querySelector("textarea");
+      if (own) own.hidden = question.kind !== "text" && !draft.other;
+      const button = target.querySelector<HTMLButtonElement>('[type="submit"]');
+      if (button) button.disabled = !answerValue();
+    };
+    if (question.kind !== "text") {
+      const options = document.createElement("div");
+      options.className = "async-question-options";
+      const choices = [...question.options];
+      if (question.allowOther)
+        choices.push({
+          id: "",
+          label: choices.some(({ label }) => label === "Other")
+            ? "Write my own answer"
+            : "Other",
+        });
+      for (const { id, label } of choices) {
+        const input = document.createElement("input");
+        input.type = question.kind === "multiple" ? "checkbox" : "radio";
+        input.name = key;
+        input.checked = id ? draft.selected.has(id) : draft.other;
+        input.dataset.focusKey = `${key}:choice:${id}`;
+        input.onchange = (event) => {
+          const choice = event.currentTarget as HTMLInputElement;
+          if (question.kind === "single") {
+            draft.selected.clear();
+            draft.other = false;
+          }
+          if (!id) draft.other = choice.checked;
+          else if (choice.checked) draft.selected.add(id);
+          else draft.selected.delete(id);
+          if (choice.form) sync(choice.form);
+        };
+        input.onkeydown = (event) => {
+          if (event.key !== "Enter" || event.isComposing) return;
+          event.preventDefault();
+          if (event.repeat) return;
+          const current = (event.currentTarget as HTMLInputElement).form;
+          if (draft.other && !draft.text.trim())
+            current?.querySelector("textarea")?.focus();
+          else current?.requestSubmit();
+        };
+        const item = document.createElement("label");
+        const caption = document.createElement("span");
+        caption.textContent = label;
+        item.append(input, caption);
+        options.append(item);
+      }
+      field.append(options);
+    }
+    text.oninput = (event) => {
+      const own = event.currentTarget as HTMLTextAreaElement;
+      draft.text = own.value;
+      if (own.form) sync(own.form);
+    };
+    text.onkeydown = (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      if (!event.repeat)
+        (event.currentTarget as HTMLTextAreaElement).form?.requestSubmit();
+    };
+    field.disabled = !enabled || !!draft.sending;
+    field.append(text, actionRow(send));
+    if (draft.error) status(draft.error, true);
+    else if (draft.sending) status("Sending answer…");
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const current = event.currentTarget as HTMLFormElement;
+      const answer = answerValue();
+      if (answer && !current.querySelector("fieldset")?.disabled)
+        submit(answer, current);
+    };
+    sync(form);
     return form;
+  }
+
+  return {
+    renderQuestion(
+      conversationId: string,
+      question: CodexQuestion,
+      status: string,
+      enabled: boolean,
+    ) {
+      const options = question.options.map((label, index) => ({
+        id: String(index),
+        label,
+      }));
+      return render(
+        JSON.stringify([conversationId, question.id]),
+        options.length
+          ? {
+              kind: "single",
+              prompt: question.title,
+              options,
+              allowOther: true,
+            }
+          : { kind: "text", prompt: question.title },
+        enabled,
+        (answer) =>
+          invoke(
+            "conversation.answer-question",
+            {
+              id: conversationId,
+              questionId: question.id,
+              answer:
+                answer.kind === "text"
+                  ? answer.text
+                  : (answer.other ?? options[Number(answer.selected[0])].label),
+            },
+            { reportError: false },
+          ),
+        { status, selected: options[0]?.id },
+      );
+    },
+    renderMessengerQuestion(
+      conversationId: string,
+      message: MessengerMessage,
+      enabled: boolean,
+      canRetry: boolean,
+    ) {
+      return render(
+        JSON.stringify([conversationId, message.id]),
+        message.question!,
+        enabled,
+        (answer) =>
+          invoke(
+            "conversation.messenger-answer",
+            { id: conversationId, messageId: message.id, answer },
+            { reportError: false },
+          ),
+        { answer: message.answer, canRetry },
+      );
+    },
   };
+}
+
+function restoreQuestionFocus(pane: Element | null) {
+  requestAnimationFrame(() => {
+    if (!pane?.isConnected || document.activeElement !== document.body) return;
+    (
+      pane.querySelector<HTMLInputElement>(
+        ".async-question-card fieldset:not(:disabled) input:checked, .async-question-card fieldset:not(:disabled) textarea:not([hidden])",
+      ) ?? pane.querySelector<HTMLTextAreaElement>(".composer textarea")
+    )?.focus();
+  });
 }

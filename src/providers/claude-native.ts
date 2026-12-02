@@ -9,6 +9,12 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
+import {
+  messengerServerName,
+  messengerToolName,
+  type MessengerMcpConfig,
+} from "../messenger.ts";
+
 const sdk = () => import("@anthropic-ai/claude-agent-sdk");
 
 function requireClaudeId(id: string): void {
@@ -99,6 +105,7 @@ type ClaudeSessionOptions = {
   persistSession?: boolean;
   allowBypass?: boolean;
   canUseTool?: Options["canUseTool"];
+  messengerMcp?: MessengerMcpConfig;
 };
 
 type AppliedClaudeSettings = {
@@ -214,6 +221,16 @@ export async function openClaudeSession(
       // Pass only the user model while keeping project settings and hooks isolated.
       ...(model && { settings: { model } }),
       strictMcpConfig: true,
+      ...(options.messengerMcp && {
+        mcpServers: {
+          [messengerServerName]: {
+            ...options.messengerMcp,
+            type: "stdio" as const,
+            alwaysLoad: true,
+          },
+        },
+        allowedTools: [`mcp__${messengerServerName}__${messengerToolName}`],
+      }),
       tools: { type: "preset", preset: "claude_code" },
       permissionMode: "default",
       ...(options.allowBypass && { allowDangerouslySkipPermissions: true }),
