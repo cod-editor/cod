@@ -166,14 +166,18 @@ export class BrowserApplicationService {
       canGoBack: false,
       canGoForward: false,
     };
-    await this.admitRemoteBrowser(record, place);
+    await this.admitRemoteBrowser(() => record, place);
     return structuredClone(record);
   }
   private async admitRemoteBrowser(
-    record: BrowserState,
+    create: () => BrowserState,
     place: (record: BrowserState) => Promise<unknown>,
   ): Promise<void> {
-    await this.store.change(() => this.store.data.browsers.push(record));
+    const record = await this.store.change(() => {
+      const admission = create();
+      this.store.data.browsers.push(admission);
+      return admission;
+    });
     try {
       await place(record);
     } catch (error) {
@@ -560,41 +564,47 @@ export class BrowserApplicationService {
       onTabCreated: (tab, openerId, background) => {
         // Chromium needs a WebContents synchronously to preserve opener/POST.
         // Admit its metadata through the same serialized durable mutation as UI operations.
-        const admit = async () => {
+        const snapshotTab = () => {
           if (this.store.closing) throw new Error("Cod is shutting down");
-          const opener = this.browser(openerId);
           const contents = this.browserService?.getWebContents(tab.id);
           if (!contents || contents.isDestroyed())
             throw new Error("New tab already closed");
           const paneId = randomUUID();
           const snapshot = this.requireBrowserService().snapshot(tab.id);
-          const record: BrowserState = {
+          return {
             ...tab,
             ...snapshot,
             url: snapshot.url || tab.url,
             paneId,
             nativeTabId: contents.id,
             addons: this.browserAddons?.status(tab.url),
-          };
+          } satisfies BrowserState;
+        };
+        const admit = async () => {
+          const opener = this.browser(openerId);
           if (opener.desktopPresentation && this.placeRemoteTab) {
             const { host } = opener.desktopPresentation;
-            record.desktopPresentation = { host };
-            await this.admitRemoteBrowser(record, () =>
-              this.placeRemoteTab!(host, {
-                op: "workspace-host.browser-place",
-                workspace: opener.workspaceId,
-                sourcePane: opener.paneId,
-                browserId: record.id,
-                paneId: record.paneId,
-                focus:
-                  !background &&
-                  this.presentedWorkspace?.activePaneId === opener.paneId,
-              }),
+            await this.admitRemoteBrowser(
+              () => ({ ...snapshotTab(), desktopPresentation: { host } }),
+              (record) =>
+                this.placeRemoteTab!(host, {
+                  op: "workspace-host.browser-place",
+                  workspace: opener.workspaceId,
+                  sourcePane: opener.paneId,
+                  browserId: record.id,
+                  paneId: record.paneId,
+                  focus:
+                    !background &&
+                    this.presentedWorkspace?.activePaneId === opener.paneId,
+                }),
             );
             return;
           }
           await this.store.change(() => {
+            const opener = this.browser(openerId);
             const workspace = this.store.workspace(opener.workspaceId);
+            const record = snapshotTab();
+            const paneId = record.paneId;
             workspace.panes.push({
               id: paneId,
               kind: "browser",

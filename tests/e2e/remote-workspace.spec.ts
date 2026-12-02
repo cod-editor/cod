@@ -187,7 +187,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     if (request.url === "/invented-board") visits++;
     response.writeHead(200, { "content-type": "text/html" });
     response.end(
-      "<!doctype html><title>Invented board</title><p>Invented desktop page</p>",
+      '<!doctype html><title>Invented board</title><p>Invented desktop page</p><a href="/invented-details" target="_blank">Open details</a>',
     );
   });
   fixture.listen(0, "127.0.0.1");
@@ -381,6 +381,26 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     await focus(workspace);
     expect(await linux.cli(...browserOpen())).toEqual(reused);
     await expect.poll(() => !!nativePage()).toBe(true);
+    await nativePage()!.getByRole("link", { name: "Open details" }).click();
+    const detailsUrl = new URL("/invented-details", url).href;
+    await expect
+      .poll(async () => {
+        const current = await state();
+        const child = current.browsers.find(
+          (browser) => browser.url === detailsUrl,
+        );
+        const owner = current.workspaces.find((item) => item.id === workspace);
+        return (
+          !!child &&
+          owner?.activePaneId === child.paneId &&
+          owner.groups.some(
+            (group) =>
+              group.paneIds.includes(reused.paneId) &&
+              group.paneIds.includes(child.paneId),
+          )
+        );
+      })
+      .toBe(true);
   } finally {
     if (host.exitCode === null && host.signalCode === null) {
       const exited = once(host, "exit");
