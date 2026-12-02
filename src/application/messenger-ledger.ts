@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { readMessengerAnswer, readMessengerInput } from "../messenger.ts";
-import type { MessengerMessage, ReviewApprovalTarget } from "../messenger.ts";
+import type {
+  MessengerMessage,
+  ReviewApprovalProof,
+  ReviewApprovalTarget,
+} from "../messenger.ts";
 import type { ApplicationStateStore } from "./state.ts";
 
 export interface MessengerSource {
@@ -92,19 +96,24 @@ export class MessengerLedger {
   async requireReviewApproval(
     target: ReviewApprovalTarget,
     messageId: string,
-  ): Promise<void> {
-    await this.store.serialize(() => {
+  ): Promise<ReviewApprovalProof> {
+    return this.store.serialize(() => {
       const conversation = this.store.conversation(target.conversationId);
       const message = this.find(target.conversationId, messageId);
-      const answer = message.answer?.value;
+      const answer = message.answer;
       if (
         message.nativeId !== conversation.nativeId ||
         target.workspaceId !== conversation.workspaceId ||
         !isDeepStrictEqual(message.reviewApproval, target) ||
-        answer?.kind !== "single" ||
-        !isDeepStrictEqual(answer.selected, ["approve"])
+        answer?.value.kind !== "single" ||
+        !isDeepStrictEqual(answer.value.selected, ["approve"])
       )
         throw new Error("No explicit approval for this Review round");
+      return {
+        ...target,
+        questionId: message.id,
+        approvedAt: answer.submittedAt,
+      };
     });
   }
 

@@ -19,6 +19,11 @@ export interface ReviewApprovalTarget {
   snapshotId: string;
 }
 
+export interface ReviewApprovalProof extends ReviewApprovalTarget {
+  questionId: string;
+  approvedAt: string;
+}
+
 export interface MessengerMessage {
   id: string;
   nativeId: string;

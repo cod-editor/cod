@@ -19,6 +19,7 @@ import {
 } from "./snapshots.ts";
 import { reviewedGitFile, reviewedGitTree } from "./git-source.ts";
 import type { ReviewDeliveryStatus } from "./delivery.ts";
+import type { ReviewApprovalProof } from "../messenger.ts";
 interface Comment {
   id: string;
   body: string;
@@ -38,13 +39,23 @@ interface Submission {
     reason?: string;
   };
 }
+interface Completion {
+  status: "completed";
+  reason: "approved-in-chat";
+  reviewId: string;
+  roundId: string;
+  snapshotId: string;
+  questionId: string;
+  approvedAt: string;
+}
 interface Round {
   id: string;
   number: number;
   snapshotId: string;
-  status: "draft" | "submitted" | "cancelled";
+  status: "draft" | "submitted" | "cancelled" | "completed";
   comments: Comment[];
   submission?: Submission;
+  completion?: Completion;
 }
 interface Review {
   scopeFolders?: string[];
@@ -212,6 +223,7 @@ export class ReviewService {
         outdatedCount: round.comments.filter((comment) => comment.outdated)
           .length,
         ...(round.submission ? { submission: clone(round.submission) } : {}),
+        ...(round.completion ? { completion: clone(round.completion) } : {}),
       })),
     };
   }
@@ -604,6 +616,45 @@ export class ReviewService {
       round.status = "cancelled";
       review.version++;
       return this.summary(review);
+    });
+  }
+  completeApprovedRound(
+    proof: ReviewApprovalProof,
+    editorFenceHeld: () => boolean,
+  ): Promise<Completion> {
+    return this.mutate(async (state) => {
+      const review = this.review(state, proof.reviewId);
+      const round = this.round(review, proof.roundId);
+      if (
+        review.target.kind !== "diff" ||
+        review.workspaceId !== proof.workspaceId ||
+        review.originConversationId !== proof.conversationId ||
+        round.snapshotId !== proof.snapshotId ||
+        (await this.options.conversationWorkspace(proof.conversationId)) !==
+          proof.workspaceId
+      )
+        throw new Error("Approval belongs to a different Git Review snapshot");
+      if (round.completion?.questionId === proof.questionId)
+        return round.completion;
+      if (round.id !== review.currentRoundId || round.status !== "draft")
+        throw new Error("The approved Review round is no longer the draft");
+      if (round.comments.length)
+        throw new Error("Review contains private draft comments");
+      if (!editorFenceHeld())
+        throw new Error("Could not verify the Review editor has no draft");
+      const completion: Completion = {
+        status: "completed",
+        reason: "approved-in-chat",
+        reviewId: review.id,
+        roundId: round.id,
+        snapshotId: round.snapshotId,
+        questionId: proof.questionId,
+        approvedAt: proof.approvedAt,
+      };
+      round.completion = completion;
+      round.status = "completed";
+      review.version++;
+      return completion;
     });
   }
   cancelQueued(id: string, expectedVersion: number) {

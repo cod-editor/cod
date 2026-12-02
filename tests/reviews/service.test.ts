@@ -14,6 +14,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ReviewService } from "../../src/reviews/index.ts";
+import { createReviewEditorFence } from "../../src/ui/review-editor-fence.ts";
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, {
     cwd,
@@ -223,6 +224,85 @@ test("R3 real Git diff anchors validate old/new deleted lines and resolved branc
         base: "--help",
         head,
       }),
+    );
+  }));
+
+test("Git Review completion preserves private drafts and records one exact receipt", () =>
+  fixture(async ({ root, file, make }) => {
+    git(root, "init", "-b", "main");
+    git(root, "add", "--all");
+    git(root, "commit", "-m", "Invented baseline");
+    const head = git(root, "rev-parse", "HEAD");
+    await writeFile(file, "first\nnew setting\nlast\n");
+    const service = make();
+    const review = await service.openDiff({
+      workspaceId: "workspace",
+      repoRoot: root,
+      originConversationId: "target",
+    });
+    const proof = {
+      workspaceId: review.workspaceId,
+      conversationId: "target",
+      reviewId: review.id,
+      snapshotId: review.snapshotId,
+      roundId: review.currentRoundId,
+      questionId: "example-approval-question",
+      approvedAt: "2026-01-01T10:00:00.000Z",
+    };
+    const mutation = { id: review.id, roundId: review.currentRoundId };
+    const withComment = await service.addComment({
+      ...mutation,
+      expectedVersion: review.version,
+      range: { path: file, side: "new", startLine: 2, endLine: 2 },
+      body: "A private saved draft",
+    });
+    const note = (await service.detail(review.id)).rounds[0].comments[0];
+    let unfinished = false;
+    const fence = createReviewEditorFence(
+      { getItem: () => null },
+      () => unfinished,
+    );
+    const finish = (target = proof) =>
+      fence.withClearDraft(review.id, () =>
+        service.completeApprovedRound(target, () => fence.isActive(review.id)),
+      );
+    await assert.rejects(finish(), /private draft comments/);
+    assert.deepEqual((await service.detail(review.id)).rounds[0].comments, [
+      note,
+    ]);
+    const cleared = await service.deleteComment({
+      ...mutation,
+      commentId: note.id,
+      expectedVersion: withComment.version,
+    });
+    await assert.rejects(
+      service.completeApprovedRound(proof, () => false),
+      /editor has no draft/,
+    );
+    unfinished = true;
+    await assert.rejects(finish(), /unfinished Review comment/);
+    unfinished = false;
+    await assert.rejects(
+      finish({ ...proof, snapshotId: "different" }),
+      /different Git Review snapshot/,
+    );
+    assert.equal((await service.inspect(review.id)).version, cleared.version);
+    const receipt = await finish();
+    assert.equal(receipt.reason, "approved-in-chat");
+    assert.equal(git(root, "rev-parse", "HEAD"), head);
+    assert.equal(await readFile(file, "utf8"), "first\nnew setting\nlast\n");
+    const restored = make();
+    const completed = await restored.inspect(review.id);
+    assert.equal(completed.status, "completed");
+    assert.equal(completed.rounds[0].submission, undefined);
+    assert.deepEqual(completed.rounds[0].completion, receipt);
+    assert.deepEqual(
+      await restored.completeApprovedRound(proof, () => false),
+      receipt,
+    );
+    assert.equal(
+      (await restored.inspect(review.id)).version,
+      completed.version,
     );
   }));
 
