@@ -220,39 +220,30 @@ export class ReviewApplicationService {
         throw new Error("This Review has no originating conversation");
       if (instructionId !== undefined) {
         const chat = this.store.conversation(review.originConversationId);
-        const message = chat.messages.find(({ id }) => id === instructionId);
-        const intent = message?.reviewCommit;
+        const previous = review.rounds.find(
+          ({ id }) => id === roundId,
+        )?.completion;
+        if (
+          previous?.reason === "committed-from-chat" &&
+          previous.instructionId === instructionId &&
+          previous.snapshotId === snapshotId
+        )
+          return { result: previous, conversationId: chat.id };
+        const intent = chat.reviewCommit;
         if (
           !intent?.delivered ||
+          intent.instructionId !== instructionId ||
           intent.nativeId !== chat.nativeId ||
           intent.workspaceId !== chat.workspaceId ||
           intent.reviewId !== id ||
           intent.roundId !== roundId ||
           intent.snapshotId !== snapshotId ||
           chat.transfer ||
-          chat.handoffTerminalId
+          chat.handoffTerminalId ||
+          chat.queuedMessages?.length
         )
           throw new Error(
             "No trusted commit instruction for this Review snapshot",
-          );
-        const previous = review.rounds.find(
-          ({ id }) => id === roundId,
-        )?.completion;
-        if (
-          !(
-            previous?.reason === "committed-from-chat" &&
-            previous.instructionId === instructionId
-          ) &&
-          (chat.queuedMessages?.length ||
-            chat.messages.some(
-              (item) =>
-                item.role === "user" &&
-                item.order > message!.order &&
-                item.turnId !== message!.turnId,
-            ))
-        )
-          throw new Error(
-            "The commit instruction is no longer the current user request",
           );
         const result = await this.reviews.completeCommittedRound(
           intent,

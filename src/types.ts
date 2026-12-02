@@ -160,7 +160,6 @@ export interface ConversationTurn {
   outcome?: "completed" | "cancelled" | "failed";
 }
 export interface ConversationMessage {
-  reviewCommit?: import("./reviews/commit-intent").ReviewCommitIntent;
   turnId?: string;
   phase?: "commentary" | "partial" | "final";
   interactive?: boolean;
@@ -204,6 +203,7 @@ export interface QueuedMessage {
 }
 
 export interface ConversationState {
+  reviewCommit?: import("./reviews/commit-intent").ReviewCommitAdmission;
   /** Effective Claude mode projected into the desktop snapshot only. */
   claudePermissionMode?: import("./providers/types").ClaudePermissionMode;
   initialSelection?: import("./providers/types").ProviderOptions["current"];

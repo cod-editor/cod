@@ -376,9 +376,7 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     )!;
   await shell.send(chat.id, "ok, commit");
   await expect.poll(() => status(chat.id)).toBe("ready");
-  expect(
-    (await current()).messages.every(({ reviewCommit }) => !reviewCommit),
-  ).toBe(true);
+  expect((await current()).reviewCommit).toBeUndefined();
   await shell.app!.evaluate(({ ipcMain }) => {
     const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
     ipcMain.removeHandler("cod:invoke");
@@ -428,15 +426,14 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     .getByRole("textbox", { name: "Message", exact: true });
   await composer.fill("ok, commit");
   await composer.press("Enter");
-  const findIntent = async () =>
-    (await current()).messages.find(
-      ({ reviewCommit }) => reviewCommit?.delivered,
-    );
+  const findIntent = async () => (await current()).reviewCommit;
   await expect.poll(findIntent).toMatchObject({
-    reviewCommit: { snapshotId: review.snapshotId, branch: /^refs\/heads\// },
+    snapshotId: review.snapshotId,
+    branch: /^refs\/heads\//,
+    delivered: true,
   });
   await expect.poll(() => status(chat.id)).toBe("ready");
-  const instruction = (await findIntent())!.id;
+  const instruction = (await findIntent())!.instructionId;
   const finish = [
     "review",
     "finish",
@@ -454,7 +451,7 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
   );
   await shell.stop();
   await shell.start();
-  expect((await findIntent())?.id).toBe(instruction);
+  expect((await findIntent())?.instructionId).toBe(instruction);
   await git("add", "--all");
   await git("commit", "-qm", "Commit the reviewed settings");
   const receipt = await shell.cli(...finish);

@@ -7,6 +7,10 @@ export interface ReviewCommitIntent {
   snapshotId: string;
   branch: string;
   before: string;
+}
+
+export interface ReviewCommitAdmission extends ReviewCommitIntent {
+  instructionId: string;
   delivered?: true;
 }
 

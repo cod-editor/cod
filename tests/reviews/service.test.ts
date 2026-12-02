@@ -306,6 +306,66 @@ test("Git Review completion preserves private drafts and records one exact recei
     );
   }));
 
+test("Local Review commit proof requires the original branch and every exact reviewed change", () =>
+  fixture(async ({ root, file, make }) => {
+    git(root, "init", "-b", "main");
+    git(root, "add", "--all");
+    git(root, "commit", "-m", "Invented baseline");
+    const change = "first\nnew setting\nlast\n";
+    await writeFile(file, change);
+    const service = make();
+    const review = await service.openDiff({
+      workspaceId: "workspace",
+      repoRoot: root,
+      originConversationId: "target",
+    });
+    const captured = await service.localCommitIntent(
+      review.id,
+      review.currentRoundId,
+      review.snapshotId,
+    );
+    const intent = {
+      ...captured,
+      reviewId: review.id,
+      roundId: review.currentRoundId,
+      snapshotId: review.snapshotId,
+      nativeId: "invented-session",
+      workspaceId: "workspace",
+      conversationId: "target",
+      delivered: true as const,
+    };
+    const complete = () =>
+      service.completeCommittedRound(
+        intent,
+        "invented-instruction",
+        () => true,
+      );
+    git(root, "switch", "-c", "other");
+    git(root, "add", "--all");
+    git(root, "commit", "-m", "Exact change on a different branch");
+    await assert.rejects(complete(), /no matching local commit/);
+    git(root, "switch", "main");
+    await writeFile(file, change + "unreviewed addition\n");
+    git(root, "add", "--all");
+    git(root, "commit", "-m", "Reviewed and extra changes");
+    await assert.rejects(complete(), /does not match the Review snapshot/);
+    assert.equal((await service.inspect(review.id)).status, "draft");
+    git(root, "reset", "--mixed", captured.before);
+    await writeFile(file, change);
+    git(root, "add", "--all");
+    git(root, "commit", "-m", "Exact reviewed changes");
+    const receipt = await complete();
+    assert.equal(receipt.reason, "committed-from-chat");
+    assert.deepEqual(
+      await make().completeCommittedRound(
+        intent,
+        "invented-instruction",
+        () => false,
+      ),
+      receipt,
+    );
+  }));
+
 test("Git whole-file anchors validate the requested saved side beyond the patch", () =>
   fixture(async ({ root, file, make }) => {
     git(root, "init", "-b", "main");
