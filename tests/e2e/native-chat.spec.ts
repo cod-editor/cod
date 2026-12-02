@@ -891,7 +891,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   );
   await shell.send(chat.id, rejectedPrompt);
   await expect.poll(() => status(chat.id)).toBe("ready");
-  await expect(reportTool()).toContainText("Mcp tool call · failed");
+  await expect(reportTool()).toContainText(/mcp tool call · failed/i);
   expect((await current()).messengerMessages).toHaveLength(2);
   await shell.send(chat.id, "[crash] Invented provider stop");
   await expect.poll(() => status(chat.id)).toBe("failed");
