@@ -1509,8 +1509,8 @@ async function start(): Promise<void> {
         throw new Error("Operation rejected from an untrusted renderer");
       }
       if (
-        request.op === "conversation.send" ||
-        request.op === "review.rendered"
+        reviewChatCompletionEnabled() &&
+        (request.op === "conversation.send" || request.op === "review.rendered")
       )
         requireShellRenderer(event);
       const tracked = request.op === "pane.close";

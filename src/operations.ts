@@ -511,6 +511,7 @@ export class ApplicationOperations {
             ? operations
             : operations.filter(
                 (op) =>
+                  op !== "review.finish" &&
                   !op.startsWith("browser.") &&
                   !op.startsWith("page.") &&
                   !desktopWorkspaceOperations.has(op),
