@@ -12,6 +12,7 @@ import {
   maximumWorkspaceFrameBytes,
   unconfirmedRemoteSend,
   workspaceBrowserUrl,
+  type HostClaudeReadiness,
   type WorkspaceHostFrame,
   type WorkspaceHostSelection,
   type WorkspaceHostTarget,
@@ -88,6 +89,7 @@ export interface HostLink {
   state: AppState;
   connected: boolean;
   reviewAccess: boolean;
+  claude?: HostClaudeReadiness;
   invoke(request: OperationRequest): Promise<unknown>;
   close(): void;
 }
@@ -308,6 +310,12 @@ export async function attachWorkspaceHost(
                 state: frame.value,
                 connected: true,
                 reviewAccess: false,
+                claude:
+                  frame.claude === "ready" ||
+                  frame.claude === "missing-cli" ||
+                  frame.claude === "missing-sdk"
+                    ? frame.claude
+                    : undefined,
                 close,
                 async invoke(request) {
                   if (

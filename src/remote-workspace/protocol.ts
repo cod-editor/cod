@@ -17,8 +17,15 @@ export interface WorkspaceHostTarget extends WorkspaceHostSelection {
   socketPath: string;
 }
 
+export type HostClaudeReadiness = "ready" | "missing-cli" | "missing-sdk";
+
 export type WorkspaceHostFrame =
-  | { type: "state"; value: AppState; follow?: WorkspaceFollow }
+  | {
+      type: "state";
+      value: AppState;
+      follow?: WorkspaceFollow;
+      claude?: HostClaudeReadiness;
+    }
   | { type: "terminal"; value: TerminalUiEvent }
   | { type: "browser-presentation"; id: string; workspace: string; url: string }
   | { type: "review-challenge"; value: string }
@@ -59,4 +66,5 @@ export interface RemoteWorkspaceView {
   connected: boolean;
   reviewAccess: boolean;
   ids: string[];
+  claude?: HostClaudeReadiness;
 }

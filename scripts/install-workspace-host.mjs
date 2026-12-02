@@ -25,6 +25,7 @@ const execute = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
 const service = "cod-workspace-host.service";
 const pty = "@homebridge/node-pty-prebuilt-multiarch";
+const claudeSdk = "@anthropic-ai/claude-agent-sdk";
 const files = ["workspace-host.cjs", "cli.cjs", "sqlite-state-worker.cjs"];
 const ownedLauncher = "# Installed by Cod's Linux workspace host installer";
 const serviceCommand = 'ExecStart="%h/.local/bin/cod-workspace-host" serve';
@@ -55,19 +56,20 @@ function shellQuote(value) {
 
 async function useRelease(directory, destination) {
   if (!(await absent(destination))) return;
+  // Claude always supplies a host-resolved CLI, so the SDK's optional bundled
+  // executables are not used by the workspace host.
   const staging = await mkdtemp(path.join(directory, ".install-"));
   try {
     for (const file of files)
       await copyFile(path.join(root, "dist", file), path.join(staging, file));
-    await mkdir(path.join(staging, "node_modules", "@homebridge"), {
-      recursive: true,
-    });
-    for (const dependency of [pty, "node-addon-api"])
-      await cp(
-        path.join(root, "node_modules", dependency),
-        path.join(staging, "node_modules", dependency),
-        { recursive: true },
-      );
+    for (const dependency of [pty, "node-addon-api", claudeSdk]) {
+      const target = path.join(staging, "node_modules", dependency);
+      await mkdir(path.dirname(target), { recursive: true });
+      await cp(path.join(root, "node_modules", dependency), target, {
+        recursive: true,
+      });
+    }
+    await verifyRuntime(staging);
     try {
       await rename(staging, destination);
     } catch (error) {
@@ -88,6 +90,22 @@ async function verifyBuild(directory, outputs) {
         "The workspace host build changed. Run npm run build again.",
       );
   }
+}
+
+async function verifyRuntime(directory) {
+  await run(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import ${JSON.stringify(pty)}; import ${JSON.stringify(claudeSdk)};`,
+    ],
+    { cwd: directory, timeout: 5000 },
+  ).catch(() => {
+    throw new Error(
+      "The workspace host runtime is incomplete. Run npm ci and npm run build again.",
+    );
+  });
 }
 
 async function assertManagedUnit(unit) {
@@ -179,10 +197,7 @@ async function main() {
   await mkdir(versions, { recursive: true, mode: 0o700 });
   await useRelease(versions, release);
   await verifyBuild(release, metadata.outputs);
-  await run(process.execPath, ["-e", `require(${JSON.stringify(pty)})`], {
-    cwd: release,
-    timeout: 5000,
-  });
+  await verifyRuntime(release);
 
   await mkdir(path.dirname(launcher), { recursive: true });
   await mkdir(path.dirname(unit), { recursive: true });

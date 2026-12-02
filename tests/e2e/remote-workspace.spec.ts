@@ -1,4 +1,11 @@
 import { openWorkspaceState } from "../support/workspace-state";
+import { writeWorkspaceHostInstallerShims } from "../support/workspace-host-installer";
+import {
+  followUp,
+  followUpReply,
+  imageReply,
+  loopbackModel,
+} from "./helpers/chat-fixture/claude-model";
 import { expect, test } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
@@ -6,12 +13,14 @@ import { once } from "node:events";
 import { connect } from "node:net";
 import { createServer } from "node:http";
 import {
+  access,
   mkdir,
   open,
   readdir,
   readFile,
   rename,
   rm,
+  stat,
   symlink,
   truncate,
   unlink,
@@ -165,6 +174,315 @@ async function connectWorkspace(
   await connect.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(connect).not.toBeVisible();
 }
+
+async function beforeNextWorkspaceSnapshot(
+  relayControl: string,
+  action: () => Promise<void>,
+): Promise<void> {
+  const marker = relayControl + ".hold-state";
+  await writeFile(marker, "");
+  try {
+    await action();
+  } finally {
+    await unlink(marker);
+  }
+}
+
+test("An installed Linux workspace starts and resumes Claude Code from the desktop", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  test.setTimeout(110_000);
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await desktop.prepare();
+  await linux.prepare();
+  const marker = "invented-approval-marker";
+  const stoppedMarker = "invented-stopped-marker";
+  const first = "Write the approved fixture marker";
+  const stopped = "Offer the stopped fixture marker";
+  const model = await loopbackModel(
+    "Bearer invented-host-token",
+    new Map([
+      [first, marker],
+      [stopped, stoppedMarker],
+    ]),
+  );
+  linux.data = path.join(linux.temporary, ".local/state/cod-host");
+  linux.socket = path.join(linux.data, "cod.sock");
+  const installerShim = await writeWorkspaceHostInstallerShims(linux.temporary);
+  await writeFile(path.join(linux.temporary, "linger"), "yes\n");
+  const executable = path.resolve(
+    "node_modules",
+    "@anthropic-ai",
+    `claude-agent-sdk-linux-${process.arch}`,
+    "claude",
+  );
+  await access(executable);
+  Object.assign(linux.environment, {
+    HOME: linux.temporary,
+    PATH: installerShim + path.delimiter + linux.environment.PATH,
+    COD_DATA_DIR: linux.data,
+    COD_SOCKET_PATH: linux.socket,
+    COD_CLAUDE_EXECUTABLE: path.join(
+      linux.temporary,
+      "invented-missing-claude",
+    ),
+    CLAUDE_CONFIG_DIR: path.join(linux.temporary, "fixture-native-history"),
+    ANTHROPIC_AUTH_TOKEN: "invented-host-token",
+    ANTHROPIC_BASE_URL: model.endpoint,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    CLAUDE_CODE_MAX_RETRIES: "0",
+  });
+  for (const name of [
+    "CLAUDECODE",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_API_KEY",
+    "COD_CLAUDE_ARGS",
+  ])
+    delete linux.environment[name];
+  desktop.environment.COD_CLAUDE_EXECUTABLE = path.join(
+    desktop.temporary,
+    "invented-missing-desktop-claude",
+  );
+  const launcher = path.join(linux.temporary, ".local/bin/cod-workspace-host");
+  const pidFile = path.join(linux.temporary, "pid");
+  let host: ChildProcess | undefined;
+  const stop = async () => {
+    const installedPid = Number(
+      await readFile(pidFile, "utf8").catch(() => ""),
+    );
+    if (installedPid > 1) {
+      try {
+        process.kill(installedPid, "SIGTERM");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+      await expect
+        .poll(async () => !!(await stat(linux.socket).catch(() => undefined)))
+        .toBe(false);
+      await unlink(pidFile);
+    }
+    const owned = host;
+    if (owned && owned.exitCode === null && owned.signalCode === null) {
+      const exited = once(owned, "exit");
+      owned.kill("SIGTERM");
+      await exited;
+    }
+  };
+  const button = (name: string) =>
+    desktop.page.getByRole("button", { name, exact: true });
+  const composer = () =>
+    desktop.page.getByRole("textbox", { name: "Message", exact: true });
+  const transcript = () => desktop.page.locator(".transcript");
+  const ready = () =>
+    expect.poll(async () => (await linux.raw("capabilities")).code).toBe(0);
+  const send = async (text: string) => {
+    await composer().fill(text);
+    await composer().press(`${modifier}+Enter`);
+  };
+  const hostStatus = () =>
+    desktop.page.getByRole("status", { name: "Conversation status" });
+  const waitForClaudeHost = async () => {
+    await expect
+      .poll(() =>
+        desktop.page.evaluate(
+          async () =>
+            ((await window.cod.invoke({ op: "state" })) as AppState)
+              .remoteWorkspace?.claude,
+        ),
+      )
+      .toBe("ready");
+    await expect(button("Overview")).toHaveText(
+      "Invented Claude workspace (invented-linux)",
+    );
+  };
+
+  try {
+    execFileSync(process.execPath, ["scripts/install-workspace-host.mjs"], {
+      env: linux.environment,
+      timeout: 15_000,
+      stdio: "pipe",
+    });
+    const destination = await linux.cli<{ id: string }>(
+      "workspace",
+      "prepare",
+      "--name",
+      "Invented Claude workspace",
+      "--folders",
+      JSON.stringify(linux.folders),
+    );
+    await desktop.start();
+    const relayControl = path.join(desktop.temporary, "claude-relay-control");
+    await installWorkspaceRelay(desktop, relayControl);
+    await connectWorkspace(desktop, linux.socket);
+    await desktop.command("New chat");
+    await button("Provider").click();
+    await expect(button("Claude Code")).toBeDisabled();
+    await expect(button("Claude Code")).toHaveAttribute(
+      "title",
+      /invented-linux.*needs an executable/,
+    );
+    await desktop.page.screenshot({
+      path: info.outputPath("claude-linux-missing.png"),
+    });
+    await desktop.page.keyboard.press("Escape");
+
+    await stop();
+    linux.environment.COD_CLAUDE_EXECUTABLE = executable;
+    const startInstalled = () => {
+      host = spawn(launcher, ["serve"], {
+        env: linux.environment,
+        stdio: "ignore",
+      });
+    };
+    startInstalled();
+    await ready();
+    await desktop.command("Reconnect to Linux workspace");
+    await waitForClaudeHost();
+    await button("Provider").click();
+    await expect(button("Claude Code")).toBeEnabled();
+    await desktop.page.screenshot({
+      path: info.outputPath("claude-linux-provider-picker.png"),
+    });
+    await button("Claude Code").click();
+    await expect(composer()).toHaveAttribute(
+      "placeholder",
+      "Message Claude Code...",
+    );
+    expect(model.requests).toBe(0);
+
+    await beforeNextWorkspaceSnapshot(relayControl, async () => {
+      await send(first);
+      await expect.poll(() => model.requests).toBeGreaterThan(0);
+    });
+    await expect(
+      desktop.page.getByText("Pair this desktop to respond to the approval."),
+    ).toBeVisible();
+    await expect(button("Allow once")).toHaveCount(0);
+    const chat = (await linux.cli<AppState>("state")).conversations.find(
+      ({ provider }) => provider === "claude",
+    )!;
+    expect(chat.workspaceId).toBe(destination.id);
+    expect(chat.nativeId).toBeTruthy();
+    const [permission] = chat.pendingPermissions;
+    expect(permission!.id).toBeTruthy();
+    const rejected = await desktop.page.evaluate(
+      async ({ id, requestId, optionId }) => {
+        try {
+          await window.cod.invoke({
+            op: "conversation.permission",
+            id,
+            requestId,
+            optionId,
+          });
+          return "unexpectedly approved";
+        } catch (error) {
+          return String(error);
+        }
+      },
+      {
+        id: chat.id,
+        requestId: permission!.id,
+        optionId: permission!.options[0]!.id,
+      },
+    );
+    expect(rejected).toContain("Pair this desktop");
+    const approvedFile = path.join(linux.folders[0], marker);
+    await expect(access(approvedFile)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
+    const key = path.join(desktop.temporary, "invented-claude-approval-key");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    await writeFile(
+      path.join(linux.data, "desktop-signers"),
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await button("Allow once").click();
+    await expect
+      .poll(() => readFile(approvedFile, "utf8").catch(() => undefined))
+      .toBe("invented");
+    await expect(transcript()).toContainText(imageReply);
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
+
+    await send(stopped);
+    await expect(button("Allow once")).toBeVisible();
+    await desktop.command("Stop response");
+    await expect(button("Allow once")).toHaveCount(0);
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
+    await expect(
+      access(path.join(linux.folders[0], stoppedMarker)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+
+    await desktop.stop();
+    await stop();
+    startInstalled();
+    await ready();
+    await desktop.start();
+    await installWorkspaceRelay(desktop);
+    await desktop.command("Reconnect to Linux workspace");
+    await waitForClaudeHost();
+    const calls = model.requests;
+    await desktop.command("Open existing native session");
+    const picker = desktop.page.getByRole("dialog", {
+      name: "Open existing session",
+      exact: true,
+    });
+    await picker
+      .getByRole("combobox", { name: "Provider" })
+      .selectOption("claude");
+    await picker
+      .getByRole("textbox", { name: "Filter sessions" })
+      .fill(chat.nativeId);
+    const listed = picker.getByTitle(new RegExp(chat.nativeId));
+    await expect(listed).toBeVisible();
+    await listed.click();
+    await expect(composer()).toBeFocused();
+    expect(model.requests).toBe(calls);
+    await send(followUp);
+    await expect(transcript()).toContainText(followUpReply);
+    const current = () =>
+      linux.cli<AppState["conversations"][number]>(
+        "conversation",
+        "inspect",
+        "--id",
+        chat.id,
+      );
+    await expect.poll(async () => (await current()).status).toBe("ready");
+    expect((await current()).nativeId).toBe(chat.nativeId);
+    expect(model.turns.filter(({ text }) => text === followUp)).toHaveLength(1);
+    expect(await desktop.prompts()).toHaveLength(0);
+
+    model.requireAuthorization("Bearer invented-rotated-token");
+    await send("Invented authentication rejection");
+    await expect.poll(() => model.rejectedRequests).toBeGreaterThan(0);
+    await expect(hostStatus()).toContainText(
+      /invented-linux.*authentication failed/i,
+    );
+  } finally {
+    await desktop.cleanup();
+    await stop();
+    await linux.cleanup();
+    await model.close();
+  }
+});
 
 test("Paired Linux agent presents a desktop browser tab in its own workspace", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
@@ -2806,8 +3124,11 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
     expect(await linux.prompts()).toHaveLength(0);
     expect(await desktopCatalogs()).toEqual(localCatalogs);
     const message = "Invented remote chat input";
-    await draft.fill(message);
-    await draft.press("Enter");
+    await beforeNextWorkspaceSnapshot(dropReply, async () => {
+      await draft.fill(message);
+      await draft.press("Enter");
+      await expect.poll(async () => (await linux.prompts()).length).toBe(1);
+    });
     await expect(
       desktop.page.getByText("DONE " + message, { exact: true }),
     ).toBeVisible();

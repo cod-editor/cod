@@ -22,6 +22,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { readWorkspaceState } from "../support/workspace-state.ts";
+import { writeWorkspaceHostInstallerShims } from "../support/workspace-host-installer.ts";
 
 const execute = promisify(execFile);
 const hostEntry = path.resolve("dist/workspace-host.cjs");
@@ -54,32 +55,7 @@ test(
         env,
         timeout: 10000,
       });
-    await mkdir(shim);
-    await writeFile(
-      path.join(shim, "loginctl"),
-      '#!/bin/sh\ncat "$HOME/linger"\n',
-      { mode: 0o700 },
-    );
-    await writeFile(
-      path.join(shim, "systemctl"),
-      `#!/bin/sh
-set -eu
-printf '%s\\n' "$*" >> "$HOME/systemctl.log"
-case "$*" in
-  "--user show --property=Version --value" | "--user daemon-reload") exit 0 ;;
-  "--user show --property=FragmentPath --value cod-workspace-host.service")
-    unit="$HOME/.config/systemd/user/cod-workspace-host.service"
-    if [ -f "$unit" ]; then printf '%s\\n' "$unit"; fi ;;
-  "--user enable --now cod-workspace-host.service")
-    if [ ! -f "$HOME/pid" ]; then
-      "$HOME/.local/bin/cod-workspace-host" serve </dev/null >"$HOME/host.log" 2>&1 &
-      echo "$!" >"$HOME/pid"
-    fi ;;
-  *) exit 2 ;;
-esac
-`,
-      { mode: 0o700 },
-    );
+    await writeWorkspaceHostInstallerShims(home);
     try {
       await writeFile(path.join(home, "linger"), "no\n");
       await assert.rejects(install(), /needs systemd lingering/);
@@ -107,6 +83,20 @@ esac
       );
       const revision = path.join(home, ".local/lib/cod-workspace-host/current");
       const firstRelease = await readlink(revision);
+      const sdk = JSON.parse(
+        await readFile(
+          path.join(
+            revision,
+            "node_modules/@anthropic-ai/claude-agent-sdk/package.json",
+          ),
+          "utf8",
+        ),
+      );
+      const lock = JSON.parse(await readFile("package-lock.json", "utf8"));
+      assert.equal(
+        sdk.version,
+        lock.packages["node_modules/@anthropic-ai/claude-agent-sdk"].version,
+      );
       const firstPid = await readFile(activePid, "utf8");
       const cli = async (...args) =>
         JSON.parse(

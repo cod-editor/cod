@@ -4,6 +4,11 @@ import type { Socket } from "node:net";
 import path from "node:path";
 import { ApplicationOperations } from "./operations";
 import type { AppState, OperationRequest } from "./types";
+import {
+  executableAt,
+  resolveProviderExecutable,
+} from "./provider-executables";
+import { claudeSdkAvailable } from "./providers/claude-native";
 import { startCommandSocket } from "./application/command-socket";
 import { invokeCommand } from "./command-client";
 import {
@@ -14,6 +19,7 @@ import { serveWorkspaceReview } from "./remote-workspace/review-session";
 import {
   maximumWorkspaceFrameBytes,
   workspaceBrowserUrl,
+  type HostClaudeReadiness,
   type WorkspaceHostFrame,
 } from "./remote-workspace/protocol";
 
@@ -29,6 +35,18 @@ function watchState(state: AppState): AppState {
       ),
     })),
   };
+}
+
+async function claudeReadiness(): Promise<HostClaudeReadiness> {
+  if (!(await claudeSdkAvailable())) return "missing-sdk";
+  const provider = await resolveProviderExecutable("claude").catch(
+    () => undefined,
+  );
+  return provider &&
+    path.isAbsolute(provider.executable) &&
+    (await executableAt(provider.executable))
+    ? "ready"
+    : "missing-cli";
 }
 
 async function assertPrivateProfile(directory: string): Promise<void> {
@@ -310,6 +328,8 @@ async function main(): Promise<void> {
     async (connection, request) => {
       await requireReady();
       if (connection.destroyed) return;
+      const claude = await claudeReadiness();
+      if (connection.destroyed) return;
       const capabilities: {
         browserPresentation: boolean;
         review?: ReturnType<typeof serveWorkspaceReview>;
@@ -328,8 +348,11 @@ async function main(): Promise<void> {
       newestState = runtime.snapshot(true);
       send(
         connection,
-        JSON.stringify({ type: "state", value: watchState(newestState) }) +
-          "\n",
+        JSON.stringify({
+          type: "state",
+          value: watchState(newestState),
+          claude,
+        } satisfies WorkspaceHostFrame) + "\n",
       );
       if (request.review === true) {
         capabilities.review = serveWorkspaceReview(

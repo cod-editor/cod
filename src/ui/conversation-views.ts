@@ -41,6 +41,7 @@ import { claudePromptText, structuredMessageLabel } from "../message-label";
 import { menu } from "./controls";
 import { codexItemsCursor } from "../conversation-history-cursor";
 import { unconfirmedRemoteSend } from "../remote-workspace/protocol";
+import { hostClaudeProblem } from "../remote-workspace/view";
 import { readPreference, writePreference } from "./preferences";
 import { confirmAction } from "./dialogs";
 import { claudeModelName } from "../providers/claude-model-label";
@@ -552,7 +553,12 @@ export function createConversationViews({
     const transcript = document.createElement("div");
     transcript.className = "transcript";
     body.append(transcript);
-    const remote = getState().remoteWorkspace?.ids.includes(workspace.id);
+    const hostForDraft = () => {
+      const host = getState().remoteWorkspace;
+      return host?.ids.includes(workspace.id) ? host : undefined;
+    };
+    const remote = hostForDraft();
+    const claudeProblem = remote && hostClaudeProblem(remote);
     const setup = remote
       ? null
       : integration.offer(draftProviders.get(pane.id) ?? "codex");
@@ -574,6 +580,7 @@ export function createConversationViews({
     feedback.setAttribute("role", "status");
     feedback.textContent =
       sendErrors.get(pane.id) ??
+      (selected === "claude" ? claudeProblem : undefined) ??
       draftModels.get(pane.id)?.error ??
       (pendingStarts.has(pane.id)
         ? `Starting ${providerLabel(selected)}...`
@@ -592,6 +599,13 @@ export function createConversationViews({
         setStatus("Resolve or save this unsent message before sending.");
         return;
       }
+      const currentProvider = draftProviders.get(pane.id) ?? "codex";
+      const owner = hostForDraft();
+      const unavailable = owner && hostClaudeProblem(owner);
+      if (currentProvider === "claude" && unavailable) {
+        setStatus(unavailable);
+        return;
+      }
       const text = input.value;
       const images = attachmentDrafts.get(pane.id) ?? [];
       if ((!text.trim() && !images.length) || pendingStarts.has(pane.id))
@@ -601,19 +615,24 @@ export function createConversationViews({
       input.disabled = true;
       invalidate();
       try {
-        const result = await invoke<import("../types").ConversationState>(
+        const result = await invoke<{ id: string; paneId: string }>(
           "conversation.start",
           {
             workspace: workspace.id,
             paneId: pane.id,
-            provider: draftProviders.get(pane.id) ?? "codex",
+            provider: currentProvider,
           },
           { reportError: false },
         );
         composerDrafts.set(result.id, text);
         attachmentDrafts.set(result.id, images);
         skillDrafts.set(result.id, selectedSkills(pane.id));
-        await sendMessage(result.id, workspace.id, versions.get(pane.id));
+        await sendMessage(result.id, {
+          workspace: workspace.id,
+          paneId: result.paneId,
+          provider: currentProvider,
+          version: versions.get(pane.id),
+        });
         composerDrafts.delete(pane.id);
         attachmentDrafts.delete(pane.id);
         skillDrafts.delete(pane.id);
@@ -645,26 +664,37 @@ export function createConversationViews({
     const provider = choiceTrigger(providerLabel(selected));
     provider.dataset.focusKey = `provider:${pane.id}`;
     provider.setAttribute("aria-label", "Provider");
-    provider.disabled = remote === true || !!draftModels.get(pane.id)?.saving;
-    provider.onclick = () =>
+    provider.disabled =
+      (remote && !remote.connected) || !!draftModels.get(pane.id)?.saving;
+    provider.onclick = () => {
+      const owner = hostForDraft();
+      const unavailable = owner && hostClaudeProblem(owner);
       menu(
         provider,
-        ["codex", "kimi", "claude"].map((id) => ({
-          label: providerLabel(id),
-          selected: id === (draftProviders.get(pane.id) ?? "codex"),
-          run: () => {
-            if (id !== (draftProviders.get(pane.id) ?? "codex"))
-              draftModels.delete(pane.id);
-            draftProviders.set(pane.id, id);
-            void persistComposer(pane.id);
-            setChoiceTriggerCaption(provider, providerLabel(id));
-            input.placeholder = `Message ${providerLabel(id)}...`;
-            invalidate();
-          },
-        })),
+        (owner ? ["codex", "claude"] : ["codex", "kimi", "claude"]).map(
+          (id) => ({
+            label: providerLabel(id),
+            ...(id === "claude" &&
+              unavailable && {
+                disabled: true,
+                title: unavailable,
+              }),
+            selected: id === (draftProviders.get(pane.id) ?? "codex"),
+            run: () => {
+              if (id !== (draftProviders.get(pane.id) ?? "codex"))
+                draftModels.delete(pane.id);
+              draftProviders.set(pane.id, id);
+              void persistComposer(pane.id);
+              setChoiceTriggerCaption(provider, providerLabel(id));
+              input.placeholder = `Message ${providerLabel(id)}...`;
+              invalidate();
+            },
+          }),
+        ),
       );
+    };
     actions.append(provider);
-    if (selected === "codex" || selected === "claude")
+    if (selected === "codex" || (selected === "claude" && !claudeProblem))
       actions.append(draftModelChoices(workspace, pane, selected));
     composer.append(input, actions);
     bindImages(composer, input, pane.id);
@@ -1704,7 +1734,7 @@ export function createConversationViews({
     currentStatus.textContent =
       sendErrors.get(conversation.id) ??
       (conversation.error
-        ? `Provider failed: ${conversation.error}`
+        ? `Provider failed${remote ? ` on "${remoteHost?.alias}"` : ""}: ${conversation.error}`
         : conversation.status === "starting"
           ? `Starting ${providerLabel(conversation.provider)}...`
           : "");
@@ -2118,8 +2148,12 @@ export function createConversationViews({
 
   async function sendMessage(
     id: string,
-    workspace?: string,
-    draftVersion?: string,
+    started?: {
+      workspace: string;
+      paneId: string;
+      provider: string;
+      version?: string;
+    },
   ): Promise<void> {
     if (pendingSends.has(id)) return;
     if (remoteSend(id)) {
@@ -2128,10 +2162,11 @@ export function createConversationViews({
     }
     const state = getState();
     const conversation = state.conversations.find((item) => item.id === id);
-    const owner = workspace ?? conversation?.workspaceId;
+    // The start reply can arrive before the first host snapshot for this chat.
+    const owner = started?.workspace ?? conversation?.workspaceId;
     const remote = owner && state.remoteWorkspace?.ids.includes(owner);
     const usesNativeDraftVersion =
-      conversation?.provider === "claude" && !remote;
+      (conversation?.provider ?? started?.provider) === "claude";
     const turn = conversation?.turns?.at(-1);
     const expectedTurn = turn && !turn.finishedAt ? turn.id : undefined;
     const imagePhase = loadingImages.get(id);
@@ -2220,7 +2255,7 @@ export function createConversationViews({
       );
       return;
     }
-    const submittedVersion = draftVersion ?? versions.get(id) ?? "";
+    const submittedVersion = started?.version ?? versions.get(id) ?? "";
     sendErrors.delete(id);
     hydratedComposers.add(id);
     pendingSends.add(id);
@@ -2237,7 +2272,7 @@ export function createConversationViews({
       if (remote) {
         rememberRemoteSend(id, {
           writer,
-          version: draftVersion ?? versions.get(id) ?? "",
+          version: submittedVersion,
           fingerprint: await messageFingerprint(text, images, skills),
         });
       }
@@ -2252,7 +2287,7 @@ export function createConversationViews({
         "conversation.send",
         {
           id,
-          ...(workspace ? { workspace } : {}),
+          ...(started && { workspace: started.workspace }),
           text,
           images,
           skills,
@@ -2278,9 +2313,14 @@ export function createConversationViews({
     }
 
     if (usesNativeDraftVersion) {
-      const currentVersion = versions.get(id) ?? "";
-      const draft = getState().workspaces.find(({ id }) => id === owner)
-        ?.chatDrafts?.[conversation.paneId];
+      const currentVersion =
+        versions.get(id) ?? (started ? submittedVersion : "");
+      const paneId = conversation?.paneId ?? started?.paneId;
+      const draft = paneId
+        ? getState().workspaces.find(({ id }) => id === owner)?.chatDrafts?.[
+            paneId
+          ]
+        : undefined;
       if (
         dirtyComposers.has(id) ||
         (currentVersion !== submittedVersion &&
