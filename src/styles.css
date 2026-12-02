@@ -249,6 +249,30 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tab:has(> .tab-title-editor) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-inline-size: min(160px, 100%);
+}
+.tab:has(> .tab-title-editor) .tab-select,
+.tab-title-editor {
+  grid-area: 1 / 1;
+}
+.tab:has(> .tab-title-editor) .tab-label {
+  visibility: hidden;
+}
+.tab:has(> .tab-title-editor) .tab-close {
+  grid-area: 1 / 2;
+}
+.tab-title-editor {
+  min-width: 0;
+  min-height: 0;
+  height: calc(var(--tab-height) - 8px);
+  margin-inline-start: calc(16px + var(--space-1));
+  padding: 1px 3px;
+  font: inherit;
+  z-index: 1;
+}
 .tab-group[data-focused="false"]
   .tab-select[aria-selected="true"]
   > .tab-label {

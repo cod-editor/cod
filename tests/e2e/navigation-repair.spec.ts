@@ -39,43 +39,110 @@ async function reopenPicker() {
   return picker;
 }
 
-test("Rename from a chat tab opens the targeted inline editor in Overview", async () => {
+test("Rename from a chat tab edits its title inline without changing the selected chat", async ({}, info) => {
   const workspace = await shell.create("Rename navigation");
   const chat = await shell.newChat(workspace, "codex");
+  const foreground = await shell.newChat(workspace, "codex");
+  await shell.cli(
+    "conversation",
+    "rename",
+    "--id",
+    chat.id,
+    "--name",
+    "The transport update",
+  );
+  await shell.cli(
+    "conversation",
+    "rename",
+    "--id",
+    foreground.id,
+    "--name",
+    "Atlas release notes",
+  );
   const tab = shell.page.locator(`[role=tab][data-tab-id="${chat.paneId}"]`);
-  const rename = async () => {
-    await tab.click({ button: "right" });
-    await shell.page
-      .getByRole("button", { name: "Rename", exact: true })
-      .click();
-  };
-  const input = shell.page.getByRole("textbox", {
+  const item = shell.page.locator(".tab").filter({ has: tab });
+  const primary = shell.page.locator(
+    `[role=tab][data-tab-id="${foreground.paneId}"]`,
+  );
+  const composer = shell.pane(foreground.paneId).locator(".composer textarea");
+  await composer.fill("Draft on the selected chat");
+  const rename = () =>
+    shell.page.getByRole("button", { name: "Rename", exact: true }).click();
+  const input = item.getByRole("textbox", {
     name: "Conversation name",
     exact: true,
   });
+  const overview = shell.page.getByRole("dialog", {
+    name: "Overview",
+    exact: true,
+  });
+  await tab.click({ button: "right" });
   await rename();
   await expect(input).toBeFocused();
+  await expect(input).toHaveValue("The transport update");
+  expect(
+    await input.evaluate((field: HTMLInputElement) => [
+      field.selectionStart,
+      field.selectionEnd,
+    ]),
+  ).toEqual([0, "The transport update".length]);
+  await expect(primary).toHaveAttribute("aria-selected", "true");
+  await expect(tab).toHaveAttribute("aria-selected", "false");
+  await expect(overview).toHaveCount(0);
+  await shell.page.screenshot({
+    path: info.outputPath("chat-tab-inline-rename.png"),
+  });
+
   await input.fill("Cancelled inline name");
   await input.press("Escape");
-  await expect(overviewRow("conversation", chat.id)).not.toContainText(
-    "Cancelled inline name",
-  );
-  await shell.page.keyboard.press("Escape");
-  await shell.cli("group", "toggle-split", "--workspace", workspace);
-  await shell.cli("group", "toggle-split", "--workspace", workspace);
+  await expect(input).toHaveCount(0);
+  await expect(tab).toHaveAccessibleName("The transport update");
+  await expect(tab).toBeFocused();
+  await expect(composer).toHaveValue("Draft on the selected chat");
+
+  await tab.press("Shift+F10");
   await rename();
   await expect(input).toBeFocused();
-  await input.fill("Visible renamed chat");
+  await input.fill("Updated transport");
   await input.press("Enter");
-  await expect(overviewRow("conversation", chat.id)).toContainText(
-    "Visible renamed chat",
+  await expect(input).toHaveCount(0);
+  await expect(tab).toBeFocused();
+  await expect(tab).toHaveAccessibleName("Updated transport");
+  await expect(primary).toHaveAttribute("aria-selected", "true");
+  expect((await shell.workspace(workspace)).activePaneId).toBe(
+    foreground.paneId,
   );
-  await expect((await shell.overview()).getByRole("combobox")).toBeFocused();
-  expect(
-    (await shell.cli<AppState>("state")).workspaces
-      .find((item) => item.id === workspace)!
-      .groups.filter((group) => !group.hidden),
-  ).toHaveLength(1);
+
+  await tab.click({ button: "right" });
+  await rename();
+  await input.fill("Cancelled by leaving");
+  await composer.click();
+  await expect(input).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await expect(tab).toHaveAccessibleName("Updated transport");
+
+  await shell.stop();
+  await shell.start();
+  const reopened = shell.page.locator(
+    `[role=tab][data-tab-id="${chat.paneId}"]`,
+  );
+  await expect(reopened).toHaveAccessibleName("Updated transport");
+  await overviewAction("conversation", chat.id, "Rename");
+  const reopenedOverview = shell.page.getByRole("dialog", { name: "Overview" });
+  const overviewInput = reopenedOverview.getByRole("textbox", {
+    name: "Conversation name",
+    exact: true,
+  });
+  await expect(overviewInput).toBeFocused();
+  await expect(overviewInput).toHaveValue("Updated transport");
+  await overviewInput.fill("Renamed from Overview");
+  await overviewInput.press("Enter");
+  await expect(overviewRow("conversation", chat.id)).toContainText(
+    "Renamed from Overview",
+  );
+  await expect(reopenedOverview.getByRole("combobox")).toBeFocused();
+  await shell.page.keyboard.press("Escape");
+  await expect(reopened).toHaveAccessibleName("Renamed from Overview");
   expect(await shell.prompts()).toHaveLength(0);
 });
 

@@ -1,5 +1,5 @@
 import { orderedGroups } from "../workspace-layout";
-import type { CommandId } from "../keyboard";
+import { isPlainEscape, type CommandId } from "../keyboard";
 import { documentKey, isTextDocument } from "../text-document";
 import { createTabDrag } from "./tab-drag";
 import { shortcutTitle } from "./keyboard-ui";
@@ -31,7 +31,10 @@ interface LayoutActions {
   renderPane: (workspace: WorkspaceState, pane: PaneState) => HTMLElement;
   saveFile: (workspace: string, pane: string) => Promise<void>;
   documentModified: (pane: PaneState) => boolean;
-  conversationActions: (conversation: ConversationState) => MenuAction[];
+  conversationActions: (
+    conversation: ConversationState,
+    rename: () => void,
+  ) => MenuAction[];
   nativeLayout: () => void;
 }
 export function createPaneLayout(
@@ -331,6 +334,68 @@ export function createPaneLayout(
     if (marker) marker.hidden = !modified;
     tab.title = tab.dataset.baseTitle! + (modified ? " - Unsaved changes" : "");
   }
+  function renameConversationTab(
+    item: HTMLElement,
+    tab: HTMLButtonElement,
+    label: HTMLElement,
+    conversationId: string,
+  ) {
+    if (!tab.isConnected || !tab.getClientRects().length) return;
+    const current = item.querySelector<HTMLInputElement>(".tab-title-editor");
+    if (current) {
+      current.focus();
+      return;
+    }
+    const editor = document.createElement("input");
+    editor.className = "tab-title-editor";
+    editor.setAttribute("aria-label", "Conversation name");
+    editor.size = 1;
+    editor.maxLength = 255;
+    editor.value = label.textContent ?? "";
+    const finish = (restoreFocus: boolean) => {
+      editor.onblur = null;
+      if (restoreFocus && document.activeElement === editor)
+        tab.focus({ preventScroll: true });
+      editor.remove();
+      item.draggable = true;
+    };
+    editor.onblur = () => finish(false);
+    editor.onclick = (event) => event.stopPropagation();
+    editor.oncontextmenu = (event) => event.stopPropagation();
+    editor.oninput = () => editor.removeAttribute("aria-invalid");
+    editor.onkeydown = async (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (isPlainEscape(event) && !editor.readOnly) {
+        event.preventDefault();
+        finish(true);
+        return;
+      }
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      if (editor.readOnly) return;
+      const name = editor.value.trim();
+      if (!name) {
+        finish(true);
+        return;
+      }
+      editor.readOnly = true;
+      try {
+        await invoke("conversation.rename", { id: conversationId, name });
+        await whenRendered(
+          () => !editor.isConnected || label.textContent === name || undefined,
+          AbortSignal.timeout(2000),
+        );
+        if (editor.isConnected) finish(true);
+      } catch {
+        editor.readOnly = false;
+        editor.setAttribute("aria-invalid", "true");
+      }
+    };
+    item.draggable = false;
+    item.append(editor);
+    editor.focus();
+    editor.select();
+  }
   function renderGroup(
     workspace: WorkspaceState,
     group: NonNullable<WorkspaceState["groups"]>[number],
@@ -558,7 +623,7 @@ export function createPaneLayout(
       tab.onkeydown = (e) => {
         if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
         if (
-          pane.kind === "browser" &&
+          (pane.kind === "browser" || pane.kind === "conversation") &&
           (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))
         ) {
           e.preventDefault();
@@ -598,7 +663,7 @@ export function createPaneLayout(
         if (!pane.pinned)
           void invoke("pane.close", { workspace: workspace.id, id });
       };
-      item.draggable = true;
+      item.draggable = !item.querySelector(".tab-title-editor");
       item.ondragstart = (e) => drag.start(e, item, workspace.id, id);
       item.ondragend = drag.end;
       const actions: MenuAction[] = [
@@ -730,7 +795,13 @@ export function createPaneLayout(
         menu(
           anchor,
           conversation
-            ? [...conversationActions(conversation), null, ...actions]
+            ? [
+                ...conversationActions(conversation, () =>
+                  renameConversationTab(item, tab, label, conversation.id),
+                ),
+                null,
+                ...actions,
+              ]
             : actions,
           { origin: item },
         );

@@ -83,7 +83,7 @@ const layout = createPaneLayout(() => state, invoke, {
   renderPane: (workspace, pane) => workspaceView.pane(workspace, pane),
   saveFile: documents.save,
   documentModified: documents.modified,
-  conversationActions: (c) => commands.conversationActions(c),
+  conversationActions: (c, rename) => commands.conversationActions(c, rename),
   nativeLayout: browsers.layout,
 });
 let releaseNotice: import("./release-update").ReleaseUpdateNotice | null = null;
