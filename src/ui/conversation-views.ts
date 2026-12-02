@@ -4,7 +4,11 @@ import {
   questionTranscriptText,
 } from "../codex-questions";
 import { createAsyncQuestions } from "./async-questions";
-import { messengerAnswerPrompt } from "../messenger";
+import {
+  messengerAnswerPrompt,
+  messengerServerName,
+  messengerToolName,
+} from "../messenger";
 import {
   backgroundActivity,
   dismissBackgroundActivity,
@@ -1208,15 +1212,18 @@ export function createConversationViews({
   type HistoryRequest = { loading: true } | { error: string };
   const historyRequests = new Map<string, HistoryRequest>();
   const earlierThreshold = 100;
-  function visibleMessagesFor(conversation: ConversationState) {
-    const explicitFixture =
+  function explicitMessengerFixture(conversation: ConversationState) {
+    return (
       window.cod.messengerExplicitFixture &&
       conversation.provider !== "kimi" &&
       !conversation.handoffTerminalId &&
       !conversation.detachedOwner &&
       !conversation.transfer &&
-      !getState().remoteWorkspace?.ids.includes(conversation.workspaceId);
-    const nativeMessages = explicitFixture
+      !getState().remoteWorkspace?.ids.includes(conversation.workspaceId)
+    );
+  }
+  function visibleMessagesFor(conversation: ConversationState) {
+    const nativeMessages = explicitMessengerFixture(conversation)
       ? conversation.messages.filter(
           (message) =>
             message.role !== "assistant" ||
@@ -1258,10 +1265,50 @@ export function createConversationViews({
       (message) => message.role !== "user" || !answerPrompts.has(message.text),
     );
   }
+  function visibleToolsFor(conversation: ConversationState) {
+    const { tools, messengerMessages } = conversation;
+    if (!explicitMessengerFixture(conversation) || !messengerMessages?.length)
+      return tools;
+    const messages = new Map(
+      messengerMessages
+        .filter(
+          ({ nativeId, turnId }) =>
+            nativeId === conversation.nativeId && turnId,
+        )
+        .map((message) => [message.callId, message]),
+    );
+    return tools.filter((tool) => {
+      const details = tool.details as Record<string, unknown> | null;
+      if (
+        !tool.turnId ||
+        tool.phase !== "completed" ||
+        details?.status !== "completed" ||
+        details.error ||
+        details.isError ||
+        (details.result as { isError?: boolean } | null)?.isError
+      )
+        return true;
+      const callId =
+        conversation.provider === "codex" &&
+        details.type === "mcpToolCall" &&
+        details.server === messengerServerName &&
+        details.tool === messengerToolName
+          ? details.id
+          : conversation.provider === "claude" &&
+              details.kind ===
+                `mcp__${messengerServerName}__${messengerToolName}`
+            ? details.toolCallId
+            : undefined;
+      return (
+        typeof callId !== "string" ||
+        messages.get(callId)?.turnId !== tool.turnId
+      );
+    });
+  }
   function timelineSize(conversation: ConversationState) {
     return (
       visibleMessagesFor(conversation).length +
-      conversation.tools.length +
+      visibleToolsFor(conversation).length +
       (conversation.messengerMessages?.length ?? 0)
     );
   }
@@ -1281,7 +1328,7 @@ export function createConversationViews({
         order: message.order,
         message,
       })),
-      ...conversation.tools.map((tool) => ({
+      ...visibleToolsFor(conversation).map((tool) => ({
         type: "tool" as const,
         order: tool.order,
         tool,

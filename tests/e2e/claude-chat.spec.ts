@@ -103,6 +103,13 @@ test("Claude native completion hook asks for a missing final inside the provider
     expect(saved.messengerMessages?.[0]?.coveredInputId).toBe(
       saved.turns?.at(-1)?.acceptedInputId,
     );
+    const nativeCall = saved.tools.find(({ id }) =>
+      id.endsWith(`/${saved.messengerMessages?.[0]?.callId}`),
+    );
+    expect(nativeCall?.phase).toBe("completed");
+    await expect(app.pane(chat.paneId).locator(".tool-activity")).toHaveCount(
+      0,
+    );
     expect(model.messengerAnswers.some((item) => item.includes(reason))).toBe(
       true,
     );

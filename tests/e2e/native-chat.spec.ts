@@ -757,6 +757,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   const narration = "Ordinary assistant output still visible";
   const afterAnswer = "Ordinary provider narration after answering";
   const final = "The invented chart choice is saved.";
+  const rejectedPrompt = "[messenger-media-fixture] Invalid chart";
   await writeFile(path.join(shell.folders[0], "chart.png"), messengerChart);
   await shell.stop();
   for (const suffix of [
@@ -771,7 +772,10 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   await shell.configure({
     codex: {
       messengerExplicitOnly: true,
-      messengerMedia: { [prompt]: { text: visibleReport, question } },
+      messengerMedia: {
+        [prompt]: { text: visibleReport, question },
+        [rejectedPrompt]: { text: "![Invalid chart](not-present.png)" },
+      },
     },
   });
   await shell.start();
@@ -792,6 +796,10 @@ test("Explicit Messenger projection composes the chart, question, work row and f
     )!;
   const card = () =>
     transcript(chat).getByRole("form", { name: question.prompt });
+  const reportTool = () =>
+    transcript(chat)
+      .locator(".tool-activity")
+      .filter({ hasText: "Mcp tool call" });
   const input = pane().getByRole("textbox", { name: "Message", exact: true });
   await input.fill(prompt);
   await input.press("Enter");
@@ -821,6 +829,12 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   expect(
     (await current()).messages.some(({ text }) => text === narration),
   ).toBe(true);
+  const before = await current();
+  const callId = before.messengerMessages?.[0]?.callId;
+  expect(callId).toBeTruthy();
+  const delivery = before.tools.find(({ id }) => id.endsWith(`/${callId}`));
+  expect(delivery?.phase).toBe("started");
+  await expect(reportTool()).toHaveCount(1);
   const work = pane().getByRole("status", { name: "Turn activity" });
   await expect(work).toHaveText("Working");
   await expect(
@@ -845,6 +859,10 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   ).toBe(true);
   await expect(work).toHaveCount(0);
   const finished = await current();
+  expect(finished.tools.find(({ id }) => id === delivery?.id)?.phase).toBe(
+    "completed",
+  );
+  await expect(reportTool()).toHaveCount(0);
   const turn = finished.turns?.at(-1);
   expect(turn?.messengerCompletion).toEqual({
     inputId: turn?.acceptedInputId,
@@ -868,6 +886,13 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   ).toBeVisible();
   await pane().getByRole("button", { name: "Deny", exact: true }).click();
   await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect(transcript(chat).locator(".tool-activity")).toContainText(
+    "Run echo",
+  );
+  await shell.send(chat.id, rejectedPrompt);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect(reportTool()).toContainText("Mcp tool call · failed");
+  expect((await current()).messengerMessages).toHaveLength(2);
   await shell.send(chat.id, "[crash] Invented provider stop");
   await expect.poll(() => status(chat.id)).toBe("failed");
   await expect(
@@ -881,6 +906,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   await expect(transcript(chat)).toContainText(afterAnswer);
   await expect(transcript(chat)).toContainText(final);
   await expect(card()).toContainText("Your answer — Keep the overview");
+  await expect(reportTool()).toHaveCount(2);
   expect((await current()).nativeId).toBe(chat.nativeId);
 });
 
