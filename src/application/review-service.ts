@@ -78,10 +78,7 @@ export class ReviewApplicationService {
       const pane = workspace.panes.find(({ id }) => id === request.paneId);
       if (
         review.target.kind !== "diff" ||
-        review.status !== "draft" ||
         !review.originConversationId ||
-        review.currentRoundId !== request.round ||
-        review.snapshotId !== request.snapshot ||
         this.store.data.activeWorkspaceId !== workspace.id ||
         pane?.kind !== "review" ||
         pane.reviewId !== review.id ||
@@ -93,6 +90,14 @@ export class ReviewApplicationService {
       const conversation = this.store.conversation(review.originConversationId);
       if (!conversation.nativeId || conversation.workspaceId !== workspace.id)
         return;
+      if (
+        review.status !== "draft" ||
+        review.currentRoundId !== request.round ||
+        review.snapshotId !== request.snapshot
+      ) {
+        this.rendered.delete(conversation.id);
+        return;
+      }
       const anchor = latestUserMessage(conversation.messages);
       let context = this.rendered.get(conversation.id);
       if (
@@ -109,12 +114,9 @@ export class ReviewApplicationService {
         };
         this.rendered.set(conversation.id, context);
       }
-      if (
-        context.snapshots.size >= 2 &&
-        !context.snapshots.has(review.snapshotId)
-      )
+      if (context.snapshots.size >= 2 && !context.snapshots.has(review.id))
         return;
-      context.snapshots.set(review.snapshotId, {
+      context.snapshots.set(review.id, {
         workspaceId: workspace.id,
         conversationId: conversation.id,
         reviewId: review.id,

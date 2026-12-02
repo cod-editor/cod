@@ -413,6 +413,27 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
       shell.app!.evaluate(() => (globalThis as any).reviewRenderCount),
     )
     .toBeGreaterThan(1);
+  await writeFile(
+    shell.file,
+    "# Invented specification\n\nRefreshed reviewed change.\n",
+  );
+  const refreshed = await shell.cli<ReviewSummary>(
+    "review",
+    "refresh",
+    "--id",
+    review.id,
+    "--expected-round",
+    review.currentRoundId,
+  );
+  expect(refreshed.snapshotId).not.toBe(review.snapshotId);
+  await expect(
+    pane.locator(".review-line[data-diff-kind=added]"),
+  ).toContainText("Refreshed reviewed change.");
+  await expect
+    .poll(() =>
+      shell.app!.evaluate(() => (globalThis as any).reviewRenderCount),
+    )
+    .toBeGreaterThan(2);
   const group = (await shell.workspace(workspace)).groups.find(({ paneIds }) =>
     paneIds.includes(review.paneId),
   )!;
@@ -434,7 +455,7 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
   await composer.press("Enter");
   const findIntent = async () => (await current()).reviewCommit;
   await expect.poll(findIntent).toMatchObject({
-    snapshotId: review.snapshotId,
+    snapshotId: refreshed.snapshotId,
     branch: /^refs\/heads\//,
     delivered: true,
   });
@@ -446,12 +467,18 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     "--id",
     review.id,
     "--round",
-    review.currentRoundId,
+    refreshed.currentRoundId,
     "--snapshot",
-    review.snapshotId,
+    refreshed.snapshotId,
     "--instruction-id",
     instruction,
   ];
+  const stale = [...finish];
+  stale[stale.indexOf("--round") + 1] = review.currentRoundId;
+  stale[stale.indexOf("--snapshot") + 1] = review.snapshotId;
+  expect((await shell.raw(...stale)).stderr).toContain(
+    "No trusted commit instruction",
+  );
   expect((await shell.raw(...finish)).stderr).toContain(
     "no matching local commit",
   );

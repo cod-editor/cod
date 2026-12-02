@@ -1684,8 +1684,6 @@ export function reviewPane(
     if (
       detail?.target.kind !== "diff" ||
       !round ||
-      round.id !== detail.currentRoundId ||
-      round.status !== "draft" ||
       !gitFile?.complete ||
       !buttons.length
     )
@@ -1696,8 +1694,7 @@ export function reviewPane(
       if (
         key === recordedPresentation ||
         !host.getClientRects().length ||
-        selectedRound !== round.id ||
-        detail?.currentRoundId !== round.id
+        selectedRound !== round.id
       )
         return;
       recordedPresentation = key;
