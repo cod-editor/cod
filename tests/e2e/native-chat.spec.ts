@@ -593,12 +593,14 @@ test("Messenger stores a native tool question and delivers its answer once acros
   expect(payload).toContain("A disposable VM");
 });
 
+const messengerChart = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
+  "base64",
+);
+
 test("Messenger keeps approved table images after the source moves and the conversation restarts", async ({}, info) => {
   const folder = shell.folders[0];
-  const image = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
-    "base64",
-  );
+  const image = messengerChart;
   const outside = path.join(shell.temporary, "outside.png");
   const detail = path.join(folder, "detail view.png");
   await Promise.all([
@@ -736,6 +738,150 @@ test("Messenger keeps approved table images after the source moves and the conve
   expect((await current()).nativeId).toBe(chat.nativeId);
   expect((await current()).messengerMessages).toEqual(original);
   expect(await shell.prompts()).toHaveLength(5);
+});
+
+test("Explicit Messenger projection composes the chart, question, work row and final hook with recoverable native history", async ({}, info) => {
+  const prompt = "[messenger-media-fixture] Compare the invented dashboard";
+  const question = {
+    kind: "text",
+    prompt: "Which invented chart should we keep?",
+  };
+  const visibleReport = [
+    "I compared the two dashboard views.",
+    "",
+    "| Chart | Preview |",
+    "| --- | --- |",
+    "| Dashboard overview | ![Invented dashboard chart](chart.png) |",
+    "| Detail | Details are available on request. |",
+  ].join("\n");
+  const narration = "Ordinary assistant output still visible";
+  const afterAnswer = "Ordinary provider narration after answering";
+  const final = "The invented chart choice is saved.";
+  await writeFile(path.join(shell.folders[0], "chart.png"), messengerChart);
+  await shell.stop();
+  for (const suffix of [
+    "",
+    "_EXPLICIT",
+    "_FINAL",
+    "_IMAGES",
+    "_POSTS",
+    "_WORK_ROW",
+  ])
+    shell.environment[`COD_TEST_MESSENGER${suffix}`] = "1";
+  await shell.configure({
+    codex: {
+      messengerExplicitOnly: true,
+      messengerMedia: { [prompt]: { text: visibleReport, question } },
+    },
+  });
+  await shell.start();
+  const workspace = await shell.create("Invented dashboard");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    shell.folders[0],
+  );
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = () => shell.pane(chat.paneId);
+  const current = async () =>
+    (await shell.cli<AppState>("state")).conversations.find(
+      ({ id }) => id === chat.id,
+    )!;
+  const card = () =>
+    transcript(chat).getByRole("form", { name: question.prompt });
+  const input = pane().getByRole("textbox", { name: "Message", exact: true });
+  await input.fill(prompt);
+  await input.press("Enter");
+  await expect(transcript(chat)).toContainText(
+    "I compared the two dashboard views.",
+  );
+  const bubble = transcript(chat)
+    .locator(".chat-message")
+    .filter({ hasText: prompt });
+  const post = (await current()).messages.find(
+    ({ role, text }) => role === "user" && text === prompt,
+  )?.post;
+  expect(post).toBeTruthy();
+  await expect(bubble.locator("time")).toHaveAttribute(
+    "datetime",
+    post!.postedAt,
+  );
+  await expect
+    .poll(() =>
+      transcript(chat)
+        .getByRole("table")
+        .locator("img")
+        .evaluate((node) => (node as HTMLImageElement).naturalWidth),
+    )
+    .toBe(120);
+  await expect(transcript(chat)).not.toContainText(narration);
+  expect(
+    (await current()).messages.some(({ text }) => text === narration),
+  ).toBe(true);
+  const work = pane().getByRole("status", { name: "Turn activity" });
+  await expect(work).toHaveText("Working");
+  await expect(
+    pane().getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
+  await expect(
+    pane().getByRole("button", { name: "Send", exact: true }),
+  ).toHaveCount(0);
+  const answer = card().getByRole("textbox", { name: "Your answer" });
+  await answer.fill("Keep the overview");
+  await expect(answer).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("explicit-messenger-question.png"),
+  });
+  await answer.press("Enter");
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect(card()).toContainText("Your answer — Keep the overview");
+  await expect(transcript(chat)).toContainText(final);
+  await expect(transcript(chat)).not.toContainText(afterAnswer);
+  expect(
+    (await current()).messages.some(({ text }) => text === afterAnswer),
+  ).toBe(true);
+  await expect(work).toHaveCount(0);
+  const finished = await current();
+  const turn = finished.turns?.at(-1);
+  expect(turn?.messengerCompletion).toEqual({
+    inputId: turn?.acceptedInputId,
+    state: "covered",
+  });
+  expect(
+    (await shell.records()).filter(
+      ({ event }) => event === "messenger-stop-decision",
+    ),
+  ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
+  await shell.page.screenshot({
+    path: info.outputPath("explicit-messenger-final.png"),
+  });
+
+  await shell.send(chat.id, "[approve] Invented access check");
+  await expect(
+    pane().getByText("Approval requested", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    pane().getByRole("button", { name: "Allow once", exact: true }),
+  ).toBeVisible();
+  await pane().getByRole("button", { name: "Deny", exact: true }).click();
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await shell.send(chat.id, "[crash] Invented provider stop");
+  await expect.poll(() => status(chat.id)).toBe("failed");
+  await expect(
+    pane().getByRole("status", { name: "Conversation status" }),
+  ).toContainText("Provider failed:");
+
+  await shell.stop();
+  delete shell.environment.COD_TEST_MESSENGER_FINAL;
+  await shell.start();
+  await expect(transcript(chat)).toContainText(narration);
+  await expect(transcript(chat)).toContainText(afterAnswer);
+  await expect(transcript(chat)).toContainText(final);
+  await expect(card()).toContainText("Your answer — Keep the overview");
+  expect((await current()).nativeId).toBe(chat.nativeId);
 });
 
 test("Git Review finishes from one exact chat answer and protects closed-editor drafts", async ({}, info) => {

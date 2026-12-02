@@ -1209,10 +1209,23 @@ export function createConversationViews({
   const historyRequests = new Map<string, HistoryRequest>();
   const earlierThreshold = 100;
   function visibleMessagesFor(conversation: ConversationState) {
-    const showPosts = window.cod.messengerPostsFixture;
-    const messages = showPosts
-      ? conversation.messages.slice()
+    const explicitFixture =
+      window.cod.messengerExplicitFixture &&
+      conversation.provider !== "kimi" &&
+      !conversation.handoffTerminalId &&
+      !conversation.detachedOwner &&
+      !conversation.transfer &&
+      !getState().remoteWorkspace?.ids.includes(conversation.workspaceId);
+    const nativeMessages = explicitFixture
+      ? conversation.messages.filter(
+          (message) =>
+            message.role !== "assistant" ||
+            message.interactive ||
+            message.questions?.length,
+        )
       : conversation.messages;
+    const showPosts = window.cod.messengerPostsFixture;
+    const messages = showPosts ? nativeMessages.slice() : nativeMessages;
     if (showPosts) {
       const admitted = new Set(messages.map(({ post }) => post?.id));
       for (const {
