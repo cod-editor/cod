@@ -146,6 +146,7 @@ export function reviewPane(
   let remoteConnected: boolean | undefined;
   let textRange: Range | undefined;
   let presentationToken: string | undefined;
+  let recordedPresentation = "";
   let presentCurrent = false;
   let documentView: ReturnType<typeof reviewDocument> | undefined;
   let documentSnapshot = "";
@@ -1593,7 +1594,12 @@ export function reviewPane(
       !!pending?.body.trim();
     submit.hidden = round.status !== "draft";
     completionLabel.hidden = !round.completion;
-    completionLabel.textContent = round.completion ? "Approved in chat" : "";
+    completionLabel.textContent =
+      round.completion?.reason === "committed-from-chat"
+        ? "Committed from chat"
+        : round.completion
+          ? "Approved in chat"
+          : "";
     feedback.replaceChildren();
     if (round.submission) {
       const details = document.createElement("details");
@@ -1671,6 +1677,36 @@ export function reviewPane(
     }
     sourceViewport().scrollTop = scrollTop;
     sourceViewport().scrollLeft = scrollLeft;
+    recordRenderedReview();
+  }
+  function recordRenderedReview() {
+    const round = detail?.rounds.find(({ id }) => id === selectedRound);
+    if (
+      detail?.target.kind !== "diff" ||
+      !round ||
+      round.id !== detail.currentRoundId ||
+      round.status !== "draft" ||
+      !gitFile?.complete ||
+      !buttons.length
+    )
+      return;
+    const key = `${round.id}/${round.snapshotId}/${presentationToken ?? ""}`;
+    if (key === recordedPresentation) return;
+    requestAnimationFrame(() => {
+      if (
+        key === recordedPresentation ||
+        !host.getClientRects().length ||
+        selectedRound !== round.id ||
+        detail?.currentRoundId !== round.id
+      )
+        return;
+      recordedPresentation = key;
+      void invoke(
+        "review.rendered",
+        { id, paneId, round: round.id, snapshot: round.snapshotId },
+        { reportError: false },
+      ).catch(() => {});
+    });
   }
   async function reload() {
     const generation = ++loading;
@@ -1774,6 +1810,7 @@ export function reviewPane(
         draw();
       }
     }
+    recordRenderedReview();
   }
   function showError(error: unknown) {
     shownError = true;

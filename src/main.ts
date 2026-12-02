@@ -658,7 +658,10 @@ async function connectWorkspaceFromCommand(
   };
 }
 
-async function displayCommand(request: OperationRequest): Promise<unknown> {
+async function displayCommand(
+  request: OperationRequest,
+  fromDesktop = false,
+): Promise<unknown> {
   const link = remoteWorkspace;
   if (request.op === "state") return displayState();
   if (request.op === "workspace.prepare")
@@ -818,6 +821,10 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
     !requestBelongsToHost(operations.snapshot(true), request)
   )
     throw new Error("Select a tab or workspace for this operation");
+  if (fromDesktop && request.op === "conversation.send")
+    return operations.sendDesktopConversation(request);
+  if (fromDesktop && request.op === "review.rendered")
+    return operations.recordRenderedReview(request);
   const selectsLocalWorkspace = [
     "workspace.focus",
     "workspace.create",
@@ -1490,11 +1497,16 @@ async function start(): Promise<void> {
       ) {
         throw new Error("Operation rejected from an untrusted renderer");
       }
+      if (
+        request.op === "conversation.send" ||
+        request.op === "review.rendered"
+      )
+        requireShellRenderer(event);
       const tracked = request.op === "pane.close";
       const started = Date.now();
       if (tracked) runtimeJournal?.record("close-tab-request");
       try {
-        const result = await displayCommand(request);
+        const result = await displayCommand(request, true);
         if (tracked)
           runtimeJournal?.record("close-tab-result", {
             elapsedMs: Date.now() - started,

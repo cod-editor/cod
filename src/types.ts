@@ -160,6 +160,7 @@ export interface ConversationTurn {
   outcome?: "completed" | "cancelled" | "failed";
 }
 export interface ConversationMessage {
+  reviewCommit?: import("./reviews/commit-intent").ReviewCommitIntent;
   turnId?: string;
   phase?: "commentary" | "partial" | "final";
   interactive?: boolean;

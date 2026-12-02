@@ -519,6 +519,20 @@ export class ProjectService {
     };
   }
 
+  async localCommitHead(repoRoot: string) {
+    const repo = await this.repository(repoRoot);
+    const branch = (
+      await git(repo.root, ["symbolic-ref", "--quiet", "HEAD"], true)
+    ).trim();
+    if (!branch.startsWith("refs/heads/"))
+      throw new Error("Review requires a local branch");
+    const line = (
+      await git(repo.root, ["rev-list", "--parents", "-1", branch, "--"], true)
+    ).trim();
+    const [head, ...parents] = line.split(" ");
+    return { branch, head, parents };
+  }
+
   private async reviewTree(
     repoRoot: string,
     revision: string,

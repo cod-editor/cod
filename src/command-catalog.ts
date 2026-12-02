@@ -18,7 +18,13 @@ export const commands = {
   "review.submit": ["id", "round", "conversation?", "request-id"],
   "review.deliver": ["id", "round"],
   "review.wait": ["id", "round", "timeout-ms?"],
-  "review.finish": ["id", "round", "snapshot", "question-id"],
+  "review.finish": [
+    "id",
+    "round",
+    "snapshot",
+    "question-id?",
+    "instruction-id?",
+  ],
   "page.open": ["workspace", "conversation", "path", "refresh?"],
   "agent-integration.profiles": [],
   "agent-integration.inspect": [

@@ -343,6 +343,129 @@ test("Git Review finishes from one exact chat answer and protects closed-editor 
   expect(await readFile(shell.file, "utf8")).toBe(contents);
 });
 
+test("Desktop commit instruction finishes one exact rendered Git Review after restart", async () => {
+  const workspace = await shell.create("Invented exact commit Review");
+  const folder = shell.folders[0];
+  const git = (...args: string[]) =>
+    promisify(execFile)(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd: folder },
+    );
+  await git("add", "--all");
+  await git("commit", "-qm", "Invented baseline");
+  await writeFile(shell.file, "# Invented specification\n\nReviewed change.\n");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    folder,
+  );
+  const chat = await shell.newChat(workspace, "codex");
+  const current = async () =>
+    (await shell.cli<AppState>("state")).conversations.find(
+      ({ id }) => id === chat.id,
+    )!;
+  await shell.send(chat.id, "ok, commit");
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  expect(
+    (await current()).messages.every(({ reviewCommit }) => !reviewCommit),
+  ).toBe(true);
+  await shell.app!.evaluate(({ ipcMain }) => {
+    const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+    ipcMain.removeHandler("cod:invoke");
+    Object.assign(globalThis, { reviewRenderCount: 0 });
+    ipcMain.handle("cod:invoke", async (event, request) => {
+      const result = await original(event, request);
+      if (request.op === "review.rendered")
+        (globalThis as any).reviewRenderCount++;
+      return result;
+    });
+  });
+  const review = await shell.cli<ReviewSummary & { paneId: string }>(
+    "review",
+    "open-diff",
+    "--workspace",
+    workspace,
+    "--repo-root",
+    folder,
+    "--conversation",
+    chat.id,
+  );
+  const pane = shell.pane(review.paneId);
+  await expect(
+    pane.locator(".review-line[data-diff-kind=added]"),
+  ).toContainText("Reviewed change.");
+  await expect
+    .poll(() =>
+      shell.app!.evaluate(() => (globalThis as any).reviewRenderCount),
+    )
+    .toBe(1);
+  const group = (await shell.workspace(workspace)).groups.find(({ paneIds }) =>
+    paneIds.includes(review.paneId),
+  )!;
+  await shell.cli(
+    "group",
+    "visibility",
+    "--workspace",
+    workspace,
+    "--id",
+    group.id,
+    "--hidden",
+    "true",
+  );
+  await expect(pane).not.toBeVisible();
+  const composer = shell
+    .pane(chat.paneId)
+    .getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill("ok, commit");
+  await composer.press("Enter");
+  const findIntent = async () =>
+    (await current()).messages.find(
+      ({ reviewCommit }) => reviewCommit?.delivered,
+    );
+  await expect.poll(findIntent).toMatchObject({
+    reviewCommit: { snapshotId: review.snapshotId, branch: /^refs\/heads\// },
+  });
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const instruction = (await findIntent())!.id;
+  const finish = [
+    "review",
+    "finish",
+    "--id",
+    review.id,
+    "--round",
+    review.currentRoundId,
+    "--snapshot",
+    review.snapshotId,
+    "--instruction-id",
+    instruction,
+  ];
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "no matching local commit",
+  );
+  await shell.stop();
+  await shell.start();
+  expect((await findIntent())?.id).toBe(instruction);
+  await git("add", "--all");
+  await git("commit", "-qm", "Commit the reviewed settings");
+  const receipt = await shell.cli(...finish);
+  expect(receipt).toMatchObject({
+    reason: "committed-from-chat",
+    commit: (await git("rev-parse", "HEAD")).stdout.trim(),
+    instructionId: instruction,
+  });
+  expect(await shell.cli(...finish)).toEqual(receipt);
+});
+
 test("Routine collaboration stays in ordered activity details through completion and reopen", async ({}, info) => {
   const workspace = await shell.create("Invented collaboration workspace");
   const chat = await shell.newChat(workspace, "codex");

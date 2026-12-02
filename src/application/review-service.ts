@@ -3,8 +3,12 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { ReviewService } from "../reviews";
 import { isReviewFeedbackPending } from "../reviews/delivery";
-import type { OperationRequest } from "../types";
+import type { ConversationMessage, OperationRequest } from "../types";
 import type { MessengerQuestion, ReviewApprovalTarget } from "../messenger";
+import {
+  isExplicitReviewCommit,
+  type ReviewCommitIntent,
+} from "../reviews/commit-intent";
 import { ApplicationStateStore } from "./state";
 import type { ConversationApplicationService } from "./conversation-service";
 import { requiredString } from "./request";
@@ -22,10 +26,23 @@ type ReviewConversationPort = Pick<
   | "isCurrent"
   | "requireReviewApproval"
 >;
+function latestUserMessage(messages: ConversationMessage[]) {
+  for (let index = messages.length - 1; index >= 0; index--)
+    if (messages[index].role === "user") return messages[index].id;
+}
 export class ReviewApplicationService {
   private readonly reviews: ReviewService;
   private readonly reviewDispatches = new Set<string>();
   private readonly reviewJobs = new Set<Promise<unknown>>();
+  private readonly rendered = new Map<
+    string,
+    {
+      anchor?: string;
+      nativeId: string;
+      workspaceId: string;
+      snapshots: Map<string, ReviewApprovalTarget>;
+    }
+  >();
   constructor(
     private readonly store: ApplicationStateStore,
     private readonly conversations: ReviewConversationPort,
@@ -53,6 +70,98 @@ export class ReviewApplicationService {
   async reconcileOrigins(): Promise<void> {
     await this.reviews.reconcileOrigins();
     this.store.data.reviews = await this.reviews.list();
+  }
+  async recordRendered(request: OperationRequest) {
+    await this.store.serialize(async () => {
+      const review = await this.reviews.inspect(requiredString(request, "id"));
+      const workspace = this.store.workspace(review.workspaceId);
+      const pane = workspace.panes.find(({ id }) => id === request.paneId);
+      if (
+        review.target.kind !== "diff" ||
+        review.status !== "draft" ||
+        !review.originConversationId ||
+        review.currentRoundId !== request.round ||
+        review.snapshotId !== request.snapshot ||
+        this.store.data.activeWorkspaceId !== workspace.id ||
+        pane?.kind !== "review" ||
+        pane.reviewId !== review.id ||
+        !workspace.groups.some(
+          (group) => !group.hidden && group.activePaneId === pane.id,
+        )
+      )
+        return;
+      const conversation = this.store.conversation(review.originConversationId);
+      if (!conversation.nativeId || conversation.workspaceId !== workspace.id)
+        return;
+      const anchor = latestUserMessage(conversation.messages);
+      let context = this.rendered.get(conversation.id);
+      if (
+        !context ||
+        context.anchor !== anchor ||
+        context.nativeId !== conversation.nativeId ||
+        context.workspaceId !== workspace.id
+      ) {
+        context = {
+          anchor,
+          nativeId: conversation.nativeId,
+          workspaceId: workspace.id,
+          snapshots: new Map(),
+        };
+        this.rendered.set(conversation.id, context);
+      }
+      if (
+        context.snapshots.size >= 2 &&
+        !context.snapshots.has(review.snapshotId)
+      )
+        return;
+      context.snapshots.set(review.snapshotId, {
+        workspaceId: workspace.id,
+        conversationId: conversation.id,
+        reviewId: review.id,
+        roundId: review.currentRoundId,
+        snapshotId: review.snapshotId,
+      });
+    });
+  }
+  async takeCommitIntent(
+    request: OperationRequest,
+  ): Promise<ReviewCommitIntent | undefined> {
+    return this.store.serialize(async () => {
+      const conversation = this.store.conversation(
+        requiredString(request, "id"),
+      );
+      const context = this.rendered.get(conversation.id);
+      this.rendered.delete(conversation.id);
+      if (
+        !isExplicitReviewCommit(request.text) ||
+        !context ||
+        context.snapshots.size !== 1 ||
+        context.nativeId !== conversation.nativeId ||
+        context.workspaceId !== conversation.workspaceId ||
+        this.store.data.activeWorkspaceId !== conversation.workspaceId ||
+        context.anchor !== latestUserMessage(conversation.messages) ||
+        conversation.provider !== "codex" ||
+        this.conversations.isActive(conversation.id) ||
+        conversation.queuedMessages?.length ||
+        conversation.transfer ||
+        conversation.handoffTerminalId
+      )
+        return;
+      const target = context.snapshots.values().next().value!;
+      try {
+        return {
+          ...target,
+          nativeId: context.nativeId,
+          ...(await this.reviews.localCommitIntent(
+            target.reviewId,
+            target.roundId,
+            target.snapshotId,
+          )),
+        };
+      } catch {
+        return undefined;
+      }
+    });
   }
   async approvalQuestion(
     conversationId: string,
@@ -101,13 +210,59 @@ export class ReviewApplicationService {
     id: string,
     roundId: string,
     snapshotId: string,
-    questionId: string,
+    questionId: string | undefined,
+    instructionId: string | undefined,
     editorFenceHeld: () => boolean,
   ) {
     const { result, conversationId } = await this.store.serialize(async () => {
       const review = await this.reviews.inspect(id);
       if (!review.originConversationId)
         throw new Error("This Review has no originating conversation");
+      if (instructionId !== undefined) {
+        const chat = this.store.conversation(review.originConversationId);
+        const message = chat.messages.find(({ id }) => id === instructionId);
+        const intent = message?.reviewCommit;
+        if (
+          !intent?.delivered ||
+          intent.nativeId !== chat.nativeId ||
+          intent.workspaceId !== chat.workspaceId ||
+          intent.reviewId !== id ||
+          intent.roundId !== roundId ||
+          intent.snapshotId !== snapshotId ||
+          chat.transfer ||
+          chat.handoffTerminalId
+        )
+          throw new Error(
+            "No trusted commit instruction for this Review snapshot",
+          );
+        const previous = review.rounds.find(
+          ({ id }) => id === roundId,
+        )?.completion;
+        if (
+          !(
+            previous?.reason === "committed-from-chat" &&
+            previous.instructionId === instructionId
+          ) &&
+          (chat.queuedMessages?.length ||
+            chat.messages.some(
+              (item) =>
+                item.role === "user" &&
+                item.order > message!.order &&
+                item.turnId !== message!.turnId,
+            ))
+        )
+          throw new Error(
+            "The commit instruction is no longer the current user request",
+          );
+        const result = await this.reviews.completeCommittedRound(
+          intent,
+          instructionId,
+          editorFenceHeld,
+        );
+        return { result, conversationId: chat.id };
+      }
+      if (questionId === undefined)
+        throw new Error("An exact approval or commit instruction is required");
       const proof = await this.conversations.requireReviewApproval(
         {
           workspaceId: review.workspaceId,

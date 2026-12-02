@@ -4,6 +4,7 @@ export type DesktopOperationName =
   | "browser.search-suggestions"
   | "browser.continue-certificate"
   | "conversation.messenger-answer"
+  | "review.rendered"
   | "remote.target"
   | "remote.disconnect"
   | "remote.cancel"

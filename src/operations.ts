@@ -61,12 +61,35 @@ export class ApplicationOperations {
     request: OperationRequest,
     editorFenceHeld: () => boolean,
   ) {
+    const questionId =
+      typeof request.questionId === "string" ? request.questionId : undefined;
+    const instructionId =
+      typeof request.instructionId === "string"
+        ? request.instructionId
+        : undefined;
+    if (Boolean(questionId) === Boolean(instructionId))
+      throw new Error("Specify one approval question or commit instruction ID");
     return this.reviews.completeFromChat(
       requiredString(request, "id"),
       requiredString(request, "round"),
       requiredString(request, "snapshot"),
-      requiredString(request, "questionId"),
+      questionId,
+      instructionId,
       editorFenceHeld,
+    );
+  }
+  recordRenderedReview(request: OperationRequest) {
+    return this.reviews.recordRendered(request);
+  }
+  async sendDesktopConversation(request: OperationRequest) {
+    const intent = await this.reviews.takeCommitIntent(request);
+    return this.conversations.sendConversation(
+      request,
+      false,
+      true,
+      undefined,
+      undefined,
+      intent,
     );
   }
 
