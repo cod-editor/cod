@@ -57,7 +57,7 @@ import { BrowserApplicationService } from "./application/browser-service";
 import { startCommandSocket } from "./application/command-socket";
 import { ReviewEditorChecks } from "./application/review-editor-checks";
 import { requiredString } from "./application/request";
-import { reviewApprovalQuestionEnabled } from "./reviews/commit-intent";
+import { reviewApprovalQuestionEnabled } from "./reviews/chat-intent";
 import {
   workspacePreparation,
   type PreparedWorkspace,

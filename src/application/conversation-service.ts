@@ -29,9 +29,9 @@ import { detachedMessengerFixture } from "../providers/detached-messenger";
 import { defaultSocketPath } from "../paths";
 import {
   reviewApprovalQuestionVariable,
-  type ReviewCommitAdmission,
-  type ReviewCommitIntent,
-} from "../reviews/commit-intent";
+  type ReviewChatAdmission,
+  type ReviewChatIntent,
+} from "../reviews/chat-intent";
 import { MessengerBroker } from "./messenger-broker";
 import {
   codexMessengerArguments,
@@ -1803,7 +1803,7 @@ export class ConversationApplicationService {
     trustedUi = false,
     questionId?: string,
     answerReceipt?: (received: boolean) => void,
-    reviewCommit?: ReviewCommitIntent,
+    reviewInstruction?: ReviewChatIntent,
   ): Promise<{ id: string; status: string; messageId?: string }> {
     const conversation = this.store.conversation(requiredString(request, "id"));
     this.assertStableClaudePermissions(conversation.id);
@@ -1933,7 +1933,7 @@ export class ConversationApplicationService {
         this.assertStableClaudePermissions(conversation.id);
         if ((conversation.queuedMessages?.length ?? 0) >= 100)
           throw new Error("Message queue is full");
-        delete conversation.reviewCommit;
+        delete conversation.reviewInstruction;
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
@@ -1981,14 +1981,14 @@ export class ConversationApplicationService {
         throw new Error("A turn is already active for this conversation");
       delete conversation.initialSelection;
       const userMessageId = randomUUID();
-      const admission: ReviewCommitAdmission | undefined =
-        reviewCommit &&
-        conversation.nativeId === reviewCommit.nativeId &&
+      const admission: ReviewChatAdmission | undefined =
+        reviewInstruction &&
+        conversation.nativeId === reviewInstruction.nativeId &&
         !(adapter instanceof DetachedProviderAdapter)
-          ? { ...reviewCommit, instructionId: userMessageId }
+          ? { ...reviewInstruction, instructionId: userMessageId }
           : undefined;
-      if (admission) conversation.reviewCommit = admission;
-      else delete conversation.reviewCommit;
+      if (admission) conversation.reviewInstruction = admission;
+      else delete conversation.reviewInstruction;
       const turnId = this.beginTurn(conversation, userMessageId);
       conversation.messages.push({
         id:
@@ -2026,7 +2026,7 @@ export class ConversationApplicationService {
         try {
           await this.store.serialize(() => this.store.persist());
         } catch {
-          delete conversation.reviewCommit;
+          delete conversation.reviewInstruction;
           this.store.schedulePersist();
         }
         this.assertCurrent(conversation);
@@ -2054,7 +2054,7 @@ export class ConversationApplicationService {
               ...(detachedFinalFixture && { turnId }),
               accepted: () => {
                 nativeAccepted = true;
-                if (admission && conversation.reviewCommit === admission) {
+                if (admission && conversation.reviewInstruction === admission) {
                   admission.delivered = true;
                   this.store.schedulePersist(true);
                 }
@@ -2069,10 +2069,10 @@ export class ConversationApplicationService {
           if (this.store.closing) return;
           if (
             admission &&
-            conversation.reviewCommit === admission &&
+            conversation.reviewInstruction === admission &&
             outcome.status !== "completed"
           )
-            delete conversation.reviewCommit;
+            delete conversation.reviewInstruction;
           answerReceipt?.(
             conversation.provider === "claude"
               ? nativeAccepted
@@ -2104,8 +2104,8 @@ export class ConversationApplicationService {
         },
         (error) => {
           if (this.store.closing) return;
-          if (admission && conversation.reviewCommit === admission)
-            delete conversation.reviewCommit;
+          if (admission && conversation.reviewInstruction === admission)
+            delete conversation.reviewInstruction;
           answerReceipt?.(nativeAccepted);
           if (this.turnClocks.get(conversation.id)?.id !== turnId) return;
           this.finishTurn(conversation, "failed");
@@ -2219,7 +2219,7 @@ export class ConversationApplicationService {
                 conversation.paneId
               ]?.version,
         };
-        delete conversation.reviewCommit;
+        delete conversation.reviewInstruction;
         queue.push(message);
       });
       let status;
@@ -2723,7 +2723,7 @@ export class ConversationApplicationService {
     }
     switch (event.type) {
       case "turn-started":
-        delete conversation.reviewCommit;
+        delete conversation.reviewInstruction;
         this.beginTurn(conversation);
         this.activeTurns.add(id);
         this.externalTurns.add(id);

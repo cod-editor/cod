@@ -326,6 +326,7 @@ test("Local Review commit proof requires the original branch and every exact rev
     );
     const intent = {
       ...captured,
+      action: "commit" as const,
       reviewId: review.id,
       roundId: review.currentRoundId,
       snapshotId: review.snapshotId,

@@ -27,7 +27,7 @@ import { FileApplicationService } from "./application/file-service";
 import { TerminalApplicationService } from "./application/terminal-service";
 import { ApplicationStateStore } from "./application/state";
 import { requiredString } from "./application/request";
-import { reviewApprovalQuestionEnabled } from "./reviews/commit-intent";
+import { reviewApprovalQuestionEnabled } from "./reviews/chat-intent";
 import type { BrowserWindow, Session } from "electron";
 import { desktopWorkspaceOperations, operations } from "./command-catalog";
 import type { BuildInfo } from "./build-info";
@@ -84,7 +84,7 @@ export class ApplicationOperations {
     return this.reviews.recordRendered(request);
   }
   async sendDesktopConversation(request: OperationRequest) {
-    const intent = await this.reviews.takeCommitIntent(request);
+    const intent = await this.reviews.takeChatIntent(request);
     return this.conversations.sendConversation(
       request,
       false,
