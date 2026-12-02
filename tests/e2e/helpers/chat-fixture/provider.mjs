@@ -860,7 +860,7 @@ function receive(message, external = false) {
     notifyUserItem(active.turn.items[0], active.turnId);
   }
   const messengerQuestion =
-    /^\[messenger-(question|single|multiple)\] (.*)$/.exec(prompt);
+    /^\[messenger-(question|single|multiple|review)\] (.*)$/.exec(prompt);
   if (provider === "codex" && messengerQuestion) {
     const turnId = active.turnId;
     const [, format, title] = messengerQuestion;
@@ -882,10 +882,10 @@ function receive(message, external = false) {
       server: "cod_messenger",
       tool: "send_message",
       status: "inProgress",
-      arguments: {
-        text: "Describe the selected platform.",
-        question,
-      },
+      arguments:
+        format === "review"
+          ? { reviewApproval: JSON.parse(title) }
+          : { text: "Describe the selected platform.", question },
     };
     text("Ordinary assistant output still visible");
     active.turn.items.push(tool);

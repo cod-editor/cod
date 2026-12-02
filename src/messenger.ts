@@ -78,6 +78,16 @@ export const messengerToolSchema = {
   properties: {
     text: { type: "string", maxLength: 65_536 },
     final: { type: "boolean" },
+    reviewApproval: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "round", "snapshot"],
+      properties: {
+        id: { type: "string", maxLength: 128 },
+        round: { type: "string", maxLength: 128 },
+        snapshot: { type: "string", maxLength: 128 },
+      },
+    },
     question: {
       type: "object",
       additionalProperties: false,

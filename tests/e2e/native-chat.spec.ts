@@ -5,7 +5,11 @@ import {
   writeWorkspaceState,
 } from "../support/workspace-state";
 import { test, expect, type Locator } from "@playwright/test";
-import type { AppState, ConversationState } from "../../src/types";
+import type {
+  AppState,
+  ConversationState,
+  ReviewSummary,
+} from "../../src/types";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
@@ -168,6 +172,148 @@ test("Messenger stores a native tool question and delivers its answer once acros
   const payload = JSON.stringify(continuation[0]);
   expect(payload).toContain(last.id);
   expect(payload).toContain("A disposable VM");
+});
+
+test("Git Review finishes from one exact chat answer and protects closed-editor drafts", async ({}, info) => {
+  await shell.stop();
+  shell.environment.COD_TEST_MESSENGER = "1";
+  await shell.start();
+  const workspace = await shell.create("Review completion fixture");
+  const folder = shell.folders[0];
+  const git = (...args: string[]) =>
+    promisify(execFile)(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd: folder },
+    );
+  await git("add", "--all");
+  await git("commit", "-m", "Invented baseline");
+  const head = await git("rev-parse", "HEAD");
+  const contents = "# Invented specification\n\nChanged settings.\n";
+  await writeFile(shell.file, contents);
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    folder,
+  );
+  const chat = await shell.newChat(workspace, "codex");
+  const opened = await shell.cli<{
+    reviewId: string;
+    paneId: string;
+    roundId: string;
+    snapshotId: string;
+  }>(
+    "review",
+    "open-diff",
+    "--workspace",
+    workspace,
+    "--repo-root",
+    folder,
+    "--conversation",
+    chat.id,
+  );
+  const inspect = () =>
+    shell.cli<ReviewSummary>("review", "inspect", "--id", opened.reviewId);
+  const target = {
+    id: opened.reviewId,
+    round: opened.roundId,
+    snapshot: opened.snapshotId,
+  };
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await shell.send(chat.id, `[messenger-review] ${JSON.stringify(target)}`);
+  const question = transcript(chat).getByRole("form", {
+    name: "Approve alpha repo changes (round 1)?",
+  });
+  await expect(question).toBeVisible();
+  const record = (await shell.cli<AppState>("state")).conversations.find(
+    ({ id }) => id === chat.id,
+  )?.messengerMessages?.[0];
+  expect(record?.reviewApproval?.snapshotId).toBe(opened.snapshotId);
+  const args = [
+    "review",
+    "finish",
+    "--id",
+    target.id,
+    "--round",
+    target.round,
+    "--snapshot",
+    target.snapshot,
+    "--question-id",
+    record!.id,
+  ];
+  expect((await shell.raw(...args)).stderr).toContain("No explicit approval");
+  await question.getByRole("radio", { name: "Approve", exact: true }).check();
+  await shell.page.screenshot({
+    path: info.outputPath("review-approval-from-chat.png"),
+  });
+  await question.getByRole("button", { name: "Send answer" }).click();
+  await expect(question).toContainText("Your answer — Approve");
+  await expect.poll(() => status(chat.id)).toBe("ready");
+
+  const show = () =>
+    shell.cli<{ paneId: string }>("review", "show", "--id", opened.reviewId);
+  let review = shell.pane((await show()).paneId);
+  await review.locator(".review-line[data-diff-kind=added]").first().focus();
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
+  const draft = "Unfinished private note";
+  await review
+    .getByRole("textbox", { name: "Comment", exact: true })
+    .fill(draft);
+  await shell.cli(
+    "pane",
+    "close",
+    "--workspace",
+    workspace,
+    "--id",
+    opened.paneId,
+  );
+  expect((await shell.raw(...args)).stderr).toContain(
+    "unfinished Review comment",
+  );
+  await shell.stop();
+  await shell.start();
+  expect((await shell.raw(...args)).stderr).toContain(
+    "unfinished Review comment",
+  );
+  expect((await inspect()).status).toBe("draft");
+
+  review = shell.pane((await show()).paneId);
+  await expect(
+    review.getByRole("textbox", { name: "Comment", exact: true }),
+  ).toHaveValue(draft);
+  await review.getByRole("button", { name: "Cancel comment" }).click();
+  const receipt = await shell.cli(...args);
+  expect(receipt).toMatchObject({
+    status: "completed",
+    reason: "approved-in-chat",
+    reviewId: opened.reviewId,
+    questionId: record!.id,
+  });
+  expect(await shell.cli(...args)).toEqual(receipt);
+  expect(
+    await shell.cli(
+      "review",
+      "wait",
+      "--id",
+      target.id,
+      "--round",
+      target.round,
+      "--timeout-ms",
+      "1000",
+    ),
+  ).toEqual(receipt);
+  expect((await inspect()).status).toBe("completed");
+  expect((await git("rev-parse", "HEAD")).stdout).toBe(head.stdout);
+  expect(await readFile(shell.file, "utf8")).toBe(contents);
 });
 
 test("Routine collaboration stays in ordered activity details through completion and reopen", async ({}, info) => {

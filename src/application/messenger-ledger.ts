@@ -20,11 +20,9 @@ export type AnswerDelivery = NonNullable<
 export class MessengerLedger {
   private readonly store: Pick<
     ApplicationStateStore,
-    "change" | "conversation" | "serialize"
+    "change" | "conversation"
   >;
-  constructor(
-    store: Pick<ApplicationStateStore, "change" | "conversation" | "serialize">,
-  ) {
+  constructor(store: Pick<ApplicationStateStore, "change" | "conversation">) {
     this.store = store;
   }
 
@@ -97,24 +95,22 @@ export class MessengerLedger {
     target: ReviewApprovalTarget,
     messageId: string,
   ): Promise<ReviewApprovalProof> {
-    return this.store.serialize(() => {
-      const conversation = this.store.conversation(target.conversationId);
-      const message = this.find(target.conversationId, messageId);
-      const answer = message.answer;
-      if (
-        message.nativeId !== conversation.nativeId ||
-        target.workspaceId !== conversation.workspaceId ||
-        !isDeepStrictEqual(message.reviewApproval, target) ||
-        answer?.value.kind !== "single" ||
-        !isDeepStrictEqual(answer.value.selected, ["approve"])
-      )
-        throw new Error("No explicit approval for this Review round");
-      return {
-        ...target,
-        questionId: message.id,
-        approvedAt: answer.submittedAt,
-      };
-    });
+    const conversation = this.store.conversation(target.conversationId);
+    const message = this.find(target.conversationId, messageId);
+    const answer = message.answer;
+    if (
+      message.nativeId !== conversation.nativeId ||
+      target.workspaceId !== conversation.workspaceId ||
+      !isDeepStrictEqual(message.reviewApproval, target) ||
+      answer?.value.kind !== "single" ||
+      !isDeepStrictEqual(answer.value.selected, ["approve"])
+    )
+      throw new Error("No explicit approval for this Review round");
+    return {
+      ...target,
+      questionId: message.id,
+      approvedAt: answer.submittedAt,
+    };
   }
 
   answer(

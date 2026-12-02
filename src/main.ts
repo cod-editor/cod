@@ -55,6 +55,8 @@ import {
 import { desktopWorkspaceOperations } from "./command-catalog";
 import { BrowserApplicationService } from "./application/browser-service";
 import { startCommandSocket } from "./application/command-socket";
+import { ReviewEditorChecks } from "./application/review-editor-checks";
+import { requiredString } from "./application/request";
 import {
   workspacePreparation,
   type PreparedWorkspace,
@@ -86,6 +88,8 @@ import {
   requestBelongsToHost,
   validateRemoteRequest,
 } from "./remote-workspace/view";
+
+const reviewEditorChecks = new ReviewEditorChecks();
 
 registerAgentPageScheme([
   {
@@ -1046,6 +1050,20 @@ async function start(): Promise<void> {
     initialized = true;
     displayedWorkspace = operations.activeWorkspaceId;
     commandServer = await startCommandSocket(defaultSocketPath(), (request) => {
+      if (request?.op === "review.finish") {
+        const shell = mainWindow?.webContents;
+        if (!shell || shell.isDestroyed())
+          throw new Error(
+            "Open the trusted desktop to check for Review drafts",
+          );
+        const id = requiredString(request, "id");
+        return reviewEditorChecks.request(
+          id,
+          (question) => shell.send("cod:review-completion", question),
+          (editorFenceHeld) =>
+            operations.completeReviewFromChat(request, editorFenceHeld),
+        );
+      }
       if (request?.op === "workspace.prepare")
         return prepareDesktopWorkspace(request);
       if (desktopWorkspaceOperations.has(request?.op))
@@ -1085,6 +1103,21 @@ async function start(): Promise<void> {
       )
         throw new Error("Untrusted renderer request");
     };
+    ipcMain.handle(
+      "cod:review-completion-ready",
+      async (event, challenge: unknown, ready: unknown) => {
+        requireShellRenderer(event);
+        if (typeof challenge !== "string" || typeof ready !== "boolean")
+          throw new Error("Invalid Review editor response");
+        await reviewEditorChecks.acknowledge(
+          challenge,
+          ready,
+          () =>
+            event.sender === mainWindow?.webContents &&
+            !event.sender.isDestroyed(),
+        );
+      },
+    );
     ipcMain.handle("cod:release-update-open", async (event) => {
       requireShellRenderer(event);
       await openReleaseUpdate();

@@ -25,6 +25,7 @@ import type {
 import { FileApplicationService } from "./application/file-service";
 import { TerminalApplicationService } from "./application/terminal-service";
 import { ApplicationStateStore } from "./application/state";
+import { requiredString } from "./application/request";
 import type { BrowserWindow, Session } from "electron";
 import { desktopWorkspaceOperations, operations } from "./command-catalog";
 import type { BuildInfo } from "./build-info";
@@ -55,6 +56,19 @@ export class ApplicationOperations {
   private readonly terminals: TerminalApplicationService;
   onDidChange: ((state: AppState) => void) | undefined;
   onDidTerminal: ((event: TerminalUiEvent) => void) | undefined;
+
+  completeReviewFromChat(
+    request: OperationRequest,
+    editorFenceHeld: () => boolean,
+  ) {
+    return this.reviews.completeFromChat(
+      requiredString(request, "id"),
+      requiredString(request, "round"),
+      requiredString(request, "snapshot"),
+      requiredString(request, "questionId"),
+      editorFenceHeld,
+    );
+  }
 
   constructor(
     dataDirectory: string,
@@ -104,6 +118,10 @@ export class ApplicationOperations {
         : undefined,
       claudeApi,
       this.browserHost ? () => this.settings.claudePermissions : undefined,
+      this.browserHost
+        ? (conversation, request) =>
+            this.reviews.approvalQuestion(conversation, request)
+        : undefined,
     );
     this.reviews = new ReviewApplicationService(this.store, this.conversations);
     this.workspaces = new WorkspaceApplicationService(

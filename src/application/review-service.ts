@@ -1,8 +1,10 @@
 import { trustedReviewOperations } from "../command-catalog";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { ReviewService } from "../reviews";
 import { isReviewFeedbackPending } from "../reviews/delivery";
 import type { OperationRequest } from "../types";
+import type { MessengerQuestion, ReviewApprovalTarget } from "../messenger";
 import { ApplicationStateStore } from "./state";
 import type { ConversationApplicationService } from "./conversation-service";
 import { requiredString } from "./request";
@@ -18,6 +20,7 @@ type ReviewConversationPort = Pick<
   | "assertCurrent"
   | "sendReserved"
   | "isCurrent"
+  | "requireReviewApproval"
 >;
 export class ReviewApplicationService {
   private readonly reviews: ReviewService;
@@ -51,6 +54,79 @@ export class ReviewApplicationService {
     await this.reviews.reconcileOrigins();
     this.store.data.reviews = await this.reviews.list();
   }
+  async approvalQuestion(
+    conversationId: string,
+    values: Record<string, unknown>,
+  ): Promise<{
+    target: ReviewApprovalTarget;
+    input: { question: MessengerQuestion };
+  }> {
+    const request = { ...values, op: "review.approval-question" };
+    const review = await this.reviews.inspect(requiredString(request, "id"));
+    const conversation = this.store.conversation(conversationId);
+    if (
+      review.target.kind !== "diff" ||
+      review.workspaceId !== conversation.workspaceId ||
+      review.originConversationId !== conversation.id ||
+      review.currentRoundId !== requiredString(request, "round") ||
+      review.snapshotId !== requiredString(request, "snapshot") ||
+      review.status !== "draft"
+    )
+      throw new Error(
+        "This approval must target the current Git Review round in this chat",
+      );
+    const round = review.rounds.find(({ id }) => id === review.currentRoundId)!;
+    return {
+      target: {
+        workspaceId: review.workspaceId,
+        conversationId: conversation.id,
+        reviewId: review.id,
+        roundId: review.currentRoundId,
+        snapshotId: review.snapshotId,
+      },
+      input: {
+        question: {
+          kind: "single",
+          prompt: `Approve ${path.basename(review.target.repoRoot)} changes (round ${round.number})?`,
+          allowOther: false,
+          options: [
+            { id: "approve", label: "Approve" },
+            { id: "keep-open", label: "Keep open" },
+          ],
+        },
+      },
+    };
+  }
+  async completeFromChat(
+    id: string,
+    roundId: string,
+    snapshotId: string,
+    questionId: string,
+    editorFenceHeld: () => boolean,
+  ) {
+    const { result, conversationId } = await this.store.serialize(async () => {
+      const review = await this.reviews.inspect(id);
+      if (!review.originConversationId)
+        throw new Error("This Review has no originating conversation");
+      const proof = await this.conversations.requireReviewApproval(
+        {
+          workspaceId: review.workspaceId,
+          conversationId: review.originConversationId,
+          reviewId: id,
+          roundId,
+          snapshotId,
+        },
+        questionId,
+      );
+      const result = await this.reviews.completeApprovedRound(
+        proof,
+        editorFenceHeld,
+      );
+      return { result, conversationId: review.originConversationId };
+    });
+    await this.refreshReviews(conversationId);
+    return result;
+  }
   async refreshReviews(finishedOrigin?: string): Promise<void> {
     const reviews = await this.reviews.list();
     this.store.data.reviews = reviews;
@@ -77,6 +153,10 @@ export class ReviewApplicationService {
     request: OperationRequest,
     trusted: boolean,
   ): Promise<unknown> {
+    if (request.op === "review.finish")
+      throw new Error(
+        "Completing a Review requires its trusted desktop editor",
+      );
     const privateOps: readonly string[] = trustedReviewOperations;
     if (privateOps.includes(request.op) && !trusted)
       throw new Error("Review draft access requires the trusted desktop UI");

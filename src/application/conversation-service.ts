@@ -33,6 +33,7 @@ import {
   messengerTokenVariable,
   messengerToolName,
   type MessengerMcpConfig,
+  type ReviewApprovalTarget,
 } from "../messenger";
 
 import {
@@ -323,8 +324,12 @@ export class ConversationApplicationService {
     },
     private readonly claudeApi?: ClaudeApiSettings,
     private readonly claudePermissionPreference?: () => ClaudePermissionChoice,
+    prepareReviewApproval?: ConstructorParameters<typeof MessengerBroker>[1],
   ) {
-    this.messenger = new MessengerBroker(store);
+    this.messenger = new MessengerBroker(store, prepareReviewApproval);
+  }
+  requireReviewApproval(target: ReviewApprovalTarget, questionId: string) {
+    return this.messenger.ledger.requireReviewApproval(target, questionId);
   }
   selection(
     id: string,
