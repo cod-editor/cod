@@ -1523,7 +1523,7 @@ test("Settings-related input dialogs retain native submission and exact cancel f
   }
 });
 
-test("Settings returns native page focus and field selection after Close and Escape", async () => {
+test("Settings returns native page focus after backdrop, Close and Escape", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
   try {
@@ -1552,7 +1552,7 @@ test("Settings returns native page focus and field selection after Close and Esc
         return {
           focused: wc.isFocused(),
           ...(await wc.executeJavaScript(
-            "({value:field.value,start:field.selectionStart,end:field.selectionEnd})",
+            "({value:field.value,start:field.selectionStart,end:field.selectionEnd,clicks:window.fixtureClicks})",
           )),
         };
       }, url);
@@ -1573,8 +1573,19 @@ test("Settings returns native page focus and field selection after Close and Esc
     await app.page
       .getByRole("combobox", { name: "Address", exact: true })
       .click();
+    const nativeClick = (point: { x: number; y: number }) =>
+      execute("xdotool", [
+        "mousemove",
+        "--sync",
+        String(point.x),
+        String(point.y),
+        "click",
+        "--clearmodifiers",
+        "1",
+      ]);
+    let backdropPoint: { x: number; y: number } | undefined;
     if (process.platform === "linux") {
-      const point = await app.app!.evaluate(
+      const points = await app.app!.evaluate(
         async ({ BrowserWindow, webContents }, url) => {
           const wc = webContents
             .getAllWebContents()
@@ -1594,21 +1605,20 @@ test("Settings returns native page focus and field selection after Close and Esc
           );
           host.focus();
           return {
-            x: Math.round(origin.x + viewport.x + field.x),
-            y: Math.round(origin.y + viewport.y + field.y),
+            field: {
+              x: Math.round(origin.x + viewport.x + field.x),
+              y: Math.round(origin.y + viewport.y + field.y),
+            },
+            backdrop: {
+              x: Math.round(origin.x + viewport.x + viewport.width / 2),
+              y: Math.round(origin.y + viewport.y + viewport.height - 5),
+            },
           };
         },
         url,
       );
-      await execute("xdotool", [
-        "mousemove",
-        "--sync",
-        String(point.x),
-        String(point.y),
-        "click",
-        "--clearmodifiers",
-        "1",
-      ]);
+      await nativeClick(points.field);
+      backdropPoint = points.backdrop;
     } else
       await app.app!.evaluate(async ({ webContents }, url) => {
         const wc = webContents
@@ -1621,7 +1631,9 @@ test("Settings returns native page focus and field selection after Close and Esc
       const wc = webContents
         .getAllWebContents()
         .find((item) => item.getURL() === url)!;
-      await wc.executeJavaScript("field.setSelectionRange(2,7)");
+      await wc.executeJavaScript(
+        "field.setSelectionRange(2,7); window.fixtureClicks=0; document.addEventListener('click', () => ++window.fixtureClicks)",
+      );
     }, url);
     const key = (keyCode: string, mod = false, shift = false) =>
       app.app!.evaluate(
@@ -1645,6 +1657,22 @@ test("Settings returns native page focus and field selection after Close and Esc
       exact: true,
     });
     await expect(dialog).toBeVisible();
+    if (backdropPoint) {
+      await expect(
+        app.page.locator(".browser-overview-backdrop"),
+      ).toBeVisible();
+      await expect(dialog).not.toHaveAttribute("data-browser-preparing", "");
+      await app.page.screenshot({
+        path: info.outputPath("settings-browser-backdrop.png"),
+      });
+      await nativeClick(backdropPoint);
+      await expect(dialog).toHaveCount(0);
+      await expect
+        .poll(inspect)
+        .toMatchObject({ focused: true, start: 2, end: 7, clicks: 0 });
+      await key(",", true);
+      await expect(dialog).toBeVisible();
+    }
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect
@@ -1729,7 +1757,7 @@ test("Settings returns native page focus and field selection after Close and Esc
   }
 });
 
-test("Settings preserves a shell field selection and late cleanup respects newer focus", async () => {
+test("Settings preserves shell selection across backdrop and late cleanup", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
   try {
@@ -1795,6 +1823,31 @@ test("Settings preserves a shell field selection and late cleanup respects newer
     await dialog
       .getByRole("searchbox", { name: "Search settings" })
       .press("Escape");
+    await expect(input).toBeFocused();
+    expect(await selection()).toEqual([3, 9, "backward"]);
+
+    await input.press(`${modifier}+,`);
+    await dialog
+      .getByRole("searchbox", { name: "Search settings" })
+      .fill("nothing matches this invented query");
+    const blank = (await dialog.locator(".ui-dialog-body").boundingBox())!;
+    await app.page.mouse.click(
+      blank.x + blank.width / 2,
+      blank.y + blank.height - 20,
+    );
+    await expect(dialog).toBeVisible();
+    await app.page.screenshot({
+      path: info.outputPath("settings-blank-space.png"),
+    });
+    const outside = (await header.boundingBox())!;
+    await app.page.mouse.click(
+      outside.x + outside.width / 2,
+      outside.y + outside.height / 2,
+    );
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      app.page.getByRole("dialog", { name: "Overview", exact: true }),
+    ).toHaveCount(0);
     await expect(input).toBeFocused();
     expect(await selection()).toEqual([3, 9, "backward"]);
   } finally {
