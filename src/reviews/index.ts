@@ -702,7 +702,7 @@ export class ReviewService {
       );
     return { branch: current.branch, before: current.head };
   }
-  async localFastForwardIntent(
+  async localMergeIntent(
     id: string,
     roundId: string,
     snapshotId: string,
@@ -728,17 +728,15 @@ export class ReviewService {
       review.scopeFolders ??
       (await this.options.workspaceFolders(review.workspaceId));
     const project = new ProjectService({ roots });
-    const target = await project.localFastForwardTarget(
+    return project.localMergeTarget(
       review.target.repoRoot,
       source,
       destination,
+      {
+        base: snapshot.base,
+        head: snapshot.head,
+      },
     );
-    if (
-      target.before !== snapshot.base ||
-      target.reviewedHead !== snapshot.head
-    )
-      throw new Error("The named branches differ from the Review snapshot");
-    return target;
   }
   completeGitRound(
     intent: ReviewGitIntent,
@@ -777,20 +775,37 @@ export class ReviewService {
         (await this.options.workspaceFolders(review.workspaceId));
       const project = new ProjectService({ roots });
       const current = await project.localCommitHead(review.target.repoRoot);
-      const matchesResult = merge
-        ? current.head === merge.reviewedHead
-        : current.parents.length === 1 && current.parents[0] === intent.before;
-      if (current.branch !== intent.branch || !matchesResult)
-        throw new Error(
-          merge
-            ? "The named destination has no matching local fast-forward"
-            : "The checked-out branch has no matching local commit",
+      const resultError = merge?.expectedMergeTree
+        ? "The named destination has no matching two-parent merge"
+        : merge
+          ? "The named destination has no matching local fast-forward"
+          : "The checked-out branch has no matching local commit";
+      if (current.branch !== intent.branch) throw new Error(resultError);
+      if (merge?.expectedMergeTree) {
+        const result = await project.localCommitObject(
+          review.target.repoRoot,
+          current.head,
         );
+        if (
+          result.parents.length !== 2 ||
+          result.parents[0] !== intent.before ||
+          result.parents[1] !== merge.reviewedHead ||
+          result.tree !== merge.expectedMergeTree
+        )
+          throw new Error(resultError);
+      } else {
+        const matchesResult = merge
+          ? current.head === merge.reviewedHead
+          : current.parents.length === 1 &&
+            current.parents[0] === intent.before;
+        if (!matchesResult) throw new Error(resultError);
+      }
       const result = await project.diff(
         {
           repoRoot: review.target.repoRoot,
           base: intent.before,
           head: current.head,
+          ...(merge?.expectedMergeTree && { localObjects: true }),
         },
         true,
       );
