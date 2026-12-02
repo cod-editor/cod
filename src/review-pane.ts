@@ -1,4 +1,4 @@
-import { diffHunks } from "./diff-hunks";
+import { diffHunks, splitDiffRows, type DiffRow } from "./diff-hunks";
 import { highlight, languageFor } from "./editor-highlight";
 import { isMarkdownDocument } from "./markdown-document";
 import type { MarkdownImage } from "./markdown-view";
@@ -138,6 +138,7 @@ export function reviewPane(
   let documentView: ReturnType<typeof reviewDocument> | undefined;
   let documentSnapshot = "";
   let previewMode = readPreference<boolean>(`review-preview.${id}`, false);
+  let splitView = readPreference<boolean>(`review-split.${id}`, false);
   let shownError = false;
   let diskTimer: ReturnType<typeof setTimeout> | undefined;
   let diffAnchors: Array<{ old?: Range; new?: Range }> = [];
@@ -198,6 +199,22 @@ export function reviewPane(
   }
   let ranges: Range[] = [],
     buttons: HTMLButtonElement[] = [];
+  function pickDiffLayout(split: boolean) {
+    if (split === splitView) return;
+    const active = ranges[end];
+    if (gitPath && active?.side)
+      jump = { file: gitPath, line: active.endLine, side: active.side };
+    splitView = split;
+    writePreference(`review-split.${id}`, splitView);
+    draw();
+  }
+  function selectedLine(index: number, anchor = ranges[index]) {
+    return (
+      index >= Math.min(selection, end) &&
+      index <= Math.max(selection, end) &&
+      (!splitView || anchor?.side === ranges[selection]?.side)
+    );
+  }
   const header = toolbar(),
     content = region("Review content"),
     comments = region("Draft comments"),
@@ -476,11 +493,18 @@ export function reviewPane(
       return range;
     }
     if (diffAnchors.length) {
-      const rows = diffAnchors.slice(
+      let rows = diffAnchors.slice(
         Math.min(selection, end),
         Math.max(selection, end) + 1,
       );
-      const side = rows.some((row) => !row.new) ? "old" : "new";
+      const side = splitView
+        ? ranges[selection]?.side
+        : rows.some((row) => !row.new)
+          ? "old"
+          : "new";
+      if (!side || (splitView && ranges[end]?.side !== side))
+        throw new Error("Select consecutive lines on the same file and side");
+      if (splitView) rows = rows.filter((row) => row[side]);
       if (
         !rows.length ||
         rows.some(
@@ -625,6 +649,16 @@ export function reviewPane(
             {
               label: "Review details",
               run: () => reviewDetails.showModal(),
+            },
+            {
+              label: "Inline",
+              selected: !splitView,
+              run: () => pickDiffLayout(false),
+            },
+            {
+              label: "Split",
+              selected: splitView,
+              run: () => pickDiffLayout(true),
             },
             {
               label: "First change",
@@ -967,6 +1001,7 @@ export function reviewPane(
         name: string,
         range: Range,
         highlightSource: boolean,
+        parent = sourceRows,
       ) {
         const index = buttons.length;
         const line = document.createElement("button");
@@ -986,47 +1021,61 @@ export function reviewPane(
           }
         }
         line.setAttribute("aria-label", name);
-        line.setAttribute(
-          "aria-pressed",
-          String(
-            index >= Math.min(selection, end) &&
-              index <= Math.max(selection, end),
-          ),
-        );
+        line.setAttribute("aria-pressed", String(selectedLine(index, range)));
         ranges.push(range);
         buttons.push(line);
         line.addEventListener("focus", () => {
           for (const item of buttons) item.tabIndex = item === line ? 0 : -1;
-          if (!line.dataset.rangeMove) selection = end = index;
+          if (!line.dataset.rangeMove) {
+            selection = end = index;
+            if (splitView)
+              buttons.forEach((button, current) =>
+                button.setAttribute("aria-pressed", String(current === index)),
+              );
+          }
         });
         line.addEventListener("keydown", (event) => {
           if (event.isComposing) return;
+          if (splitView && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+            const side = event.key === "ArrowLeft" ? "old" : "new";
+            if (side === range.side || event.shiftKey) return;
+            event.preventDefault();
+            line
+              .closest(".review-split-row")
+              ?.querySelector<HTMLButtonElement>(
+                `[data-review-side="${side}"] > .review-line`,
+              )
+              ?.focus();
+            return;
+          }
           if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
             event.preventDefault();
-            const next = Math.max(
-              0,
-              Math.min(
-                buttons.length - 1,
+            const direction =
+              event.key === "Home" || event.key === "ArrowUp" ? -1 : 1;
+            const whole = event.key === "Home" || event.key === "End";
+            let next = index;
+            for (
+              let candidate =
                 event.key === "Home"
                   ? 0
                   : event.key === "End"
                     ? buttons.length - 1
-                    : index + (event.key === "ArrowDown" ? 1 : -1),
-              ),
-            );
+                    : index + direction;
+              candidate >= 0 && candidate < buttons.length;
+              candidate += whole ? -direction : direction
+            ) {
+              if (!splitView || ranges[candidate].side === range.side) {
+                next = candidate;
+                break;
+              }
+            }
             if (event.shiftKey) end = next;
             else selection = end = next;
             buttons[next].dataset.rangeMove = "true";
             buttons[next].focus();
             delete buttons[next].dataset.rangeMove;
             buttons.forEach((b, i) =>
-              b.setAttribute(
-                "aria-pressed",
-                String(
-                  i >= Math.min(selection, end) &&
-                    i <= Math.max(selection, end),
-                ),
-              ),
+              b.setAttribute("aria-pressed", String(selectedLine(i))),
             );
           }
         });
@@ -1044,7 +1093,8 @@ export function reviewPane(
             },
           ]);
         };
-        sourceRows.append(line);
+        parent.append(line);
+        return line;
       }
       previewButton.hidden =
         snapshot.kind !== "document" ||
@@ -1087,9 +1137,10 @@ export function reviewPane(
       } else {
         documentView = undefined;
         if (gitFile && gitPath) {
+          const { oldPath, newPath } = gitFile;
           const heading = document.createElement("h3");
           heading.className = "review-diff-file";
-          const paths = [...new Set([gitFile.oldPath, gitFile.newPath])].filter(
+          const paths = [...new Set([oldPath, newPath])].filter(
             (path) => path !== null,
           );
           paths.forEach((path, index) => {
@@ -1114,45 +1165,82 @@ export function reviewPane(
           sourceRows = document.createElement("div");
           sourceRows.className = "review-git-source";
           content.append(sourceRows);
-          for (const row of rows) {
+          function addGitLine(
+            row: DiffRow,
+            side?: "old" | "new",
+            parent = sourceRows,
+          ) {
             const old =
-              row.oldLine !== undefined && gitFile.oldPath
+              row.oldLine !== undefined && oldPath
                 ? {
-                    path: gitFile.oldPath,
+                    path: oldPath,
                     side: "old" as const,
                     startLine: row.oldLine,
                     endLine: row.oldLine,
                   }
                 : undefined;
             const next =
-              row.newLine !== undefined && gitFile.newPath
+              row.newLine !== undefined && newPath
                 ? {
-                    path: gitFile.newPath,
+                    path: newPath,
                     side: "new" as const,
                     startLine: row.newLine,
                     endLine: row.newLine,
                   }
                 : undefined;
-            const anchor = next ?? old;
-            if (!anchor) continue;
+            const anchor =
+              side === "old" ? old : side === "new" ? next : (next ?? old);
+            if (!anchor) return;
             const mark =
               row.kind === "removed" ? "-" : row.kind === "added" ? "+" : " ";
-            add(
-              `${mark}${String(row.oldLine ?? "").padStart(4)} ${String(row.newLine ?? "").padStart(4)}  `,
+            const line = add(
+              side
+                ? `${mark}${String(anchor.startLine).padStart(4)}  `
+                : `${mark}${String(row.oldLine ?? "").padStart(4)} ${String(row.newLine ?? "").padStart(4)}  `,
               row.text,
               `${anchor.side === "old" ? "Old" : "New"} line ${anchor.startLine} ${anchor.path}`,
               anchor,
               syntax,
+              parent,
             );
-            buttons.at(-1)!.dataset.diffKind = row.kind;
-            diffAnchors.push({ old, new: next });
+            line.dataset.diffKind = row.kind;
+            diffAnchors.push({
+              old: side === "new" ? undefined : old,
+              new: side === "old" ? undefined : next,
+            });
             if (row.noNewline) {
               const note = document.createElement("div");
               note.className = "review-diff-note";
               note.textContent = "No newline at end of file";
-              sourceRows.append(note);
+              parent.append(note);
             }
           }
+          if (splitView) {
+            sourceRows.classList.add("review-split-source");
+            const labels = document.createElement("div");
+            labels.className = "review-split-row review-split-labels";
+            labels.append(labelPart("Before"), labelPart("After"));
+            sourceRows.append(labels);
+            for (const pair of splitDiffRows(rows)) {
+              const aligned = document.createElement("div");
+              aligned.className = "review-split-row";
+              for (const side of ["old", "new"] as const) {
+                const column = document.createElement("div");
+                column.className = "review-split-column";
+                column.dataset.reviewSide = side;
+                const row = pair[side];
+                if (row) addGitLine(row, side, column);
+                aligned.append(column);
+              }
+              sourceRows.append(aligned);
+            }
+          } else {
+            for (const row of rows) addGitLine(row);
+          }
+          if (splitView)
+            buttons.forEach((line, index) =>
+              line.setAttribute("aria-pressed", String(selectedLine(index))),
+            );
           const requested = jump;
           const target = requested
             ? diffAnchors.findIndex(

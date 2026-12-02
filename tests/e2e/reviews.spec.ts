@@ -2127,7 +2127,7 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
   const nested = path.join(folder, "transport", "retry");
   const nestedFile = path.join(nested, "policy.txt");
   await mkdir(nested, { recursive: true });
-  await writeFile(changed, "Original setting\n");
+  await writeFile(changed, "Original setting\nRetained context\n");
   await writeFile(unchanged, "Saved guide\n");
   await writeFile(nestedFile, "Original retry\n");
   const git = (...args: string[]) =>
@@ -2147,7 +2147,10 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
   git("init");
   git("add", "--all");
   git("commit", "-m", "Invented tree baseline");
-  await writeFile(changed, "Reviewed setting\n");
+  await writeFile(
+    changed,
+    "Reviewed setting\nAdded setting\nRetained context\n",
+  );
   await writeFile(nestedFile, "Reviewed retry\n");
   await shell.cli(
     "workspace",
@@ -2230,6 +2233,62 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
   await expect(
     host.getByRole("button", { name: "Review actions" }),
   ).toBeFocused();
+  const inlineActions = await openReviewActions(host);
+  await expect(
+    inlineActions.getByRole("button", { name: "Inline", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await inlineActions
+    .getByRole("button", { name: "Split", exact: true })
+    .click();
+  const old = content.getByRole("button", { name: /Old line 1 .*app\.txt/ });
+  const updated = content.getByRole("button", {
+    name: /New line 1 .*app\.txt/,
+  });
+  const added = content.getByRole("button", { name: /New line 2 .*app\.txt/ });
+  await expect(
+    old
+      .locator("..")
+      .locator("..")
+      .getByRole("button", { name: /New line 1 .*app\.txt/ }),
+  ).toBeVisible();
+  await expect(
+    added
+      .locator("..")
+      .locator("..")
+      .getByRole("button", { name: /^Old line/ }),
+  ).toHaveCount(0);
+  await expect(
+    content.getByRole("button", { name: /Old line 2 .*app\.txt/ }),
+  ).toHaveText(/Retained context/);
+  await expect(
+    content.getByRole("button", { name: /New line 3 .*app\.txt/ }),
+  ).toHaveText(/Retained context/);
+  await old.focus();
+  await old.press("ArrowRight");
+  await expect(updated).toBeFocused();
+  await updated.press("Shift+ArrowDown");
+  await expect(added).toBeFocused();
+  await added.press(`${modifier}+Shift+M`);
+  const annotation = host.getByRole("textbox", { name: "Comment" });
+  await annotation.fill("Name both new lines");
+  await annotation.press(`${modifier}+Enter`);
+  await expect(
+    added.locator("..").getByLabel("Draft comment", { exact: true }),
+  ).toHaveText(/Name both new lines/);
+  await shell.page.screenshot({
+    path: info.outputPath("review-split-short-file.png"),
+  });
+  const splitActions = await openReviewActions(host);
+  await expect(
+    splitActions.getByRole("button", { name: "Split", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await splitActions
+    .getByRole("button", { name: "Inline", exact: true })
+    .click();
+  await expect(content.locator(".review-split-source")).toHaveCount(0);
+  await expect(host.getByLabel("Draft comment", { exact: true })).toHaveText(
+    /Name both new lines/,
+  );
 
   await shell.page
     .getByRole("button", { name: "Toggle files", exact: true })
@@ -2493,16 +2552,17 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
     path.join(shell.data, "keymap.json"),
     JSON.stringify({ "review.nextChange": ["Mod+Shift+Down"] }),
   );
-  await shell.page.keyboard.press(next);
-  await expect(file("aaa.js")).toHaveAttribute("aria-selected", "true");
-  await expect(laterLine).toHaveCount(0);
-  await shell.page.keyboard.press(`${modifier}+Shift+ArrowDown`);
-  await expect(laterLine).toBeFocused();
   const updatedActions = await openReviewActions(host);
   await expect(
     updatedActions.getByRole("button", { name: "Next change", exact: true }),
   ).toContainText(/(?:Shift|⇧).*↓/);
   await shell.page.keyboard.press("Escape");
+  await firstLine.focus();
+  await shell.page.keyboard.press(next);
+  await expect(file("aaa.js")).toHaveAttribute("aria-selected", "true");
+  await expect(laterLine).toHaveCount(0);
+  await shell.page.keyboard.press(`${modifier}+Shift+ArrowDown`);
+  await expect(laterLine).toBeFocused();
 
   await file("aaa.js").focus();
   await file("aaa.js").press("ArrowDown");
