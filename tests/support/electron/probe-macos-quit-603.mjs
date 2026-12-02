@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -12,6 +12,7 @@ import {
 import { createServer } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { _electron as electron } from "playwright";
 
 const [bundle, output] = process.argv.slice(2);
@@ -237,17 +238,21 @@ async function runCase(label, decision, connected) {
         },
         { forwarder },
       );
-      assert.equal(
-        cli(
+      // The fixture host is on this event loop and must be able to answer.
+      const reply = await promisify(execFile)(
+        process.execPath,
+        [
+          path.resolve("dist/cli.cjs"),
           "workspace",
           "connect",
           "--alias",
           "invented-linux",
           "--socket-path",
           hostSocket,
-        ).workspaceId,
-        remoteId,
+        ],
+        { env, timeout: 16000, encoding: "utf8" },
       );
+      assert.equal(JSON.parse(reply.stdout).workspaceId, remoteId);
     }
     await quit(initial, decision);
     const reopened = await start();
