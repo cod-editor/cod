@@ -540,6 +540,20 @@ export class DetachedProviderAdapter implements ProviderAdapter {
   sendToolResult(result: ToolResult, requireDispatchedTurn: boolean) {
     return this.call("sendToolResult", result, requireDispatchedTurn);
   }
+  async answerMessenger(messageId: string, answer: unknown): Promise<void> {
+    if (this.watchRecovery) await this.watchRecovery;
+    await invokeCommand(
+      this.socket,
+      {
+        op: "owner.messenger-answer",
+        id: this.id,
+        generation: this.cursor.generation,
+        messageId,
+        answer,
+      },
+      { signal: this.pending.signal },
+    );
+  }
   permission(requestId: string, optionId: string) {
     return this.call("permission", requestId, optionId);
   }

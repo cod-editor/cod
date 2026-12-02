@@ -2391,6 +2391,49 @@ export class ConversationApplicationService {
     if (conversation.handoffTerminalId || conversation.transfer)
       throw new Error("Return to the agent chat before answering");
     const id = requiredString(request, "messageId");
+    const message = conversation.messengerMessages?.find(
+      (item) => item.id === id,
+    );
+    if (message?.detachedOwnerGeneration) {
+      const adapter = this.controllers.get(conversation.id);
+      if (
+        process.env[detachedMessengerFixture] !== "1" ||
+        !(adapter instanceof DetachedProviderAdapter) ||
+        adapter.cursor.generation !== message.detachedOwnerGeneration ||
+        adapter.nativeId !== message.nativeId ||
+        !adapter.activeTurnIdentity()
+      )
+        throw new Error("The originating detached agent is unavailable");
+      const saved = await this.messenger.ledger.answer(
+        conversation.id,
+        id,
+        request.answer,
+      );
+      if (
+        saved.answer?.delivery !== "recorded" ||
+        !(await this.messenger.ledger.delivery(
+          conversation.id,
+          id,
+          "recorded",
+          "sending",
+        ))
+      )
+        return saved;
+      try {
+        await adapter.answerMessenger(id, saved.answer.value);
+      } catch (error) {
+        await this.messenger.ledger.delivery(
+          conversation.id,
+          id,
+          "sending",
+          "uncertain",
+        );
+        throw error;
+      }
+      return structuredClone(
+        conversation.messengerMessages?.find((item) => item.id === id) ?? saved,
+      );
+    }
     const saved = await this.messenger.answer(
       conversation.id,
       id,
@@ -2678,6 +2721,35 @@ export class ConversationApplicationService {
       (item) => item.id === id,
     );
     if (!conversation) return;
+    if (
+      event.type === "detached-question" ||
+      event.type === "detached-question-delivered"
+    ) {
+      const owner = conversation.detachedOwner;
+      if (owner && process.env[detachedMessengerFixture] === "1") {
+        try {
+          const changed =
+            event.type === "detached-question"
+              ? this.messenger.ledger.importDetachedQuestion(
+                  conversation,
+                  owner.generation,
+                  event.question,
+                )
+              : this.messenger.ledger.confirmDetachedQuestion(
+                  conversation,
+                  owner.generation,
+                  event.messageId,
+                );
+          if (changed) {
+            this.store.notify(true);
+            this.store.schedulePersist(true);
+          }
+        } catch {
+          // A malformed fixture event does not update the conversation.
+        }
+      }
+      return;
+    }
     if (event.type === "permission-mode") {
       this.store.notify();
       return;

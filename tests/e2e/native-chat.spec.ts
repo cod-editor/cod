@@ -263,6 +263,104 @@ for (const replaceOwner of [false, true]) {
   });
 }
 
+test("Retained detached Messenger question keeps the original card and answer across desktop reopen", async ({}, info) => {
+  await shell.stop();
+  shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
+  await shell.start();
+  try {
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented detached question");
+    const chat = await shell.newChat(workspace, "codex");
+    const state = () =>
+      readWorkspaceState(shell.data).conversations.find(
+        ({ id }) => id === chat.id,
+      )!;
+    const events = (name: string) =>
+      shell
+        .records()
+        .then((items) => items.filter(({ event }) => event === name));
+    await shell.send(chat.id, "[detached-question-fixture]");
+    await expect
+      .poll(() => events("detached-question-fixture-waiting"))
+      .toHaveLength(1);
+    await expect.poll(() => state()?.detachedOwner?.generation).toBeTruthy();
+    const generation = state().detachedOwner!.generation;
+    const draft = () =>
+      shell
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    await draft().fill("Invented unsent separate draft");
+    await shell.quitWithChoice("Leave Running");
+    await shell.configure({ codex: { offerDetachedQuestion: true } });
+    await expect
+      .poll(() => events("detached-question-fixture-offered"))
+      .toHaveLength(1);
+    expect(state().messengerMessages).toBeUndefined();
+
+    const card = () =>
+      transcript(chat).getByRole("form", {
+        name: "What should the fixture keep?",
+      });
+    await shell.start();
+    await expect(card()).toBeVisible();
+    await expect.poll(() => state().messengerMessages?.length).toBe(1);
+    const original = state().messengerMessages![0];
+    const turnId = state().turns?.at(-1)?.id;
+    expect(state().detachedOwner?.generation).toBe(generation);
+    expect(original.detachedOwnerGeneration).toBe(generation);
+    expect(state().nativeId).toBe(chat.nativeId);
+
+    await shell.quitWithChoice("Leave Running");
+    await shell.start();
+    await expect(card()).toHaveCount(1);
+    expect(state().messengerMessages).toEqual([original]);
+    await expect(draft()).toHaveValue("Invented unsent separate draft");
+    const answer = card().getByRole("textbox", { name: "Your answer" });
+    await answer.fill("Keep the isolated result");
+    await shell.page.screenshot({
+      path: info.outputPath("retained-detached-question.png"),
+    });
+    await answer.press("Enter");
+    await expect
+      .poll(() => state().messengerMessages?.[0]?.answer?.delivery)
+      .toBe("delivered");
+    await expect(card()).toContainText(
+      "Your answer — Keep the isolated result",
+    );
+    await expect(transcript(chat)).toContainText(
+      "Ordinary detached question output still visible",
+    );
+    expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
+      original.id,
+    ]);
+    expect(state().turns?.at(-1)?.id).toBe(turnId);
+    expect(await events("detached-question-fixture-answer")).toMatchObject([
+      {
+        messageId: original.id,
+        answer: { kind: "text", text: "Keep the isolated result" },
+      },
+    ]);
+    expect(await events("detached-question-fixture-failed")).toHaveLength(0);
+    expect(await shell.prompts()).toHaveLength(1);
+    await expect.poll(() => status(chat.id)).toBe("ready");
+
+    await shell.stop();
+    await shell.start();
+    await expect(card()).toHaveCount(1);
+    await expect(card()).toContainText(
+      "Your answer — Keep the isolated result",
+    );
+    expect(await events("detached-question-fixture-answer")).toHaveLength(1);
+  } finally {
+    await new LocalProviderOwner(shell.data).stop();
+  }
+});
+
 test("Messenger stores a native tool question and delivers its answer once across restart", async ({}, info) => {
   await shell.stop();
   shell.environment.COD_TEST_MESSENGER = "1";

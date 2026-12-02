@@ -1,9 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { object } from "../application/request";
-import { readMessengerInput } from "../messenger";
+import {
+  readMessengerInput,
+  readMessengerAnswer,
+  type MessengerAnswer,
+  type MessengerQuestion,
+} from "../messenger";
 import type { ProviderAdapter, ProviderEvent } from "./types";
 
 export const detachedMessengerFixture = "COD_TEST_DETACHED_MESSENGER";
@@ -20,6 +26,28 @@ export interface DetachedFinalReceipt extends DetachedInput {
   text: string;
   state: "pending" | "completed";
 }
+
+export interface DetachedQuestion extends DetachedInput {
+  conversationId: string;
+  generation: string;
+  nativeId: string;
+  nativeTurnId: string;
+  callId: string;
+  messageId: string;
+  postedAt: string;
+  text: string;
+  question: MessengerQuestion;
+}
+
+type QuestionReply = { messageId: string; answer: MessengerAnswer };
+type PendingQuestion = {
+  receipt: DetachedQuestion;
+  response: Promise<QuestionReply>;
+  resolve(reply: QuestionReply): void;
+  reject(error: Error): void;
+  answer?: MessengerAnswer;
+  delivered?: true;
+};
 
 function receiptFile(profile: string, id: string, generation: string) {
   const name = createHash("sha256")
@@ -48,6 +76,7 @@ export class DetachedMessenger {
   private steers = new Set<string>();
   private calls = new Map<string, string>();
   private receipt?: DetachedFinalReceipt;
+  private question?: PendingQuestion;
 
   constructor(
     private readonly profile: string,
@@ -55,9 +84,11 @@ export class DetachedMessenger {
     private readonly generation: string,
     private readonly adapter: ProviderAdapter,
     readonly token: string,
+    private readonly publish: (event: ProviderEvent) => void,
   ) {}
 
   accept(input: DetachedInput) {
+    this.cancelQuestion();
     this.input = input;
     this.steers.clear();
     this.calls.clear();
@@ -96,7 +127,10 @@ export class DetachedMessenger {
         this.calls.size < 100
       )
         this.calls.set(item.id, this.input.inputId);
+    } else if (event.type === "tool" && event.phase === "completed") {
+      this.confirmQuestion(event.details);
     } else if (event.type === "completed" || event.type === "error") {
+      this.cancelQuestion();
       const receipt =
         event.type === "completed" &&
         event.outcome.status === "completed" &&
@@ -118,8 +152,15 @@ export class DetachedMessenger {
     const nativeId = this.adapter.nativeId;
     const nativeTurnId = this.adapter.activeTurnIdentity();
     const callId = source.callId;
-    if (!input.final || typeof callId !== "string" || callId.length > 256)
-      throw new Error("This fixture expects an explicit Messenger final");
+    if (
+      (!input.final && !input.question) ||
+      typeof callId !== "string" ||
+      !callId ||
+      callId.length > 256
+    )
+      throw new Error(
+        "This fixture expects an explicit Messenger final or question",
+      );
     // The local MCP request and provider notifications arrive on separate
     // sockets. Require the exact provider event even when it arrives second.
     const expectedTurn = this.input?.turnId;
@@ -147,6 +188,20 @@ export class DetachedMessenger {
       throw new Error(
         "The native Messenger call does not cover the current accepted input",
       );
+    if (input.question) {
+      return this.ask({
+        ...this.input,
+        conversationId: this.conversationId,
+        generation: this.generation,
+        nativeId,
+        nativeTurnId,
+        callId,
+        messageId: randomUUID(),
+        postedAt: new Date().toISOString(),
+        text: input.text,
+        question: input.question,
+      });
+    }
     const previous = this.receipt;
     if (previous?.inputId === this.input.inputId) {
       if (previous.callId !== callId || previous.text !== input.text)
@@ -167,6 +222,91 @@ export class DetachedMessenger {
     };
     this.save(receipt);
     return { messageId: receipt.messageId };
+  }
+
+  private ask(receipt: DetachedQuestion): Promise<QuestionReply> {
+    const current = this.question;
+    if (current) {
+      if (
+        current.receipt.callId !== receipt.callId ||
+        current.receipt.inputId !== receipt.inputId ||
+        current.receipt.text !== receipt.text ||
+        !isDeepStrictEqual(current.receipt.question, receipt.question)
+      )
+        throw new Error("This detached turn already has a Messenger question");
+      return current.response;
+    }
+    let resolve!: PendingQuestion["resolve"];
+    let reject!: PendingQuestion["reject"];
+    const response = new Promise<QuestionReply>((accept, fail) => {
+      resolve = accept;
+      reject = fail;
+    });
+    this.question = { receipt, response, resolve, reject };
+    this.publish({
+      provider: "codex",
+      nativeId: receipt.nativeId,
+      type: "detached-question",
+      question: receipt,
+    });
+    return response;
+  }
+
+  answer(messageId: string, value: unknown): void {
+    const pending = this.question;
+    if (
+      !pending ||
+      pending.receipt.messageId !== messageId ||
+      pending.receipt.nativeId !== this.adapter.nativeId ||
+      pending.receipt.nativeTurnId !== this.adapter.activeTurnIdentity()
+    )
+      throw new Error(
+        "The originating detached Messenger question is unavailable",
+      );
+    const answer = readMessengerAnswer(pending.receipt.question, value);
+    if (pending.answer) {
+      if (!isDeepStrictEqual(pending.answer, answer))
+        throw new Error("The detached question already has an answer");
+      return;
+    }
+    pending.answer = answer;
+    pending.resolve({ messageId, answer });
+  }
+
+  cancelQuestion() {
+    this.question?.reject(
+      new Error("The detached turn ended before its answer"),
+    );
+    this.question = undefined;
+  }
+
+  private confirmQuestion(value: unknown) {
+    const pending = this.question;
+    const item = object(value);
+    const output = object(item.result).content;
+    if (
+      !pending?.answer ||
+      pending.delivered ||
+      item.id !== pending.receipt.callId ||
+      item.type !== "mcpToolCall" ||
+      item.server !== "cod_messenger" ||
+      item.tool !== "send_message" ||
+      item.status !== "completed" ||
+      !Array.isArray(output)
+    )
+      return;
+    const expected = JSON.stringify({
+      messageId: pending.receipt.messageId,
+      answer: pending.answer,
+    });
+    if (!output.some((entry) => object(entry).text === expected)) return;
+    pending.delivered = true;
+    this.publish({
+      type: "detached-question-delivered",
+      provider: "codex",
+      nativeId: pending.receipt.nativeId,
+      messageId: pending.receipt.messageId,
+    });
   }
 
   private save(receipt: DetachedFinalReceipt) {

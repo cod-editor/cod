@@ -13,7 +13,7 @@ import {
 } from "./messenger";
 import { createCodexAdapter, createKimiAdapter } from "./providers";
 import { ProviderOptionError } from "./providers/option-error";
-import type { ProviderAdapter } from "./providers/types";
+import type { ProviderAdapter, ProviderEvent } from "./providers/types";
 import {
   localOwnerSocket,
   maximumOwnerFrame,
@@ -52,29 +52,39 @@ class OwnedChat {
       } catch {
         // A failed fixture checkpoint leaves its pending receipt unresolved.
       }
-      const sequence = ++this.sequence;
-      const frame =
-        JSON.stringify({
-          type: "event",
-          sequence,
-          at: Date.now(),
-          event,
-          activeTurnId: this.adapter.activeTurnIdentity(),
-        } satisfies LocalOwnerFrame) + "\n";
-      const bytes = Buffer.byteLength(frame);
-      this.backlog.push({ sequence, frame, bytes });
-      this.bufferedBytes += bytes;
-      while (this.bufferedBytes > maximumReplayPerChat) {
-        const dropped = this.backlog.shift()!;
-        this.bufferedBytes -= dropped.bytes;
-        this.droppedThrough = dropped.sequence;
-      }
-      for (const listener of this.listeners) this.write(listener, frame);
+      this.publish(event);
     });
+  }
+
+  publish(event: ProviderEvent) {
+    const sequence = ++this.sequence;
+    const frame =
+      JSON.stringify({
+        type: "event",
+        sequence,
+        at: Date.now(),
+        event,
+        activeTurnId: this.adapter.activeTurnIdentity(),
+      } satisfies LocalOwnerFrame) + "\n";
+    const bytes = Buffer.byteLength(frame);
+    this.backlog.push({ sequence, frame, bytes });
+    this.bufferedBytes += bytes;
+    while (this.bufferedBytes > maximumReplayPerChat) {
+      const dropped = this.backlog.shift()!;
+      this.bufferedBytes -= dropped.bytes;
+      this.droppedThrough = dropped.sequence;
+    }
+    for (const listener of this.listeners) this.write(listener, frame);
   }
 
   attachMessenger(messenger: DetachedMessenger) {
     this.messenger = messenger;
+  }
+
+  answerMessenger(messageId: string, answer: unknown) {
+    if (!this.messenger)
+      throw new Error("Detached Messenger fixture is unavailable");
+    this.messenger.answer(messageId, answer);
   }
 
   get state(): LocalOwnerState {
@@ -168,6 +178,7 @@ class OwnedChat {
   }
 
   async dispose() {
+    this.messenger?.cancelQuestion();
     await this.adapter.dispose();
     for (const listener of this.listeners) listener.end();
   }
@@ -271,6 +282,7 @@ async function main() {
             chat.generation,
             adapter,
             token,
+            (event) => chat.publish(event),
           );
           chat.attachMessenger(messenger);
           messengers.set(id, messenger);
@@ -298,6 +310,13 @@ async function main() {
         return { stopped: true };
       }
       const chat = owned(request);
+      if (request.op === "owner.messenger-answer") {
+        chat.answerMessenger(
+          requiredString(request, "messageId"),
+          request.answer,
+        );
+        return null;
+      }
       if (
         request.op !== "owner.call" ||
         !ownerMethods.includes(request.method as OwnerMethod) ||
