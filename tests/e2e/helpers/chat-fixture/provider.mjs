@@ -859,8 +859,23 @@ function receive(message, external = false) {
     }
     notifyUserItem(active.turn.items[0], active.turnId);
   }
-  if (provider === "codex" && prompt.startsWith("[messenger-question]")) {
+  const messengerQuestion =
+    /^\[messenger-(question|single|multiple)\] (.*)$/.exec(prompt);
+  if (provider === "codex" && messengerQuestion) {
     const turnId = active.turnId;
+    const [, format, title] = messengerQuestion;
+    const question =
+      format === "question"
+        ? { kind: "text", prompt: title }
+        : {
+            kind: format,
+            prompt: title,
+            options: [
+              { id: "linux", label: "Linux" },
+              { id: "mac", label: "macOS" },
+            ],
+            allowOther: true,
+          };
     const tool = {
       id: randomUUID(),
       type: "mcpToolCall",
@@ -869,10 +884,7 @@ function receive(message, external = false) {
       status: "inProgress",
       arguments: {
         text: "Describe the selected platform.",
-        question: {
-          kind: "text",
-          prompt: prompt.slice("[messenger-question]".length).trim(),
-        },
+        question,
       },
     };
     text("Ordinary assistant output still visible");

@@ -62,7 +62,7 @@ const status = (id: string) => shell.inspect(id).then((chat) => chat.status);
 const text = (chat: Pick<Chat, "messages">) =>
   chat.messages.map((message) => message.text).join("\n");
 
-test("Messenger stores a native tool question and delivers its answer once across restart", async () => {
+test("Messenger stores a native tool question and delivers its answer once across restart", async ({}, info) => {
   await shell.stop();
   shell.environment.COD_TEST_MESSENGER = "1";
   await shell.start();
@@ -73,30 +73,52 @@ test("Messenger stores a native tool question and delivers its answer once acros
       ({ id }) => id === chat.id,
     )!;
   const messages = async () => (await current()).messengerMessages ?? [];
-  const answer = (messageId: string, text: string) =>
-    shell.page.evaluate((request) => window.cod.invoke(request), {
-      op: "conversation.messenger-answer",
-      id: chat.id,
-      messageId,
-      answer: { kind: "text", text },
-    });
-  await shell.send(chat.id, "[messenger-question] Which platform?");
-  await expect.poll(async () => (await messages()).length).toBe(1);
-  const first = (await messages())[0];
-  expect(first.question).toEqual({ kind: "text", prompt: "Which platform?" });
+  const card = (name: string) => transcript(chat).getByRole("form", { name });
+  const button = (name: string) =>
+    card(name).getByRole("button", { name: "Send answer" });
+  const ready = () => expect.poll(() => status(chat.id)).toBe("ready");
+  const answerStatus = (index: number) =>
+    expect
+      .poll(async () => (await messages())[index]?.answer?.delivery)
+      .toBe("delivered");
+
+  await shell.send(chat.id, "[messenger-question] What changed?");
+  const first = card("What changed?");
+  const answer = first.getByRole("textbox", { name: "Your answer" });
+  await expect(button("What changed?")).toBeDisabled();
   await expect(transcript(chat)).toContainText(
     "Ordinary assistant output still visible",
   );
-  await answer(first.id, "The fixture uses Linux.");
-  await expect
-    .poll(async () => (await messages())[0]?.answer?.delivery)
-    .toBe("delivered");
-  await expect.poll(() => status(chat.id)).toBe("ready");
-  await answer(first.id, "The fixture uses Linux.");
+  await answer.fill("The fixture uses Linux.");
+  await answer.press("Enter");
+  await answerStatus(0);
+  await expect(first).toContainText("Your answer — The fixture uses Linux.");
+  await expect(first.getByRole("textbox")).toHaveCount(0);
+  await ready();
 
-  await shell.send(chat.id, "[messenger-question] How will you verify?");
-  await expect.poll(async () => (await messages()).length).toBe(2);
-  const second = (await messages())[1];
+  await shell.send(chat.id, "[messenger-single] Which platform?");
+  const single = card("Which platform?");
+  await expect(button("Which platform?")).toBeDisabled();
+  await single.getByRole("radio", { name: "Linux" }).check();
+  await single.getByRole("radio", { name: "Other" }).check();
+  const singleOther = single.getByRole("textbox", { name: "Other answer" });
+  await expect(single.getByRole("radio", { name: "Linux" })).not.toBeChecked();
+  await expect(button("Which platform?")).toBeDisabled();
+  await single.getByRole("radio", { name: "Other" }).press("Enter");
+  await expect(singleOther).toBeFocused();
+  await singleOther.fill("Isolated host");
+  await singleOther.press("Enter");
+  await answerStatus(1);
+  expect((await messages())[1].answer?.value).toEqual({
+    kind: "single",
+    selected: [],
+    other: "Isolated host",
+  });
+  await ready();
+
+  await shell.send(chat.id, "[messenger-multiple] Where should we verify?");
+  await expect(card("Where should we verify?")).toBeVisible();
+  const last = (await messages())[2];
   const draft = () =>
     shell
       .pane(chat.paneId)
@@ -105,23 +127,47 @@ test("Messenger stores a native tool question and delivers its answer once acros
   await shell.quitWithChoice("Stop");
   await shell.start();
   expect((await current()).nativeId).toBe(chat.nativeId);
-  expect((await messages())[1]).toEqual(second);
+  expect((await messages())[2]).toEqual(last);
+  await expect(card("Which platform?")).toContainText(
+    "Your answer — Isolated host",
+  );
   await expect(draft()).toHaveValue("Unsent independent draft");
-  await answer(second.id, "Use an isolated fixture.");
-  await expect
-    .poll(async () => (await messages())[1]?.answer?.delivery)
-    .toBe("delivered");
+  const multiple = card("Where should we verify?");
+  await multiple.getByRole("checkbox", { name: "Linux" }).check();
+  await multiple.getByRole("checkbox", { name: "Other" }).check();
+  await expect(button("Where should we verify?")).toBeDisabled();
+  const multipleOther = multiple.getByRole("textbox", { name: "Other answer" });
+  const send = button("Where should we verify?");
+  await multipleOther.fill("A disposable VM");
+  await send.scrollIntoViewIfNeeded();
+  await expect(send).toBeInViewport({ ratio: 1 });
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-question-and-receipt.png"),
+  });
+  await shell.page.setViewportSize({ width: 640, height: 800 });
+  await send.scrollIntoViewIfNeeded();
+  await expect(send).toBeInViewport({ ratio: 1 });
+  await expect(multipleOther).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-multiple-other-narrow.png"),
+  });
+  await multipleOther.press("Enter");
+  await answerStatus(2);
+  await expect(multiple).toContainText("Your answer — Linux, A disposable VM");
+  await expect(transcript(chat)).not.toContainText("Cod question answer:");
   await expect(transcript(chat)).toContainText(
     "Recovered messenger answer received",
   );
-  await answer(second.id, "Use an isolated fixture.");
-  expect((await messages()).length).toBe(2);
+  await ready();
+  expect((await messages()).length).toBe(3);
   await expect(draft()).toHaveValue("Unsent independent draft");
   const continuation = (await shell.prompts()).filter((record) =>
     JSON.stringify(record.message?.params).includes("Cod question answer:"),
   );
   expect(continuation).toHaveLength(1);
-  expect(JSON.stringify(continuation[0])).toContain(second.id);
+  const payload = JSON.stringify(continuation[0]);
+  expect(payload).toContain(last.id);
+  expect(payload).toContain("A disposable VM");
 });
 
 test("Routine collaboration stays in ordered activity details through completion and reopen", async ({}, info) => {

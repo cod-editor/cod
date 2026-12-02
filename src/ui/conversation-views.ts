@@ -4,6 +4,7 @@ import {
   questionTranscriptText,
 } from "../codex-questions";
 import { createAsyncQuestions } from "./async-questions";
+import { messengerAnswerPrompt } from "../messenger";
 import {
   backgroundActivity,
   dismissBackgroundActivity,
@@ -1124,14 +1125,47 @@ export function createConversationViews({
     return host;
   }
 
-  const renderQuestion = createAsyncQuestions(invoke, invalidate);
+  const { renderQuestion, renderMessengerQuestion } = createAsyncQuestions(
+    invoke,
+    invalidate,
+  );
   const historyCounts = new Map<string, number>();
   type HistoryRequest = { loading: true } | { error: string };
   const historyRequests = new Map<string, HistoryRequest>();
   const earlierThreshold = 100;
+  function visibleMessagesFor(conversation: ConversationState) {
+    const messenger = conversation.messengerMessages;
+    if (!messenger?.length) return conversation.messages;
+    const answerPrompts = new Set(
+      messenger.flatMap(({ id, question, answer }) =>
+        question && answer
+          ? [messengerAnswerPrompt(id, question, answer.value)]
+          : [],
+      ),
+    );
+    return conversation.messages.filter(
+      (message) => message.role !== "user" || !answerPrompts.has(message.text),
+    );
+  }
+  function timelineSize(conversation: ConversationState) {
+    return (
+      visibleMessagesFor(conversation).length +
+      conversation.tools.length +
+      (conversation.messengerMessages?.length ?? 0)
+    );
+  }
   function timelineFor(conversation: ConversationState) {
+    const messenger = conversation.messengerMessages ?? [];
+    const toolOrder = messenger.length
+      ? new Map(
+          conversation.tools.map((tool) => [
+            tool.id.split("/").at(-1),
+            tool.order,
+          ]),
+        )
+      : undefined;
     return [
-      ...conversation.messages.map((message) => ({
+      ...visibleMessagesFor(conversation).map((message) => ({
         type: "message" as const,
         order: message.order,
         message,
@@ -1141,15 +1175,19 @@ export function createConversationViews({
         order: tool.order,
         tool,
       })),
+      ...messenger.map((message) => ({
+        type: "messenger" as const,
+        order: toolOrder?.get(message.callId) ?? message.order,
+        message,
+      })),
     ].sort((a, b) => a.order - b.order);
   }
-  function recentCount(
-    entries: Array<{ type: "message" | "tool"; message?: { text: string } }>,
-  ): number {
+  function recentCount(entries: ReturnType<typeof timelineFor>): number {
     let characters = 0,
       count = 0;
     for (let index = entries.length - 1; index >= 0 && count < 60; index--) {
-      const size = entries[index].message?.text.length ?? 0;
+      const entry = entries[index];
+      const size = entry.type === "tool" ? 0 : entry.message.text.length;
       if (count && characters + size > 256 * 1024) break;
       characters += size;
       count++;
@@ -1195,7 +1233,7 @@ export function createConversationViews({
     const current = getState().conversations.find((item) => item.id === id);
     const request = historyRequests.get(id);
     if (!current || (request && "loading" in request)) return false;
-    const entryCount = current.messages.length + current.tools.length;
+    const entryCount = timelineSize(current);
     const visible = historyCounts.get(id) ?? 0;
     if (visible < entryCount) {
       const prefix = timelineFor(current).slice(0, entryCount - visible);
@@ -1304,7 +1342,7 @@ export function createConversationViews({
     transcript.addEventListener("cod:show-complete-history", () => {
       const current = getState().conversations.find((item) => item.id === id);
       if (!current) return;
-      const count = current.messages.length + current.tools.length;
+      const count = timelineSize(current);
       if ((historyCounts.get(id) ?? 0) >= count) return;
       historyCounts.set(id, count);
       invalidate();
@@ -1408,7 +1446,67 @@ export function createConversationViews({
       body.append(feedback);
     }
     for (const entry of timeline.slice(start)) {
-      if (entry.type === "message") {
+      if (entry.type === "messenger") {
+        const { message } = entry;
+        const row = document.createElement("div");
+        row.className = "chat-message assistant";
+        row.dataset.messageId = message.id;
+        if (message.turnId) row.dataset.turnId = message.turnId;
+        if (message.question && !message.answer)
+          row.dataset.actionRequired = "true";
+        const role = document.createElement("div");
+        role.className = "message-role";
+        const time = document.createElement("time");
+        time.dateTime = message.postedAt;
+        time.textContent = new Date(message.postedAt).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        role.append(providerLabel(conversation.provider), " ", time);
+        row.append(role);
+        if (message.text) {
+          const text = document.createElement("div");
+          text.className = "message-text";
+          const existing = oldText.get(message.id);
+          contents.set(message.id, { source: message.text, label: undefined });
+          if (
+            existing &&
+            old?.contents.get(message.id)?.source === message.text
+          ) {
+            text.textContent = existing.textContent;
+            retained.set(text, existing);
+          } else {
+            appendChatReferences(
+              text,
+              message.text,
+              conversation.workspaceId,
+              message.id,
+              conversation.id,
+              true,
+            );
+          }
+          row.append(text);
+        }
+        if (message.question) {
+          const enabled =
+            !conversation.handoffTerminalId &&
+            !conversation.transfer &&
+            !hosting?.ids.includes(conversation.workspaceId);
+          row.append(
+            renderMessengerQuestion(
+              conversation.id,
+              message,
+              enabled,
+              enabled &&
+                !["starting", "working", "waiting"].includes(
+                  conversation.status,
+                ) &&
+                !conversation.queuedMessages?.length,
+            ),
+          );
+        }
+        transcript.append(row);
+      } else if (entry.type === "message") {
         if (
           entry.message.role === "system" &&
           conversation.error &&

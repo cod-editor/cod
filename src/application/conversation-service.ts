@@ -27,6 +27,7 @@ import type { ClaudeApiSettings } from "./claude-api-settings";
 import { defaultSocketPath } from "../paths";
 import { MessengerBroker } from "./messenger-broker";
 import {
+  messengerAnswerPrompt,
   messengerMcpArgument,
   messengerServerName,
   messengerTokenVariable,
@@ -2276,11 +2277,7 @@ export class ConversationApplicationService {
         {
           op: "conversation.send",
           id: conversation.id,
-          text: `Cod question answer: ${JSON.stringify({
-            questionId: id,
-            prompt: saved.question!.prompt,
-            answer: saved.answer.value,
-          })}`,
+          text: messengerAnswerPrompt(id, saved.question!, saved.answer.value),
           expectedTurn: null,
           requireIdle: true,
         },
@@ -2688,6 +2685,7 @@ export class ConversationApplicationService {
           const lastToolOrder = Math.max(
             0,
             ...conversation.tools.map((tool) => tool.order),
+            ...(conversation.messengerMessages ?? []).map(({ order }) => order),
           );
           if (existing) {
             if (event.role === "assistant") existing.text += event.text;
@@ -2863,6 +2861,7 @@ export class ConversationApplicationService {
         0,
         ...conversation.messages.map((message) => message.order),
         ...conversation.tools.map((tool) => tool.order),
+        ...(conversation.messengerMessages ?? []).map(({ order }) => order),
       ) + 1
     );
   }

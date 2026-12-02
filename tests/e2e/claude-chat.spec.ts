@@ -316,19 +316,18 @@ test("Claude native messenger keeps a pending question across a full process res
         ({ id }) => id === chat.id,
       )!;
     const messages = async () => (await current()).messengerMessages ?? [];
-    const submit = (messageId: string, text: string) =>
-      app.page.evaluate((request) => window.cod.invoke(request), {
-        op: "conversation.messenger-answer",
-        id: chat.id,
-        messageId,
-        answer: { kind: "text", text },
-      });
+    const card = (title: string) =>
+      app.page.getByRole("form", { name: title, exact: true });
+    const submit = async (title: string, text: string) => {
+      const field = card(title).getByRole("textbox", { name: "Your answer" });
+      await field.fill(text);
+      await field.press("Enter");
+    };
     const send = (text: string) =>
       app.cli("conversation", "send", "--id", chat.id, "--text", text);
     await send("Invented live chat question");
     await expect.poll(async () => (await messages()).length).toBe(1);
-    const first = (await messages())[0];
-    await submit(first.id, "An answer in the active response.");
+    await submit("What did you choose?", "An answer in the active response.");
     await expect
       .poll(async () => (await messages())[0]?.answer?.delivery)
       .toBe("delivered");
@@ -347,7 +346,13 @@ test("Claude native messenger keeps a pending question across a full process res
     expect((await current()).nativeId).toBe(chat.nativeId);
     expect((await messages())[1]).toEqual(second);
     expect(model.requests).toBe(afterShutdown);
-    await submit(second.id, "A recovered structured answer.");
+    await expect(card("What did you choose?")).toContainText(
+      "Your answer — An answer in the active response.",
+    );
+    await submit(
+      "What should happen after restart?",
+      "A recovered structured answer.",
+    );
     await expect
       .poll(async () => (await messages())[1]?.answer?.delivery)
       .toBe("delivered");
@@ -358,7 +363,12 @@ test("Claude native messenger keeps a pending question across a full process res
           item.includes(second.id),
       ),
     ).toBe(true);
-    await submit(second.id, "A recovered structured answer.");
+    await expect(card("What should happen after restart?")).toContainText(
+      "Your answer — A recovered structured answer.",
+    );
+    await expect(
+      app.page.getByText("Cod question answer:", { exact: false }),
+    ).toHaveCount(0);
     expect((await messages()).length).toBe(2);
   } finally {
     try {

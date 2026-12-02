@@ -51,10 +51,19 @@ export class MessengerLedger {
           throw new Error("The native tool call was already used");
         return structuredClone(previous);
       }
+      const turn = conversation.turns?.at(-1);
       const message = {
         id: randomUUID(),
         nativeId: source.nativeId,
         callId: source.callId,
+        turnId: turn?.finishedAt ? undefined : turn?.id,
+        order:
+          Math.max(
+            0,
+            ...conversation.messages.map(({ order }) => order),
+            ...conversation.tools.map(({ order }) => order),
+            ...messages.map(({ order }) => order),
+          ) + 1,
         postedAt: new Date().toISOString(),
         ...input,
       };

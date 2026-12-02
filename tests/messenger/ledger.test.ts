@@ -85,7 +85,7 @@ test("messenger deduplicates native calls and restores the original question and
     assert.deepEqual(record?.question, first.question);
     assert.deepEqual(record?.answer, {
       ...answered.answer,
-      delivery: "sending",
+      delivery: "uncertain",
     });
     assert.equal(reopened.conversation("second").messengerMessages, undefined);
   } finally {

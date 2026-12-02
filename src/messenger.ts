@@ -15,6 +15,8 @@ export interface MessengerMessage {
   id: string;
   nativeId: string;
   callId: string;
+  turnId?: string;
+  order: number;
   postedAt: string;
   text: string;
   final: boolean;
@@ -24,6 +26,18 @@ export interface MessengerMessage {
     submittedAt: string;
     delivery: "recorded" | "sending" | "delivered" | "uncertain";
   };
+}
+
+export function messengerAnswerPrompt(
+  id: string,
+  question: MessengerQuestion,
+  answer: MessengerAnswer,
+): string {
+  return `Cod question answer: ${JSON.stringify({
+    questionId: id,
+    prompt: question.prompt,
+    answer,
+  })}`;
 }
 
 export type MessengerInput = Pick<

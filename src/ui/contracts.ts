@@ -3,6 +3,7 @@ export type DesktopOperationName =
   | OperationName
   | "browser.search-suggestions"
   | "browser.continue-certificate"
+  | "conversation.messenger-answer"
   | "remote.target"
   | "remote.disconnect"
   | "remote.cancel"
