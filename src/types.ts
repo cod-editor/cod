@@ -214,6 +214,7 @@ export interface QueuedMessage {
   skills?: Array<{ name: string; path: string }>;
   status: "queued" | "sending" | "uncertain";
   post?: MessengerPost;
+  resumeAfterReconnect?: { workspaceId: string; nativeId: string };
   steering?: {
     nativeTurnId: string;
     localTurnId: string;
