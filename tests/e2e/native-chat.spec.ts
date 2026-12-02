@@ -361,6 +361,129 @@ test("Retained detached Messenger question keeps the original card and answer ac
   }
 });
 
+for (const delivery of ["recorded", "sending"] as const) {
+  test(`Detached Messenger recovers a ${delivery} answer after owner replacement without repeating the original call`, async () => {
+    await shell.stop();
+    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
+    await shell.start();
+    try {
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      await shell.configure({ codex: { offerDetachedQuestion: true } });
+      const workspace = await shell.create("Invented replacement question");
+      const chat = await shell.newChat(workspace, "codex");
+      const state = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const events = (name: string) =>
+        shell
+          .records()
+          .then((items) => items.filter(({ event }) => event === name));
+      const card = () =>
+        transcript(chat).getByRole("form", {
+          name: "What should the fixture keep?",
+        });
+      await shell.send(chat.id, "[detached-question-fixture]");
+      await expect(card()).toBeVisible();
+      await expect.poll(() => state().messengerMessages?.length).toBe(1);
+      const original = state().messengerMessages![0];
+      const generation = state().detachedOwner?.generation;
+      expect(generation).toBeTruthy();
+      await shell.quitWithChoice("Leave Running");
+      await new LocalProviderOwner(shell.data).stop();
+      await expect.poll(() => localOwnerSockets(shell.data)).toEqual([]);
+
+      // Re-create the checkpoint at which the desktop stopped before or during delivery.
+      const saved = readWorkspaceState(shell.data);
+      const source = saved.conversations.find(({ id }) => id === chat.id)!;
+      const answer = {
+        kind: "text" as const,
+        text: "Keep the invented result",
+      };
+      source.messengerMessages![0].answer = {
+        value: answer,
+        submittedAt: new Date().toISOString(),
+        delivery,
+      };
+      writeWorkspaceState(shell.data, saved);
+      await shell.start();
+
+      await expect(card()).toHaveCount(1);
+      expect(state().nativeId).toBe(chat.nativeId);
+      expect(state().detachedOwner?.generation).not.toBe(generation);
+      await expect
+        .poll(() => state().messengerMessages?.[0])
+        .toMatchObject({
+          id: original.id,
+          callId: original.callId,
+          postedAt: original.postedAt,
+          detachedOwnerGeneration: generation,
+          detachedOwnerUnavailable: true,
+        });
+      await expect(card()).toContainText(
+        "Your answer — Keep the invented result",
+      );
+      expect(await shell.prompts()).toHaveLength(1);
+      const retry = card().getByRole("button", { name: "Send saved answer" });
+      if (delivery === "recorded") {
+        await expect(retry).toBeEnabled();
+        await retry.click();
+        await expect
+          .poll(() => state().messengerMessages?.[0]?.answer?.delivery)
+          .toBe("delivered");
+        await expect(transcript(chat)).toContainText(
+          "Recovered messenger answer received",
+        );
+        const prompts = await shell.prompts();
+        expect(prompts).toHaveLength(2);
+        const fallback = JSON.stringify(prompts[1].message?.params);
+        expect(fallback).toContain(original.id);
+        expect(fallback).toContain(answer.text);
+        await expect(transcript(chat)).not.toContainText(
+          "Cod question answer:",
+        );
+      } else {
+        await expect(card()).toContainText("Answer delivery unconfirmed.");
+        await expect(retry).toHaveCount(0);
+        const result = await shell.page.evaluate(
+          (request) =>
+            window.cod.invoke({
+              op: "conversation.messenger-answer",
+              ...request,
+            }),
+          { id: chat.id, messageId: original.id, answer },
+        );
+        expect(result).toMatchObject({
+          answer: { value: answer, delivery: "uncertain" },
+        });
+        expect(await shell.prompts()).toHaveLength(1);
+      }
+      expect(await events("detached-question-fixture-offered")).toHaveLength(1);
+      expect(await events("detached-question-fixture-answer")).toHaveLength(0);
+      expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
+        original.id,
+      ]);
+
+      await shell.stop();
+      await shell.start();
+      await expect(card()).toHaveCount(1);
+      await expect(card()).toContainText(
+        "Your answer — Keep the invented result",
+      );
+      expect(await shell.prompts()).toHaveLength(
+        delivery === "recorded" ? 2 : 1,
+      );
+    } finally {
+      await new LocalProviderOwner(shell.data).stop();
+    }
+  });
+}
+
 test("Messenger stores a native tool question and delivers its answer once across restart", async ({}, info) => {
   await shell.stop();
   shell.environment.COD_TEST_MESSENGER = "1";
