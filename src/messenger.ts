@@ -11,6 +11,14 @@ export type MessengerAnswer =
   | { kind: "text"; text: string }
   | { kind: "single" | "multiple"; selected: string[]; other?: string };
 
+export interface ReviewApprovalTarget {
+  workspaceId: string;
+  conversationId: string;
+  reviewId: string;
+  roundId: string;
+  snapshotId: string;
+}
+
 export interface MessengerMessage {
   id: string;
   nativeId: string;
@@ -21,6 +29,7 @@ export interface MessengerMessage {
   text: string;
   final: boolean;
   question?: MessengerQuestion;
+  reviewApproval?: ReviewApprovalTarget;
   answer?: {
     value: MessengerAnswer;
     submittedAt: string;

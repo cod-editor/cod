@@ -95,3 +95,109 @@ test("messenger deduplicates native calls and restores the original question and
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("renderer approval receipts match their original Review and native session after restart", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "cod-review-decision-"),
+  );
+  const store = new ApplicationStateStore(directory);
+  const restored = new ApplicationStateStore(directory);
+  try {
+    await store.load();
+    const target = {
+      workspaceId: "example-workspace",
+      conversationId: "example-chat",
+      reviewId: "example-review",
+      roundId: "example-round",
+      snapshotId: "example-snapshot",
+    };
+    const source = { nativeId: "example-session", callId: "approval-question" };
+    await store.change(() => {
+      store.data.conversations.push({
+        id: target.conversationId,
+        nativeId: source.nativeId,
+        paneId: "example-tab",
+        workspaceId: target.workspaceId,
+        provider: "codex",
+        status: "ready",
+        cwd: directory,
+        messages: [{ id: "ordinary", role: "user", order: 1, text: "OK" }],
+        tools: [],
+        pendingPermissions: [],
+      });
+    });
+    const question = {
+      question: {
+        kind: "single",
+        prompt: "Approve the reviewed changes in example.txt (round 1)?",
+        options: [
+          { id: "approve", label: "Approve" },
+          { id: "keep-open", label: "Keep open" },
+        ],
+      },
+    };
+    const ledger = new MessengerLedger(store);
+    const assertOwner = () => undefined;
+    const record = await ledger.publish(
+      target.conversationId,
+      source,
+      question,
+      assertOwner,
+      target,
+    );
+    await assert.rejects(ledger.requireReviewApproval(target, record.id));
+    await assert.rejects(ledger.requireReviewApproval(target, "ordinary"));
+    await assert.rejects(
+      ledger.publish(target.conversationId, source, question, assertOwner, {
+        ...target,
+        snapshotId: "another-snapshot",
+      }),
+    );
+    const unbound = await ledger.publish(
+      target.conversationId,
+      { ...source, callId: "unbound-question" },
+      { ...question, reviewApproval: target },
+      assertOwner,
+    );
+    const answer = { kind: "single", selected: ["approve"] };
+    await ledger.answer(target.conversationId, unbound.id, answer);
+    await assert.rejects(ledger.requireReviewApproval(target, unbound.id));
+    const declined = await ledger.publish(
+      target.conversationId,
+      { ...source, callId: "declined-question" },
+      question,
+      assertOwner,
+      target,
+    );
+    await ledger.answer(target.conversationId, declined.id, {
+      kind: "single",
+      selected: ["keep-open"],
+    });
+    await assert.rejects(ledger.requireReviewApproval(target, declined.id));
+    await ledger.answer(target.conversationId, record.id, answer);
+    await restored.load();
+    const reopened = new MessengerLedger(restored);
+    await reopened.requireReviewApproval(target, record.id);
+    for (const field of [
+      "reviewId",
+      "roundId",
+      "snapshotId",
+      "workspaceId",
+    ] as const)
+      await assert.rejects(
+        reopened.requireReviewApproval(
+          { ...target, [field]: "different" },
+          record.id,
+        ),
+      );
+    await restored.change(() => {
+      restored.conversation(target.conversationId).nativeId = "new-session";
+    });
+    await assert.rejects(reopened.requireReviewApproval(target, record.id));
+  } finally {
+    store.beginShutdown();
+    restored.beginShutdown();
+    await Promise.all([store.close(), restored.close()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
