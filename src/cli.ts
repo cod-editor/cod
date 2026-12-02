@@ -45,6 +45,8 @@ async function main(): Promise<void> {
         );
       request.conversation = process.env.COD_CONVERSATION_ID;
     }
+    if (request.op === "browser.open" && process.env.COD_CONVERSATION_ID)
+      request.conversation = process.env.COD_CONVERSATION_ID;
     if (request.op === "review.wait") {
       const timeout =
         request.timeoutMs === undefined ? 30000 : Number(request.timeoutMs);

@@ -19,7 +19,7 @@ export function serveWorkspaceReview(
   profile: string,
   send: (frame: WorkspaceHostFrame) => void,
   dispatch: (request: OperationRequest) => Promise<unknown>,
-): void {
+): { hasAccess(): Promise<boolean> } {
   const challenge = workspaceReviewChallenge();
   const expires = Date.now() + 15_000;
   let challenged = true;
@@ -29,6 +29,16 @@ export function serveWorkspaceReview(
   // Keep one request active on this review connection. A lost submission can
   // always be reconciled by asking the original round for its saved identity.
   let busy = false;
+  const hasAccess = async () => {
+    const accepted = proof;
+    if (!accepted) return false;
+    const signers = await readWorkspaceSigners(profile).catch(() => undefined);
+    if (signers && workspaceSignersDigest(signers) === accepted)
+      return proof === accepted && !connection.destroyed;
+    proof = undefined;
+    send({ type: "review-access", value: false });
+    return false;
+  };
   const receive = async (line: string) => {
     const message = JSON.parse(line);
     if (message?.type === "review-proof") {
@@ -53,12 +63,7 @@ export function serveWorkspaceReview(
       const request = message.request as OperationRequest;
       if (!proof || !canUsePairedDesktop(request))
         throw new Error("Pair this desktop to use remote review and approvals");
-      const signers = await readWorkspaceSigners(profile).catch(
-        () => undefined,
-      );
-      if (!signers || workspaceSignersDigest(signers) !== proof) {
-        proof = undefined;
-        send({ type: "review-access", value: false });
+      if (!(await hasAccess())) {
         throw new Error(
           "Review access was revoked. Reconnect with a paired key.",
         );
@@ -96,4 +101,5 @@ export function serveWorkspaceReview(
       .finally(() => (busy = false));
   });
   send({ type: "review-challenge", value: challenge });
+  return { hasAccess };
 }

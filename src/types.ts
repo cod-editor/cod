@@ -43,6 +43,7 @@ export type PageSubmissionStatus =
   "queued" | "sending" | "completed" | "uncertain";
 
 export interface BrowserState {
+  desktopPresentation?: { host: string };
   certificateOffer?: string;
   temporaryCertificate?: boolean;
   temporaryNavigationBlocked?: boolean;

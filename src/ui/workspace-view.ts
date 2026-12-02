@@ -340,7 +340,14 @@ export function createWorkspaceView(
     let content: HTMLElement | undefined;
     if (
       privateReviewUnavailable ||
-      (remote && ["preview", "diff", "browser"].includes(pane.kind))
+      (remote && ["preview", "diff"].includes(pane.kind)) ||
+      (remote &&
+        pane.kind === "browser" &&
+        !getState().browsers.some(
+          (browser) =>
+            browser.id === pane.browserId &&
+            browser.workspaceId === workspace.id,
+        ))
     ) {
       container.setAttribute("aria-label", "Unavailable view");
       content =
@@ -348,7 +355,7 @@ export function createWorkspaceView(
         document.createElement("p");
       content.textContent =
         pane.kind === "browser"
-          ? "Web pages open on this computer."
+          ? "This browser tab is open on another Cod desktop."
           : pane.kind === "review"
             ? "Pair this desktop to open private review."
             : "This view is unavailable in a Linux workspace.";

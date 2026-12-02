@@ -11,6 +11,7 @@ import {
   canUsePairedDesktop,
   maximumWorkspaceFrameBytes,
   unconfirmedRemoteSend,
+  workspaceBrowserUrl,
   type WorkspaceHostFrame,
   type WorkspaceHostSelection,
   type WorkspaceHostTarget,
@@ -267,6 +268,7 @@ export async function attachWorkspaceHost(
         connection.write(
           JSON.stringify({
             op: "workspace.watch",
+            browserPresentation: true,
             ...(target.publicKey ? { review: true } : {}),
           }) + "\n",
         ),
@@ -318,6 +320,8 @@ export async function attachWorkspaceHost(
                   try {
                     return await invokeCommand(socketPath, request);
                   } catch (error) {
+                    if (request.op.startsWith("workspace-host.browser-"))
+                      throw error;
                     if (error instanceof CommandSocketError && error.sent)
                       throw new Error(
                         request.op === "conversation.send"
@@ -333,7 +337,21 @@ export async function attachWorkspaceHost(
               else accept();
             }
           } else if (frame?.type === "terminal" && link) update(link, frame);
-          else if (
+          else if (frame?.type === "browser-presentation" && link) {
+            if (!link.reviewAccess) continue;
+            if (
+              typeof frame.id !== "string" ||
+              typeof frame.workspace !== "string" ||
+              typeof frame.url !== "string"
+            )
+              continue;
+            try {
+              frame.url = workspaceBrowserUrl(frame.url);
+            } catch {
+              continue;
+            }
+            update(link, frame);
+          } else if (
             frame?.type === "review-challenge" &&
             link &&
             target.publicKey &&

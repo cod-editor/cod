@@ -411,6 +411,7 @@ export class WorkspaceApplicationService {
     }
     if (
       pane.kind === "browser" &&
+      this.browserHost &&
       !(await this.browsers.requestClose(this.browsers.browser(pane.browserId)))
     )
       return { paneId: pane.id, closed: false };
@@ -437,7 +438,7 @@ export class WorkspaceApplicationService {
         ? { collapsedSplit: true }
         : {}),
       pane: structuredClone(pane),
-      ...(pane.kind === "browser"
+      ...(pane.kind === "browser" && this.browserHost
         ? { browser: structuredClone(this.browsers.browser(pane.browserId)) }
         : {}),
       ...(pane.kind === "terminal"
@@ -447,7 +448,7 @@ export class WorkspaceApplicationService {
         : {}),
     });
     this.pruneClosedTabs(workspace);
-    if (pane.kind === "browser") {
+    if (pane.kind === "browser" && this.browserHost) {
       this.browsers.removeBrowser(this.browsers.browser(pane.browserId));
     } else {
       if (pane.kind === "terminal") {
@@ -472,6 +473,45 @@ export class WorkspaceApplicationService {
     }
     if (survivingGroup) showGroupOnly(workspace, survivingGroup);
     return { paneId: pane.id };
+  }
+
+  placeDesktopBrowser(request: OperationRequest) {
+    return this.store.change(() => {
+      const workspace = this.store.workspace(
+        requiredString(request, "workspace"),
+      );
+      const browserId = requiredString(request, "browserId");
+      const paneId = requiredString(request, "paneId");
+      const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+      if (!uuid.test(browserId) || !uuid.test(paneId))
+        throw new Error("Invalid desktop tab reference");
+      if (
+        typeof request.conversation === "string" &&
+        this.store.conversation(request.conversation).workspaceId !==
+          workspace.id
+      )
+        throw new Error("Open the page in the conversation’s Linux workspace");
+      const pane = workspace.panes.find((pane) => pane.id === paneId);
+      if (pane) {
+        if (pane.kind !== "browser" || pane.browserId !== browserId)
+          throw new Error("The desktop tab reference has changed");
+        if (request.besideConversation !== undefined)
+          this.store.presentBesideConversation(workspace, request, pane);
+        else if (request.focus === true) {
+          workspace.activePaneId = paneId;
+          normalizeGroups(workspace);
+        }
+        return { id: browserId, paneId, reused: true };
+      }
+      const reference = { id: paneId, kind: "browser", browserId } as const;
+      if (request.besideConversation !== undefined)
+        this.store.presentBesideConversation(workspace, request, reference);
+      else this.store.insertPane(workspace, reference, request);
+      workspace.closedTabs = workspace.closedTabs?.filter(
+        (item) => item.pane.id !== paneId,
+      );
+      return { id: browserId, paneId, reused: false };
+    });
   }
 
   async removeConversation(
