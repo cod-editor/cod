@@ -328,7 +328,7 @@ export function reviewDocument(
           const quote = document.createElement("blockquote");
           quote.id = `review-comment-quote-${crypto.randomUUID()}`;
           context.append(document.createElement("span"), quote);
-          node.prepend(context);
+          node.querySelector(".review-comment-heading")?.after(context);
           node
             .querySelector("textarea")
             ?.setAttribute("aria-describedby", quote.id);
