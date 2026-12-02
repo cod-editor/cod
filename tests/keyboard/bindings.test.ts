@@ -461,7 +461,11 @@ test("browser reload uses the primary modifier and only owns the page and its br
       ctrlKey: platform === "linux",
     };
     configureKeymap({}, platform);
-    for (const surface of ["browser", "browser-controls"] as const)
+    for (const surface of [
+      "browser",
+      "browser-controls",
+      "agent-page",
+    ] as const)
       assert.equal(
         resolveKeybinding(input("r", systemModifier), platform, surface)
           ?.command,
@@ -472,7 +476,6 @@ test("browser reload uses the primary modifier and only owns the page and its br
       "terminal",
       "composer",
       "shell",
-      "agent-page",
       "review",
     ] as const)
       assert.notEqual(

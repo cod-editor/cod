@@ -53,6 +53,7 @@ export interface BrowserState {
   agentPage?: {
     path: string;
     conversationId: string;
+    location?: string;
     error?: string;
     submission?: {
       id: string;

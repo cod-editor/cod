@@ -14,6 +14,7 @@ import { focusedWebLink, webLink, webLinkMenu } from "./web-links";
 import { browserBookmarks } from "./browser-bookmarks";
 import { sitePermissions } from "./browser-permissions";
 import { browserHistory } from "./browser-library";
+import { browserAddress } from "../browser/view-state";
 import { showProviderCommands } from "./provider-commands";
 import {
   canStopResponse,
@@ -1044,13 +1045,6 @@ export function createCommands(
         )
       : null;
   }
-  function isOrdinaryBrowserPane(pane: PaneState | null | undefined): boolean {
-    return (
-      pane?.kind === "browser" &&
-      !getState().browsers.find((browser) => browser.id === pane.browserId)
-        ?.agentPage
-    );
-  }
   function shortcutSurface(element = document.activeElement) {
     const surface = keyboardSurface(element);
     // Changing a reviewed file briefly detaches the focused source row.
@@ -1061,7 +1055,7 @@ export function createCommands(
       return "git-review";
     // Selecting a browser tab can leave keyboard focus in the tab strip or
     // workspace shell until the user moves into the page.
-    return surface === "shell" && isOrdinaryBrowserPane(currentPane())
+    return surface === "shell" && currentPane()?.kind === "browser"
       ? "browser-controls"
       : surface;
   }
@@ -1180,12 +1174,15 @@ export function createCommands(
         return "Select a Markdown document first";
     }
     if (
-      ["browser.address", "browser.bookmark", "browser.pin"].includes(id) &&
+      [
+        "browser.address",
+        "browser.reload",
+        "browser.bookmark",
+        "browser.pin",
+      ].includes(id) &&
       pane?.kind !== "browser"
     )
       return "Select a browser tab first";
-    if (id === "browser.reload" && !isOrdinaryBrowserPane(pane))
-      return "Select a web browser tab first";
     if (id.startsWith("browser.zoom")) {
       const browser =
         pane?.kind === "browser"
@@ -1574,8 +1571,7 @@ export function createCommands(
               pane?.kind === "browser"
                 ? getState().browsers.find((item) => item.id === pane.browserId)
                 : undefined;
-            if (record)
-              input.value = record.url === "about:blank" ? "" : record.url;
+            if (record) input.value = browserAddress(record);
           }
           input?.focus();
           input?.select();

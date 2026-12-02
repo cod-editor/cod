@@ -215,10 +215,10 @@ export const commands = [
     key("KeyT", { mod: true, shift: true }),
   ]),
   entry("browser.address", "Focus address bar", "Browser", [
-    key("KeyL", { mod: true }, [...cod, "browser"]),
+    key("KeyL", { mod: true }, [...cod, "browser", "agent-page"]),
   ]),
   entry("browser.reload", "Reload browser page", "Browser", [
-    key("KeyR", { mod: true }, ["browser", "browser-controls"]),
+    key("KeyR", { mod: true }, [...browserSurfaces, "agent-page"]),
   ]),
   entry("browser.zoomIn", "Zoom browser page in", "Browser", [
     key("Equal", { mod: true, repeat: true }, browserSurfaces),
