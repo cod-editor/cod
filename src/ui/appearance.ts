@@ -13,6 +13,7 @@ import {
 } from "../ui-kit";
 import { readPreference, writePreference } from "./preferences";
 import { claudeApiSettingsEntry } from "./claude-api-settings";
+import { dismissOnBackdrop } from "./dialogs";
 import type { ClaudePermissionChoice } from "../providers/types";
 import {
   defaultSettings,
@@ -256,6 +257,7 @@ export function appearanceDialog(
     dialog.close();
     restore();
   };
+  dismissOnBackdrop(dialog, close);
   dialog.oncancel = (event) => {
     event.preventDefault();
     close();

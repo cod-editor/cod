@@ -3,6 +3,7 @@ import { dialogSurface, iconButton, selectField, uiButton } from "../ui-kit";
 import type { AppState, TerminalProcessState } from "../types";
 import type { DesktopOperationName, Invoke } from "./contracts";
 import type { createFocusManager } from "./focus";
+import { dismissOnBackdrop } from "./dialogs";
 import { shortcutTitle } from "./keyboard-ui";
 import type { createTerminalViews } from "./terminal-views";
 
@@ -281,17 +282,7 @@ export function createQuickTerminal(
       event.preventDefault();
       hide(true);
     });
-    dialog.addEventListener("click", (event) => {
-      if (event.target !== dialog) return;
-      const rect = dialog.getBoundingClientRect();
-      if (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      )
-        hide(true);
-    });
+    dismissOnBackdrop(dialog, () => hide(true));
     current = { workspace, refresh, hide };
     document.body.append(dialog);
     staged = stageBrowserBackdrop(dialog).catch(() => hide(true));
