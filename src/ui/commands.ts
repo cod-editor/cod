@@ -1735,10 +1735,21 @@ export function createCommands(
         case "conversation.remove":
         case "tab.close":
           if (w && pane) {
-            const result = await invoke<{ closed?: boolean }>("pane.close", {
-              workspace: w.id,
-              id: pane.id,
-            });
+            const result =
+              id === "conversation.remove" &&
+              pane.kind === "review" &&
+              !pane.pinned
+                ? {
+                    closed: await navigation.removeReview(
+                      w.id,
+                      pane.reviewId,
+                      pane.id,
+                    ),
+                  }
+                : await invoke<{ closed?: boolean }>("pane.close", {
+                    workspace: w.id,
+                    id: pane.id,
+                  });
             if (
               result.closed !== false &&
               !(await features.whenRendered(() => {

@@ -1,6 +1,8 @@
 import { projectNavigation, type NavigationItem } from "./navigation-model";
 import type { MenuAction } from "./controls";
 import { confirmAction } from "./dialogs";
+import { readPreference } from "./preferences";
+import { isReviewFeedbackPending } from "../reviews/delivery";
 import type { AppState, ConversationState, WorkspaceState } from "../types";
 import type { Invoke } from "./contracts";
 type NavigationAction = Exclude<MenuAction, null> & { command?: string };
@@ -85,6 +87,73 @@ export function createWorkspaceNavigation(
         workspace: current.workspaceId,
         id: current.paneId,
       });
+  }
+  async function removeReview(
+    workspaceId: string,
+    reviewId: string,
+    paneId?: string,
+  ): Promise<boolean> {
+    const review = getState().reviews?.find(
+      (item) => item.id === reviewId && item.workspaceId === workspaceId,
+    );
+    if (!review) return false;
+    const remove = async () => {
+      const currentPane = getState()
+        .workspaces.find((workspace) => workspace.id === workspaceId)
+        ?.panes.find(
+          (pane) => pane.kind === "review" && pane.reviewId === reviewId,
+        );
+      if (currentPane?.pinned) return false;
+      if (currentPane && currentPane.id !== paneId)
+        throw new Error(
+          "The review tab changed. Select the review and try again.",
+        );
+      const editor = readPreference<{ body: string } | null>(
+        `review-editor.${reviewId}`,
+        null,
+      );
+      if (editor?.body?.trim())
+        throw new Error(
+          "Save or cancel the unfinished comment before removing the review.",
+        );
+      if (
+        review.rounds.some((round) =>
+          isReviewFeedbackPending(round.submission?.delivery.status),
+        )
+      )
+        throw new Error("Resolve pending feedback before removing the review.");
+      if (review.status === "draft")
+        await invoke("review.cancel", {
+          id: reviewId,
+          roundId: review.currentRoundId,
+          expectedVersion: review.version,
+        });
+      return currentPane
+        ? (
+            await invoke<{ closed?: boolean }>("pane.close", {
+              workspace: workspaceId,
+              id: currentPane.id,
+            })
+          ).closed !== false
+        : true;
+    };
+    if (review.status !== "draft") return remove();
+    return new Promise((resolve) => {
+      let removed = false;
+      const confirmation = confirmAction(
+        "Remove review?",
+        "This cancels the current draft round. Saved comments will stay in review history.",
+        "Remove review",
+        async () => {
+          removed = await remove();
+        },
+        undefined,
+        "Keep review",
+      );
+      confirmation.addEventListener("close", () => resolve(removed), {
+        once: true,
+      });
+    });
   }
   async function closeItem(item: NavigationItem, includePinned = false) {
     if (item.kind === "workspace") {
@@ -286,6 +355,7 @@ export function createWorkspaceNavigation(
     actions: itemActions,
     open: openItem,
     close: closeItem,
+    removeReview,
     closeWorkspace,
   };
 }
