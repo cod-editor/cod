@@ -971,15 +971,28 @@ export function createBrowserViews(
     updateBrowserPane(container, record);
   }
 
+  function releaseBrowserPane(id: string): void {
+    browserPanes.delete(id);
+    homes.delete(id);
+    const suggestions = addressLists.get(id);
+    if (suggestions) {
+      resizeObserver.unobserve(suggestions.element);
+      suggestions.close();
+      addressLists.delete(id);
+    }
+  }
+
   return {
     create: createBrowserPane,
-    update(record: BrowserState, active: boolean) {
+    update(container: HTMLElement, record: BrowserState, active: boolean) {
       const view = browserPanes.get(record.id);
-      if (view) {
-        view.dataset.active = String(active);
-        updateBrowserPane(view, record);
+      if (view !== container) {
+        if (view) releaseBrowserPane(record.id);
+        return false;
       }
-      return view;
+      view.dataset.active = String(active);
+      updateBrowserPane(view, record);
+      return true;
     },
     showZoom(id: string, zoomPercent: number) {
       const zoom = browserPanes
@@ -1035,16 +1048,8 @@ export function createBrowserViews(
       knownDownloads = next;
       if (openDownloads) scheduleBrowserLayout();
       for (const id of browserPanes.keys())
-        if (!getState().browsers.some((b) => b.id === id)) {
-          browserPanes.delete(id);
-          homes.delete(id);
-          const suggestions = addressLists.get(id);
-          if (suggestions) {
-            resizeObserver.unobserve(suggestions.element);
-            suggestions.close();
-            addressLists.delete(id);
-          }
-        }
+        if (!getState().browsers.some((b) => b.id === id))
+          releaseBrowserPane(id);
     },
     layout: scheduleBrowserLayout,
     stageBrowserBackdrop,

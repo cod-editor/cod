@@ -407,7 +407,7 @@ export function createWorkspaceView(
       const record = getState().browsers.find((b) => b.id === pane.browserId);
       if (
         record &&
-        !browsers.update(record, workspace.activePaneId === pane.id)
+        !browsers.update(container, record, workspace.activePaneId === pane.id)
       )
         browsers.create(container, record);
     } else if (pane.kind === "terminal") {

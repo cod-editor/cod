@@ -986,6 +986,10 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       workspace,
     );
     await expect(desktop.pane(reused.paneId)).toBeVisible();
+    await expect.poll(() => !!nativePage()).toBe(true);
+    await expect(
+      nativePage()!.getByText("Invented desktop page"),
+    ).toBeVisible();
     await desktop.stop();
     await desktop.start();
     await installWorkspaceRelay(desktop);
