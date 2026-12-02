@@ -1,4 +1,4 @@
-import { icon } from "../ui-kit";
+import { icon, uiButton } from "../ui-kit";
 
 function workedDuration(ms: number, outcome?: string): string {
   const prefix =
@@ -138,6 +138,7 @@ function activityDetails(
 export function groupTurnActivity(
   transcript: HTMLElement,
   conversation: Conversation,
+  workRow = false,
 ): void {
   const running = ["working", "waiting"].includes(conversation.status);
   const turns = turnSections(transcript);
@@ -156,6 +157,7 @@ export function groupTurnActivity(
     if (!completed && !live) continue;
     const lastSection = sections.at(-1)!;
     if (
+      !workRow &&
       recorded?.outcome === "completed" &&
       !sections.some(({ nodes }) => nodes.some(hasAssistantText))
     ) {
@@ -170,6 +172,7 @@ export function groupTurnActivity(
       const sectionLive = live && section === lastSection;
       const duration = recorded?.durationMs;
       const caption =
+        !workRow &&
         completed &&
         section === lastSection &&
         duration !== undefined &&
@@ -183,7 +186,7 @@ export function groupTurnActivity(
       runs.forEach((run, index) => {
         const key =
           index === 0 ? section.key : `${section.key}:${run[0].dataset.toolId}`;
-        if (run === liveRun)
+        if (run === liveRun && !workRow)
           activityProgress(
             transcript,
             run[0],
@@ -196,11 +199,15 @@ export function groupTurnActivity(
           run[0],
           run,
           key,
-          run === trailing ? caption : "Activity",
-          run === liveRun,
+          workRow
+            ? `Calls ${run.length}`
+            : run === trailing
+              ? caption
+              : "Activity",
+          run === liveRun && !workRow,
         );
       });
-      if (sectionLive && !liveRun) {
+      if (sectionLive && !liveRun && !workRow) {
         const preceding = nodes.at(-1) ?? section.user;
         activityProgress(
           transcript,
@@ -220,6 +227,105 @@ export function groupTurnActivity(
       }
     }
   }
+}
+
+function shellCommand(command: string): string {
+  return command
+    .trim()
+    .replace(/^(?:\S*\/)?(?:ba|z|fi|da)?sh\s+-[a-z]*c\s+['"]?/, "");
+}
+
+function shortCommand(command: string): string {
+  const [executable = "Shell", action, subaction] =
+    shellCommand(command)
+      .match(
+        /^(?:[\w./-]+\/)?([\w.+-]+)(?:[ \t]+([a-z][a-z-]*)(?=\s|$))?(?:[ \t]+([a-z][a-z-]*)(?=\s|$))?/,
+      )
+      ?.slice(1) ?? [];
+  if (!action || !["git", "npm", "docker", "codctl"].includes(executable))
+    return executable;
+  return [executable, action, executable === "codctl" ? subaction : undefined]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function turnWorkStatus(
+  conversation: Conversation,
+  expanded: boolean,
+  choose: (open: boolean) => void,
+): HTMLElement {
+  const turn = conversation.turns?.at(-1);
+  const calls = conversation.tools
+    .filter((tool) => turn && tool.turnId === turn.id)
+    .flatMap((tool) => {
+      const info = tool.details as Record<string, unknown> | null;
+      if (!info || info.type === "functionCallOutput") return [];
+      return [{ phase: tool.phase, info }];
+    });
+  const current = calls
+    .filter(
+      ({ phase, info }) =>
+        phase !== "completed" && typeof info.command === "string",
+    )
+    .at(-1);
+  const status = document.createElement("div");
+  status.className = "chat-work-status";
+  const label = document.createElement("span");
+  label.setAttribute("role", "status");
+  label.setAttribute("aria-label", "Turn activity");
+  label.textContent =
+    conversation.status === "waiting" ? "Waiting for your response" : "Working";
+  status.append(label);
+  if (conversation.status === "working" && turn?.startedAt) {
+    const elapsed = document.createElement("span");
+    elapsed.className = "chat-work-clock";
+    elapsed.dataset.workStarted = turn.startedAt;
+    elapsed.setAttribute("aria-hidden", "true");
+    status.append(elapsed);
+  }
+  const trigger = uiButton(
+    current ? shortCommand(String(current.info.command)) : "Calls",
+    "quiet",
+  );
+  trigger.onclick = (event) =>
+    choose(
+      (event.currentTarget as HTMLButtonElement).getAttribute(
+        "aria-expanded",
+      ) !== "true",
+    );
+  trigger.classList.add("chat-work-calls-trigger", "embedded", "compact-text");
+  trigger.dataset.focusKey = "work-calls";
+  trigger.setAttribute("aria-expanded", String(expanded));
+  trigger.title = "Show calls";
+  status.append(trigger);
+  if (expanded) {
+    const list = document.createElement("ul");
+    list.id = `work-calls-${conversation.id}`;
+    list.className = "composer-background-list chat-work-calls";
+    list.tabIndex = 0;
+    list.setAttribute("aria-label", "Current calls");
+    trigger.setAttribute("aria-controls", list.id);
+    for (const { info } of calls) {
+      const row = document.createElement("li");
+      const text = document.createElement(
+        typeof info.command === "string" ? "code" : "span",
+      );
+      text.textContent =
+        typeof info.command === "string"
+          ? info.command
+          : compactToolCaption(info);
+      row.append(text);
+      list.append(row);
+    }
+    if (!list.childElementCount) {
+      const row = document.createElement("li");
+      row.textContent = "No calls yet";
+      list.append(row);
+    }
+    status.append(list);
+  }
+  updateLiveActivity(status);
+  return status;
 }
 
 export function toolCaption(info: Record<string, unknown> | null): string {
@@ -252,19 +358,23 @@ export function toolCaption(info: Record<string, unknown> | null): string {
 // Update only the clock text, without rebuilding the transcript or moving focus.
 export function updateLiveActivity(root: ParentNode = document): void {
   for (const label of root.querySelectorAll<HTMLElement>(
-    "[data-activity-started], .composer-background[open] [data-background-started]",
+    "[data-activity-started], [data-work-started], .composer-background[open] [data-background-started], .chat-work-row [data-background-started]",
   )) {
     const background = label.dataset.backgroundStarted;
     const start = background
       ? Number(background)
-      : Date.parse(label.dataset.activityStarted!);
+      : Date.parse(label.dataset.workStarted ?? label.dataset.activityStarted!);
     if (!Number.isFinite(start)) continue;
     const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
     const elapsed =
       seconds < 60
         ? `${seconds}s`
         : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-    label.textContent = background ? ` · ${elapsed}` : `Working · ${elapsed}`;
+    label.textContent = background
+      ? ` · ${elapsed}`
+      : label.dataset.workStarted
+        ? elapsed
+        : `Working · ${elapsed}`;
   }
 }
 
@@ -289,9 +399,7 @@ export function compactToolCaption(
   }
   if (typeof info?.command === "string") {
     // Identify the executable only; command arguments and output stay in details.
-    const command = info.command
-      .trim()
-      .replace(/^(?:\S*\/)?(?:ba|z|fi|da)?sh\s+-[a-z]*c\s+['"]?/, "");
+    const command = shellCommand(info.command);
     const executable = command.match(/^(?:[\w./-]+\/)?([\w.+-]+)/)?.[1];
     return executable ? `Run ${executable}` : "Run command";
   }

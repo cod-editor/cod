@@ -4884,6 +4884,165 @@ async function backgroundFixture(
   await rename(destination + ".tmp", destination);
 }
 
+test("Messenger work row uses live calls and keeps counters still when Stop disappears", async ({}, info) => {
+  await shell.stop();
+  shell.environment.COD_TEST_MESSENGER_WORK_ROW = "1";
+  await shell.start();
+  const options = { options: true, reasoningOptions: true };
+  await shell.configure({ codex: { ...options, backgroundActivity: true } });
+  const workspace = await shell.create("Invented work row");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = shell.pane(chat.paneId);
+  const row = pane.locator(".chat-work-row");
+  const composer = pane.locator(".composer");
+  const input = composer.getByRole("textbox", { name: "Message", exact: true });
+  const model = composer.getByRole("button", { name: "Model", exact: true });
+  const effort = composer.getByRole("button", {
+    name: "Reasoning effort",
+    exact: true,
+  });
+  const agents = row.getByRole("button", { name: "Agents, 1 running" });
+  const shells = row.getByRole("button", { name: "Shells, 1 running" });
+  const stop = composer.getByRole("button", { name: "Stop", exact: true });
+  const ready = () => expect.poll(() => status(chat.id)).toBe("ready");
+  await expect(row).toHaveCount(0);
+  await shell.send(chat.id, "Start invented background checks");
+  await ready();
+  await expect(agents).toHaveText("Agents 1");
+  await expect(shells).toHaveText("Shells 1");
+  await expect(stop).toHaveCount(0);
+  await expect(row.getByRole("status")).toHaveCount(0);
+  await expect(model).toBeVisible();
+  await expect(effort).toBeVisible();
+
+  const command = "npm install --prefix invented-directory --ignore-scripts";
+  await shell.configure({
+    codex: {
+      ...options,
+      foregroundCommand: command,
+      extraTools: 1,
+      toolCommands: ["git clone https://example.invalid/invented"],
+    },
+  });
+  await shell.send(chat.id, "[hold] Prepare the invented release");
+  const work = row.getByRole("status", { name: "Turn activity" });
+  const calls = row.getByRole("button", { name: "npm install", exact: true });
+  await expect(work).toHaveText("Working");
+  await expect(calls).toBeVisible();
+  await expect(row.locator(".chat-work-clock")).toHaveText(/\d+s/);
+  await expect(row).not.toContainText("invented-directory");
+  await expect(stop).toBeVisible();
+  await expect(transcript(chat)).toContainText(
+    "STREAM [hold] Prepare the invented release",
+  );
+  await expect(transcript(chat).locator(".turn-progress")).toHaveCount(0);
+  await expect(transcript(chat)).not.toContainText("Worked for");
+
+  await input.fill("Invented draft in the same composer");
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-work-running.png"),
+  });
+  await calls.focus();
+  await calls.press("Enter");
+  const list = row.getByRole("list", { name: "Current calls" });
+  await expect(list).toContainText(command);
+  await expect(list).toContainText(
+    "git clone https://example.invalid/invented",
+  );
+  await expect(list).not.toContainText("Fixture detail");
+  expect(
+    Math.abs((await list.boundingBox())!.x - (await calls.boundingBox())!.x),
+  ).toBeLessThanOrEqual(1);
+  await list.focus();
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-work-calls.png"),
+  });
+  await shell.page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(calls).toBeFocused();
+
+  await shell.page.setViewportSize({ width: 640, height: 800 });
+  await expect(calls).toBeVisible();
+  await expect(stop).toBeVisible();
+  const controls = [agents, shells, model, effort];
+  const before = await Promise.all(
+    controls.map((control) => control.boundingBox()),
+  );
+  const inputBounds = (await input.boundingBox())!;
+  const rowBounds = (await row.boundingBox())!;
+  expect(rowBounds.y + rowBounds.height).toBeLessThan(inputBounds.y);
+  for (const control of before) {
+    expect(control!.x).toBeGreaterThanOrEqual(inputBounds.x);
+    expect(control!.x + control!.width).toBeLessThanOrEqual(
+      inputBounds.x + inputBounds.width,
+    );
+  }
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-work-running-narrow.png"),
+  });
+  await stop.focus();
+  await stop.press("Enter");
+  await ready();
+  await expect(work).toHaveCount(0);
+  await expect(calls).toHaveCount(0);
+  await expect(stop).toHaveCount(0);
+  await expect(input).toHaveValue("Invented draft in the same composer");
+  expect(
+    (await shell.records()).filter(
+      ({ message }) => message?.method === "turn/interrupt",
+    ),
+  ).toHaveLength(1);
+  for (const [index, control] of controls.entries()) {
+    const after = (await control.boundingBox())!;
+    expect(Math.abs(after.x - before[index]!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.y - before[index]!.y)).toBeLessThanOrEqual(1);
+  }
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-work-background-narrow.png"),
+  });
+  await agents.click();
+  await expect(
+    row.getByRole("list", { name: "Background agents" }),
+  ).toBeVisible();
+  await shells.click();
+  await expect(
+    row.getByRole("list", { name: "Background agents" }),
+  ).toHaveCount(0);
+  await expect(
+    row.getByRole("list", { name: "Background shells" }),
+  ).toBeVisible();
+
+  await backgroundFixture(chat, "work-counters-finished", [
+    {
+      method: "item/completed",
+      params: {
+        threadId: "invented-child",
+        turnId: "child-turn",
+        item: {
+          type: "commandExecution",
+          id: "invented-shell",
+          status: "completed",
+          exitCode: 0,
+        },
+      },
+    },
+    {
+      method: "item/completed",
+      params: {
+        threadId: chat.nativeId,
+        turnId: "turn-1",
+        item: {
+          type: "subAgentActivity",
+          id: "child-done",
+          kind: "completed",
+          agentThreadId: "invented-child",
+        },
+      },
+    },
+  ]);
+  await expect(row).toHaveCount(0);
+});
+
 test("Composer options align in a draft and an existing chat at both interface sizes", async ({}, info) => {
   const longModel = "Fixture model with a deliberately long readable name";
   await shell.configure({

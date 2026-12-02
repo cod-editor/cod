@@ -18,22 +18,28 @@ export function backgroundActivity(
   activities: BackgroundActivity[] | undefined,
   expanded: BackgroundActivity["kind"] | undefined,
   choose: (kind: BackgroundActivity["kind"] | undefined) => void,
+  workRow = false,
 ): HTMLElement | undefined {
   if (!activities?.length) return;
   const host = document.createElement("span");
   host.className = "composer-background";
-  for (const [kind, label, singular] of [
+  const kinds = [
     ["agent", "Agents", "agent"],
     ["command", "Shells", "shell"],
     ["monitor", "Monitors", "monitor"],
-  ] as const) {
+  ] as const;
+  for (const [kind, label, singular] of workRow
+    ? [kinds[1], kinds[0], kinds[2]]
+    : kinds) {
     const items = activities.filter((item) => item.kind === kind);
     const running = items.filter(isRunningActivity);
     if (!running.length) continue;
     const count = running.length;
     const id = `background-${conversationId}-${kind}`;
     const trigger = uiButton(
-      `${count} ${count === 1 ? singular : label.toLowerCase()}`,
+      workRow
+        ? `${label} ${count}`
+        : `${count} ${count === 1 ? singular : label.toLowerCase()}`,
       "quiet",
     );
     trigger.classList.add(
@@ -73,7 +79,7 @@ export function dismissBackgroundActivity(target: Element): boolean {
   const trigger = target
     .closest(".chat-body")
     ?.querySelector<HTMLButtonElement>(
-      '.composer-background-trigger[aria-expanded="true"]',
+      ':is(.composer-background-trigger, .chat-work-calls-trigger)[aria-expanded="true"]',
     );
   if (!trigger) return false;
   const restoreTrigger =
