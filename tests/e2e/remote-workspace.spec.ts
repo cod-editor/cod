@@ -2472,6 +2472,7 @@ test("Overview closes and reopens a connected workspace without losing its sessi
     ).toContain(target.id);
     await desktop.page.keyboard.press("Escape");
     await desktop.command("Reconnect to Linux workspace");
+    await expect(selector).toHaveText(`${previousName} (invented-linux)`);
     await showClosed();
     await targetRow(true).click();
     await expect(selector).toHaveText(`${targetName} (invented-linux)`);
