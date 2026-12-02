@@ -39,6 +39,7 @@ export async function loopbackModel(
     string,
     string | { text: string; final: true }
   >,
+  responseGate?: { prompt: string; release: Promise<void> },
 ) {
   let requests = 0;
   let rejectedRequests = 0;
@@ -90,6 +91,7 @@ export async function loopbackModel(
     const content = blocks(users.at(-1));
     const text = content.map((block) => block.text ?? "").join("");
     turns.push({ text, model: body.model, effort: body.output_config?.effort });
+    if (responseGate?.prompt === text) await responseGate.release;
     const earlierImage = users
       .slice(0, -1)
       .some((message: Parameters<typeof blocks>[0]) =>
