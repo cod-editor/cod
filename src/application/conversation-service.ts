@@ -2811,7 +2811,14 @@ export class ConversationApplicationService {
       const index = next.findIndex((item) => item.id === event.activity.id);
       if (index < 0) next.push(event.activity);
       else next[index] = event.activity;
-      conversation.backgroundActivities = next.slice(-64);
+      if (next.length > 64) {
+        // A resumed controller reports new work beside retained activity history.
+        const oldestInactive = next.findIndex(
+          ({ state }) => state !== "running",
+        );
+        next.splice(Math.max(0, oldestInactive), 1);
+      }
+      conversation.backgroundActivities = next;
       this.store.notify(true);
       if (event.activity.state === "running")
         this.store.scheduleConversationCheckpoint(id);
