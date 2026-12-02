@@ -4778,6 +4778,9 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
+    expect(await linux.cli("capabilities")).not.toMatchObject({
+      operations: expect.arrayContaining(["review.finish"]),
+    });
     const workspace = (await linux.state()).activeWorkspaceId!;
     await linux.cli(
       "workspace",

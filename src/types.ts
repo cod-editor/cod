@@ -398,7 +398,6 @@ export interface AppState {
   remoteWorkspace?: import("./remote-workspace/protocol").RemoteWorkspaceView;
   /** Renderer-only navigation intent. Never written to application data. */
   reviewPresentation?: { paneId: string; token: string };
-  reviewChatCompletion?: boolean;
 }
 
 export interface OperationRequest {

@@ -250,7 +250,7 @@ test("Messenger stores a native tool question and delivers its answer once acros
 
 test("Git Review finishes from one exact chat answer and protects closed-editor drafts", async ({}, info) => {
   await shell.stop();
-  shell.environment.COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION = "1";
+  shell.environment.COD_EXPERIMENTAL_REVIEW_APPROVAL_QUESTION = "1";
   const targetFile = path.join(shell.temporary, "review-target.json");
   shell.environment.COD_TEST_MESSENGER = "1";
   shell.environment.COD_TEST_REVIEW_TARGET = targetFile;
@@ -418,10 +418,11 @@ test("Git Review finishes from one exact chat answer and protects closed-editor 
   expect(await readFile(shell.file, "utf8")).toBe(contents);
 });
 
-test("Desktop commit instruction finishes one exact rendered Git Review after restart", async () => {
-  await shell.stop();
-  shell.environment.COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION = "1";
-  await shell.start();
+test("Desktop commit instruction finishes one exact rendered Git Review after restart", async ({}, info) => {
+  expect((await shell.raw("--help")).stdout).toContain("review finish");
+  expect(await shell.cli("capabilities")).toMatchObject({
+    operations: expect.arrayContaining(["review.finish"]),
+  });
   const workspace = await shell.create("Invented exact commit Review");
   const folder = shell.folders[0];
   const git = (...args: string[]) =>
@@ -436,6 +437,8 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
       ],
       { cwd: folder },
     );
+  const secondFile = path.join(folder, "reviewed-settings.txt");
+  await writeFile(secondFile, "Unchanged settings.\n");
   await git("add", "--all");
   await git("commit", "-qm", "Invented baseline");
   await writeFile(shell.file, "# Invented specification\n\nReviewed change.\n");
@@ -448,10 +451,8 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     folder,
   );
   const chat = await shell.newChat(workspace, "codex");
-  const current = async () =>
-    (await shell.cli<AppState>("state")).conversations.find(
-      ({ id }) => id === chat.id,
-    )!;
+  const current = () =>
+    shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
   await shell.app!.evaluate(({ ipcMain }) => {
     const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
     ipcMain.removeHandler("cod:invoke");
@@ -495,6 +496,7 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     shell.file,
     "# Invented specification\n\nRefreshed reviewed change.\n",
   );
+  await writeFile(secondFile, "Another reviewed change.\n");
   const refreshed = await shell.cli<ReviewSummary>(
     "review",
     "refresh",
@@ -504,6 +506,11 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     review.currentRoundId,
   );
   expect(refreshed.snapshotId).not.toBe(review.snapshotId);
+  const tree = pane.getByRole("tree", { name: "Review files" });
+  await expect(
+    tree.getByRole("treeitem", { name: "reviewed-settings.txt" }),
+  ).toBeVisible();
+  await tree.getByRole("treeitem", { name: path.basename(shell.file) }).click();
   await expect(
     pane.locator(".review-line[data-diff-kind=added]"),
   ).toContainText("Refreshed reviewed change.");
@@ -512,23 +519,18 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
       shell.app!.evaluate(() => (globalThis as any).reviewRenderCount),
     )
     .toBeGreaterThan(2);
-  const group = (await shell.workspace(workspace)).groups.find(({ paneIds }) =>
-    paneIds.includes(review.paneId),
-  )!;
-  await shell.cli(
-    "group",
-    "visibility",
-    "--workspace",
-    workspace,
-    "--id",
-    group.id,
-    "--hidden",
-    "true",
-  );
-  await expect(pane).not.toBeVisible();
   const composer = shell
     .pane(chat.paneId)
     .getByRole("textbox", { name: "Message", exact: true });
+  await expect(pane).toBeVisible();
+  await expect(composer).toBeVisible();
+  const summaryRequest = "Summarize these invented settings.";
+  await composer.fill(summaryRequest);
+  await composer.press("Enter");
+  await expect(transcript(chat)).toContainText(summaryRequest);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  expect((await current()).reviewCommit).toBeUndefined();
+  await expect(pane).toBeVisible();
   await composer.fill("ok, commit");
   await composer.press("Enter");
   const findIntent = async () => (await current()).reviewCommit;
@@ -563,8 +565,30 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
   await shell.stop();
   await shell.start();
   expect((await findIntent())?.instructionId).toBe(instruction);
-  await git("add", "--all");
-  await git("commit", "-qm", "Commit the reviewed settings");
+  await git("add", path.basename(shell.file));
+  await git("commit", "-qm", "Commit only part of the reviewed changes");
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "The local commit does not match the Review snapshot",
+  );
+  await git("add", path.basename(secondFile));
+  await git("commit", "--amend", "-qm", "Commit the reviewed settings");
+
+  const reopened = shell.pane(
+    (await shell.cli<{ paneId: string }>("review", "show", "--id", review.id))
+      .paneId,
+  );
+  await reopened.locator(".review-line[data-diff-kind=added]").first().focus();
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
+  const draft = reopened.getByRole("textbox", { name: "Comment", exact: true });
+  await draft.fill("Unfinished private note");
+  expect((await shell.raw(...finish)).stderr).toContain(
+    "unfinished Review comment",
+  );
+  await expect(draft).toHaveValue("Unfinished private note");
+  expect(await shell.cli("review", "inspect", "--id", review.id)).toMatchObject(
+    { status: "draft" },
+  );
+  await reopened.getByRole("button", { name: "Cancel comment" }).click();
   const receipt = await shell.cli(...finish);
   expect(receipt).toMatchObject({
     reason: "committed-from-chat",
@@ -572,14 +596,23 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     instructionId: instruction,
   });
   expect(await shell.cli(...finish)).toEqual(receipt);
+  await reopened
+    .getByRole("button", { name: "Review actions", exact: true })
+    .click();
+  await shell.page
+    .getByRole("button", { name: "Review details", exact: true })
+    .click();
+  const details = shell.page.getByRole("dialog", { name: "Review details" });
+  await expect(
+    details.getByText("Committed from chat", { exact: true }),
+  ).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("review-committed-from-chat.png"),
+  });
 });
 
-test("Review completion is absent from application capabilities by default", async () => {
-  expect((await shell.raw("--help")).stdout).not.toContain("review finish");
-  expect(await shell.cli("capabilities")).not.toMatchObject({
-    operations: expect.arrayContaining(["review.finish"]),
-  });
-  shell.environment.COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION = "1";
+test("Review approval questions stay unavailable on a default desktop", async () => {
+  shell.environment.COD_EXPERIMENTAL_REVIEW_APPROVAL_QUESTION = "1";
   const disabled = await shell.raw(
     "review",
     "finish",
@@ -593,7 +626,7 @@ test("Review completion is absent from application capabilities by default", asy
     "question",
   );
   expect(disabled.stderr).toContain(
-    "Review completion from chat is unavailable",
+    "Review approval questions are unavailable",
   );
 });
 
