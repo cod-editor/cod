@@ -176,7 +176,9 @@ test("Messenger stores a native tool question and delivers its answer once acros
 
 test("Git Review finishes from one exact chat answer and protects closed-editor drafts", async ({}, info) => {
   await shell.stop();
+  const targetFile = path.join(shell.temporary, "review-target.json");
   shell.environment.COD_TEST_MESSENGER = "1";
+  shell.environment.COD_TEST_REVIEW_TARGET = targetFile;
   await shell.start();
   const workspace = await shell.create("Review completion fixture");
   const folder = shell.folders[0];
@@ -228,8 +230,9 @@ test("Git Review finishes from one exact chat answer and protects closed-editor 
     round: opened.roundId,
     snapshot: opened.snapshotId,
   };
+  await writeFile(targetFile, JSON.stringify(target));
   await shell.cli("conversation", "show", "--id", chat.id);
-  await shell.send(chat.id, `[messenger-review] ${JSON.stringify(target)}`);
+  await shell.send(chat.id, "Can we finish reviewing these settings?");
   const question = transcript(chat).getByRole("form", {
     name: "Approve alpha repo changes (round 1)?",
   });
@@ -312,6 +315,30 @@ test("Git Review finishes from one exact chat answer and protects closed-editor 
     ),
   ).toEqual(receipt);
   expect((await inspect()).status).toBe("completed");
+  await review
+    .getByRole("button", { name: "Review actions", exact: true })
+    .click();
+  await shell.page
+    .getByRole("button", { name: "Review details", exact: true })
+    .click();
+  const details = shell.page.getByRole("dialog", {
+    name: "Review details",
+    exact: true,
+  });
+  await expect(
+    details.getByText("Approved in chat", { exact: true }),
+  ).toBeVisible();
+  await details.getByRole("button", { name: "Done", exact: true }).click();
+  const overview = await shell.overview();
+  const row = overview.getByText("Review: alpha repo changes", { exact: true });
+  await expect(row).toHaveCount(0);
+  await overview
+    .getByRole("button", {
+      name: "Show closed workspaces and cancelled reviews",
+      exact: true,
+    })
+    .click();
+  await expect(row).toBeVisible();
   expect((await git("rev-parse", "HEAD")).stdout).toBe(head.stdout);
   expect(await readFile(shell.file, "utf8")).toBe(contents);
 });

@@ -860,10 +860,15 @@ function receive(message, external = false) {
     notifyUserItem(active.turn.items[0], active.turnId);
   }
   const messengerQuestion =
-    /^\[messenger-(question|single|multiple|review)\] (.*)$/.exec(prompt);
-  if (provider === "codex" && messengerQuestion) {
+    /^\[messenger-(question|single|multiple)\] (.*)$/.exec(prompt);
+  const reviewApproval =
+    prompt === "Can we finish reviewing these settings?" &&
+    process.env.COD_TEST_REVIEW_TARGET
+      ? JSON.parse(readFileSync(process.env.COD_TEST_REVIEW_TARGET, "utf8"))
+      : undefined;
+  if (provider === "codex" && (messengerQuestion || reviewApproval)) {
     const turnId = active.turnId;
-    const [, format, title] = messengerQuestion;
+    const [, format, title] = messengerQuestion ?? [];
     const question =
       format === "question"
         ? { kind: "text", prompt: title }
@@ -882,10 +887,9 @@ function receive(message, external = false) {
       server: "cod_messenger",
       tool: "send_message",
       status: "inProgress",
-      arguments:
-        format === "review"
-          ? { reviewApproval: JSON.parse(title) }
-          : { text: "Describe the selected platform.", question },
+      arguments: reviewApproval
+        ? { reviewApproval }
+        : { text: "Describe the selected platform.", question },
     };
     text("Ordinary assistant output still visible");
     active.turn.items.push(tool);
