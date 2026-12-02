@@ -82,6 +82,7 @@ import {
 } from "./remote-workspace/target";
 import {
   combineWorkspaces,
+  isFilePresentationOperation,
   requestBelongsToHost,
   validateRemoteRequest,
 } from "./remote-workspace/view";
@@ -1053,6 +1054,13 @@ async function start(): Promise<void> {
           requestBelongsToHost(remoteWorkspace.state, request))
       )
         return displayCommand(request);
+      const link = remoteWorkspace;
+      if (
+        link &&
+        isFilePresentationOperation(request?.op) &&
+        requestBelongsToHost(link.state, request)
+      )
+        return link.invoke(request);
       return operations.dispatch(request);
     });
     await app.whenReady();
