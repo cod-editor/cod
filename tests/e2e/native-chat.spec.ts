@@ -5848,6 +5848,135 @@ test("Codex restores and reactivates only confirmed running children", async ({}
   ]);
 });
 
+test("Codex preserves live child badges when a restored activity list is full", async ({}, info) => {
+  const children = ["invented-child-a", "invented-child-b", "invented-child-c"];
+  await shell.configure({
+    codex: {
+      childThreads: children.map((id) => ({
+        id,
+        agentNickname: id,
+        status: { type: "active" },
+      })),
+    },
+  });
+  const workspace = await shell.create("Invented full agent activity");
+  const chat = await shell.newChat(workspace, "codex");
+  await shell.send(chat.id, "Start invented work");
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const pane = shell.pane(chat.paneId);
+  const badge = pane.locator('[data-focus-key="background:agent"]');
+  const runningChildren = async () =>
+    ((await inspectQueuedChat(chat.id)).backgroundActivities ?? [])
+      .filter(({ kind, state }) => kind === "agent" && state === "running")
+      .map(({ id }) => id);
+  const start = children.map((agentThreadId) => ({
+    method: "item/completed",
+    params: {
+      threadId: chat.nativeId,
+      turnId: "invented-parent-turn",
+      item: {
+        type: "subAgentActivity",
+        id: `start-${agentThreadId}`,
+        kind: "started",
+        agentThreadId,
+      },
+    },
+  }));
+  const command = (index: number) =>
+    ["inProgress", "completed"].map((state) => ({
+      method: state === "completed" ? "item/completed" : "item/started",
+      params: {
+        threadId: children[2],
+        turnId: "invented-child-turn",
+        item: {
+          id: `invented-command-${index}`,
+          type: "commandExecution",
+          status: state,
+          command: "invented command",
+        },
+      },
+    }));
+  await backgroundFixture(chat, "fill-invented-activity", [
+    ...start,
+    ...Array.from({ length: 61 }, (_, index) => command(index)).flat(),
+  ]);
+  await expect
+    .poll(
+      async () =>
+        (await inspectQueuedChat(chat.id)).backgroundActivities?.length,
+    )
+    .toBe(64);
+  await expect(badge).toHaveAccessibleName("Agents, 3 running");
+  await expect.poll(runningChildren).toEqual(children);
+  await backgroundFixture(
+    chat,
+    "complete-invented-activity-before-restart",
+    children.map((threadId) => ({
+      method: "thread/status/changed",
+      params: { threadId, status: { type: "idle" } },
+    })),
+  );
+  await expect.poll(runningChildren).toEqual([]);
+
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  const reopenedBadge = shell
+    .pane(chat.paneId)
+    .locator('[data-focus-key="background:agent"]');
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect.poll(runningChildren).toEqual(children);
+  await expect(reopenedBadge).toHaveAccessibleName("Agents, 3 running");
+
+  await backgroundFixture(chat, "continue-invented-activity", [
+    ...command(61),
+    ...command(62),
+  ]);
+  await expect
+    .poll(async () =>
+      (await inspectQueuedChat(chat.id)).backgroundActivities?.some(({ id }) =>
+        id.endsWith("/invented-command-62"),
+      ),
+    )
+    .toBe(true);
+  const native = await shell.cli<{ entries: { id: string; detail: string }[] }>(
+    "conversation",
+    "native-inspect",
+    "--id",
+    chat.id,
+    "--section",
+    "agents",
+  );
+  expect(
+    native.entries
+      .filter(({ detail }) => detail.startsWith("active - "))
+      .map(({ id }) => id),
+  ).toEqual(children);
+  expect(await runningChildren()).toEqual(children);
+  const retained = (await inspectQueuedChat(chat.id)).backgroundActivities!;
+  expect(retained).toHaveLength(64);
+  expect(retained).not.toContainEqual(
+    expect.objectContaining({ id: `${children[2]}/invented-command-0` }),
+  );
+  await expect(reopenedBadge).toHaveAccessibleName("Agents, 3 running");
+  await shell.page.screenshot({
+    path: info.outputPath("live-agents-after-terminal-churn.png"),
+  });
+
+  await backgroundFixture(chat, "explicit-child-statuses", [
+    {
+      method: "thread/status/changed",
+      params: { threadId: children[0], status: { type: "idle" } },
+    },
+    {
+      method: "thread/status/changed",
+      params: { threadId: children[1], status: { type: "notLoaded" } },
+    },
+  ]);
+  await expect.poll(runningChildren).toEqual([children[2]]);
+  await expect(reopenedBadge).toHaveAccessibleName("Agents, 1 running");
+});
+
 test("Codex running background state becomes unknown on restart", async () => {
   await shell.configure({ codex: { backgroundActivity: "legacy" } });
   const workspace = await shell.create("Interrupted checks");
