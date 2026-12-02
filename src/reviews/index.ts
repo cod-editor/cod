@@ -19,6 +19,9 @@ import {
 } from "./snapshots.ts";
 import { reviewedGitFile, reviewedGitTree } from "./git-source.ts";
 import type { ReviewDeliveryStatus } from "./delivery.ts";
+import type { ReviewApprovalProof } from "../messenger.ts";
+import { ProjectService } from "../projects/index.ts";
+import type { ReviewCommitIntent } from "./commit-intent.ts";
 interface Comment {
   id: string;
   body: string;
@@ -38,13 +41,23 @@ interface Submission {
     reason?: string;
   };
 }
+type Completion = {
+  status: "completed";
+  reviewId: string;
+  roundId: string;
+  snapshotId: string;
+} & (
+  | { reason: "approved-in-chat"; questionId: string; approvedAt: string }
+  | { reason: "committed-from-chat"; instructionId: string; commit: string }
+);
 interface Round {
   id: string;
   number: number;
   snapshotId: string;
-  status: "draft" | "submitted" | "cancelled";
+  status: "draft" | "submitted" | "cancelled" | "completed";
   comments: Comment[];
   submission?: Submission;
+  completion?: Completion;
 }
 interface Review {
   scopeFolders?: string[];
@@ -212,6 +225,7 @@ export class ReviewService {
         outdatedCount: round.comments.filter((comment) => comment.outdated)
           .length,
         ...(round.submission ? { submission: clone(round.submission) } : {}),
+        ...(round.completion ? { completion: clone(round.completion) } : {}),
       })),
     };
   }
@@ -604,6 +618,147 @@ export class ReviewService {
       round.status = "cancelled";
       review.version++;
       return this.summary(review);
+    });
+  }
+  completeApprovedRound(
+    proof: ReviewApprovalProof,
+    editorFenceHeld: () => boolean,
+  ): Promise<Completion> {
+    return this.mutate(async (state) => {
+      const review = this.review(state, proof.reviewId);
+      const round = this.round(review, proof.roundId);
+      if (
+        review.target.kind !== "diff" ||
+        review.workspaceId !== proof.workspaceId ||
+        review.originConversationId !== proof.conversationId ||
+        round.snapshotId !== proof.snapshotId ||
+        (await this.options.conversationWorkspace(proof.conversationId)) !==
+          proof.workspaceId
+      )
+        throw new Error("Approval belongs to a different Git Review snapshot");
+      if (
+        round.completion?.reason === "approved-in-chat" &&
+        round.completion.questionId === proof.questionId
+      )
+        return round.completion;
+      if (round.id !== review.currentRoundId || round.status !== "draft")
+        throw new Error("The approved Review round is no longer the draft");
+      if (round.comments.length)
+        throw new Error("Review contains private draft comments");
+      if (!editorFenceHeld())
+        throw new Error("Could not verify the Review editor has no draft");
+      const completion: Completion = {
+        status: "completed",
+        reason: "approved-in-chat",
+        reviewId: review.id,
+        roundId: round.id,
+        snapshotId: round.snapshotId,
+        questionId: proof.questionId,
+        approvedAt: proof.approvedAt,
+      };
+      round.completion = completion;
+      round.status = "completed";
+      review.version++;
+      return completion;
+    });
+  }
+  async localCommitIntent(id: string, roundId: string, snapshotId: string) {
+    const state = await this.read();
+    const review = this.review(state, id);
+    const round = this.round(review, roundId);
+    const snapshot = state.snapshots[round.snapshotId];
+    if (
+      review.target.kind !== "diff" ||
+      round.status !== "draft" ||
+      round.id !== review.currentRoundId ||
+      round.snapshotId !== snapshotId ||
+      !snapshot.workingBase
+    )
+      throw new Error("Review is no longer an active working-tree snapshot");
+    const roots =
+      review.scopeFolders ??
+      (await this.options.workspaceFolders(review.workspaceId));
+    const project = new ProjectService({ roots });
+    const current = await project.localCommitHead(review.target.repoRoot);
+    const fresh = await capture(review.target, roots);
+    if (
+      current.head !== snapshot.workingBase ||
+      fresh.snapshot.workingBase !== current.head ||
+      fresh.snapshot.hash !== snapshot.hash
+    )
+      throw new Error(
+        "The checked-out changes differ from the Review snapshot",
+      );
+    return { branch: current.branch, before: current.head };
+  }
+  completeCommittedRound(
+    intent: ReviewCommitIntent,
+    instructionId: string,
+    editorFenceHeld: () => boolean,
+  ): Promise<Completion> {
+    return this.mutate(async (state) => {
+      const review = this.review(state, intent.reviewId);
+      const round = this.round(review, intent.roundId);
+      const snapshot = state.snapshots[round.snapshotId];
+      if (
+        review.target.kind !== "diff" ||
+        review.workspaceId !== intent.workspaceId ||
+        review.originConversationId !== intent.conversationId ||
+        round.id !== review.currentRoundId ||
+        round.snapshotId !== intent.snapshotId ||
+        snapshot.workingBase !== intent.before
+      )
+        throw new Error(
+          "The commit instruction belongs to a different Git Review snapshot",
+        );
+      if (
+        round.completion?.reason === "committed-from-chat" &&
+        round.completion.instructionId === instructionId
+      )
+        return round.completion;
+      if (round.status !== "draft" || round.comments.length)
+        throw new Error("The Review is closed or has private draft comments");
+      const roots =
+        review.scopeFolders ??
+        (await this.options.workspaceFolders(review.workspaceId));
+      const project = new ProjectService({ roots });
+      const current = await project.localCommitHead(review.target.repoRoot);
+      if (
+        current.branch !== intent.branch ||
+        current.parents.length !== 1 ||
+        current.parents[0] !== intent.before
+      )
+        throw new Error("The checked-out branch has no matching local commit");
+      const committed = await project.diff(
+        {
+          repoRoot: review.target.repoRoot,
+          base: intent.before,
+          head: current.head,
+        },
+        true,
+      );
+      const observed = await project.localCommitHead(review.target.repoRoot);
+      if (
+        committed.patch !== snapshot.text ||
+        observed.head !== current.head ||
+        observed.branch !== current.branch
+      )
+        throw new Error("The local commit does not match the Review snapshot");
+      if (!editorFenceHeld())
+        throw new Error("Could not verify the Review editor has no draft");
+      const receipt: Completion = {
+        status: "completed",
+        reason: "committed-from-chat",
+        reviewId: review.id,
+        roundId: round.id,
+        snapshotId: round.snapshotId,
+        instructionId,
+        commit: current.head,
+      };
+      round.completion = receipt;
+      round.status = "completed";
+      review.version++;
+      return receipt;
     });
   }
   cancelQueued(id: string, expectedVersion: number) {

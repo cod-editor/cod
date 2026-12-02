@@ -21,6 +21,10 @@ import {
 } from "./ui/keyboard-ui";
 import { conversationLabel } from "./message-label";
 import { readPreference, writePreference } from "./ui/preferences";
+import {
+  createReviewEditorFence,
+  reviewEditorPreference,
+} from "./ui/review-editor-fence";
 import { menu } from "./ui/controls";
 import type { AppState, ReviewSummary } from "./types";
 import type { Invoke } from "./ui/contracts";
@@ -66,6 +70,12 @@ function fileTreeOrder(left: string, right: string): number {
 }
 
 const updates = new WeakMap<HTMLElement, (state: AppState) => void>();
+const unsavedEditors = new Set<string>();
+const editorFence = createReviewEditorFence(
+  { getItem: (key) => localStorage.getItem(key) },
+  (id) => unsavedEditors.has(id),
+);
+export const withReviewEditorFence = editorFence.withClearDraft;
 export function updateReview(element: HTMLElement, state: AppState) {
   updates.get(element)?.(state);
 }
@@ -95,19 +105,19 @@ export function reviewPane(
     editing?: string;
     range?: Range;
   };
-  let pending = readPreference<PendingEditor | null>(
-      `review-editor.${id}`,
-      null,
-    ),
+  const editorKey = reviewEditorPreference(id);
+  let pending = readPreference<PendingEditor | null>(editorKey, null),
     restored = false,
     staleEditor = false;
+  if (pending) unsavedEditors.add(id);
   const markdownDraftRange = () =>
     pending?.range?.fragment?.view === "markdown" ? pending.range : undefined;
   const remember = (range: Range | undefined) => {
     if (!detail) return;
+    unsavedEditors.add(id);
     if (staleEditor && pending) {
       pending = { ...pending, body: input.value };
-      writePreference(`review-editor.${id}`, pending);
+      writePreference(editorKey, pending);
       return;
     }
     pending = {
@@ -119,11 +129,12 @@ export function reviewPane(
       body: input.value,
       ...(editing ? { editing } : {}),
     };
-    writePreference(`review-editor.${id}`, pending);
+    writePreference(editorKey, pending);
   };
   const forget = () => {
     pending = null;
-    writePreference(`review-editor.${id}`, null);
+    unsavedEditors.delete(id);
+    writePreference(editorKey, null);
     staleEditor = false;
   };
   const pendingSubmissionKey = `review-submission.${id}`;
@@ -135,6 +146,7 @@ export function reviewPane(
   let remoteConnected: boolean | undefined;
   let textRange: Range | undefined;
   let presentationToken: string | undefined;
+  let recordedPresentation = "";
   let presentCurrent = false;
   let documentView: ReturnType<typeof reviewDocument> | undefined;
   let documentSnapshot = "";
@@ -413,6 +425,10 @@ export function reviewPane(
     }
   });
   function openComment(commentId?: string, body = "", anchor?: Range) {
+    if (editorFence.isActive(id)) {
+      status.textContent = "Wait for Review completion before adding notes";
+      return;
+    }
     if (pending?.body.trim()) {
       if (staleEditor && !commentId) {
         if (documentView) textRange = anchor ?? documentView.capture();
@@ -737,6 +753,8 @@ export function reviewPane(
   originLabel.className = "review-origin";
   const reviewDetails = dialogSurface("Review details");
   const details = dialogRegions(reviewDetails, "Review details");
+  const completionLabel = document.createElement("p");
+  completionLabel.className = "review-completion-label";
   const done = uiButton("Done");
   done.onclick = () => reviewDetails.close();
   details.actions.append(done);
@@ -1574,6 +1592,13 @@ export function reviewPane(
       round.id !== detail.currentRoundId ||
       !!pending?.body.trim();
     submit.hidden = round.status !== "draft";
+    if (round.completion) {
+      completionLabel.textContent =
+        round.completion.reason === "committed-from-chat"
+          ? "Committed from chat"
+          : "Approved in chat";
+      if (!completionLabel.isConnected) details.body.prepend(completionLabel);
+    } else completionLabel.remove();
     feedback.replaceChildren();
     if (round.submission) {
       const details = document.createElement("details");
@@ -1651,6 +1676,34 @@ export function reviewPane(
     }
     sourceViewport().scrollTop = scrollTop;
     sourceViewport().scrollLeft = scrollLeft;
+    recordRenderedReview();
+  }
+  function recordRenderedReview() {
+    if (!state.reviewChatCompletion) return;
+    const round = detail?.rounds.find(({ id }) => id === selectedRound);
+    if (
+      detail?.target.kind !== "diff" ||
+      !round ||
+      !gitFile?.complete ||
+      !buttons.length
+    )
+      return;
+    const key = `${round.id}/${round.snapshotId}/${presentationToken ?? ""}`;
+    if (key === recordedPresentation) return;
+    requestAnimationFrame(() => {
+      if (
+        key === recordedPresentation ||
+        !host.getClientRects().length ||
+        selectedRound !== round.id
+      )
+        return;
+      recordedPresentation = key;
+      void invoke(
+        "review.rendered",
+        { id, paneId, round: round.id, snapshot: round.snapshotId },
+        { reportError: false },
+      ).catch(() => {});
+    });
   }
   async function reload() {
     const generation = ++loading;
@@ -1754,6 +1807,7 @@ export function reviewPane(
         draw();
       }
     }
+    recordRenderedReview();
   }
   function showError(error: unknown) {
     shownError = true;

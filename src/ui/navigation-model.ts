@@ -105,9 +105,10 @@ export function projectNavigation(
         review.workspaceId === workspace.id &&
         (review.status === "draft" ||
           includeClosed ||
-          workspace.panes.some(
-            (pane) => pane.kind === "review" && pane.reviewId === review.id,
-          ) ||
+          (review.status !== "completed" &&
+            workspace.panes.some(
+              (pane) => pane.kind === "review" && pane.reviewId === review.id,
+            )) ||
           review.rounds.some((round) =>
             isReviewFeedbackPending(round.submission?.delivery.status),
           )),

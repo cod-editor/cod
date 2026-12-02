@@ -25,6 +25,8 @@ import type {
 import { FileApplicationService } from "./application/file-service";
 import { TerminalApplicationService } from "./application/terminal-service";
 import { ApplicationStateStore } from "./application/state";
+import { requiredString } from "./application/request";
+import { reviewChatCompletionEnabled } from "./reviews/commit-intent";
 import type { BrowserWindow, Session } from "electron";
 import { desktopWorkspaceOperations, operations } from "./command-catalog";
 import type { BuildInfo } from "./build-info";
@@ -55,6 +57,42 @@ export class ApplicationOperations {
   private readonly terminals: TerminalApplicationService;
   onDidChange: ((state: AppState) => void) | undefined;
   onDidTerminal: ((event: TerminalUiEvent) => void) | undefined;
+
+  completeReviewFromChat(
+    request: OperationRequest,
+    editorFenceHeld: () => boolean,
+  ) {
+    const questionId =
+      typeof request.questionId === "string" ? request.questionId : undefined;
+    const instructionId =
+      typeof request.instructionId === "string"
+        ? request.instructionId
+        : undefined;
+    if (Boolean(questionId) === Boolean(instructionId))
+      throw new Error("Specify one approval question or commit instruction ID");
+    return this.reviews.completeFromChat(
+      requiredString(request, "id"),
+      requiredString(request, "round"),
+      requiredString(request, "snapshot"),
+      questionId,
+      instructionId,
+      editorFenceHeld,
+    );
+  }
+  recordRenderedReview(request: OperationRequest) {
+    return this.reviews.recordRendered(request);
+  }
+  async sendDesktopConversation(request: OperationRequest) {
+    const intent = await this.reviews.takeCommitIntent(request);
+    return this.conversations.sendConversation(
+      request,
+      false,
+      true,
+      undefined,
+      undefined,
+      intent,
+    );
+  }
 
   constructor(
     dataDirectory: string,
@@ -104,6 +142,10 @@ export class ApplicationOperations {
         : undefined,
       claudeApi,
       this.browserHost ? () => this.settings.claudePermissions : undefined,
+      this.browserHost && reviewChatCompletionEnabled()
+        ? (conversation, request) =>
+            this.reviews.approvalQuestion(conversation, request)
+        : undefined,
     );
     this.reviews = new ReviewApplicationService(this.store, this.conversations);
     this.workspaces = new WorkspaceApplicationService(
@@ -289,6 +331,8 @@ export class ApplicationOperations {
   }
 
   private withDesktopState(state: AppState): AppState {
+    if (this.browserHost && reviewChatCompletionEnabled())
+      state.reviewChatCompletion = true;
     for (const conversation of state.conversations) {
       const mode = this.conversations.claudePermissionMode(conversation.id);
       if (mode) conversation.claudePermissionMode = mode;
@@ -467,6 +511,7 @@ export class ApplicationOperations {
             ? operations
             : operations.filter(
                 (op) =>
+                  op !== "review.finish" &&
                   !op.startsWith("browser.") &&
                   !op.startsWith("page.") &&
                   !desktopWorkspaceOperations.has(op),

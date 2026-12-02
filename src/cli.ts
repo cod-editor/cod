@@ -74,6 +74,10 @@ async function main(): Promise<void> {
           process.stdout.write(JSON.stringify(round.submission) + "\n");
           return;
         }
+        if (round.completion) {
+          process.stdout.write(JSON.stringify(round.completion) + "\n");
+          return;
+        }
         if (Date.now() >= deadline) {
           process.exitCode = 2;
           return;

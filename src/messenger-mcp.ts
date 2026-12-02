@@ -6,8 +6,10 @@ import {
   messengerToolDescription,
   messengerToolName,
   messengerToolSchema,
+  messengerReviewApprovalSchema,
 } from "./messenger";
 import { defaultSocketPath } from "./paths";
+import { reviewChatCompletionEnabled } from "./reviews/commit-intent";
 
 export async function runMessengerMcp(): Promise<void> {
   const token = process.env[messengerTokenVariable];
@@ -57,7 +59,15 @@ export async function runMessengerMcp(): Promise<void> {
             {
               name: messengerToolName,
               description: messengerToolDescription,
-              inputSchema: messengerToolSchema,
+              inputSchema: reviewChatCompletionEnabled()
+                ? {
+                    ...messengerToolSchema,
+                    properties: {
+                      ...messengerToolSchema.properties,
+                      reviewApproval: messengerReviewApprovalSchema,
+                    },
+                  }
+                : messengerToolSchema,
               _meta: { "anthropic/alwaysLoad": true },
               annotations: { destructiveHint: false, openWorldHint: false },
             },

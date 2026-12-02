@@ -203,6 +203,7 @@ export interface QueuedMessage {
 }
 
 export interface ConversationState {
+  reviewCommit?: import("./reviews/commit-intent").ReviewCommitAdmission;
   /** Effective Claude mode projected into the desktop snapshot only. */
   claudePermissionMode?: import("./providers/types").ClaudePermissionMode;
   initialSelection?: import("./providers/types").ProviderOptions["current"];
@@ -383,6 +384,7 @@ export interface AppState {
   remoteWorkspace?: import("./remote-workspace/protocol").RemoteWorkspaceView;
   /** Renderer-only navigation intent. Never written to application data. */
   reviewPresentation?: { paneId: string; token: string };
+  reviewChatCompletion?: boolean;
 }
 
 export interface OperationRequest {
@@ -419,6 +421,10 @@ export interface CodBridge {
   ): Promise<{ path: string; expectedContent?: string } | null>;
   invoke<T = unknown>(request: OperationRequest): Promise<T>;
   onState(callback: (state: AppState) => void): void;
+  onReviewCompletion(
+    callback: (request: { challenge: string; reviewId: string }) => void,
+  ): void;
+  reviewCompletionReady(challenge: string, ready: boolean): Promise<void>;
   browserLayout(layout: BrowserLayout): void;
   onBrowserSuggestionPick(
     callback: (id: string, revision: number, index: number) => void,

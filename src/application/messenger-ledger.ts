@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { readMessengerAnswer, readMessengerInput } from "../messenger.ts";
-import type { MessengerMessage } from "../messenger.ts";
+import type {
+  MessengerMessage,
+  ReviewApprovalProof,
+  ReviewApprovalTarget,
+} from "../messenger.ts";
 import type { ApplicationStateStore } from "./state.ts";
 
 export interface MessengerSource {
@@ -27,6 +31,7 @@ export class MessengerLedger {
     source: MessengerSource,
     value: unknown,
     assertOwner: () => void,
+    reviewApproval?: ReviewApprovalTarget,
   ): Promise<MessengerMessage> {
     const input = readMessengerInput(value);
     if (!source.callId || source.callId.length > 256)
@@ -36,6 +41,18 @@ export class MessengerLedger {
       const conversation = this.store.conversation(conversationId);
       if (!source.nativeId || conversation.nativeId !== source.nativeId)
         throw new Error("The agent session changed");
+      if (
+        reviewApproval &&
+        (reviewApproval.conversationId !== conversation.id ||
+          reviewApproval.workspaceId !== conversation.workspaceId ||
+          input.question?.kind !== "single" ||
+          input.question.allowOther ||
+          !isDeepStrictEqual(input.question.options, [
+            { id: "approve", label: "Approve" },
+            { id: "keep-open", label: "Keep open" },
+          ]))
+      )
+        throw new Error("Invalid Review approval question");
       const messages = (conversation.messengerMessages ??= []);
       const previous = messages.find(
         (message) =>
@@ -46,7 +63,8 @@ export class MessengerLedger {
         if (
           previous.text !== input.text ||
           previous.final !== input.final ||
-          !isDeepStrictEqual(previous.question, input.question)
+          !isDeepStrictEqual(previous.question, input.question) ||
+          !isDeepStrictEqual(previous.reviewApproval, reviewApproval)
         )
           throw new Error("The native tool call was already used");
         return structuredClone(previous);
@@ -66,10 +84,33 @@ export class MessengerLedger {
           ) + 1,
         postedAt: new Date().toISOString(),
         ...input,
+        ...(reviewApproval ? { reviewApproval } : {}),
       };
       messages.push(message);
       return structuredClone(message);
     });
+  }
+
+  async requireReviewApproval(
+    target: ReviewApprovalTarget,
+    messageId: string,
+  ): Promise<ReviewApprovalProof> {
+    const conversation = this.store.conversation(target.conversationId);
+    const message = this.find(target.conversationId, messageId);
+    const answer = message.answer;
+    if (
+      message.nativeId !== conversation.nativeId ||
+      target.workspaceId !== conversation.workspaceId ||
+      !isDeepStrictEqual(message.reviewApproval, target) ||
+      answer?.value.kind !== "single" ||
+      !isDeepStrictEqual(answer.value.selected, ["approve"])
+    )
+      throw new Error("No explicit approval for this Review round");
+    return {
+      ...target,
+      questionId: message.id,
+      approvedAt: answer.submittedAt,
+    };
   }
 
   answer(

@@ -21,6 +21,7 @@ import { createDocumentViews } from "./ui/document-views";
 import { FileTree } from "./ui/files";
 import { icon, uiButton } from "./ui-kit";
 import { createTerminalViews } from "./ui/terminal-views";
+import { withReviewEditorFence } from "./review-pane";
 import type { AppState, CodBridge, WorkspaceState } from "./types";
 
 declare global {
@@ -291,6 +292,17 @@ async function invoke<T>(
 
 window.cod.onCommand(({ command, browserId }) => {
   void commands.execute(command, browserId);
+});
+
+window.cod.onReviewCompletion(({ challenge, reviewId }) => {
+  let ready = false;
+  void withReviewEditorFence(reviewId, async () => {
+    ready = true;
+    await window.cod.reviewCompletionReady(challenge, true);
+  }).catch(() => {
+    if (!ready)
+      void window.cod.reviewCompletionReady(challenge, false).catch(() => {});
+  });
 });
 
 let pendingStateRender = false;

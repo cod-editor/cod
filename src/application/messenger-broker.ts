@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { MessengerAnswer, MessengerMessage } from "../messenger";
+import type {
+  MessengerAnswer,
+  MessengerQuestion,
+  MessengerMessage,
+  ReviewApprovalTarget,
+} from "../messenger";
 import { MessengerLedger } from "./messenger-ledger";
 import type { ApplicationStateStore } from "./state";
 import { object } from "./request";
@@ -10,6 +15,10 @@ type Owner = {
 };
 
 type MessengerReply = { messageId: string; answer?: MessengerAnswer };
+type BoundReviewQuestion = {
+  target: ReviewApprovalTarget;
+  input: { question: MessengerQuestion };
+};
 type Waiting = {
   conversationId: string;
   promise: Promise<MessengerReply>;
@@ -29,7 +38,13 @@ export class MessengerBroker {
   >();
   readonly ledger: MessengerLedger;
 
-  constructor(private readonly store: ApplicationStateStore) {
+  constructor(
+    private readonly store: ApplicationStateStore,
+    private readonly prepareReviewApproval?: (
+      conversationId: string,
+      request: Record<string, unknown>,
+    ) => Promise<BoundReviewQuestion>,
+  ) {
     this.ledger = new MessengerLedger(store);
   }
 
@@ -91,11 +106,28 @@ export class MessengerBroker {
       )
         throw new Error("The messenger owner changed");
     };
+    const request = object(input);
+    let approval: BoundReviewQuestion | undefined;
+    if (request.reviewApproval !== undefined) {
+      if (!this.prepareReviewApproval)
+        throw new Error("Review approval is unavailable on this host");
+      if (
+        request.question !== undefined ||
+        request.text !== undefined ||
+        request.final !== undefined
+      )
+        throw new Error("A Review approval is its own question");
+      approval = await this.prepareReviewApproval(
+        conversationId,
+        object(request.reviewApproval),
+      );
+    }
     const published = await this.ledger.publish(
       conversationId,
       { nativeId: session.nativeId, callId },
-      input,
+      approval?.input ?? input,
       verify,
+      approval?.target,
     );
     if (!published.question) return { messageId: published.id };
     verify();

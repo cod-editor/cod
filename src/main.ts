@@ -55,6 +55,9 @@ import {
 import { desktopWorkspaceOperations } from "./command-catalog";
 import { BrowserApplicationService } from "./application/browser-service";
 import { startCommandSocket } from "./application/command-socket";
+import { ReviewEditorChecks } from "./application/review-editor-checks";
+import { requiredString } from "./application/request";
+import { reviewChatCompletionEnabled } from "./reviews/commit-intent";
 import {
   workspacePreparation,
   type PreparedWorkspace,
@@ -86,6 +89,8 @@ import {
   requestBelongsToHost,
   validateRemoteRequest,
 } from "./remote-workspace/view";
+
+const reviewEditorChecks = new ReviewEditorChecks();
 
 registerAgentPageScheme([
   {
@@ -654,7 +659,10 @@ async function connectWorkspaceFromCommand(
   };
 }
 
-async function displayCommand(request: OperationRequest): Promise<unknown> {
+async function displayCommand(
+  request: OperationRequest,
+  fromDesktop = false,
+): Promise<unknown> {
   const link = remoteWorkspace;
   if (request.op === "state") return displayState();
   if (request.op === "workspace.prepare")
@@ -814,6 +822,18 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
     !requestBelongsToHost(operations.snapshot(true), request)
   )
     throw new Error("Select a tab or workspace for this operation");
+  if (
+    fromDesktop &&
+    reviewChatCompletionEnabled() &&
+    request.op === "conversation.send"
+  )
+    return operations.sendDesktopConversation(request);
+  if (
+    fromDesktop &&
+    reviewChatCompletionEnabled() &&
+    request.op === "review.rendered"
+  )
+    return operations.recordRenderedReview(request);
   const selectsLocalWorkspace = [
     "workspace.focus",
     "workspace.create",
@@ -1046,6 +1066,22 @@ async function start(): Promise<void> {
     initialized = true;
     displayedWorkspace = operations.activeWorkspaceId;
     commandServer = await startCommandSocket(defaultSocketPath(), (request) => {
+      if (request?.op === "review.finish") {
+        if (!reviewChatCompletionEnabled())
+          throw new Error("Review completion from chat is unavailable");
+        const shell = mainWindow?.webContents;
+        if (!shell || shell.isDestroyed())
+          throw new Error(
+            "Open the trusted desktop to check for Review drafts",
+          );
+        const id = requiredString(request, "id");
+        return reviewEditorChecks.request(
+          id,
+          (question) => shell.send("cod:review-completion", question),
+          (editorFenceHeld) =>
+            operations.completeReviewFromChat(request, editorFenceHeld),
+        );
+      }
       if (request?.op === "workspace.prepare")
         return prepareDesktopWorkspace(request);
       if (desktopWorkspaceOperations.has(request?.op))
@@ -1085,6 +1121,21 @@ async function start(): Promise<void> {
       )
         throw new Error("Untrusted renderer request");
     };
+    ipcMain.handle(
+      "cod:review-completion-ready",
+      async (event, challenge: unknown, ready: unknown) => {
+        requireShellRenderer(event);
+        if (typeof challenge !== "string" || typeof ready !== "boolean")
+          throw new Error("Invalid Review editor response");
+        await reviewEditorChecks.acknowledge(
+          challenge,
+          ready,
+          () =>
+            event.sender === mainWindow?.webContents &&
+            !event.sender.isDestroyed(),
+        );
+      },
+    );
     ipcMain.handle("cod:release-update-open", async (event) => {
       requireShellRenderer(event);
       await openReleaseUpdate();
@@ -1457,11 +1508,16 @@ async function start(): Promise<void> {
       ) {
         throw new Error("Operation rejected from an untrusted renderer");
       }
+      if (
+        reviewChatCompletionEnabled() &&
+        (request.op === "conversation.send" || request.op === "review.rendered")
+      )
+        requireShellRenderer(event);
       const tracked = request.op === "pane.close";
       const started = Date.now();
       if (tracked) runtimeJournal?.record("close-tab-request");
       try {
-        const result = await displayCommand(request);
+        const result = await displayCommand(request, true);
         if (tracked)
           runtimeJournal?.record("close-tab-result", {
             elapsedMs: Date.now() - started,

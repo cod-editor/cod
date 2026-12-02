@@ -11,6 +11,19 @@ export type MessengerAnswer =
   | { kind: "text"; text: string }
   | { kind: "single" | "multiple"; selected: string[]; other?: string };
 
+export interface ReviewApprovalTarget {
+  workspaceId: string;
+  conversationId: string;
+  reviewId: string;
+  roundId: string;
+  snapshotId: string;
+}
+
+export interface ReviewApprovalProof extends ReviewApprovalTarget {
+  questionId: string;
+  approvedAt: string;
+}
+
 export interface MessengerMessage {
   id: string;
   nativeId: string;
@@ -21,6 +34,7 @@ export interface MessengerMessage {
   text: string;
   final: boolean;
   question?: MessengerQuestion;
+  reviewApproval?: ReviewApprovalTarget;
   answer?: {
     value: MessengerAnswer;
     submittedAt: string;
@@ -57,6 +71,17 @@ export interface MessengerMcpConfig {
 }
 export const messengerToolDescription =
   "Send a message to the person using Cod. Optionally ask one question. Set final only when the text gives the outcome and no answer is needed.";
+
+export const messengerReviewApprovalSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "round", "snapshot"],
+  properties: {
+    id: { type: "string", maxLength: 128 },
+    round: { type: "string", maxLength: 128 },
+    snapshot: { type: "string", maxLength: 128 },
+  },
+} as const;
 
 export const messengerToolSchema = {
   type: "object",

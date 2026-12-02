@@ -2350,6 +2350,7 @@ for (const paired of [false, true]) {
         name: "File contents",
         exact: true,
       });
+      await expect(source).toHaveValue(/^# Host material updated\b/);
       await source.fill(
         (await source.inputValue()).replace(
           "Host material updated",
