@@ -1,4 +1,4 @@
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,10 +20,10 @@ function overrideArguments(provider: ProviderId): string[] | undefined {
   }
 }
 
-async function executableAt(candidate: string): Promise<boolean> {
+export async function executableAt(candidate: string): Promise<boolean> {
   try {
     await access(candidate, constants.X_OK);
-    return true;
+    return (await stat(candidate)).isFile();
   } catch {
     return false;
   }

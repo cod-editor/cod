@@ -17,6 +17,13 @@ import {
 
 const sdk = () => import("@anthropic-ai/claude-agent-sdk");
 
+export async function claudeSdkAvailable(): Promise<boolean> {
+  return sdk().then(
+    () => true,
+    () => false,
+  );
+}
+
 function requireClaudeId(id: string): void {
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
     throw new Error("Claude Code session ID must be a UUID");

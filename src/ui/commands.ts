@@ -1,4 +1,5 @@
 import { remoteWorkspaceDialog } from "./remote-workspace";
+import { hostClaudeProblem } from "../remote-workspace/view";
 import {
   uiButton,
   selectField,
@@ -720,11 +721,18 @@ export function createCommands(
     header.className = "picker-search";
     const provider = document.createElement("select");
     provider.setAttribute("aria-label", "Provider");
-    provider.append(
-      new Option("Codex", "codex"),
-      new Option("Kimi", "kimi"),
-      new Option("Claude Code", "claude"),
-    );
+    const host = getState().remoteWorkspace;
+    const remote = host?.ids.includes(workspace.id) ? host : undefined;
+    const claude = new Option("Claude Code", "claude");
+    const claudeProblem = remote && hostClaudeProblem(remote);
+    if (claudeProblem) {
+      claude.disabled = true;
+      claude.title = claudeProblem;
+      provider.setAttribute("aria-description", claudeProblem);
+    }
+    provider.append(new Option("Codex", "codex"));
+    if (!remote) provider.append(new Option("Kimi", "kimi"));
+    provider.append(claude);
     const filter = document.createElement("input");
     filter.setAttribute("aria-label", "Filter sessions");
     filter.placeholder = "Search sessions in all folders…";

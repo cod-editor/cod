@@ -1,4 +1,5 @@
 import type { AppState, OperationRequest } from "../types";
+import type { RemoteWorkspaceView } from "./protocol";
 
 const workspaceOperations = new Set([
   "workspace.focus",
@@ -112,7 +113,26 @@ export function requestBelongsToHost(
   return false;
 }
 
-export function validateRemoteRequest(request: OperationRequest): void {
+export function hostClaudeProblem({
+  alias,
+  claude,
+}: Pick<RemoteWorkspaceView, "alias" | "claude">): string | undefined {
+  switch (claude) {
+    case "ready":
+      return;
+    case "missing-sdk":
+      return `The Claude Code runtime on "${alias}" is incomplete. Reinstall the Cod workspace host there.`;
+    case "missing-cli":
+      return `Claude Code on "${alias}" needs an executable available to the workspace host service.`;
+    default:
+      return `The workspace host on "${alias}" has not reported Claude Code support. Update the host and reconnect.`;
+  }
+}
+
+export function validateRemoteRequest(
+  request: OperationRequest,
+  host: Pick<RemoteWorkspaceView, "alias" | "claude">,
+): void {
   if (
     ![
       workspaceOperations,
@@ -125,12 +145,15 @@ export function validateRemoteRequest(request: OperationRequest): void {
     ].some((operations) => operations.has(request.op))
   )
     throw new Error("This action is unavailable in a Linux workspace");
-  if (
-    request.op.startsWith("conversation.") &&
-    typeof request.provider === "string" &&
-    request.provider !== "codex"
-  )
-    throw new Error("This Linux workspace connection supports Codex");
+  if (!request.op.startsWith("conversation.")) return;
+  const provider = request.provider ?? request.expectedProvider;
+  if (typeof provider !== "string" || provider === "codex") return;
+  if (provider !== "claude")
+    throw new Error(
+      "This Linux workspace connection supports Codex and Claude Code",
+    );
+  const unavailable = hostClaudeProblem(host);
+  if (unavailable) throw new Error(unavailable);
 }
 
 export function combineWorkspaces(
@@ -140,10 +163,11 @@ export function combineWorkspaces(
     alias: string;
     connected: boolean;
     reviewAccess: boolean;
+    claude?: RemoteWorkspaceView["claude"];
     viewing?: string;
   },
 ): AppState {
-  const { state, alias, connected, reviewAccess, viewing } = host;
+  const { state, alias, connected, reviewAccess, claude, viewing } = host;
   const localIds = new Set([
     ...local.workspaces.map(({ id }) => id),
     ...(local.closedWorkspaces ?? []).map(({ workspace }) => workspace.id),
@@ -178,6 +202,7 @@ export function combineWorkspaces(
       alias,
       connected,
       reviewAccess,
+      claude,
       ids: state.workspaces.map((workspace) => workspace.id),
     },
   };

@@ -44,7 +44,9 @@ type EventBody = ProviderEvent extends infer E
   : never;
 type PermissionCallback = NonNullable<Options["canUseTool"]>;
 type PermissionResult = NonNullable<Awaited<ReturnType<PermissionCallback>>>;
-type ActiveTurn = ReturnType<typeof deferred<TurnOutcome>>;
+type ActiveTurn = ReturnType<typeof deferred<TurnOutcome>> & {
+  authenticationFailed?: boolean;
+};
 
 function modelChoice(models: ModelInfo[], value?: string) {
   return (
@@ -490,6 +492,13 @@ export class ClaudeAdapter implements ProviderAdapter {
       return;
     }
     if (event.type === "assistant") {
+      if (
+        this.active &&
+        event.session_id === this.id &&
+        !event.parent_tool_use_id &&
+        event.error === "authentication_failed"
+      )
+        this.active.authenticationFailed = true;
       for (const item of event.message.content) {
         if (item.type === "tool_use" && event.session_id === this.id)
           this.rememberBackgroundTool(item.id, item.name);
@@ -558,7 +567,9 @@ export class ClaudeAdapter implements ProviderAdapter {
       const message =
         event.session_id !== this.id
           ? "Claude Code returned a different native session"
-          : "Claude Code could not complete the turn. Check native authentication and availability.";
+          : active.authenticationFailed
+            ? "Claude Code authentication failed for the account running this session."
+            : "Claude Code could not complete the turn. Check native authentication and availability.";
       this.emit({ type: "error", message });
       active.reject(new Error(message));
       return;

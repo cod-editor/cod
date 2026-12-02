@@ -313,6 +313,7 @@ function displayState(local = operations.snapshot(true)): AppState {
       alias: link.selection.alias,
       connected: link.connected,
       reviewAccess: link.reviewAccess,
+      claude: link.claude,
       viewing: remoteView,
     },
   );
@@ -757,7 +758,10 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
       return openRemoteBrowser(link, request);
     if (canUsePairedDesktop(request) && request.op !== "conversation.send")
       return link.invoke(request);
-    validateRemoteRequest(request);
+    validateRemoteRequest(request, {
+      alias: link.selection.alias,
+      claude: link.claude,
+    });
     if (request.op === "workspace.reopen") {
       const navigation = ++workspaceNavigation;
       const reopened = (await link.invoke(request)) as { id: string };
