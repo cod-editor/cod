@@ -28,6 +28,7 @@ import {
   groupTurnActivity,
   toolCaption,
   compactToolCaption,
+  turnWorkStatus,
 } from "./turn-activity";
 import {
   routeProviderCommand,
@@ -1433,8 +1434,9 @@ export function createConversationViews({
     { workspace: string; contents: ReadonlyMap<string, MessageContent> }
   >();
 
-  let expandedBackground:
-    { conversationId: string; kind: BackgroundActivity["kind"] } | undefined;
+  type ActivityKind = BackgroundActivity["kind"] | "calls";
+  let expandedActivity:
+    { conversationId: string; kind: ActivityKind } | undefined;
 
   async function stopResponse(id: string) {
     if (
@@ -1447,6 +1449,7 @@ export function createConversationViews({
     conversation: import("../types").ConversationState,
     previous?: HTMLElement,
   ) {
+    const workRowFixture = window.cod.messengerWorkRowFixture;
     const old = previous && renderedMessages.get(previous);
     const oldText = new Map<string, HTMLElement>();
     if (previous && old?.workspace === conversation.workspaceId)
@@ -1743,7 +1746,7 @@ export function createConversationViews({
         transcript.append(tool);
       }
     }
-    groupTurnActivity(transcript, conversation);
+    groupTurnActivity(transcript, conversation, workRowFixture);
     const remoteHost = getState().remoteWorkspace;
     const remote = remoteHost?.ids.includes(conversation.workspaceId);
     const setup = remote ? null : integration.offer(conversation.provider);
@@ -2041,25 +2044,31 @@ export function createConversationViews({
       actions.append(modelChoices(conversation));
     const end = document.createElement("span");
     end.className = "composer-end";
+    const activityKind =
+      expandedActivity?.conversationId === conversation.id
+        ? expandedActivity.kind
+        : undefined;
+    const chooseActivity = (kind: ActivityKind | undefined) => {
+      expandedActivity = kind
+        ? { conversationId: conversation.id, kind }
+        : undefined;
+      invalidate();
+    };
     const activity = backgroundActivity(
       conversation.id,
       conversation.backgroundActivities,
-      expandedBackground?.conversationId === conversation.id
-        ? expandedBackground.kind
-        : undefined,
-      (kind) => {
-        expandedBackground = kind
-          ? { conversationId: conversation.id, kind }
-          : undefined;
-        invalidate();
-      },
+      activityKind === "calls" ? undefined : activityKind,
+      chooseActivity,
+      workRowFixture,
     );
-    if (activity) end.append(activity);
-    if (canStopResponse(conversation)) {
+    if (activity && !workRowFixture) end.append(activity);
+    const responding = canStopResponse(conversation);
+    if (responding) {
       const stop = iconButton("stop", "Stop", () => {
         void stopResponse(conversation.id).catch(() => undefined);
       });
       stop.classList.add("embedded");
+      if (workRowFixture) stop.dataset.focusKey = "conversation-stop";
       stop.title = shortcutTitle("chat.stop");
       end.append(stop);
     }
@@ -2089,6 +2098,18 @@ export function createConversationViews({
     bindImages(composer, input, conversation.id);
     const conflict = draftConflict(conversation.id, conversation.paneId);
     if (conflict) body.append(conflict);
+    if (workRowFixture && (responding || activity)) {
+      const workRow = document.createElement("div");
+      workRow.className = "chat-work-row";
+      if (responding)
+        workRow.append(
+          turnWorkStatus(conversation, activityKind === "calls", () => {
+            chooseActivity(activityKind === "calls" ? undefined : "calls");
+          }),
+        );
+      if (activity) workRow.append(activity);
+      body.append(workRow);
+    }
     body.append(composer);
     return { body, contents, retained };
   }
@@ -2552,18 +2573,20 @@ export function createConversationViews({
     reconcile() {
       reconcile();
       if (
-        expandedBackground &&
+        expandedActivity &&
         !getState().conversations.some(
           (item) =>
-            item.id === expandedBackground?.conversationId &&
-            item.backgroundActivities?.some(
-              (activity) =>
-                activity.kind === expandedBackground?.kind &&
-                isRunningActivity(activity),
-            ),
+            item.id === expandedActivity?.conversationId &&
+            (expandedActivity.kind === "calls"
+              ? canStopResponse(item)
+              : item.backgroundActivities?.some(
+                  (activity) =>
+                    activity.kind === expandedActivity?.kind &&
+                    isRunningActivity(activity),
+                )),
         )
       )
-        expandedBackground = undefined;
+        expandedActivity = undefined;
       for (const paneId of draftModels.keys())
         if (
           !getState().workspaces.some((workspace) =>

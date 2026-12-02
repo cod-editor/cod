@@ -406,6 +406,7 @@ export interface OperationRequest {
 }
 
 export interface CodBridge {
+  readonly messengerWorkRowFixture: boolean;
   onReleaseUpdate(
     callback: (
       notice: import("./release-update").ReleaseUpdateNotice | null,

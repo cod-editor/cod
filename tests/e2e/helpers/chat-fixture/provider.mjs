@@ -1307,7 +1307,7 @@ function receive(message, external = false) {
     const tool = {
       id: `fixture-tool-${active.turnId}`,
       type: "commandExecution",
-      command: "echo invented-tool",
+      command: configuration().foregroundCommand ?? "echo invented-tool",
       status: "inProgress",
     };
     active.turn.items.push(tool);

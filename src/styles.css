@@ -2572,6 +2572,62 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   overflow: visible;
 }
 
+.chat-work-row {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  width: calc(100% - 40px);
+  max-width: var(--chat-max-width);
+  min-height: var(--control-height);
+  margin: 0 auto var(--space-1);
+  padding-inline: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--font-small);
+}
+
+.chat-work-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.chat-work-status > [role="status"],
+.chat-work-calls-trigger {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-work-clock {
+  width: 7ch;
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-work-row .composer-background {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-work-row .composer-background-trigger {
+  min-width: 8ch;
+  white-space: nowrap;
+}
+
+.chat-work-calls {
+  inset-inline: var(--space-2) auto;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--space-2));
+}
+
+.chat-work-calls code {
+  white-space: pre-wrap;
+}
+
 .connection-options {
   margin-block-start: var(--space-3);
 }
