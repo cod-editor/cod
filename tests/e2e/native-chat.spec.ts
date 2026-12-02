@@ -8277,3 +8277,176 @@ test("Codex async question reconciles a missing live echo without retry", async 
     after.messages.flatMap(({ text }) => questionAnswers(text)),
   ).toHaveLength(1);
 });
+
+test("Messenger recovers one proven unaccepted post after reconnect", async () => {
+  test.setTimeout(60_000);
+  await shell.stop();
+  shell.environment.COD_TEST_MESSENGER_POSTS = "1";
+  await shell.start();
+
+  async function park(steering: "unsupported" | "silent", followup: string) {
+    await shell.configure({ codex: { steering } });
+    const workspace = await shell.create(followup);
+    const chat = await shell.newChat(workspace, "codex");
+    const input = () =>
+      shell
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    const bubble = () =>
+      transcript(chat)
+        .locator(".chat-message.user")
+        .filter({ hasText: followup });
+    await input().fill("Invented active task [hold]");
+    await input().press("Enter");
+    await expect(transcript(chat)).toContainText(
+      "STREAM Invented active task [hold]",
+    );
+    await input().fill(followup);
+    await input().press("Enter");
+    await expect(input()).toHaveValue("");
+    await expect(bubble()).toHaveCount(1);
+    const saved = () =>
+      readWorkspaceState(shell.data).conversations.find(
+        ({ id }) => id === chat.id,
+      )?.queuedMessages?.[0];
+    const expected = steering === "unsupported" ? "queued" : "sending";
+    await expect.poll(() => saved()?.status).toBe(expected);
+    const post = saved()!.post!;
+    expect(post.id).toBe(saved()!.id);
+    expect(saved()?.resumeAfterReconnect).toEqual(
+      steering === "unsupported"
+        ? { workspaceId: workspace, nativeId: chat.nativeId }
+        : undefined,
+    );
+    await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+    await expect(bubble().locator("time")).toHaveAttribute(
+      "datetime",
+      post.postedAt,
+    );
+    expect(
+      (await shell.records())
+        .filter(
+          ({ message }) =>
+            message?.method === "turn/steer" &&
+            message.params?.threadId === chat.nativeId,
+        )
+        .map(({ message }) => message?.params?.clientUserMessageId),
+    ).toEqual([post.id]);
+    return { chat, bubble, input, post, workspace };
+  }
+
+  const known = await park("unsupported", "Invented confirmed unaccepted post");
+  const stopped = await park(
+    "unsupported",
+    "Invented deliberately paused post",
+  );
+  await shell.cli("conversation", "interrupt", "--id", stopped.chat.id);
+  await expect.poll(() => status(stopped.chat.id)).toBe("ready");
+  const paused = await inspectQueuedChat(stopped.chat.id);
+  expect(paused.queuePaused).toBe(true);
+  expect(paused.queuedMessages?.[0]?.resumeAfterReconnect).toBeUndefined();
+  const moved = await park(
+    "unsupported",
+    "Invented post with a different recovery scope",
+  );
+  const unknown = await park("silent", "Invented post with unverified receipt");
+  const prompts = async (id: string) =>
+    (await shell.prompts()).filter(
+      ({ message }) =>
+        message?.method === "turn/start" && message.params?.threadId === id,
+    );
+  for (const fixture of [known, stopped, moved, unknown])
+    expect(await prompts(fixture.chat.nativeId)).toHaveLength(1);
+
+  await unknown.input().fill("Invented separate unsent draft");
+  await expect
+    .poll(
+      () =>
+        readWorkspaceState(shell.data).workspaces.find(
+          ({ id }) => id === unknown.workspace,
+        )?.chatDrafts?.[unknown.chat.paneId]?.text,
+    )
+    .toBe("Invented separate unsent draft");
+  await shell.stop();
+
+  const saved = readWorkspaceState(shell.data);
+  const wrongScope = saved.conversations.find(
+    ({ id }) => id === moved.chat.id,
+  )!;
+  wrongScope.queuedMessages![0]!.resumeAfterReconnect!.nativeId =
+    known.chat.nativeId;
+  writeWorkspaceState(shell.data, saved);
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", known.chat.id);
+  await expect(transcript(known.chat)).toContainText(
+    "DONE Invented confirmed unaccepted post",
+  );
+  await expect.poll(() => status(known.chat.id)).toBe("ready");
+  await expect(known.bubble()).toHaveCount(1);
+  await expect(known.bubble().locator("time")).toHaveAttribute(
+    "datetime",
+    known.post.postedAt,
+  );
+  const resolved = await inspectQueuedChat(known.chat.id);
+  expect(
+    resolved.messages.filter(({ post }) => post?.id === known.post.id),
+  ).toHaveLength(1);
+  expect(resolved.queuedMessages ?? []).toHaveLength(0);
+  expect(await prompts(known.chat.nativeId)).toHaveLength(2);
+
+  for (const [fixture, expected] of [
+    [stopped, "queued"],
+    [moved, "queued"],
+    [unknown, "uncertain"],
+  ] as const) {
+    await shell.cli("conversation", "show", "--id", fixture.chat.id);
+    await expect(fixture.bubble()).toHaveCount(1);
+    await expect(fixture.bubble().locator("time")).toHaveAttribute(
+      "datetime",
+      fixture.post.postedAt,
+    );
+    const restored = await inspectQueuedChat(fixture.chat.id);
+    expect(restored.nativeId).toBe(fixture.chat.nativeId);
+    expect(restored.queuePaused).toBe(true);
+    expect(restored.queuedMessages).toMatchObject([
+      { id: fixture.post.id, post: fixture.post, status: expected },
+    ]);
+    expect(!!restored.queuedMessages?.[0]?.steering).toBe(
+      expected === "uncertain",
+    );
+    expect(await prompts(fixture.chat.nativeId)).toHaveLength(1);
+  }
+
+  const blocked = await shell.raw(
+    "conversation",
+    "queue-resume",
+    "--id",
+    unknown.chat.id,
+  );
+  expect(blocked.code).not.toBe(0);
+  expect(blocked.stderr).toContain("uncertain");
+  const receipt = await shell.page.evaluate(
+    ({ id, messageId }) =>
+      window.cod.invoke({ op: "conversation.check-steer", id, messageId }),
+    { id: unknown.chat.id, messageId: unknown.post.id },
+  );
+  expect(receipt).toEqual({ status: "delivered" });
+  await expect(unknown.bubble()).toHaveCount(1);
+  expect(
+    (await inspectQueuedChat(unknown.chat.id)).messages.filter(
+      ({ post }) => post?.id === unknown.post.id,
+    ),
+  ).toHaveLength(1);
+  await expect(unknown.input()).toHaveValue("Invented separate unsent draft");
+  expect(await prompts(unknown.chat.nativeId)).toHaveLength(1);
+
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", known.chat.id);
+  await expect(known.bubble()).toHaveCount(1);
+  await expect(known.bubble().locator("time")).toHaveAttribute(
+    "datetime",
+    known.post.postedAt,
+  );
+  expect(await prompts(known.chat.nativeId)).toHaveLength(2);
+});

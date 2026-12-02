@@ -118,6 +118,69 @@ export class ConversationApplicationService {
     // Let native completion handlers release their active turn first.
     setTimeout(() => void this.drainQueue(id), 0);
   }
+  private parkedCodexPost(
+    conversation: ConversationState,
+  ): QueuedMessage | undefined {
+    const message = conversation.queuedMessages?.[0];
+    const scope = message?.resumeAfterReconnect;
+    if (
+      process.env.COD_TEST_MESSENGER_POSTS === "1" &&
+      conversation.provider === "codex" &&
+      conversation.queuedMessages?.length === 1 &&
+      message?.status === "queued" &&
+      message.post?.id === message.id &&
+      !message.steering &&
+      !message.editing &&
+      !conversation.detachedOwner &&
+      !conversation.handoffTerminalId &&
+      !conversation.transfer &&
+      !conversation.pendingPermissions.length &&
+      scope?.workspaceId === conversation.workspaceId &&
+      scope?.nativeId === conversation.nativeId &&
+      this.store.data.workspaces.some(
+        ({ id, panes }) =>
+          id === scope.workspaceId &&
+          panes.some(
+            (pane) =>
+              pane.kind === "conversation" &&
+              pane.conversationId === conversation.id,
+          ),
+      )
+    )
+      return message;
+  }
+
+  private async resumeParkedCodexPost(
+    conversation: ConversationState,
+    message: QueuedMessage,
+  ): Promise<void> {
+    const stillParked = () =>
+      !this.store.closing &&
+      this.isCurrent(conversation) &&
+      this.parkedCodexPost(conversation) === message;
+    if (!stillParked()) return;
+    try {
+      const controller = await this.ensureController(conversation);
+      const resume = await this.store.change(() => {
+        if (
+          !stillParked() ||
+          !conversation.queuePaused ||
+          conversation.status !== "ready" ||
+          this.isActive(conversation.id) ||
+          this.controllers.get(conversation.id) !== controller ||
+          controller instanceof DetachedProviderAdapter ||
+          controller.activeTurnIdentity()
+        )
+          return false;
+        conversation.queuePaused = false;
+        return true;
+      });
+      if (resume) this.scheduleQueue(conversation.id);
+    } catch {
+      // Binding did not prove a usable owner. Leave the post paused.
+    }
+  }
+
   async enqueuePageResponse(
     response: BoundSubmission,
     hostForm = false,
@@ -270,6 +333,7 @@ export class ConversationApplicationService {
       const admitted = await this.store.change(() => {
         if (!canAdmit()) return false;
         message.status = "sending";
+        delete message.resumeAfterReconnect;
         if (message.pageId)
           this.updatePageResponse(
             conversation,
@@ -2276,6 +2340,14 @@ export class ConversationApplicationService {
             this.clearSteeredDraft(conversation, message, writer);
             delete message.steering;
             message.status = "queued";
+            if (
+              !(adapter instanceof DetachedProviderAdapter) &&
+              !conversation.pendingPermissions.length
+            )
+              message.resumeAfterReconnect = {
+                workspaceId: conversation.workspaceId,
+                nativeId: conversation.nativeId,
+              };
             return {
               id: conversation.id,
               status: "queued",
@@ -2750,6 +2822,15 @@ export class ConversationApplicationService {
     const adapter = this.controllers.get(id);
     if (!adapter)
       throw new Error("Conversation has no running provider controller");
+    const parked = conversation.queuedMessages?.filter(
+      ({ resumeAfterReconnect }) => resumeAfterReconnect,
+    );
+    if (parked?.length)
+      await this.store.change(() => {
+        this.assertCurrent(conversation);
+        conversation.queuePaused = true;
+        for (const message of parked) delete message.resumeAfterReconnect;
+      });
     await adapter.cancel();
     return { id: conversation.id };
   }
@@ -3560,6 +3641,7 @@ export class ConversationApplicationService {
                   : this.validateImages(request.images);
               if (!text.trim() && !images?.length)
                 throw new Error("Message must not be blank");
+              delete message.resumeAfterReconnect;
               message.text = text;
               message.editing = request.editing === true;
               message.images = images;
@@ -3649,6 +3731,9 @@ export class ConversationApplicationService {
         const active =
           ["starting", "working", "waiting"].includes(conversation.status) ||
           hasRunningBackground(conversation);
+        const parked = conversation.queuePaused
+          ? undefined
+          : this.parkedCodexPost(conversation);
         if (conversation.queuedMessages?.length) {
           conversation.queuePaused = true;
           for (const message of conversation.queuedMessages)
@@ -3761,6 +3846,11 @@ export class ConversationApplicationService {
               : "Turn interrupted by app shutdown; send explicitly to resume.";
           this.addApplicationMessage(conversation, conversation.error);
         }
+        if (parked)
+          setTimeout(
+            () => void this.resumeParkedCodexPost(conversation, parked),
+            0,
+          );
       }),
     );
   }
