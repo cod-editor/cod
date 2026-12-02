@@ -2102,6 +2102,137 @@ test("Diff review highlights Java source while preserving line text and comment 
   await expect(plainText.locator("span")).toHaveCount(0);
 });
 
+test("Git Review has a snapshot file tree independent from workspace files", async ({}, info) => {
+  const workspace = await shell.create("Separate review and workspace trees");
+  const folder = shell.folders[0];
+  const changed = path.join(folder, "app.txt");
+  const unchanged = path.join(folder, "readme.txt");
+  const nested = path.join(folder, "transport", "retry");
+  const nestedFile = path.join(nested, "policy.txt");
+  await mkdir(nested, { recursive: true });
+  await writeFile(changed, "Original setting\n");
+  await writeFile(unchanged, "Saved guide\n");
+  await writeFile(nestedFile, "Original retry\n");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: folder,
+      stdio: "pipe",
+      env: {
+        ...process.env,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_AUTHOR_NAME: "Fixture",
+        GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+        GIT_COMMITTER_NAME: "Fixture",
+        GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+      },
+    });
+  git("init");
+  git("add", "--all");
+  git("commit", "-m", "Invented tree baseline");
+  await writeFile(changed, "Reviewed setting\n");
+  await writeFile(nestedFile, "Reviewed retry\n");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    folder,
+  );
+  const origin = await shell.newChat(workspace, "codex");
+  const review = await shell.cli<Opened>(
+    "review",
+    "open-diff",
+    "--workspace",
+    workspace,
+    "--repo-root",
+    folder,
+    "--conversation",
+    origin.id,
+  );
+  await writeFile(unchanged, "Live workspace guide\n");
+  const host = pane(review);
+  const mode = host.getByLabel("Review file filter");
+  const tree = host.getByRole("tree", { name: "Review files" });
+  const toggle = host.getByRole("button", {
+    name: "Review files",
+    exact: true,
+  });
+  const workspaceTree = shell.page.getByRole("tree", { name: "File tree" });
+  const content = host.getByRole("region", { name: "Review content" });
+  const folderRow = tree.getByRole("treeitem", {
+    name: "transport",
+    exact: true,
+  });
+  await expect(mode).toHaveValue("changed");
+  await expect(tree.getByRole("treeitem", { name: "readme.txt" })).toHaveCount(
+    0,
+  );
+  // The chosen file may reveal its branch automatically. Collapse it to check
+  // the containing folder status independent of its rendered descendants.
+  if ((await folderRow.getAttribute("aria-expanded")) === "true")
+    await folderRow.click();
+  await expect(folderRow).toHaveAttribute("aria-expanded", "false");
+  await expect(folderRow).toHaveAccessibleDescription("Contains changed files");
+  await shell.page.screenshot({
+    path: info.outputPath("review-dedicated-tree-changed.png"),
+  });
+
+  await mode.selectOption("all");
+  await tree.getByRole("treeitem", { name: "readme.txt", exact: true }).click();
+  await expect(
+    content.getByRole("button", { name: /New line 1 .*readme\.txt/ }),
+  ).toHaveText(/Saved guide/);
+  await mode.selectOption("changed");
+  await expect(tree.getByRole("treeitem", { name: "readme.txt" })).toHaveCount(
+    0,
+  );
+  await expect(
+    content.getByRole("button", { name: /New line 1 .*readme\.txt/ }),
+  ).toHaveText(/Saved guide/);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(tree).toBeHidden();
+  await host.getByRole("button", { name: "Previous change" }).click();
+  await expect(
+    content.getByRole("heading", { name: "app.txt", exact: true }),
+  ).toBeVisible();
+
+  await shell.page
+    .getByRole("button", { name: "Toggle files", exact: true })
+    .click();
+  await expect(workspaceTree).toBeVisible();
+  await workspaceTree
+    .getByRole("treeitem", { name: "readme.txt", exact: true })
+    .click();
+  await expect(
+    shell.page
+      .getByRole("region", { name: "File pane readme.txt" })
+      .locator(".file-editor"),
+  ).toHaveValue("Live workspace guide\n");
+  await shell.page
+    .locator(`[role=tab][data-tab-id="${review.paneId}"]`)
+    .click();
+  await expect(
+    content.getByRole("heading", { name: "app.txt", exact: true }),
+  ).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(tree).toBeVisible();
+  await expect(workspaceTree).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("review-separate-trees.png"),
+  });
+  expect(
+    new Set(
+      await shell.page
+        .locator('[role="group"][id^="file-group-"]')
+        .evaluateAll((groups) => groups.map((group) => group.id)),
+    ).size,
+  ).toBe(await shell.page.locator('[role="group"][id^="file-group-"]').count());
+});
+
 test("Whole-file Git review uses frozen contents and sends changed and unchanged anchors together", async ({}, info) => {
   const workspace = await shell.create("Whole-file review");
   const folder = shell.folders[0];
@@ -2175,10 +2306,12 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   await expect(file("aaa.js")).toHaveAttribute("aria-selected", "true");
   await expect(line("src/aaa.js", 25)).toHaveText(/retained line 25/);
   await expect(line("src/aaa.js", 3)).toHaveText(/savedChange = 43/);
+  await expect(file("bbb.js")).toHaveCount(0);
   await file("aaa.js").focus();
   await shell.page.screenshot({
     path: info.outputPath("whole-git-review-changed.png"),
   });
+  await host.getByLabel("Review file filter").selectOption("all");
   const add = async (target: Locator, body: string) => {
     await target.focus();
     await shell.page.keyboard.press(`${modifier}+Shift+M`);

@@ -23,7 +23,7 @@ import type { AppState, ReviewSummary } from "./types";
 import type { Invoke } from "./ui/contracts";
 import type { ReviewService } from "./reviews/index";
 import type { ReviewedGitFile } from "./reviews/git-source";
-import type { ReviewFilesSource } from "./ui/files";
+import { FileTree, type ReviewFilesSource } from "./ui/files";
 type Detail = Awaited<ReturnType<ReviewService["detail"]>>;
 type Range = import("./reviews/snapshots").Range;
 type Submission = NonNullable<Detail["rounds"][number]["submission"]>;
@@ -63,10 +63,6 @@ function fileTreeOrder(left: string, right: string): number {
 }
 
 const updates = new WeakMap<HTMLElement, (state: AppState) => void>();
-const fileTrees = new WeakMap<HTMLElement, ReviewFilesSource>();
-export function reviewFileTree(element?: HTMLElement | null) {
-  if (element) return fileTrees.get(element);
-}
 export function updateReview(element: HTMLElement, state: AppState) {
   updates.get(element)?.(state);
 }
@@ -75,7 +71,6 @@ export function reviewPane(
   paneId: string,
   initial: AppState,
   invoke: Invoke,
-  filesChanged: (source: ReviewFilesSource) => void,
   openLink: (document: string, href: string) => void,
 ): HTMLElement {
   const host = document.createElement("div");
@@ -165,7 +160,7 @@ export function reviewPane(
     jump = point && { ...point, focus };
     changeIndex = point ? navigation.indexOf(point) : -1;
     draw();
-    if (!point) host.scrollTop = 0;
+    if (!point) sourceArea.scrollTop = 0;
   }
   function adjacentChange(direction: 1 | -1): Change | undefined {
     if (changeIndex >= 0) return navigation[changeIndex + direction];
@@ -195,6 +190,49 @@ export function reviewPane(
     delivery = region("Delivery status"),
     changes = region("Document changes"),
     status = document.createElement("div");
+  const workbench = document.createElement("div");
+  workbench.className = "review-workbench";
+  const sourceArea = document.createElement("div");
+  sourceArea.className = "review-source-area";
+  const filesPanel = document.createElement("aside");
+  filesPanel.className = "review-files-panel";
+  filesPanel.id = `review-files-${paneId}`;
+  filesPanel.hidden = true;
+  const filesMode = select("Review file filter");
+  filesMode.append(
+    new Option("Changed files", "changed"),
+    new Option("All files", "all"),
+  );
+  const filesList = document.createElement("div");
+  filesList.className = "review-files-list";
+  const filesTree = new FileTree(filesList, invoke);
+  let reviewFiles: ReviewFilesSource | undefined;
+  let filesOpen = true;
+  function updateReviewTree() {
+    const source = reviewFiles;
+    if (!source || !filesOpen) return;
+    const changedOnly = filesMode.value === "changed";
+    filesTree.update(undefined, {
+      ...source,
+      key: JSON.stringify([source.key, filesMode.value]),
+      list: async (path) => {
+        const entries = await source.list(path);
+        return changedOnly
+          ? entries.filter(
+              (entry) =>
+                source.changes.has(entry.path) ||
+                source.changedFolders.has(entry.path),
+            )
+          : entries;
+      },
+    });
+  }
+  filesMode.onchange = updateReviewTree;
+  const treeControls = toolbar(selectField(filesMode));
+  treeControls.classList.add("review-files-controls");
+  filesPanel.append(treeControls, filesList);
+  const sourceViewport = () =>
+    host.hasAttribute("data-git-review") ? sourceArea : host;
   status.setAttribute("role", "status");
   content.className = "review-content";
   const deliveryText = document.createElement("p");
@@ -590,6 +628,14 @@ export function reviewPane(
   controls.append(more, previewButton, submit);
   const gitControls = document.createElement("div");
   gitControls.className = "review-change-controls";
+  const toggleReviewFiles = iconButton("folder", "Review files", () => {
+    filesOpen = !filesOpen;
+    filesPanel.hidden = !filesOpen;
+    toggleReviewFiles.setAttribute("aria-expanded", String(filesOpen));
+    updateReviewTree();
+  });
+  toggleReviewFiles.setAttribute("aria-controls", filesPanel.id);
+  toggleReviewFiles.setAttribute("aria-expanded", String(filesOpen));
   const previousChange = iconButton("chevron", "Previous change", () =>
     stepChange(-1),
   );
@@ -617,9 +663,17 @@ export function reviewPane(
     if (first) showGitFile(first.file, first);
   });
   const position = document.createElement("span");
-  gitControls.append(previousChange, position, nextChange, firstChange);
+  gitControls.append(
+    toggleReviewFiles,
+    previousChange,
+    position,
+    nextChange,
+    firstChange,
+  );
   header.append(context, gitControls, controls, delivery);
-  host.append(header, status, content, form, comments, feedback, changes);
+  sourceArea.append(status, content, form, comments, feedback, changes);
+  workbench.append(filesPanel, sourceArea);
+  host.append(header, workbench);
   function chooseRound(roundId: string) {
     selectedRound = roundId;
     selection = end = 0;
@@ -641,7 +695,7 @@ export function reviewPane(
     const focusedSource = focused?.matches(
       ".review-source-editor, .review-markdown",
     );
-    const { scrollTop, scrollLeft } = host;
+    const { scrollTop, scrollLeft } = sourceViewport();
     const round =
       detail.rounds.find((r) => r.id === selectedRound) ??
       detail.rounds.at(-1)!;
@@ -662,6 +716,7 @@ export function reviewPane(
     const snapshot = detail.snapshots[round.snapshotId];
     gitControls.hidden = detail.target.kind !== "diff";
     host.toggleAttribute("data-git-review", !gitControls.hidden);
+    filesPanel.hidden = gitControls.hidden || !filesOpen;
     const gitHunks =
       detail.target.kind === "diff" ? diffHunks(snapshot.text) : [];
     if (detail.target.kind === "diff") {
@@ -739,13 +794,20 @@ export function reviewPane(
         gitFile = undefined;
       }
       const changes = new Map<string, string>();
+      const changedFolders = new Set<string>();
       for (const { oldPath, newPath } of snapshot.files) {
         const path = newPath ?? oldPath;
-        if (path)
-          changes.set(
-            path,
-            !oldPath ? "A" : !newPath ? "D" : oldPath === newPath ? "M" : "R",
-          );
+        if (!path) continue;
+        changes.set(
+          path,
+          !oldPath ? "A" : !newPath ? "D" : oldPath === newPath ? "M" : "R",
+        );
+        let parent = path.slice(0, path.lastIndexOf("/")) || "/";
+        while (parent.length >= root.length && !changedFolders.has(parent)) {
+          changedFolders.add(parent);
+          if (parent === root) break;
+          parent = parent.slice(0, parent.lastIndexOf("/")) || "/";
+        }
       }
       const commentsByFile = new Map<string, number>();
       for (const comment of round.comments) {
@@ -754,11 +816,12 @@ export function reviewPane(
             ?.newPath ?? comment.anchor.path;
         commentsByFile.set(path, (commentsByFile.get(path) ?? 0) + 1);
       }
-      const files: ReviewFilesSource = {
+      reviewFiles = {
         key: JSON.stringify([id, round.id, snapshot.id]),
         root,
         selected: gitPath,
         changes,
+        changedFolders,
         comments: commentsByFile,
         list: (path) =>
           invoke(
@@ -768,8 +831,7 @@ export function reviewPane(
           ),
         select: (path) => showGitFile(path),
       };
-      fileTrees.set(host, files);
-      filesChanged(files);
+      updateReviewTree();
       position.textContent =
         changeIndex >= 0 ? `${changeIndex + 1}/${navigation.length}` : "—";
       previousChange.disabled = !adjacentChange(-1);
@@ -1080,7 +1142,9 @@ export function reviewPane(
           content.append(
             labelPart(
               gitError ||
-                (gitPath ? "Loading saved source…" : "Choose a file in Files"),
+                (gitPath
+                  ? "Loading saved source…"
+                  : "Choose a file in Review files"),
             ),
           );
       }
@@ -1295,8 +1359,8 @@ export function reviewPane(
         target.focus({ preventScroll: true });
       else if (focusedSource) documentView?.focus(textRange);
     }
-    host.scrollTop = scrollTop;
-    host.scrollLeft = scrollLeft;
+    sourceViewport().scrollTop = scrollTop;
+    sourceViewport().scrollLeft = scrollLeft;
   }
   async function reload() {
     const generation = ++loading;
@@ -1419,6 +1483,7 @@ export function reviewPane(
       clearTimeout(diskTimer);
       documentView?.clearAnnotations();
       documentView?.dispose();
+      filesTree.dispose();
       document.removeEventListener("cod:keymap-changed", updateShortcutTitles);
       updates.delete(host);
     },

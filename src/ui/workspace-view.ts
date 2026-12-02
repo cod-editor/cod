@@ -1,7 +1,7 @@
 import { webLinkMenu } from "./web-links";
 import { localFileAddress } from "../browser/address";
 import { actionButton as paneButton } from "./action-feedback";
-import { reviewFileTree, reviewPane, updateReview } from "../review-pane";
+import { reviewPane, updateReview } from "../review-pane";
 import { previewPane, diffPane } from "../resource-panes";
 import type { AppState, WorkspaceState, PaneState } from "../types";
 import type { Invoke } from "./contracts";
@@ -232,16 +232,7 @@ export function createWorkspaceView(
         const content = layout.render(workspace);
         if (panes.firstElementChild !== content) panes.replaceChildren(content);
       }
-      projects.update(
-        workspace,
-        selected?.kind === "review"
-          ? reviewFileTree(
-              resourcePanes
-                .get(selected.id)
-                ?.querySelector<HTMLElement>(".review-body"),
-            )
-          : undefined,
-      );
+      projects.update(workspace);
       if (reveal && previous && selected && record)
         showBrowserReveal(selected.id, record.url, reveal, previous);
       const chat =
@@ -399,14 +390,6 @@ export function createWorkspaceView(
           pane.id,
           getState(),
           invoke,
-          (files) => {
-            const state = getState();
-            const active = state.workspaces.find(
-              (item) => item.id === state.activeWorkspaceId,
-            );
-            if (active?.id === workspace.id && active.activePaneId === pane.id)
-              projects.update(active, files);
-          },
           (document, href) =>
             openMarkdownReference(workspace.id, document, href),
         );
