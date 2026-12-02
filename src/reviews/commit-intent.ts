@@ -12,6 +12,7 @@ export interface ReviewCommitIntent {
 export const reviewChatCompletionVariable =
   "COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION";
 export const reviewChatCompletionEnabled = () =>
+  typeof process !== "undefined" &&
   process.env[reviewChatCompletionVariable] === "1";
 
 export interface ReviewCommitAdmission extends ReviewCommitIntent {
