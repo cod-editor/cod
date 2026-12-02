@@ -1180,6 +1180,28 @@ dialog .form-field {
   margin: var(--space-1) 0 0;
   white-space: pre-wrap;
 }
+.review-inline-git-comment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--space-2);
+}
+.review-inline-git-comment > :is(blockquote, p) {
+  grid-column: 1;
+}
+.review-inline-git-comment > .icon-button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.review-inline-git-comment.editable > p {
+  cursor: text;
+}
+.review-git-text {
+  user-select: text;
+}
+::highlight(cod-review-git-anchor) {
+  background-color: color-mix(in srgb, var(--focus) 42%, transparent);
+}
 .review-annotation blockquote {
   margin: var(--space-1) 0 0;
   padding-inline-start: var(--space-2);

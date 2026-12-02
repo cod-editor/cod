@@ -12,6 +12,7 @@ import {
   dialogSurface,
 } from "./ui-kit";
 import { reviewDocument } from "./ui/review-document";
+import { reviewTextPoint } from "./ui/review-source";
 import { formatBinding } from "./keyboard";
 import {
   isReviewCommentSave,
@@ -148,6 +149,9 @@ export function reviewPane(
     gitError = "",
     changeIndex = -1,
     lastGitRound = "";
+  let deletingGitComment:
+    | { id: string; roundId: string; anchor: Range; focused: Element }
+    | undefined;
   type Change = { file: string; line: number; side: "old" | "new" };
   type ChangeFocus = { signal: AbortSignal; origin: Element | null };
   let navigation: Change[] = [],
@@ -324,6 +328,7 @@ export function reviewPane(
   const roundSelect = select("Round");
   const form = document.createElement("div"),
     formHeading = document.createElement("div"),
+    gitDraftQuote = document.createElement("blockquote"),
     input = document.createElement("textarea");
   formHeading.className = "review-comment-heading";
   input.setAttribute("aria-label", "Comment");
@@ -332,6 +337,7 @@ export function reviewPane(
   const save = button("Save comment", async () => {
     if (!detail || staleEditor || savingComment) return;
     savingComment = true;
+    const edited = editing;
     let restoreSelection = form.contains(document.activeElement);
     const movedFocus = (event: FocusEvent) => {
       if (
@@ -359,13 +365,25 @@ export function reviewPane(
       editing = undefined;
       input.value = "";
       await reload();
-      if (restoreSelection) focusSelection();
+      if (restoreSelection && !focusGitComment(edited)) focusSelection();
       status.textContent = "";
     } finally {
       document.removeEventListener("focusin", movedFocus, true);
       savingComment = false;
     }
   });
+  const cancel = button("Cancel comment", () => {
+    const edited = editing;
+    forget();
+    editing = undefined;
+    form.hidden = true;
+    shownError = false;
+    status.textContent = "";
+    draw();
+    if (!focusGitComment(edited)) focusSelection();
+  });
+  cancel.setAttribute("aria-label", "Cancel comment");
+  save.setAttribute("aria-label", "Save comment");
   const saveShortcut = formatBinding(
     { code: "Enter", mod: true, surfaces: ["review"] },
     keyboardPlatform,
@@ -381,21 +399,7 @@ export function reviewPane(
     event.stopPropagation();
     if (!event.repeat) save.click();
   });
-  form.append(
-    formHeading,
-    input,
-    actionRow(
-      button("Cancel comment", () => {
-        forget();
-        form.hidden = true;
-        shownError = false;
-        status.textContent = "";
-        draw();
-        focusSelection();
-      }),
-      save,
-    ),
-  );
+  form.append(formHeading, input, actionRow(cancel, save));
   input.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !event.isComposing) {
       event.preventDefault();
@@ -454,7 +458,9 @@ export function reviewPane(
     save.disabled = false;
     restored = true;
     remember(
-      documentView ? textRange : (existingComment?.anchor ?? selectedRange()),
+      documentView
+        ? textRange
+        : (existingComment?.anchor ?? anchor ?? selectedRange()),
     );
     form.hidden = false;
     formHeading.textContent = editing ? "Edit comment" : "Add comment";
@@ -468,7 +474,7 @@ export function reviewPane(
               .comments.find((c) => c.id === commentId)!.anchor
           : selectedRange(),
       );
-    else buttons[end]?.after(form);
+    else draw();
     input.focus();
   }
   input.addEventListener("input", () => {
@@ -486,6 +492,15 @@ export function reviewPane(
     line.focus({ preventScroll: true });
     delete line.dataset.rangeMove;
   }
+  function focusGitComment(commentId?: string) {
+    if (!commentId) return false;
+    const item = host.querySelector<HTMLElement>(
+      `.review-inline-git-comment[data-comment-id="${CSS.escape(commentId)}"]`,
+    );
+    if (!item) return false;
+    item.focus({ preventScroll: true });
+    return true;
+  }
   function selectedRange(): Range {
     if (documentView) {
       const range = textRange ?? documentView.capture();
@@ -493,6 +508,8 @@ export function reviewPane(
       return range;
     }
     if (diffAnchors.length) {
+      const fragment = captureGitSelection();
+      if (fragment) return fragment;
       let rows = diffAnchors.slice(
         Math.min(selection, end),
         Math.max(selection, end) + 1,
@@ -522,6 +539,103 @@ export function reviewPane(
     if (!a || !b || a.path !== b.path || a.side !== b.side)
       throw new Error("Select lines on the same file and side");
     return { ...a, endLine: b.endLine };
+  }
+  function gitAnchorIndex(anchor: Range) {
+    const side = anchor.side;
+    return side
+      ? diffAnchors.findIndex(
+          (row) =>
+            row[side]?.endLine === anchor.endLine &&
+            row[side]?.path === anchor.path,
+        )
+      : -1;
+  }
+  function captureGitSelection(): Range | undefined {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const selected = selection.getRangeAt(0);
+    const point = (node: Node, offset: number) => {
+      const text = (
+        node instanceof Element ? node : node.parentElement
+      )?.closest<HTMLElement>(".review-git-text");
+      if (!text || !content.contains(text)) return undefined;
+      const index = buttons.indexOf(text.parentElement as HTMLButtonElement);
+      const anchor = ranges[index];
+      if (!anchor?.side) return undefined;
+      const prefix = document.createRange();
+      prefix.selectNodeContents(text);
+      prefix.setEnd(node, offset);
+      return { anchor, column: prefix.toString().length };
+    };
+    const first = point(selected.startContainer, selected.startOffset);
+    const last = point(selected.endContainer, selected.endOffset);
+    if (!first || !last) return;
+    if (
+      first.anchor.side !== last.anchor.side ||
+      first.anchor.path !== last.anchor.path
+    )
+      throw new Error("Select a text fragment on the same file and side");
+    return {
+      ...first.anchor,
+      endLine: last.anchor.endLine,
+      columns: { start: first.column, end: last.column },
+    };
+  }
+  const gitMarks: globalThis.Range[] = [];
+  function clearGitMarks() {
+    const mark = CSS.highlights?.get("cod-review-git-anchor");
+    if (!mark) return;
+    for (const range of gitMarks.splice(0)) mark.delete(range);
+    if (!mark.size) CSS.highlights.delete("cod-review-git-anchor");
+  }
+  function gitSourceFragments(anchor: Range) {
+    if (!anchor.columns || !anchor.side) return [];
+    const { side, columns } = anchor;
+    const fragments: globalThis.Range[] = [];
+    for (let index = 0; index < diffAnchors.length; index++) {
+      const line = diffAnchors[index][side];
+      if (
+        !line ||
+        line.path !== anchor.path ||
+        line.startLine < anchor.startLine ||
+        line.endLine > anchor.endLine
+      )
+        continue;
+      const text =
+        buttons[index].querySelector<HTMLElement>(".review-git-text")!;
+      const start = reviewTextPoint(
+        text,
+        line.startLine === anchor.startLine ? columns.start : 0,
+      );
+      const end = reviewTextPoint(
+        text,
+        line.endLine === anchor.endLine ? columns.end : text.textContent.length,
+      );
+      const fragment = document.createRange();
+      fragment.setStart(start.node, start.offset);
+      fragment.setEnd(end.node, end.offset);
+      fragments.push(fragment);
+    }
+    return fragments;
+  }
+  function markGitAnchor(fragments: globalThis.Range[]) {
+    if (!fragments.length || !CSS.highlights) return;
+    const mark = CSS.highlights.get("cod-review-git-anchor") ?? new Highlight();
+    for (const fragment of fragments) mark.add(fragment);
+    gitMarks.push(...fragments);
+    CSS.highlights.set("cod-review-git-anchor", mark);
+  }
+  function showGitDraftQuote(anchor?: Range) {
+    const fragments = anchor ? gitSourceFragments(anchor) : [];
+    if (!fragments.length) {
+      gitDraftQuote.remove();
+      return;
+    }
+    gitDraftQuote.textContent = fragments
+      .map((fragment) => fragment.toString())
+      .join("\n");
+    formHeading.after(gitDraftQuote);
+    markGitAnchor(fragments);
   }
   host.addEventListener("cod:add-comment", () => {
     const round = detail?.rounds.find((r) => r.id === selectedRound);
@@ -768,6 +882,7 @@ export function reviewPane(
       ".review-source-editor, .review-markdown",
     );
     const { scrollTop, scrollLeft } = sourceViewport();
+    clearGitMarks();
     const round =
       detail.rounds.find((r) => r.id === selectedRound) ??
       detail.rounds.at(-1)!;
@@ -788,6 +903,8 @@ export function reviewPane(
     const snapshot = detail.snapshots[round.snapshotId];
     gitControls.hidden = detail.target.kind !== "diff";
     host.toggleAttribute("data-git-review", !gitControls.hidden);
+    cancel.textContent = gitControls.hidden ? "Cancel comment" : "Cancel";
+    save.textContent = gitControls.hidden ? "Save comment" : "Save";
     if (!gitControls.hidden && context.parentElement !== details.body)
       details.body.append(context);
     filesPanel.hidden = gitControls.hidden || !filesOpen;
@@ -1008,16 +1125,17 @@ export function reviewPane(
         line.type = "button";
         line.tabIndex = index === end ? 0 : -1;
         line.className = "review-line";
-        line.textContent = prefix + text;
+        const source = document.createElement("span");
+        source.className = "review-git-text";
+        source.textContent = text;
+        line.append(prefix, source);
         if (highlightSource && range.path && text.length <= 4_000) {
           const language = languageFor(range.path);
           if (language !== "plaintext") {
-            const source = document.createElement("span");
             // The shared highlighter escapes source text. Keep the original
             // row if the HTML parser normalizes any source characters.
             source.innerHTML = highlight(text, language);
-            if (source.childElementCount && source.textContent === text)
-              line.replaceChildren(prefix, source);
+            if (source.textContent !== text) source.textContent = text;
           }
         }
         line.setAttribute("aria-label", name);
@@ -1081,6 +1199,13 @@ export function reviewPane(
         });
         line.oncontextmenu = (event) => {
           event.preventDefault();
+          let selectedFragment: Range | undefined;
+          try {
+            selectedFragment = captureGitSelection();
+          } catch (error) {
+            showError(error);
+            return;
+          }
           selection = end = index;
           menu({ x: event.clientX, y: event.clientY }, [
             {
@@ -1089,7 +1214,7 @@ export function reviewPane(
               surface: "review",
               disabled:
                 round.status !== "draft" || round.id !== detail!.currentRoundId,
-              run: () => openComment(),
+              run: () => openComment(undefined, "", selectedFragment),
             },
           ]);
         };
@@ -1291,6 +1416,12 @@ export function reviewPane(
           comment.anchor.path
       )
         continue;
+      const anchorIndex =
+        detail.target.kind === "diff" && !comment.outdated
+          ? gitAnchorIndex(comment.anchor)
+          : -1;
+      const gitInline = anchorIndex >= 0;
+      if (gitInline && !form.hidden && editing === comment.id) continue;
       const item = document.createElement("div"),
         body = document.createElement("p");
       item.className = "review-comment review-annotation";
@@ -1312,24 +1443,64 @@ export function reviewPane(
         ? `${commentState} · Outdated anchor`
         : commentState;
       body.textContent = comment.body;
-      commentHeader.append(caption);
-      item.append(commentHeader, body);
-      if (comment.quote) {
+      if (!gitInline) {
+        commentHeader.append(caption);
+        item.append(commentHeader, body);
+      }
+      if (comment.quote && (!gitInline || comment.anchor.columns)) {
         const quote = document.createElement("blockquote");
         quote.textContent = comment.quote;
         item.append(quote);
       }
+      if (gitInline) {
+        item.classList.add("review-inline-git-comment");
+        item.dataset.commentId = comment.id;
+        item.append(body);
+        markGitAnchor(gitSourceFragments(comment.anchor));
+      }
       if (round.status === "draft" && round.id === detail.currentRoundId) {
-        const edit = uiButton("Edit", "quiet");
-        edit.classList.add("embedded", "compact-text");
-        edit.onclick = (event) => {
-          event.stopPropagation();
-          openComment(comment.id, comment.body);
+        const removeComment = () => {
+          const focused = document.activeElement;
+          if (gitInline && focused && item.contains(focused))
+            deletingGitComment = {
+              id: comment.id,
+              roundId: round.id,
+              anchor: comment.anchor,
+              focused,
+            };
+          void invoke("review.comment-delete", {
+            id,
+            roundId: round.id,
+            expectedVersion: detail!.version,
+            commentId: comment.id,
+          })
+            .then(reload)
+            .catch((error) => {
+              if (deletingGitComment?.id === comment.id)
+                deletingGitComment = undefined;
+              showError(error);
+            });
         };
-        commentHeader.append(edit);
+        if (gitInline) {
+          const remove = iconButton("close", "Delete comment", removeComment);
+          remove.addEventListener("click", (event) => event.stopPropagation());
+          item.classList.add("editable");
+          item.append(remove);
+        } else {
+          const edit = uiButton("Edit", "quiet");
+          edit.classList.add("embedded", "compact-text");
+          edit.onclick = (event) => {
+            event.stopPropagation();
+            openComment(comment.id, comment.body);
+          };
+          commentHeader.append(edit);
+        }
         item.onclick = () => openComment(comment.id, comment.body);
         item.onkeydown = (event) => {
-          if (event.target === item && event.key === "Enter") {
+          if (
+            event.target === item &&
+            (event.key === "Enter" || event.key === " ")
+          ) {
             event.preventDefault();
             openComment(comment.id, comment.body);
           }
@@ -1343,16 +1514,7 @@ export function reviewPane(
             },
             {
               label: "Delete comment",
-              run: () => {
-                void invoke("review.comment-delete", {
-                  id,
-                  roundId: round.id,
-                  expectedVersion: detail!.version,
-                  commentId: comment.id,
-                })
-                  .then(reload)
-                  .catch(showError);
-              },
+              run: removeComment,
             },
             {
               label: "Re-anchor to selected lines",
@@ -1371,18 +1533,6 @@ export function reviewPane(
           ]);
         };
       }
-      const anchorIndex = comment.outdated
-        ? -1
-        : ranges.findIndex((range, index) => {
-            const candidate = comment.anchor?.side
-              ? (diffAnchors[index]?.[comment.anchor.side] ?? range)
-              : range;
-            return (
-              candidate.endLine === comment.anchor?.endLine &&
-              (!candidate.path || candidate.path === comment.anchor.path) &&
-              candidate.side === comment.anchor?.side
-            );
-          });
       if (documentView && !comment.outdated)
         documentView.place(item, comment.anchor);
       else if (anchorIndex >= 0) buttons[anchorIndex].after(item);
@@ -1401,14 +1551,8 @@ export function reviewPane(
         );
       else {
         const saved = pending?.range;
-        const index = saved
-          ? diffAnchors.findIndex(
-              (row) =>
-                saved.side &&
-                row[saved.side]?.path === saved.path &&
-                row[saved.side]?.endLine === saved.endLine,
-            )
-          : end;
+        const index = saved ? gitAnchorIndex(saved) : end;
+        showGitDraftQuote(saved);
         const line = buttons[index];
         if (line) line.after(form);
         else comments.after(form);
@@ -1478,6 +1622,19 @@ export function reviewPane(
       deliveryState === "uncertain"
         ? "Reconcile native history"
         : "Deliver queued feedback";
+    const deletion = deletingGitComment;
+    if (deletion && deletion.roundId !== round.id)
+      deletingGitComment = undefined;
+    else if (deletion && !round.comments.some(({ id }) => id === deletion.id)) {
+      deletingGitComment = undefined;
+      if (
+        document.activeElement === deletion.focused ||
+        document.activeElement === document.body
+      )
+        buttons[gitAnchorIndex(deletion.anchor)]?.focus({
+          preventScroll: true,
+        });
+    }
     // Refreshing saved comments can replace diff rows or temporarily detach the
     // retained comment form. Keep keyboard focus on the same visible control.
     if (focused && document.activeElement === document.body) {
@@ -1616,6 +1773,7 @@ export function reviewPane(
       clearTimeout(diskTimer);
       documentView?.clearAnnotations();
       documentView?.dispose();
+      clearGitMarks();
       filesTree.dispose();
       document.removeEventListener("cod:keymap-changed", updateShortcutTitles);
       updates.delete(host);
