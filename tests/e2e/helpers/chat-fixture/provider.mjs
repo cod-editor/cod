@@ -859,6 +859,69 @@ function receive(message, external = false) {
     }
     notifyUserItem(active.turn.items[0], active.turnId);
   }
+  if (provider === "codex" && prompt === "[detached-final-fixture]") {
+    const turnId = active.turnId;
+    const startCall = (id) =>
+      notify("item/started", {
+        threadId: nativeId,
+        turnId,
+        item: {
+          id,
+          type: "mcpToolCall",
+          server: "cod_messenger",
+          tool: "send_message",
+        },
+      });
+    const stale = "detached-fixture-old";
+    startCall(stale);
+    record("detached-final-fixture-waiting");
+    const release = async () => {
+      if (active?.turnId !== turnId) return;
+      if (!configuration().releaseDetachedFinal) {
+        later(() => void release().catch(fail), 20);
+        return;
+      }
+      const fresh = "detached-fixture-current";
+      const result = {
+        text: "Invented detached final for the latest input",
+        final: true,
+      };
+      const rejection = async (threadId, id, environment) => {
+        try {
+          await messengerCall(threadId, id, result, environment);
+          return null;
+        } catch (error) {
+          return error.message;
+        }
+      };
+      const staleRejected = await rejection(nativeId, stale);
+      startCall(fresh);
+      const threadRejected = await rejection(
+        "invented-wrong-native-thread",
+        fresh,
+      );
+      const ownerRejected = await rejection(nativeId, fresh, {
+        COD_MESSENGER_OWNER: "invented-wrong-native-owner",
+      });
+      const final = await messengerCall(nativeId, fresh, result);
+      const duplicate = await messengerCall(nativeId, fresh, result);
+      record("detached-final-fixture-accepted", {
+        staleRejected,
+        threadRejected,
+        ownerRejected,
+        messageId: final.structuredContent.messageId,
+        duplicateMessageId: duplicate.structuredContent.messageId,
+      });
+      text("Ordinary detached fixture output still visible");
+      complete();
+    };
+    const fail = (error) => {
+      record("detached-final-fixture-failed", { message: error.message });
+      complete();
+    };
+    void release().catch(fail);
+    return;
+  }
   if (
     provider === "codex" &&
     prompt.startsWith("[messenger-final-then-steer]")

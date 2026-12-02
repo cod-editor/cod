@@ -86,7 +86,11 @@ export type ProviderEvent = {
       questions?: import("../codex-questions").CodexQuestion[];
       text?: string;
     }
-  | { type: "completed"; outcome: TurnOutcome }
+  | {
+      type: "completed";
+      outcome: TurnOutcome;
+      detachedFinal?: import("./detached-messenger").DetachedFinalReceipt;
+    }
   | { type: "history"; details: unknown }
   | { type: "error"; message: string }
   | { type: "diagnostic"; message: string }
@@ -194,7 +198,7 @@ export interface ProviderAdapter {
     text: string,
     images?: ImageAttachment[],
     skills?: Array<{ name: string; path: string }>,
-    submission?: { id: string; accepted(): void },
+    submission?: { id: string; turnId?: string; accepted(): void },
   ): Promise<TurnOutcome>;
   activeTurnIdentity(): string | undefined;
   steer(

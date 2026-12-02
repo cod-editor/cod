@@ -287,3 +287,90 @@ test("a final covers only its bound user post even when the native turn is reuse
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("owner recovery imports a historical final once and cannot cover a newer turn", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "cod-detached-final-"),
+  );
+  const store = new ApplicationStateStore(directory);
+  const reopened = new ApplicationStateStore(directory);
+  const at = "2026-01-01T12:00:00.000Z";
+  const receipt = {
+    conversationId: "chat",
+    generation: "owner",
+    nativeId: "native-id",
+    nativeTurnId: "native-turn",
+    turnId: "old-turn",
+    inputId: "old-input",
+    callId: "call",
+    messageId: "message",
+    postedAt: at,
+    text: "Invented recovered final",
+    state: "completed" as const,
+  };
+  try {
+    await store.load();
+    await store.change(() => {
+      store.data.conversations.push({
+        id: "chat",
+        nativeId: "native-id",
+        paneId: "chat",
+        workspaceId: "workspace",
+        provider: "codex",
+        status: "working",
+        cwd: directory,
+        messages: [],
+        tools: [],
+        pendingPermissions: [],
+        turns: [
+          {
+            id: "old-turn",
+            acceptedInputId: "old-input",
+            startedAt: at,
+            finishedAt: at,
+            outcome: "completed",
+          },
+          { id: "new-turn", acceptedInputId: "new-input", startedAt: at },
+        ],
+      });
+      const chat = store.conversation("chat");
+      const ledger = new MessengerLedger(store);
+      assert.equal(
+        ledger.importDetachedFinal(chat, "different-owner", receipt),
+        false,
+      );
+      assert.equal(
+        ledger.importDetachedFinal(chat, "owner", {
+          ...receipt,
+          state: "pending",
+        }),
+        false,
+      );
+      assert.equal(
+        ledger.importDetachedFinal(chat, "owner", {
+          ...receipt,
+          inputId: "new-input",
+        }),
+        false,
+      );
+      assert.equal(chat.messengerMessages, undefined);
+      assert.equal(ledger.importDetachedFinal(chat, "owner", receipt), true);
+      assert.equal(ledger.importDetachedFinal(chat, "owner", receipt), true);
+      assert.equal(chat.turns?.at(-1)?.messengerCompletion, undefined);
+    });
+
+    await reopened.load();
+    const ledger = new MessengerLedger(reopened);
+    const chat = reopened.conversation("chat");
+    assert.equal(ledger.importDetachedFinal(chat, "owner", receipt), true);
+    assert.deepEqual(
+      chat.messengerMessages?.map(({ id }) => id),
+      ["message"],
+    );
+    assert.equal(ledger.hasFinal("chat", "old-turn", "old-input"), true);
+    assert.equal(ledger.hasFinal("chat", "new-turn", "new-input"), false);
+  } finally {
+    await Promise.all([store.close(), reopened.close()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
