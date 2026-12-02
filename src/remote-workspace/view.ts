@@ -42,6 +42,17 @@ const fileOperations = new Set([
   "git.repositories",
   "git.changes",
 ]);
+const filePresentationOperations = new Set([
+  "preview.open",
+  "preview.read",
+  "diff.open",
+  "git.diff",
+  "file.image",
+]);
+
+export function isFilePresentationOperation(op: string): boolean {
+  return filePresentationOperations.has(op);
+}
 const terminalOperations = new Set([
   "terminal.open",
   "terminal.quick-open",
@@ -108,6 +119,7 @@ export function validateRemoteRequest(request: OperationRequest): void {
       groupOperations,
       paneOperations,
       fileOperations,
+      filePresentationOperations,
       terminalOperations,
       chatOperations,
     ].some((operations) => operations.has(request.op))

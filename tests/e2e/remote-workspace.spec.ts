@@ -1853,6 +1853,303 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
   }
 });
 
+for (const paired of [false, true]) {
+  test(`Connected material follows the workspace host (${paired ? "paired" : "unpaired"})`, async ({}, info) => {
+    test.skip(
+      process.platform !== "linux",
+      "The workspace host requires Linux",
+    );
+    const desktop = new ChatApp();
+    const linux = new ChatApp();
+    let host: ChildProcess | undefined;
+    let exited: Promise<unknown> | undefined;
+    await desktop.prepare();
+    await linux.prepare();
+    try {
+      const repo = linux.folders[0];
+      const image = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
+        "base64",
+      );
+      for (const [fixture, title] of [
+        [desktop, "Local material"],
+        [linux, "Host material"],
+      ] as const) {
+        await writeFile(fixture.file, `# ${title}\n`);
+        execFileSync("git", ["add", "spec.md"], { cwd: fixture.folders[0] });
+        execFileSync(
+          "git",
+          [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "Synthetic material baseline",
+          ],
+          { cwd: fixture.folders[0] },
+        );
+        await writeFile(
+          fixture.file,
+          `# ${title} updated\n\n![In root](./figure.png)\n\n![Outside](../outside.png)\n\n[Companion](./companion.md)\n`,
+        );
+        await writeFile(path.join(fixture.folders[0], "figure.png"), image);
+        await writeFile(path.join(fixture.temporary, "outside.png"), image);
+        await writeFile(
+          path.join(fixture.folders[0], "companion.md"),
+          `# ${title} companion\n`,
+        );
+      }
+
+      linux.socket = path.join(linux.data, "cod.sock");
+      linux.environment.COD_SOCKET_PATH = linux.socket;
+      host = spawn(process.execPath, ["dist/workspace-host.cjs", linux.data], {
+        env: linux.environment,
+        stdio: "ignore",
+      });
+      exited = once(host, "exit");
+      await expect
+        .poll(async () => (await linux.raw("capabilities")).code)
+        .toBe(0);
+      const workspace = (await linux.state()).activeWorkspaceId!;
+      await linux.cli(
+        "workspace",
+        "rename",
+        "--id",
+        workspace,
+        "--name",
+        "Remote material",
+      );
+      await linux.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        repo,
+      );
+      const { paneId: sourcePane } = await linux.cli<{ paneId: string }>(
+        "file",
+        "open",
+        "--workspace",
+        workspace,
+        "--path",
+        linux.file,
+      );
+
+      await desktop.start();
+      const local = await desktop.create("Local material");
+      await desktop.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        local,
+        "--path",
+        desktop.folders[0],
+      );
+      await desktop.cli(
+        "file",
+        "open",
+        "--workspace",
+        local,
+        "--path",
+        desktop.file,
+      );
+      const preview = desktop.page.getByRole("region", {
+        name: "Markdown preview",
+      });
+      const frame = preview.locator("iframe");
+      const body = frame.contentFrame().locator("body");
+      const openPreview = async () => {
+        const button = desktop.page.getByRole("button", {
+          name: "Preview Markdown",
+          exact: true,
+        });
+        await button.focus();
+        await expect(button).toBeFocused();
+        await button.press("Enter");
+      };
+      await openPreview();
+      await expect(
+        body.getByRole("heading", { name: "Local material updated" }),
+      ).toBeVisible();
+      await expect(body.getByRole("img", { name: "In root" })).toHaveJSProperty(
+        "naturalWidth",
+        120,
+      );
+      const localDiff = await desktop.cli<{ paneId: string }>(
+        "diff",
+        "open",
+        "--workspace",
+        local,
+        "--repo-root",
+        desktop.folders[0],
+      );
+      await expect(desktop.pane(localDiff.paneId).locator("pre")).toContainText(
+        "+# Local material updated",
+      );
+
+      let publicKey: string | undefined;
+      if (paired) {
+        const key = path.join(desktop.temporary, "invented-material-key");
+        execFileSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-N",
+          "",
+          "-t",
+          "ed25519",
+          "-f",
+          key,
+        ]);
+        publicKey = key + ".pub";
+        const signer =
+          'cod-desktop namespaces="cod-review" ' +
+          (await readFile(publicKey, "utf8"));
+        await writeFile(path.join(linux.data, "desktop-signers"), signer, {
+          mode: 0o600,
+        });
+      }
+      await installWorkspaceRelay(desktop);
+      await connectWorkspace(desktop, linux.socket, publicKey);
+      const overview = desktop.page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      await expect(overview).toHaveText("Remote material (invented-linux)");
+      await expect
+        .poll(() =>
+          desktop.page.evaluate(async () => {
+            const state = (await window.cod.invoke({
+              op: "state",
+            })) as AppState;
+            return state.remoteWorkspace?.reviewAccess;
+          }),
+        )
+        .toBe(paired);
+      const source = desktop.page.getByRole("textbox", {
+        name: "File contents",
+        exact: true,
+      });
+      await source.fill(
+        (await source.inputValue()).replace(
+          "Host material updated",
+          "Host material draft",
+        ),
+      );
+      await expect
+        .poll(async () => {
+          const file = await linux.cli<{ draft?: { content: string } }>(
+            "file",
+            "read",
+            "--workspace",
+            workspace,
+            "--pane-id",
+            sourcePane,
+          );
+          return file.draft?.content;
+        })
+        .toContain("# Host material draft");
+      await openPreview();
+      await expect(
+        body.getByRole("heading", { name: "Host material draft" }),
+      ).toBeVisible();
+      await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+      await expect(body.getByRole("img", { name: "In root" })).toHaveJSProperty(
+        "naturalWidth",
+        120,
+      );
+      await expect(body.getByRole("img", { name: "Outside" })).toHaveClass(
+        "markdown-image-unavailable",
+      );
+      await desktop.page.screenshot({
+        path: info.outputPath("host-preview.png"),
+      });
+      const hostPreview = (await linux.workspace(workspace)).panes.find(
+        (pane) => pane.kind === "preview",
+      )!;
+      expect(
+        await desktop.cli(
+          "preview",
+          "open",
+          "--workspace",
+          workspace,
+          "--path",
+          linux.file,
+        ),
+      ).toEqual({ paneId: hostPreview.id });
+      const companion = body.getByRole("link", { name: "Companion" });
+      await companion.focus();
+      await companion.press("Enter");
+      await expect(
+        desktop.page.getByRole("textbox", {
+          name: "File contents",
+          exact: true,
+        }),
+      ).toHaveValue("# Host material companion\n");
+
+      const tree = desktop.page.getByRole("tree", {
+        name: "File tree",
+        exact: true,
+      });
+      if (!(await tree.isVisible()))
+        await desktop.page
+          .getByRole("button", { name: "Toggle files", exact: true })
+          .click();
+      await tree
+        .getByRole("treeitem", { name: "alpha repo", exact: true })
+        .click({ button: "right" });
+      const showChanges = desktop.page.getByRole("button", {
+        name: "Show changes",
+        exact: true,
+      });
+      await showChanges.focus();
+      await showChanges.press("Enter");
+      const diff = desktop.page.getByRole("region", {
+        name: "Repository diff",
+        exact: true,
+      });
+      await expect(diff.locator("pre")).toContainText(
+        "+# Host material updated",
+      );
+      await expect(diff.locator("pre")).not.toContainText("Local material");
+      await desktop.page.screenshot({ path: info.outputPath("host-diff.png") });
+
+      await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
+      await expect(overview).toHaveText(
+        "Remote material (invented-linux, disconnected)",
+      );
+      const result = await desktop.raw(
+        "preview",
+        "open",
+        "--workspace",
+        workspace,
+        "--path",
+        linux.file,
+      );
+      expect(result.code).not.toBe(0);
+      expect(result.stdout + result.stderr).toContain(
+        "Reconnect to the Linux workspace first",
+      );
+      expect(
+        (await desktop.workspace(local)).panes.filter(
+          (pane) => pane.kind === "preview",
+        ),
+      ).toHaveLength(1);
+      await desktop.command("Reconnect to Linux workspace");
+      await expect(overview).toHaveText("Remote material (invented-linux)");
+      await expect(diff.locator("pre")).toContainText(
+        "+# Host material updated",
+      );
+    } finally {
+      await desktop.cleanup();
+      if (host?.exitCode === null) host.kill("SIGTERM");
+      await exited;
+      await linux.cleanup();
+    }
+  });
+}
+
 test("Opening a local registered page keeps the Linux composer focused and the local form intact", async () => {
   test.skip(process.platform !== "linux", "The workspace host runs on Linux");
   const desktop = new ChatApp();

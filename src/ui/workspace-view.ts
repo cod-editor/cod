@@ -340,7 +340,6 @@ export function createWorkspaceView(
     let content: HTMLElement | undefined;
     if (
       privateReviewUnavailable ||
-      (remote && ["preview", "diff"].includes(pane.kind)) ||
       (remote &&
         pane.kind === "browser" &&
         !getState().browsers.some(
@@ -356,9 +355,7 @@ export function createWorkspaceView(
       content.textContent =
         pane.kind === "browser"
           ? "This browser tab is open on another Cod desktop."
-          : pane.kind === "review"
-            ? "Pair this desktop to open private review."
-            : "This view is unavailable in a Linux workspace.";
+          : "Pair this desktop to open private review.";
     } else if (pane.kind === "empty") {
       container.setAttribute("aria-label", "Empty pane");
       container.tabIndex = 0;
