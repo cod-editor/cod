@@ -1,4 +1,7 @@
-import { openWorkspaceState } from "../support/workspace-state";
+import {
+  openWorkspaceState,
+  readWorkspaceState,
+} from "../support/workspace-state";
 import { writeWorkspaceHostInstallerShims } from "../support/workspace-host-installer";
 import {
   followUp,
@@ -12,6 +15,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { connect } from "node:net";
 import { createServer } from "node:http";
+import { createInterface } from "node:readline";
 import {
   access,
   mkdir,
@@ -329,9 +333,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
         reference: "assets/theme.css",
       }),
     ).rejects.toThrow();
-    expect((await openForm()).stderr).toContain(
-      "Browser operations require the desktop",
-    );
+    expect((await openForm()).stderr).toContain("Pair this Linux workspace");
     const key = path.join(desktop.temporary, "invented-artifact-pairing");
     execFileSync("/usr/bin/ssh-keygen", [
       "-q",
@@ -461,9 +463,6 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
     await artifact()!.screenshot({
       path: info.outputPath("host-artifact-content.png"),
     });
-    expect((await openForm()).stderr).toContain(
-      "Browser operations require the desktop",
-    );
     expect(await linux.prompts()).toHaveLength(0);
   } finally {
     await desktop.cleanup();
@@ -2766,6 +2765,303 @@ for (const paired of [false, true]) {
     }
   });
 }
+
+test("A paired Linux form restores one origin-bound receipt after a lost reply and restart", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  linux.socket = path.join(linux.data, "cod.sock");
+  linux.environment.COD_SOCKET_PATH = linux.socket;
+  const dropReply = path.join(desktop.temporary, "invented-form-drop");
+  const key = path.join(desktop.temporary, "invented-form-key");
+  const file = path.join(linux.folders[0], "report.html");
+  const secondary = path.join(linux.folders[0], "secondary.html");
+  let host: ChildProcess | undefined;
+  let exited: Promise<unknown> | undefined;
+  async function startHost() {
+    host = spawn(process.execPath, ["dist/workspace-host.cjs", linux.data], {
+      env: linux.environment,
+      stdio: "ignore",
+    });
+    exited = once(host, "exit");
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+  }
+  async function stopHost() {
+    if (host?.exitCode === null) host.kill("SIGTERM");
+    await exited;
+  }
+
+  try {
+    await startHost();
+    await writeFile(
+      file,
+      `<!doctype html><h1>Invented report</h1>
+      <a href="secondary.html">Open appendix</a>
+      <form><label>Comment <input name="comment"></label><button>Send comments</button></form>
+      <output aria-label="Result"></output><script>
+      const output = document.querySelector('output');
+      window.addEventListener('load', async () => {
+        output.textContent = !window.codPage
+          ? 'No form controls for this page'
+          : JSON.stringify(await codPage.submit({comment: 'An automatic response must not be sent'}));
+      });
+      document.querySelector('form').onsubmit = async event => {
+        event.preventDefault();
+        output.textContent = JSON.stringify(await codPage.submit({comment: document.querySelector('input').value}));
+      };
+      </script>`,
+    );
+    await writeFile(
+      secondary,
+      '<h1>Invented appendix</h1><a href="report.html">Back to report</a>',
+    );
+    const { id: workspace } = await linux.cli<{ id: string }>(
+      "workspace",
+      "prepare",
+      "--name",
+      "Invented form workspace",
+      "--folders",
+      JSON.stringify(linux.folders),
+    );
+    const conversation = await linux.newChat(workspace, "codex");
+    const another = await linux.cli<{ id: string }>(
+      "workspace",
+      "prepare",
+      "--name",
+      "Invented other workspace",
+    );
+    const foreign = await linux.newChat(another.id, "codex");
+    const openForm = (origin = conversation.id) =>
+      linux.raw(
+        "page",
+        "open",
+        "--workspace",
+        workspace,
+        "--conversation",
+        origin,
+        "--path",
+        file,
+      );
+    await desktop.start();
+    await installWorkspaceRelay(desktop, dropReply);
+    await connectWorkspace(desktop, linux.socket);
+    expect((await openForm()).stderr).toContain("Pair this Linux workspace");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    await writeFile(
+      path.join(linux.data, "desktop-signers"),
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    expect((await openForm(foreign.id)).stderr).toContain(
+      "conversation’s Linux workspace",
+    );
+    await desktop.page.evaluate(
+      (id) => window.cod.invoke({ op: "workspace.focus", id }),
+      workspace,
+    );
+    const ordinary = await linux.cli<{ id: string; paneId: string }>(
+      "browser",
+      "open",
+      "--workspace",
+      workspace,
+      "--url",
+      pathToFileURL(file).href,
+    );
+    const artifact = () =>
+      desktop
+        .app!.context()
+        .pages()
+        .find((page) => page.url().startsWith("cod-artifact://"));
+    await expect.poll(() => !!artifact()).toBe(true);
+    await expect(artifact()!.locator("output")).toHaveText(
+      "No form controls for this page",
+    );
+    await desktop.page
+      .getByRole("tab", { name: "report.html", exact: true })
+      .click();
+    await expect(desktop.pane(ordinary.paneId)).toBeVisible();
+    await desktop.page.evaluate(
+      ({ workspace, id }) =>
+        window.cod.invoke({ op: "pane.close", workspace, id }),
+      { workspace, id: ordinary.paneId },
+    );
+    await expect.poll(() => !!artifact()).toBe(false);
+    const opened = await openForm();
+    expect(opened.code, opened.stderr).toBe(0);
+    const tab = JSON.parse(opened.stdout) as { id: string; paneId: string };
+    expect(tab.id).not.toBe(ordinary.id);
+    expect(JSON.parse((await openForm()).stdout)).toEqual({
+      ...tab,
+      reused: true,
+    });
+    const identity = {
+      workspace,
+      pageId: tab.id,
+      conversationId: conversation.id,
+    };
+    for (const op of [
+      "workspace-host.artifact-submit",
+      "workspace-host.artifact-status",
+    ])
+      await expect(
+        invokeCommand(linux.socket, { op, ...identity }),
+      ).rejects.toThrow();
+    expect(
+      (await readUnpairedWatch(linux.socket)).workspaces.find(
+        ({ id }) => id === workspace,
+      )?.artifactForms,
+    ).toBeUndefined();
+    await expect(desktop.pane(tab.paneId)).toBeVisible();
+    await expect.poll(() => !!artifact()).toBe(true);
+    let form = artifact()!;
+    await expect(form.locator("output")).toContainText(
+      "Submit the form using its controls",
+    );
+    await form.getByRole("link", { name: "Open appendix" }).click();
+    await expect(form.getByRole("heading")).toHaveText("Invented appendix");
+    expect(await form.evaluate(() => typeof (window as any).codPage)).toBe(
+      "undefined",
+    );
+    await form.getByRole("link", { name: "Back to report" }).click();
+    await expect(form.getByRole("heading")).toHaveText("Invented report");
+    expect(await linux.prompts()).toHaveLength(0);
+    await form
+      .getByRole("textbox", { name: "Comment" })
+      .fill("Keep the invented filters");
+    await form.screenshot({ path: info.outputPath("bound-linux-form.png") });
+    await writeFile(dropReply, "workspace-host.artifact-submit");
+    await form.getByRole("button", { name: "Send comments" }).click();
+    await expect
+      .poll(
+        async () =>
+          (
+            (await desktop.page.evaluate(() =>
+              window.cod.invoke({ op: "state" }),
+            )) as AppState
+          ).remoteWorkspace?.connected,
+      )
+      .toBe(false);
+    await expect(form.locator("html")).toHaveAttribute(
+      "data-cod-submission",
+      "uncertain",
+    );
+    await expect.poll(async () => (await linux.prompts()).length).toBe(1);
+    await expect
+      .poll(async () => (await linux.inspect(conversation.id)).status)
+      .toBe("ready");
+    expect(JSON.stringify(await linux.prompts())).toContain(
+      "Keep the invented filters",
+    );
+    expect((await linux.inspect(foreign.id)).messages).toHaveLength(0);
+    await desktop.stop();
+    await stopHost();
+    await startHost();
+    await desktop.start();
+    await installWorkspaceRelay(desktop, dropReply);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await desktop.page.evaluate(
+      (id) => window.cod.invoke({ op: "workspace.focus", id }),
+      workspace,
+    );
+    await expect(desktop.pane(tab.paneId)).toBeVisible();
+    await expect.poll(() => !!artifact()).toBe(true);
+    form = artifact()!;
+    await expect(form.locator("html")).toHaveAttribute(
+      "data-cod-submission",
+      "completed",
+    );
+    await expect(
+      form.getByRole("button", { name: "Send comments" }),
+    ).toBeDisabled();
+    await desktop.page.evaluate(
+      ({ workspace, id }) =>
+        window.cod.invoke({ op: "pane.close", workspace, id }),
+      { workspace, id: tab.paneId },
+    );
+    await expect.poll(() => !!artifact()).toBe(false);
+    await desktop.page.evaluate(
+      (workspace) => window.cod.invoke({ op: "pane.reopen", workspace }),
+      workspace,
+    );
+    await expect.poll(() => !!artifact()).toBe(true);
+    form = artifact()!;
+    await expect(form.locator("html")).toHaveAttribute(
+      "data-cod-submission",
+      "completed",
+    );
+    expect(
+      await form.evaluate(() =>
+        (window as any).codPage.submit({ comment: "duplicate" }),
+      ),
+    ).toMatchObject({ ok: false });
+    const hostWorkspace = readWorkspaceState(linux.data).workspaces.find(
+      ({ id }) => id === workspace,
+    );
+    const receipt = hostWorkspace?.artifactForms?.[tab.id]?.submission;
+    expect(receipt?.status).toBe("completed");
+    const peer = connect(linux.socket);
+    const lines = createInterface({ input: peer });
+    try {
+      await once(peer, "connect");
+      const send = (frame: unknown) => peer.write(JSON.stringify(frame) + "\n");
+      const frames = lines[Symbol.asyncIterator]();
+      const receive = async (type: string) => {
+        while (true) {
+          const line = await frames.next();
+          if (line.done) throw new Error("Linux form verifier disconnected");
+          const frame = JSON.parse(line.value);
+          if (frame.type === type) return frame;
+        }
+      };
+      send({ op: "workspace.watch", review: true });
+      const { value: challenge } = await receive("review-challenge");
+      send({
+        type: "review-proof",
+        signature: await signWorkspaceReview(key + ".pub", challenge),
+      });
+      expect((await receive("review-access")).value).toBe(true);
+      const submit = (submissionId: string) => ({
+        type: "review-command",
+        id: 1,
+        request: {
+          op: "workspace-host.artifact-submit",
+          ...identity,
+          submissionId,
+          payload: {
+            comment: "This additional response must never reach the chat",
+          },
+        },
+      });
+      send(submit(receipt!.id));
+      expect((await receive("review-reply")).result).toEqual(receipt);
+      send(submit(randomUUID()));
+      expect((await receive("review-reply")).error).toContain(
+        "already submitted",
+      );
+    } finally {
+      lines.close();
+      peer.destroy();
+    }
+    expect(await linux.prompts()).toHaveLength(1);
+  } finally {
+    await desktop.cleanup();
+    await stopHost();
+    await linux.cleanup();
+  }
+});
 
 test("Opening a local registered page keeps the Linux composer focused and the local form intact", async () => {
   test.skip(process.platform !== "linux", "The workspace host runs on Linux");

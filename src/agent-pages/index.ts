@@ -19,6 +19,7 @@ import {
   maximumArtifactBytes,
   validArtifactReference,
 } from "../artifact-assets";
+import { jsonPayload, type BoundSubmission } from "./form-payload";
 import { installPageContextMenu } from "../browser/context-menu";
 const SCHEME = "cod-artifact";
 let schemeRegistered = false;
@@ -48,13 +49,6 @@ export function registerAgentPageScheme(
   ]);
   schemeRegistered = true;
 }
-export interface BoundSubmission {
-  pageId: string;
-  workspaceId: string;
-  conversationId: string;
-  submissionId: string;
-  payload: unknown;
-}
 interface Options {
   openLink?: (id: string, url: string) => Promise<unknown>;
   openExternal?: (url: string) => Promise<unknown>;
@@ -78,46 +72,6 @@ interface Record {
   directory: string;
   view: WebContentsView;
   visible: boolean;
-}
-function jsonPayload(payload: unknown) {
-  const seen = new Set<object>();
-  let nodes = 0;
-  const validate = (value: unknown, depth: number) => {
-    if (++nodes > 20000 || depth > 64) throw new Error("Invalid form response");
-    if (
-      value === null ||
-      typeof value === "string" ||
-      typeof value === "boolean"
-    )
-      return;
-    if (typeof value === "number" && Number.isFinite(value)) return;
-    if (typeof value !== "object" || seen.has(value))
-      throw new Error("Invalid form response");
-    if (
-      !Array.isArray(value) &&
-      Object.getPrototypeOf(value) !== Object.prototype &&
-      Object.getPrototypeOf(value) !== null
-    )
-      throw new Error("Invalid form response");
-    seen.add(value);
-    for (const child of Array.isArray(value) ? value : Object.values(value))
-      validate(child, depth + 1);
-    seen.delete(value);
-  };
-  validate(payload, 0);
-  const encoded = JSON.stringify(payload);
-  if (Buffer.byteLength(encoded) > 65536)
-    throw new Error("Form response exceeds 64 KiB");
-  if (
-    payload &&
-    typeof payload === "object" &&
-    !Array.isArray(payload) &&
-    ["pageId", "workspaceId", "conversationId", "submissionId"].some((key) =>
-      Object.hasOwn(payload, key),
-    )
-  )
-    throw new Error("Form response cannot override page identity");
-  return JSON.parse(encoded);
 }
 export async function resolveAgentPageFile(filePath: string): Promise<string> {
   if (!path.isAbsolute(filePath))
@@ -246,8 +200,7 @@ export class AgentPageService {
             "Content-Type": asset.contentType,
             "X-Content-Type-Options": "nosniff",
             "Access-Control-Allow-Origin": "*",
-            "Content-Security-Policy":
-              "sandbox allow-scripts; default-src cod-artifact:; script-src cod-artifact: 'unsafe-inline'; style-src cod-artifact: 'unsafe-inline'; img-src cod-artifact: data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+            "Content-Security-Policy": `sandbox allow-scripts${page.conversationId ? " allow-forms" : ""}; default-src cod-artifact:; script-src cod-artifact: 'unsafe-inline'; style-src cod-artifact: 'unsafe-inline'; img-src cod-artifact: data:; object-src 'none'; base-uri 'none'; form-action 'none'`,
           },
         });
       }
@@ -348,14 +301,15 @@ export class AgentPageService {
       ![
         input.id,
         input.workspaceId,
-        ...(input.read ? [] : [input.conversationId]),
+        ...(!input.read || input.conversationId !== undefined
+          ? [input.conversationId]
+          : []),
       ].every(
         (value) =>
           typeof value === "string" && value.length > 0 && value.length <= 256,
       ) ||
       !(input.read
-        ? path.posix.isAbsolute(input.path) &&
-          input.conversationId === undefined
+        ? path.posix.isAbsolute(input.path)
         : path.isAbsolute(input.path))
     )
       throw new Error("Explicit page identity and absolute HTML path required");
@@ -372,19 +326,20 @@ export class AgentPageService {
     const view = new WebContentsView({
       webPreferences: {
         session: this.options.session,
-        ...(input.read ? {} : { preload: this.options.preloadPath }),
+        ...(input.conversationId && { preload: this.options.preloadPath }),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
         nodeIntegrationInSubFrames: false,
         webviewTag: false,
-        additionalArguments: input.read
-          ? []
-          : [
+        additionalArguments: input.conversationId
+          ? [
               `--cod-page-channel=${this.channel}`,
               `--cod-page-host=${host}`,
               `--cod-page-entry=${new URL(url).pathname}`,
-            ],
+              ...(input.read ? ["--cod-page-activation=true"] : []),
+            ]
+          : [],
       },
     });
     view.setVisible(false);

@@ -21,6 +21,10 @@ export function suspendPageResponses(
       (message) => !message.pageId || message.status === "queued",
     );
   }
+  for (const workspace of state.workspaces)
+    for (const form of Object.values(workspace.artifactForms ?? {}))
+      if (form.submission?.status === "sending")
+        form.submission.status = "uncertain";
   for (const browser of registeredPageRecords(state))
     if (browser.agentPage?.submission?.status === "sending")
       browser.agentPage.submission.status = "uncertain";

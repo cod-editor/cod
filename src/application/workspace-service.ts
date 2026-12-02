@@ -475,7 +475,7 @@ export class WorkspaceApplicationService {
     return { paneId: pane.id };
   }
 
-  placeDesktopBrowser(request: OperationRequest) {
+  placeDesktopBrowser(request: OperationRequest, formPath?: string) {
     return this.store.change(() => {
       const workspace = this.store.workspace(
         requiredString(request, "workspace"),
@@ -491,6 +491,18 @@ export class WorkspaceApplicationService {
           workspace.id
       )
         throw new Error("Open the page in the conversation’s Linux workspace");
+      if (formPath) {
+        const conversationId = requiredString(request, "conversation");
+        const forms = (workspace.artifactForms ??= {});
+        const current = forms[browserId];
+        if (
+          current &&
+          (current.path !== formPath ||
+            current.conversationId !== conversationId)
+        )
+          throw new Error("The desktop form origin has changed");
+        forms[browserId] ??= { path: formPath, conversationId };
+      }
       const pane = workspace.panes.find((pane) => pane.id === paneId);
       if (pane) {
         if (pane.kind !== "browser" || pane.browserId !== browserId)

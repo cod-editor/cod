@@ -273,6 +273,7 @@ export async function attachWorkspaceHost(
             op: "workspace.watch",
             browserPresentation: true,
             artifactPresentation: true,
+            boundArtifactPresentation: true,
             ...(target.publicKey ? { review: true } : {}),
           }) + "\n",
         ),
@@ -358,10 +359,23 @@ export async function attachWorkspaceHost(
               if (frame.artifact !== undefined) {
                 if (
                   !isWorkspaceArtifactPath(frame.artifact) ||
-                  frame.url !== undefined
+                  frame.url !== undefined ||
+                  (frame.conversation !== undefined &&
+                    (typeof frame.conversation !== "string" ||
+                      !frame.conversation ||
+                      frame.conversation.length > 256)) ||
+                  (frame.refresh !== undefined &&
+                    (typeof frame.refresh !== "boolean" || !frame.conversation))
                 )
                   continue;
-              } else frame.url = workspaceBrowserUrl(frame.url);
+              } else {
+                if (
+                  frame.conversation !== undefined ||
+                  frame.refresh !== undefined
+                )
+                  continue;
+                frame.url = workspaceBrowserUrl(frame.url);
+              }
             } catch {
               continue;
             }

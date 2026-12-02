@@ -11,7 +11,7 @@ import {
   hasRunningBackground,
 } from "../conversation-actions";
 import { conversationLabel } from "../message-label";
-import type { BoundSubmission } from "../agent-pages";
+import { jsonPayload, type BoundSubmission } from "../agent-pages/form-payload";
 import { parseProviderCommand } from "../provider-commands";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -75,6 +75,7 @@ import type {
   TerminalState,
   OperationRequest,
   PageSubmissionStatus,
+  PageSubmissionReceipt,
 } from "../types";
 import { ApplicationStateStore } from "./state";
 import type {
@@ -113,23 +114,37 @@ export class ConversationApplicationService {
     // Let native completion handlers release their active turn first.
     setTimeout(() => void this.drainQueue(id), 0);
   }
-  async enqueuePageResponse(response: BoundSubmission): Promise<void> {
-    const { pageId, workspaceId, conversationId, submissionId, payload } =
-      response;
-    await this.store.change(() => {
-      const browser = this.store.data.browsers.find(
-        (item) => item.id === pageId,
-      );
-      const page = browser?.agentPage;
+  async enqueuePageResponse(
+    response: BoundSubmission,
+    hostForm = false,
+  ): Promise<PageSubmissionReceipt> {
+    const { pageId, workspaceId, conversationId, submissionId } = response;
+    const payload = hostForm ? jsonPayload(response.payload) : response.payload;
+    const receipt = await this.store.change(() => {
       const conversation = this.store.conversation(conversationId);
+      const workspace = this.store.workspace(workspaceId);
+      const browser = hostForm
+        ? undefined
+        : this.store.data.browsers.find(
+            (item) => item.id === pageId && item.workspaceId === workspaceId,
+          );
+      const page = browser?.agentPage;
+      const form = hostForm ? workspace.artifactForms?.[pageId] : undefined;
+      const origin = page ?? form;
       if (
-        !page ||
-        browser.workspaceId !== workspaceId ||
-        page.conversationId !== conversationId
+        origin?.conversationId !== conversationId ||
+        conversation.workspaceId !== workspaceId ||
+        (hostForm &&
+          !workspace.panes.some(
+            (pane) => pane.kind === "browser" && pane.browserId === pageId,
+          ))
       )
         throw new Error("Wrong page origin");
-      if (page.submission)
+      if (origin.submission) {
+        if (form && origin.submission.id === submissionId)
+          return { id: submissionId, status: origin.submission.status };
         throw new Error("Page already submitted or uncertain; do not resend");
+      }
       if (
         this.store.closing ||
         conversation.handoffTerminalId ||
@@ -144,11 +159,59 @@ export class ConversationApplicationService {
         text: JSON.stringify({ pageId, submissionId, response: payload }),
         status: "queued",
       });
-      page.error = undefined;
-      page.submission = { id: submissionId, payload, status: "queued" };
+      const accepted = { id: submissionId, status: "queued" } as const;
+      if (page) {
+        page.error = undefined;
+        page.submission = { ...accepted, payload };
+      }
+      if (form) form.submission = { ...accepted };
       if (conversation.status === "failed") conversation.queuePaused = true;
+      return accepted;
     });
     this.scheduleQueue(conversationId);
+    return receipt;
+  }
+
+  hostPageResponse(
+    workspaceId: string,
+    pageId: string,
+    conversationId: string,
+  ) {
+    const workspace = this.store.workspace(workspaceId);
+    const form = workspace.artifactForms?.[pageId];
+    if (
+      form?.conversationId !== conversationId ||
+      this.store.conversation(conversationId).workspaceId !== workspaceId ||
+      !workspace.panes.some(
+        (pane) => pane.kind === "browser" && pane.browserId === pageId,
+      )
+    )
+      throw new Error("Wrong page origin");
+    return form.submission ? { ...form.submission } : null;
+  }
+
+  private updatePageResponse(
+    conversation: ConversationState,
+    pageId: string,
+    submissionId: string,
+    status: PageSubmissionStatus,
+  ): void {
+    const form = this.store.workspace(conversation.workspaceId).artifactForms?.[
+      pageId
+    ];
+    if (
+      form?.conversationId === conversation.id &&
+      form.submission?.id === submissionId
+    ) {
+      form.submission.status = status;
+      return;
+    }
+    this.views.updatePageResponse(
+      conversation.id,
+      pageId,
+      submissionId,
+      status,
+    );
   }
 
   private async drainQueue(id: string): Promise<void> {
@@ -204,8 +267,8 @@ export class ConversationApplicationService {
         if (!canAdmit()) return false;
         message.status = "sending";
         if (message.pageId)
-          this.views.updatePageResponse(
-            id,
+          this.updatePageResponse(
+            conversation,
             message.pageId,
             message.id,
             "sending",
@@ -252,8 +315,8 @@ export class ConversationApplicationService {
         if (current) {
           current.status = current.steering ? "uncertain" : "queued";
           if (current.pageId)
-            this.views.updatePageResponse(
-              id,
+            this.updatePageResponse(
+              conversation,
               current.pageId,
               current.id,
               "queued",
@@ -291,8 +354,8 @@ export class ConversationApplicationService {
     );
     if (message) {
       if (message.pageId)
-        this.views.updatePageResponse(
-          conversation.id,
+        this.updatePageResponse(
+          conversation,
           message.pageId,
           message.id,
           delivered ? "completed" : "uncertain",

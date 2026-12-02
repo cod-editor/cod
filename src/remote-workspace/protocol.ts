@@ -28,7 +28,13 @@ export type WorkspaceHostFrame =
     }
   | { type: "terminal"; value: TerminalUiEvent }
   | ({ type: "browser-presentation"; id: string; workspace: string } & (
-      { url: string; artifact?: never } | { artifact: string; url?: never }
+      | { url: string; artifact?: never; conversation?: never; refresh?: never }
+      | {
+          artifact: string;
+          url?: never;
+          conversation?: string;
+          refresh?: boolean;
+        }
     ))
   | { type: "review-challenge"; value: string }
   | { type: "review-access"; value: boolean }
@@ -59,6 +65,8 @@ const pairedDesktopOperations = new Set<string>([
   "conversation.check-steer",
   "conversation.accept-transfer",
   "workspace-host.artifact-read",
+  "workspace-host.artifact-submit",
+  "workspace-host.artifact-status",
 ]);
 
 export function isWorkspaceArtifactPath(value: unknown): value is string {

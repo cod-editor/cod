@@ -110,8 +110,9 @@ export class ApplicationOperations {
       this.browsers.openBrowser(request),
     );
     this.browserHost = createBrowserHost?.(this.store, {
-      enqueuePageResponse: (response) =>
-        this.conversations.enqueuePageResponse(response),
+      enqueuePageResponse: async (response) => {
+        await this.conversations.enqueuePageResponse(response);
+      },
     });
     this.store.onDidChange = (state) =>
       this.onDidChange?.(this.withDesktopState(state));
@@ -190,10 +191,37 @@ export class ApplicationOperations {
   browserLayout(layout: BrowserLayout): void {
     this.browsers.browserLayout(layout);
   }
-  placeDesktopBrowser(request: OperationRequest) {
+  placeDesktopBrowser(request: OperationRequest, formPath?: string) {
     if (this.browserHost)
       throw new Error("This placement belongs to the Linux workspace host");
-    return this.workspaces.placeDesktopBrowser(request);
+    return this.workspaces.placeDesktopBrowser(request, formPath);
+  }
+  hostArtifactResponse(request: OperationRequest) {
+    const workspaceId = requiredString(request, "workspace");
+    const pageId = requiredString(request, "pageId");
+    const conversationId = requiredString(request, "conversationId");
+    if (request.op === "workspace-host.artifact-status")
+      return this.conversations.hostPageResponse(
+        workspaceId,
+        pageId,
+        conversationId,
+      );
+    const submissionId = requiredString(request, "submissionId");
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(submissionId))
+      throw new Error("Invalid form response identity");
+    return this.conversations.enqueuePageResponse(
+      {
+        workspaceId,
+        pageId,
+        conversationId,
+        submissionId,
+        payload: request.payload,
+      },
+      true,
+    );
+  }
+  refreshRemoteArtifactResponses(host: string, remote?: AppState): void {
+    this.browsers.refreshRemoteArtifactResponses(host, remote);
   }
   showRemoteBrowserWorkspace(presentation?: {
     host: string;
@@ -209,7 +237,7 @@ export class ApplicationOperations {
     workspace: WorkspaceState,
     url: string,
     place: (record: BrowserState) => Promise<unknown>,
-    artifact?: string,
+    artifact?: { path: string; conversationId?: string; refresh?: boolean },
   ) {
     return this.browsers.presentRemoteBrowser(
       host,
