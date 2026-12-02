@@ -175,6 +175,19 @@ async function connectWorkspace(
   await expect(connect).not.toBeVisible();
 }
 
+async function beforeNextWorkspaceSnapshot(
+  relayControl: string,
+  action: () => Promise<void>,
+): Promise<void> {
+  const marker = relayControl + ".hold-state";
+  await writeFile(marker, "");
+  try {
+    await action();
+  } finally {
+    await unlink(marker);
+  }
+}
+
 test("An installed Linux workspace starts and resumes Claude Code from the desktop", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(110_000);
@@ -301,7 +314,8 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
       JSON.stringify(linux.folders),
     );
     await desktop.start();
-    await installWorkspaceRelay(desktop);
+    const relayControl = path.join(desktop.temporary, "claude-relay-control");
+    await installWorkspaceRelay(desktop, relayControl);
     await connectWorkspace(desktop, linux.socket);
     await desktop.command("New chat");
     await button("Provider").click();
@@ -339,7 +353,10 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     );
     expect(model.requests).toBe(0);
 
-    await send(first);
+    await beforeNextWorkspaceSnapshot(relayControl, async () => {
+      await send(first);
+      await expect.poll(() => model.requests).toBeGreaterThan(0);
+    });
     await expect(
       desktop.page.getByText("Pair this desktop to respond to the approval."),
     ).toBeVisible();
@@ -3107,8 +3124,11 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
     expect(await linux.prompts()).toHaveLength(0);
     expect(await desktopCatalogs()).toEqual(localCatalogs);
     const message = "Invented remote chat input";
-    await draft.fill(message);
-    await draft.press("Enter");
+    await beforeNextWorkspaceSnapshot(dropReply, async () => {
+      await draft.fill(message);
+      await draft.press("Enter");
+      await expect.poll(async () => (await linux.prompts()).length).toBe(1);
+    });
     await expect(
       desktop.page.getByText("DONE " + message, { exact: true }),
     ).toBeVisible();

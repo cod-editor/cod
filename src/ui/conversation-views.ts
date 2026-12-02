@@ -615,7 +615,7 @@ export function createConversationViews({
       input.disabled = true;
       invalidate();
       try {
-        const result = await invoke<ConversationState>(
+        const result = await invoke<{ id: string; paneId: string }>(
           "conversation.start",
           {
             workspace: workspace.id,
@@ -627,7 +627,12 @@ export function createConversationViews({
         composerDrafts.set(result.id, text);
         attachmentDrafts.set(result.id, images);
         skillDrafts.set(result.id, selectedSkills(pane.id));
-        await sendMessage(result.id, result, versions.get(pane.id));
+        await sendMessage(result.id, {
+          workspace: workspace.id,
+          paneId: result.paneId,
+          provider: currentProvider,
+          version: versions.get(pane.id),
+        });
         composerDrafts.delete(pane.id);
         attachmentDrafts.delete(pane.id);
         skillDrafts.delete(pane.id);
@@ -2143,8 +2148,12 @@ export function createConversationViews({
 
   async function sendMessage(
     id: string,
-    started?: ConversationState,
-    draftVersion?: string,
+    started?: {
+      workspace: string;
+      paneId: string;
+      provider: string;
+      version?: string;
+    },
   ): Promise<void> {
     if (pendingSends.has(id)) return;
     if (remoteSend(id)) {
@@ -2152,11 +2161,12 @@ export function createConversationViews({
       return;
     }
     const state = getState();
-    const conversation =
-      state.conversations.find((item) => item.id === id) ?? started;
-    const owner = conversation?.workspaceId;
+    const conversation = state.conversations.find((item) => item.id === id);
+    // The start reply can arrive before the first host snapshot for this chat.
+    const owner = started?.workspace ?? conversation?.workspaceId;
     const remote = owner && state.remoteWorkspace?.ids.includes(owner);
-    const usesNativeDraftVersion = conversation?.provider === "claude";
+    const usesNativeDraftVersion =
+      (conversation?.provider ?? started?.provider) === "claude";
     const turn = conversation?.turns?.at(-1);
     const expectedTurn = turn && !turn.finishedAt ? turn.id : undefined;
     const imagePhase = loadingImages.get(id);
@@ -2245,7 +2255,7 @@ export function createConversationViews({
       );
       return;
     }
-    const submittedVersion = draftVersion ?? versions.get(id) ?? "";
+    const submittedVersion = started?.version ?? versions.get(id) ?? "";
     sendErrors.delete(id);
     hydratedComposers.add(id);
     pendingSends.add(id);
@@ -2262,7 +2272,7 @@ export function createConversationViews({
       if (remote) {
         rememberRemoteSend(id, {
           writer,
-          version: draftVersion ?? versions.get(id) ?? "",
+          version: submittedVersion,
           fingerprint: await messageFingerprint(text, images, skills),
         });
       }
@@ -2277,7 +2287,7 @@ export function createConversationViews({
         "conversation.send",
         {
           id,
-          ...(started && { workspace: started.workspaceId }),
+          ...(started && { workspace: started.workspace }),
           text,
           images,
           skills,
@@ -2305,8 +2315,12 @@ export function createConversationViews({
     if (usesNativeDraftVersion) {
       const currentVersion =
         versions.get(id) ?? (started ? submittedVersion : "");
-      const draft = getState().workspaces.find(({ id }) => id === owner)
-        ?.chatDrafts?.[conversation.paneId];
+      const paneId = conversation?.paneId ?? started?.paneId;
+      const draft = paneId
+        ? getState().workspaces.find(({ id }) => id === owner)?.chatDrafts?.[
+            paneId
+          ]
+        : undefined;
       if (
         dirtyComposers.has(id) ||
         (currentVersion !== submittedVersion &&

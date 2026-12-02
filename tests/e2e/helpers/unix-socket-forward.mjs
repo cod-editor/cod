@@ -4,12 +4,15 @@ import { connect, createServer } from "node:net";
 const [local, remote] = process.argv[2].split(":");
 const dropReply = process.argv[3];
 const holdRequest = dropReply && dropReply + ".hold";
+const holdState = dropReply && dropReply + ".hold-state";
 let withholding = false;
 createServer((client) => {
   const host = connect(remote);
   if (dropReply) {
     let watch = false;
     let withheld;
+    let pendingState;
+    let releaseState;
     forward(client, host, (line) => {
       const frame = JSON.parse(line);
       watch ||= frame.op === "workspace.watch";
@@ -48,7 +51,26 @@ createServer((client) => {
           frame.id === withheld)
       )
         process.exit(0);
-      return !(watch && withholding && frame.type === "state");
+      if (!watch || frame.type !== "state") return true;
+      if (withholding) return false;
+      if (holdState && existsSync(holdState)) {
+        pendingState = line;
+        if (!releaseState) {
+          releaseState = setInterval(() => {
+            if (existsSync(holdState)) return;
+            clearInterval(releaseState);
+            releaseState = undefined;
+            client.write(pendingState + "\n");
+          }, 25);
+          host.once("close", () => clearInterval(releaseState));
+        }
+        return false;
+      }
+      if (releaseState) {
+        clearInterval(releaseState);
+        releaseState = undefined;
+      }
+      return true;
     });
   } else {
     client.pipe(host);
