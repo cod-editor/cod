@@ -1,0 +1,45 @@
+name: Disposable macOS quit probe
+on:
+  push:
+    branches: [probe/macos-quit-603]
+permissions:
+  contents: read
+jobs:
+  quit:
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Verify the shipped app
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe="$(mktemp -d "$RUNNER_TEMP/cod603.XXXXXX")"
+          cleanup() {
+            hdiutil detach "$probe/mount" >/dev/null 2>&1 || true
+            rm -rf "$probe"
+          }
+          trap cleanup EXIT
+          mkdir -p "$probe"/{mount,shipped} "$RUNNER_TEMP/quit-receipts"
+          curl -fsSL --retry 2 --max-time 95 -o "$probe/shipped.dmg" \
+            https://github.com/cod-editor/cod/releases/download/v0.1.5/Cod-0.1.5-macOS-arm64.dmg
+          echo "2ad96326d2524d5b869f66030103e0863f0ce53e0d700bf302723fd6df134dc1  $probe/shipped.dmg" | shasum -a 256 -c
+          hdiutil attach -readonly -nobrowse -mountpoint "$probe/mount" "$probe/shipped.dmg"
+          /usr/bin/codesign --verify --deep --strict "$probe/mount/Cod.app"
+          /usr/bin/ditto "$probe/mount/Cod.app" "$probe/shipped/Cod.app"
+          /usr/bin/codesign --verify --deep --strict "$probe/shipped/Cod.app"
+          node tests/support/electron/probe-macos-quit-603.mjs "$probe/shipped/Cod.app" "$RUNNER_TEMP/quit-receipts"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: invented-quit-receipts
+          path: ${{ runner.temp }}/quit-receipts/
+          if-no-files-found: ignore
+          retention-days: 1
