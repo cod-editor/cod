@@ -9,6 +9,11 @@ export interface ReviewCommitIntent {
   before: string;
 }
 
+export const reviewChatCompletionVariable =
+  "COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION";
+export const reviewChatCompletionEnabled = () =>
+  process.env[reviewChatCompletionVariable] === "1";
+
 export interface ReviewCommitAdmission extends ReviewCommitIntent {
   instructionId: string;
   delivered?: true;

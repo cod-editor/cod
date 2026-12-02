@@ -1680,6 +1680,7 @@ export function reviewPane(
     recordRenderedReview();
   }
   function recordRenderedReview() {
+    if (!state.reviewChatCompletion) return;
     const round = detail?.rounds.find(({ id }) => id === selectedRound);
     if (
       detail?.target.kind !== "diff" ||

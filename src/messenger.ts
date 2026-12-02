@@ -72,22 +72,23 @@ export interface MessengerMcpConfig {
 export const messengerToolDescription =
   "Send a message to the person using Cod. Optionally ask one question. Set final only when the text gives the outcome and no answer is needed.";
 
+export const messengerReviewApprovalSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "round", "snapshot"],
+  properties: {
+    id: { type: "string", maxLength: 128 },
+    round: { type: "string", maxLength: 128 },
+    snapshot: { type: "string", maxLength: 128 },
+  },
+} as const;
+
 export const messengerToolSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
     text: { type: "string", maxLength: 65_536 },
     final: { type: "boolean" },
-    reviewApproval: {
-      type: "object",
-      additionalProperties: false,
-      required: ["id", "round", "snapshot"],
-      properties: {
-        id: { type: "string", maxLength: 128 },
-        round: { type: "string", maxLength: 128 },
-        snapshot: { type: "string", maxLength: 128 },
-      },
-    },
     question: {
       type: "object",
       additionalProperties: false,

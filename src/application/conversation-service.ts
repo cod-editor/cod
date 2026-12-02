@@ -25,9 +25,10 @@ import {
 import { resolveProviderExecutable } from "../provider-executables";
 import type { ClaudeApiSettings } from "./claude-api-settings";
 import { defaultSocketPath } from "../paths";
-import type {
-  ReviewCommitAdmission,
-  ReviewCommitIntent,
+import {
+  reviewChatCompletionVariable,
+  type ReviewCommitAdmission,
+  type ReviewCommitIntent,
 } from "../reviews/commit-intent";
 import { MessengerBroker } from "./messenger-broker";
 import {
@@ -328,7 +329,9 @@ export class ConversationApplicationService {
     },
     private readonly claudeApi?: ClaudeApiSettings,
     private readonly claudePermissionPreference?: () => ClaudePermissionChoice,
-    prepareReviewApproval?: ConstructorParameters<typeof MessengerBroker>[1],
+    private readonly prepareReviewApproval?: ConstructorParameters<
+      typeof MessengerBroker
+    >[1],
   ) {
     this.messenger = new MessengerBroker(store, prepareReviewApproval);
   }
@@ -1103,6 +1106,9 @@ export class ConversationApplicationService {
         ELECTRON_RUN_AS_NODE: "1",
         COD_SOCKET_PATH: defaultSocketPath(),
         [messengerTokenVariable]: this.messenger.bind(id, session),
+        ...(this.prepareReviewApproval && {
+          [reviewChatCompletionVariable]: "1",
+        }),
       },
     };
   }
@@ -1120,6 +1126,10 @@ export class ConversationApplicationService {
         env_vars: [messengerTokenVariable],
         "env.ELECTRON_RUN_AS_NODE": "1",
         "env.COD_SOCKET_PATH": config.env.COD_SOCKET_PATH,
+        ...(config.env[reviewChatCompletionVariable] && {
+          [`env.${reviewChatCompletionVariable}`]:
+            config.env[reviewChatCompletionVariable],
+        }),
         enabled_tools: [messengerToolName],
         [`tools.${messengerToolName}.approval_mode`]: "approve",
       }).flatMap(([key, value]) => [

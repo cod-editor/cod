@@ -57,6 +57,7 @@ import { BrowserApplicationService } from "./application/browser-service";
 import { startCommandSocket } from "./application/command-socket";
 import { ReviewEditorChecks } from "./application/review-editor-checks";
 import { requiredString } from "./application/request";
+import { reviewChatCompletionEnabled } from "./reviews/commit-intent";
 import {
   workspacePreparation,
   type PreparedWorkspace,
@@ -821,9 +822,17 @@ async function displayCommand(
     !requestBelongsToHost(operations.snapshot(true), request)
   )
     throw new Error("Select a tab or workspace for this operation");
-  if (fromDesktop && request.op === "conversation.send")
+  if (
+    fromDesktop &&
+    reviewChatCompletionEnabled() &&
+    request.op === "conversation.send"
+  )
     return operations.sendDesktopConversation(request);
-  if (fromDesktop && request.op === "review.rendered")
+  if (
+    fromDesktop &&
+    reviewChatCompletionEnabled() &&
+    request.op === "review.rendered"
+  )
     return operations.recordRenderedReview(request);
   const selectsLocalWorkspace = [
     "workspace.focus",
@@ -1058,6 +1067,8 @@ async function start(): Promise<void> {
     displayedWorkspace = operations.activeWorkspaceId;
     commandServer = await startCommandSocket(defaultSocketPath(), (request) => {
       if (request?.op === "review.finish") {
+        if (!reviewChatCompletionEnabled())
+          throw new Error("Review completion from chat is unavailable");
         const shell = mainWindow?.webContents;
         if (!shell || shell.isDestroyed())
           throw new Error(

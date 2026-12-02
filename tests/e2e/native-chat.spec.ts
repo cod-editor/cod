@@ -176,6 +176,7 @@ test("Messenger stores a native tool question and delivers its answer once acros
 
 test("Git Review finishes from one exact chat answer and protects closed-editor drafts", async ({}, info) => {
   await shell.stop();
+  shell.environment.COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION = "1";
   const targetFile = path.join(shell.temporary, "review-target.json");
   shell.environment.COD_TEST_MESSENGER = "1";
   shell.environment.COD_TEST_REVIEW_TARGET = targetFile;
@@ -344,6 +345,9 @@ test("Git Review finishes from one exact chat answer and protects closed-editor 
 });
 
 test("Desktop commit instruction finishes one exact rendered Git Review after restart", async () => {
+  await shell.stop();
+  shell.environment.COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION = "1";
+  await shell.start();
   const workspace = await shell.create("Invented exact commit Review");
   const folder = shell.folders[0];
   const git = (...args: string[]) =>
@@ -494,6 +498,29 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     instructionId: instruction,
   });
   expect(await shell.cli(...finish)).toEqual(receipt);
+});
+
+test("Review completion is absent from application capabilities by default", async () => {
+  expect((await shell.raw("--help")).stdout).not.toContain("review finish");
+  expect(await shell.cli("capabilities")).not.toMatchObject({
+    operations: expect.arrayContaining(["review.finish"]),
+  });
+  shell.environment.COD_EXPERIMENTAL_REVIEW_CHAT_COMPLETION = "1";
+  const disabled = await shell.raw(
+    "review",
+    "finish",
+    "--id",
+    "invented",
+    "--round",
+    "round",
+    "--snapshot",
+    "snapshot",
+    "--question-id",
+    "question",
+  );
+  expect(disabled.stderr).toContain(
+    "Review completion from chat is unavailable",
+  );
 });
 
 test("Routine collaboration stays in ordered activity details through completion and reopen", async ({}, info) => {
