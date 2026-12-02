@@ -1,6 +1,16 @@
 import type { InspectionSection, ProviderInspection } from "./inspection.ts";
 export type { InspectionSection, ProviderInspection } from "./inspection.ts";
-export type ProviderId = "codex" | "kimi" | "claude";
+export const providerLabels = {
+  codex: "Codex",
+  kimi: "Kimi",
+  claude: "Claude Code",
+} as const;
+export type ProviderId = keyof typeof providerLabels;
+export const providerIds = Object.keys(providerLabels) as ProviderId[];
+
+export function isProviderId(value: unknown): value is ProviderId {
+  return typeof value === "string" && Object.hasOwn(providerLabels, value);
+}
 export type ClaudePermissionMode =
   import("@anthropic-ai/claude-agent-sdk").PermissionMode;
 export type ClaudePermissionChoice = Extract<

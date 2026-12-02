@@ -12,6 +12,7 @@ import {
   resolveProviderExecutable,
 } from "./provider-executables";
 import { claudeSdkAvailable } from "./providers/claude-native";
+import { providerIds, type ProviderId } from "./providers/types";
 import { startCommandSocket } from "./application/command-socket";
 import { invokeCommand } from "./command-client";
 import {
@@ -22,7 +23,7 @@ import { serveWorkspaceReview } from "./remote-workspace/review-session";
 import {
   maximumWorkspaceFrameBytes,
   workspaceBrowserUrl,
-  type HostClaudeReadiness,
+  type HostProviderReadiness,
   type WorkspaceHostFrame,
 } from "./remote-workspace/protocol";
 
@@ -49,16 +50,29 @@ function watchState(state: AppState): AppState {
   };
 }
 
-async function claudeReadiness(): Promise<HostClaudeReadiness> {
-  if (!(await claudeSdkAvailable())) return "missing-sdk";
-  const provider = await resolveProviderExecutable("claude").catch(
+async function providerReadiness(
+  provider: ProviderId,
+): Promise<HostProviderReadiness> {
+  if (provider === "claude" && !(await claudeSdkAvailable()))
+    return "missing-sdk";
+  const resolved = await resolveProviderExecutable(provider).catch(
     () => undefined,
   );
-  return provider &&
-    path.isAbsolute(provider.executable) &&
-    (await executableAt(provider.executable))
-    ? "ready"
-    : "missing-cli";
+  if (!resolved) return "missing-cli";
+  const executable = resolved.executable;
+  if (path.isAbsolute(executable))
+    return (await executableAt(executable)) ? "ready" : "missing-cli";
+  // Codex and Kimi can use a command name resolved by the host service PATH.
+  if (provider !== "claude" && !executable.includes(path.sep)) {
+    const onPath = await Promise.all(
+      (process.env.PATH ?? "")
+        .split(path.delimiter)
+        .filter(Boolean)
+        .map((directory) => executableAt(path.join(directory, executable))),
+    );
+    if (onPath.some(Boolean)) return "ready";
+  }
+  return "missing-cli";
 }
 
 async function assertPrivateProfile(directory: string): Promise<void> {
@@ -382,7 +396,13 @@ async function main(): Promise<void> {
     async (connection, request) => {
       await requireReady();
       if (connection.destroyed) return;
-      const claude = await claudeReadiness();
+      const providers = Object.fromEntries(
+        await Promise.all(
+          providerIds.map(
+            async (id) => [id, await providerReadiness(id)] as const,
+          ),
+        ),
+      );
       if (connection.destroyed) return;
       const capabilities: {
         browserPresentation: boolean;
@@ -411,7 +431,7 @@ async function main(): Promise<void> {
         JSON.stringify({
           type: "state",
           value: watchState(newestState),
-          claude,
+          providers,
         } satisfies WorkspaceHostFrame) + "\n",
       );
       if (request.review === true) {

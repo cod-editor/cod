@@ -2,6 +2,7 @@ import { trustedReviewOperations } from "../command-catalog";
 import { webUrl } from "../browser/address";
 import type { WorkspaceFollow } from "../application/workspace-preparation";
 import type { AppState, OperationRequest, TerminalUiEvent } from "../types";
+import type { ProviderId } from "../providers/types";
 
 export const unconfirmedRemoteSend =
   "The Linux host did not confirm this message.";
@@ -17,14 +18,15 @@ export interface WorkspaceHostTarget extends WorkspaceHostSelection {
   socketPath: string;
 }
 
-export type HostClaudeReadiness = "ready" | "missing-cli" | "missing-sdk";
+export type HostProviderReadiness = "ready" | "missing-cli" | "missing-sdk";
+export type HostProviders = Partial<Record<ProviderId, HostProviderReadiness>>;
 
 export type WorkspaceHostFrame =
   | {
       type: "state";
       value: AppState;
       follow?: WorkspaceFollow;
-      claude?: HostClaudeReadiness;
+      providers?: HostProviders;
     }
   | { type: "terminal"; value: TerminalUiEvent }
   | ({ type: "browser-presentation"; id: string; workspace: string } & (
@@ -88,5 +90,5 @@ export interface RemoteWorkspaceView {
   connected: boolean;
   reviewAccess: boolean;
   ids: string[];
-  claude?: HostClaudeReadiness;
+  providers: HostProviders;
 }

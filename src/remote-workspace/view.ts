@@ -1,4 +1,9 @@
 import type { AppState, OperationRequest } from "../types";
+import {
+  isProviderId,
+  providerLabels,
+  type ProviderId,
+} from "../providers/types";
 import type { RemoteWorkspaceView } from "./protocol";
 
 const workspaceOperations = new Set([
@@ -113,25 +118,27 @@ export function requestBelongsToHost(
   return false;
 }
 
-export function hostClaudeProblem({
-  alias,
-  claude,
-}: Pick<RemoteWorkspaceView, "alias" | "claude">): string | undefined {
-  switch (claude) {
+export function hostProviderProblem(
+  { alias, providers }: Pick<RemoteWorkspaceView, "alias" | "providers">,
+  provider: ProviderId,
+): string | undefined {
+  const label = providerLabels[provider];
+  switch (providers[provider]) {
     case "ready":
       return;
     case "missing-sdk":
-      return `The Claude Code runtime on "${alias}" is incomplete. Reinstall the Cod workspace host there.`;
+      return `The ${label} runtime on "${alias}" is incomplete. Reinstall the Cod workspace host there.`;
     case "missing-cli":
-      return `Claude Code on "${alias}" needs an executable available to the workspace host service.`;
+      return `${label} on "${alias}" needs an executable available to the workspace host service.`;
     default:
-      return `The workspace host on "${alias}" has not reported Claude Code support. Update the host and reconnect.`;
+      if (provider === "codex") return; // Early Linux hosts already supported Codex.
+      return `The workspace host on "${alias}" has not reported ${label} support. Update the host and reconnect.`;
   }
 }
 
 export function validateRemoteRequest(
   request: OperationRequest,
-  host: Pick<RemoteWorkspaceView, "alias" | "claude">,
+  host: Pick<RemoteWorkspaceView, "alias" | "providers">,
 ): void {
   if (
     ![
@@ -147,12 +154,11 @@ export function validateRemoteRequest(
     throw new Error("This action is unavailable in a Linux workspace");
   if (!request.op.startsWith("conversation.")) return;
   const provider = request.provider ?? request.expectedProvider;
-  if (typeof provider !== "string" || provider === "codex") return;
-  if (provider !== "claude")
-    throw new Error(
-      "This Linux workspace connection supports Codex and Claude Code",
-    );
-  const unavailable = hostClaudeProblem(host);
+  if (typeof provider !== "string") return;
+  if (!isProviderId(provider)) throw new Error("Choose a supported provider");
+  // Composer saves only preserve the draft. They must work even when its CLI is unavailable.
+  if (request.op === "conversation.composer") return;
+  const unavailable = hostProviderProblem(host, provider);
   if (unavailable) throw new Error(unavailable);
 }
 
@@ -163,11 +169,11 @@ export function combineWorkspaces(
     alias: string;
     connected: boolean;
     reviewAccess: boolean;
-    claude?: RemoteWorkspaceView["claude"];
+    providers: RemoteWorkspaceView["providers"];
     viewing?: string;
   },
 ): AppState {
-  const { state, alias, connected, reviewAccess, claude, viewing } = host;
+  const { state, alias, connected, reviewAccess, providers, viewing } = host;
   const localIds = new Set([
     ...local.workspaces.map(({ id }) => id),
     ...(local.closedWorkspaces ?? []).map(({ workspace }) => workspace.id),
@@ -202,7 +208,7 @@ export function combineWorkspaces(
       alias,
       connected,
       reviewAccess,
-      claude,
+      providers,
       ids: state.workspaces.map((workspace) => workspace.id),
     },
   };
