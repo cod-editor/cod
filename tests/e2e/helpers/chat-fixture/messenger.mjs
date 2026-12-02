@@ -21,7 +21,7 @@ export function messengerStop(sessionId, turnId, active) {
   );
 }
 
-export async function messengerCall(threadId, callId, args) {
+export async function messengerCall(threadId, callId, args, environment) {
   const reviewFlag = "COD_EXPERIMENTAL_REVIEW_APPROVAL_QUESTION";
   const values = new Map(
     process.argv.flatMap((argument, index) => {
@@ -50,6 +50,7 @@ export async function messengerCall(threadId, callId, args) {
       COD_SOCKET_PATH: values.get("env.COD_SOCKET_PATH"),
       ELECTRON_RUN_AS_NODE: values.get("env.ELECTRON_RUN_AS_NODE"),
       [reviewFlag]: values.get(`env.${reviewFlag}`),
+      ...environment,
     },
     stdio: ["pipe", "pipe", "inherit"],
   });

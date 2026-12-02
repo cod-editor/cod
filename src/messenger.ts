@@ -1,3 +1,5 @@
+import { reviewApprovalQuestionVariable } from "./reviews/commit-intent.ts";
+
 export type MessengerQuestion =
   | { kind: "text"; prompt: string }
   | {
@@ -221,4 +223,30 @@ export function readMessengerAnswer(
     selected: question.options.map(({ id }) => id).filter((id) => ids.has(id)),
     ...(custom !== undefined ? { other: custom } : {}),
   };
+}
+
+export function codexMessengerArguments(
+  args: string[] | undefined,
+  config: MessengerMcpConfig,
+): string[] {
+  const prefix = `mcp_servers.${messengerServerName}`;
+  return [
+    ...(args ?? ["app-server", "--stdio"]),
+    ...Object.entries({
+      command: config.command,
+      args: config.args,
+      env_vars: [messengerTokenVariable],
+      "env.ELECTRON_RUN_AS_NODE": "1",
+      "env.COD_SOCKET_PATH": config.env.COD_SOCKET_PATH,
+      ...(config.env[reviewApprovalQuestionVariable] && {
+        [`env.${reviewApprovalQuestionVariable}`]:
+          config.env[reviewApprovalQuestionVariable],
+      }),
+      enabled_tools: [messengerToolName],
+      [`tools.${messengerToolName}.approval_mode`]: "approve",
+    }).flatMap(([key, value]) => [
+      "-c",
+      `${prefix}.${key}=${JSON.stringify(value)}`,
+    ]),
+  ];
 }

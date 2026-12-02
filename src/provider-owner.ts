@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import { startCommandSocket } from "./application/command-socket";
-import { requiredString } from "./application/request";
+import { object, requiredString } from "./application/request";
+import {
+  DetachedMessenger,
+  detachedMessengerFixture,
+} from "./providers/detached-messenger";
+import {
+  messengerMcpArgument,
+  messengerTokenVariable,
+  codexMessengerArguments,
+} from "./messenger";
 import { createCodexAdapter, createKimiAdapter } from "./providers";
 import { ProviderOptionError } from "./providers/option-error";
 import type { ProviderAdapter } from "./providers/types";
@@ -32,9 +41,17 @@ class OwnedChat {
   private bufferedBytes = 0;
   private backlog: Array<{ sequence: number; frame: string; bytes: number }> =
     [];
+  private messenger?: DetachedMessenger;
   constructor(readonly adapter: ProviderAdapter) {
     adapter.subscribe((event) => {
       if (event.type === "diagnostic") return;
+      try {
+        const detachedFinal = this.messenger?.observe(event);
+        if (detachedFinal && event.type === "completed")
+          event = { ...event, detachedFinal };
+      } catch {
+        // A failed fixture checkpoint leaves its pending receipt unresolved.
+      }
       const sequence = ++this.sequence;
       const frame =
         JSON.stringify({
@@ -54,6 +71,10 @@ class OwnedChat {
       }
       for (const listener of this.listeners) this.write(listener, frame);
     });
+  }
+
+  attachMessenger(messenger: DetachedMessenger) {
+    this.messenger = messenger;
   }
 
   get state(): LocalOwnerState {
@@ -105,10 +126,35 @@ class OwnedChat {
       if (!action)
         throw new Error("This provider does not support the operation");
       // JSON encodes omitted optional arguments as null inside an array.
-      const value = await action.apply(
-        this.adapter,
-        args.map((argument) => (argument === null ? undefined : argument)),
+      const nativeArgs = args.map((argument) =>
+        argument === null ? undefined : argument,
       );
+      const submission = object(args[3]);
+      const inputId = submission.id;
+      const turnId = submission.turnId;
+      if (method === "send") nativeArgs.length = Math.min(nativeArgs.length, 3);
+      if (
+        method === "send" &&
+        this.messenger &&
+        typeof inputId === "string" &&
+        typeof turnId === "string"
+      )
+        nativeArgs[3] = {
+          id: inputId,
+          accepted: () => this.messenger?.accept({ turnId, inputId }),
+        };
+      const steer =
+        method === "steer" && typeof args[2] === "string" ? args[2] : undefined;
+      if (steer) this.messenger?.expectSteer(steer);
+      let value;
+      try {
+        value = await action.apply(this.adapter, nativeArgs);
+      } catch (error) {
+        if (steer) this.messenger?.discardSteer(steer);
+        throw error;
+      }
+      if (steer && value !== "accepted" && value !== "uncertain")
+        this.messenger?.discardSteer(steer);
       return { ok: true, value, state: this.state, through: this.sequence };
     } catch (error) {
       return {
@@ -145,6 +191,7 @@ async function main() {
   }
   const socket = await localOwnerSocket(profile!, build, true);
   const chats = new Map<string, OwnedChat>();
+  const messengers = new Map<string, DetachedMessenger>();
   let stopping: Promise<void> | undefined;
   const owned = (request: OperationRequest) => {
     const id = requiredString(request, "id");
@@ -166,6 +213,14 @@ async function main() {
       if (stopping) throw new Error("The detached chat owner is stopping");
       if (request.op === "owner.ping")
         return { protocol: ownerProtocol, build };
+      if (request.op === "conversation.messenger-call") {
+        const messenger = [...messengers.values()].find(
+          ({ token }) => token === request.token,
+        );
+        if (!messenger)
+          throw new Error("The detached Messenger owner is unavailable");
+        return messenger.submit(request.source, request.input);
+      }
       if (request.op === "owner.add") {
         const id = requiredString(request, "id");
         if (chats.has(id)) throw new Error("This chat already has an owner");
@@ -193,11 +248,39 @@ async function main() {
             COD_NODE_PATH: requiredString(request, "node"),
           },
         };
-        const chat = new OwnedChat(
-          request.provider === "codex"
-            ? createCodexAdapter(options)
-            : createKimiAdapter(options),
-        );
+        let chat: OwnedChat;
+        if (
+          request.provider === "codex" &&
+          environment[detachedMessengerFixture] === "1"
+        ) {
+          const config = {
+            command: options.env.COD_NODE_PATH,
+            args: [options.env.COD_CLI_PATH, messengerMcpArgument],
+            env: { ELECTRON_RUN_AS_NODE: "1", COD_SOCKET_PATH: socket },
+          };
+          const token = randomUUID();
+          const adapter = createCodexAdapter({
+            ...options,
+            args: codexMessengerArguments(options.args, config),
+            env: { ...options.env, [messengerTokenVariable]: token },
+          });
+          chat = new OwnedChat(adapter);
+          const messenger = new DetachedMessenger(
+            profile!,
+            id,
+            chat.generation,
+            adapter,
+            token,
+          );
+          chat.attachMessenger(messenger);
+          messengers.set(id, messenger);
+        } else {
+          chat = new OwnedChat(
+            request.provider === "codex"
+              ? createCodexAdapter(options)
+              : createKimiAdapter(options),
+          );
+        }
         chats.set(id, chat);
         return { generation: chat.generation, sequence: 0, build };
       }
@@ -207,7 +290,10 @@ async function main() {
         if (!chat || chat.generation !== request.generation)
           return { stopped: false };
         await chat.dispose();
-        if (chats.get(id) === chat) chats.delete(id);
+        if (chats.get(id) === chat) {
+          chats.delete(id);
+          messengers.delete(id);
+        }
         if (chats.size === 0) await stop();
         return { stopped: true };
       }

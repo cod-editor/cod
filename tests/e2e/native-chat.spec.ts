@@ -18,6 +18,7 @@ import {
   LocalOwnerUnavailable,
   LocalProviderOwner,
 } from "../../src/providers/local-owner-client";
+import { readDetachedFinal } from "../../src/providers/detached-messenger";
 import { localOwnerSockets } from "../../src/providers/local-owner-protocol";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -139,6 +140,128 @@ test("Codex completion hook requires a new final after a native steer", async ()
   expect(interrupted?.outcome).toBe("cancelled");
   expect(interrupted?.messengerCompletion).toBeUndefined();
 });
+
+for (const replaceOwner of [false, true]) {
+  test(`Detached Messenger imports one final for the late input after ${replaceOwner ? "owner replacement" : "desktop reopen"}`, async () => {
+    await shell.stop();
+    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
+    await shell.start();
+    const owner = new LocalProviderOwner(shell.data);
+    try {
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Invented detached final");
+      const chat = await shell.newChat(workspace, "codex");
+      const state = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      await shell.send(chat.id, "[detached-final-fixture]");
+      await expect
+        .poll(async () =>
+          (await shell.records()).some(
+            ({ event }) => event === "detached-final-fixture-waiting",
+          ),
+        )
+        .toBe(true);
+      await expect
+        .poll(() => state()?.turns?.at(-1)?.acceptedInputId)
+        .toBeTruthy();
+      const original = state().turns!.at(-1)!.acceptedInputId!;
+      const composer = shell
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+      await composer.fill("Invented late input to detached owner");
+      await composer.press("Enter");
+      await expect
+        .poll(() => state().turns?.at(-1)?.acceptedInputId)
+        .not.toBe(original);
+      const { id: turnId, acceptedInputId } = state().turns!.at(-1)!;
+      expect(acceptedInputId).toBeTruthy();
+      const generation = state().detachedOwner?.generation;
+      expect(generation).toBeTruthy();
+      await shell.quitWithChoice("Leave Running");
+      await shell.configure({ codex: { releaseDetachedFinal: true } });
+      const evidence = async () =>
+        (await shell.records()).find(
+          ({ event }) =>
+            event === "detached-final-fixture-accepted" ||
+            event === "detached-final-fixture-failed",
+        );
+      await expect.poll(evidence).toMatchObject({
+        event: "detached-final-fixture-accepted",
+        staleRejected:
+          "The native Messenger call does not cover the current accepted input",
+        threadRejected:
+          "The native Messenger call does not cover the current accepted input",
+        ownerRejected: "The detached Messenger owner is unavailable",
+      });
+      const receipt = (await evidence()) as unknown as {
+        messageId: string;
+        duplicateMessageId: string;
+      };
+      expect(receipt.duplicateMessageId).toBe(receipt.messageId);
+      const history = path.join(
+        shell.recording + ".sessions",
+        chat.nativeId + ".json",
+      );
+      await expect
+        .poll(async () =>
+          (await readFile(history, "utf8")).includes('"status":"completed"'),
+        )
+        .toBe(true);
+      await expect
+        .poll(() => readDetachedFinal(shell.data, chat.id, generation!)?.state)
+        .toBe("completed");
+      if (replaceOwner) {
+        await owner.stop();
+        await expect.poll(() => localOwnerSockets(shell.data)).toEqual([]);
+      }
+      await shell.start();
+      await expect
+        .poll(() => state()?.turns?.at(-1)?.outcome)
+        .toBe("completed");
+      const done = state();
+      expect(done.nativeId).toBe(chat.nativeId);
+      if (replaceOwner) {
+        expect(done.detachedOwner?.generation).not.toBe(generation);
+      } else {
+        expect(done.detachedOwner?.generation).toBe(generation);
+      }
+      expect(done.messengerMessages).toMatchObject([
+        {
+          id: receipt.messageId,
+          turnId,
+          coveredInputId: acceptedInputId,
+          final: true,
+        },
+      ]);
+      expect(done.turns?.at(-1)?.messengerCompletion).toEqual({
+        inputId: acceptedInputId,
+        state: "covered",
+      });
+      await expect(transcript(chat)).toContainText(
+        "Invented detached final for the latest input",
+      );
+      if (!replaceOwner)
+        await expect(transcript(chat)).toContainText(
+          "Ordinary detached fixture output still visible",
+        );
+      await shell.stop();
+      await shell.start();
+      expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
+        receipt.messageId,
+      ]);
+      expect(await shell.prompts()).toHaveLength(1);
+    } finally {
+      await new LocalProviderOwner(shell.data).stop();
+    }
+  });
+}
 
 test("Messenger stores a native tool question and delivers its answer once across restart", async ({}, info) => {
   await shell.stop();

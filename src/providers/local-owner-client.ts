@@ -17,6 +17,7 @@ import {
   type LocalOwnerState,
   type OwnerMethod,
 } from "./local-owner-protocol";
+import { readDetachedFinal } from "./detached-messenger";
 import { ProviderOptionError } from "./option-error";
 import type {
   DraftOptionChange,
@@ -193,6 +194,10 @@ export class LocalProviderOwner {
         throw new LocalOwnerUnavailable("The detached owner has stopped");
       throw error;
     }
+  }
+
+  readMessengerFinal(id: string, generation: string) {
+    return readDetachedFinal(this.profile, id, generation);
   }
 
   async release(id: string, cursor: LocalOwnerCursor): Promise<void> {
@@ -520,8 +525,11 @@ export class DetachedProviderAdapter implements ProviderAdapter {
     text: string,
     images?: ImageAttachment[],
     skills?: Array<{ name: string; path: string }>,
+    submission?: Parameters<ProviderAdapter["send"]>[3],
   ) {
-    return this.call("send", text, images, skills);
+    return submission?.turnId
+      ? this.call("send", text, images, skills, submission)
+      : this.call("send", text, images, skills);
   }
   steer(input: SteeringInput, turnId: string, clientId: string) {
     return this.call("steer", input, turnId, clientId);

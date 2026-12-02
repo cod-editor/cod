@@ -6,6 +6,8 @@ import type {
   ReviewApprovalProof,
   ReviewApprovalTarget,
 } from "../messenger.ts";
+import type { ConversationState } from "../types";
+import type { DetachedFinalReceipt } from "../providers/detached-messenger";
 import type { ApplicationStateStore } from "./state.ts";
 
 export interface MessengerSource {
@@ -83,13 +85,7 @@ export class MessengerLedger {
         coverage?.inputId
           ? { coveredInputId: coverage.inputId }
           : {}),
-        order:
-          Math.max(
-            0,
-            ...conversation.messages.map(({ order }) => order),
-            ...conversation.tools.map(({ order }) => order),
-            ...messages.map(({ order }) => order),
-          ) + 1,
+        order: this.nextOrder(conversation),
         postedAt: new Date().toISOString(),
         ...input,
         ...(reviewApproval ? { reviewApproval } : {}),
@@ -97,6 +93,59 @@ export class MessengerLedger {
       messages.push(message);
       return structuredClone(message);
     });
+  }
+
+  private nextOrder(conversation: ConversationState) {
+    return (
+      Math.max(
+        0,
+        ...conversation.messages.map(({ order }) => order),
+        ...conversation.tools.map(({ order }) => order),
+        ...(conversation.messengerMessages ?? []).map(({ order }) => order),
+      ) + 1
+    );
+  }
+
+  importDetachedFinal(
+    conversation: ConversationState,
+    generation: string,
+    receipt: DetachedFinalReceipt,
+  ): boolean {
+    const turn = conversation.turns?.find(({ id }) => id === receipt.turnId);
+    if (
+      receipt.state !== "completed" ||
+      receipt.conversationId !== conversation.id ||
+      receipt.generation !== generation ||
+      receipt.nativeId !== conversation.nativeId ||
+      !turn ||
+      turn.acceptedInputId !== receipt.inputId ||
+      (turn.finishedAt && turn.outcome !== "completed")
+    )
+      return false;
+    const input = readMessengerInput({ text: receipt.text, final: true });
+    const messages = (conversation.messengerMessages ??= []);
+    const previous = messages.find(
+      ({ nativeId, callId }) =>
+        nativeId === receipt.nativeId && callId === receipt.callId,
+    );
+    if (previous)
+      return (
+        previous.id === receipt.messageId &&
+        previous.coveredInputId === receipt.inputId &&
+        previous.text === input.text
+      );
+    messages.push({
+      id: receipt.messageId,
+      nativeId: receipt.nativeId,
+      callId: receipt.callId,
+      turnId: turn.id,
+      coveredInputId: receipt.inputId,
+      order: this.nextOrder(conversation),
+      postedAt: receipt.postedAt,
+      ...input,
+    });
+    turn.messengerCompletion = { inputId: receipt.inputId, state: "covered" };
+    return true;
   }
 
   async requireReviewApproval(

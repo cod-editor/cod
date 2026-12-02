@@ -25,6 +25,7 @@ import {
 import { resolveProviderExecutable } from "../provider-executables";
 import { providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
+import { detachedMessengerFixture } from "../providers/detached-messenger";
 import { defaultSocketPath } from "../paths";
 import {
   reviewApprovalQuestionVariable,
@@ -33,6 +34,7 @@ import {
 } from "../reviews/commit-intent";
 import { MessengerBroker } from "./messenger-broker";
 import {
+  codexMessengerArguments,
   messengerAnswerPrompt,
   messengerMcpArgument,
   messengerServerName,
@@ -1153,7 +1155,7 @@ export class ConversationApplicationService {
       executable: resolved.executable,
       args:
         messengerMcp && provider === "codex"
-          ? this.codexMessengerArguments(resolved.args, messengerMcp)
+          ? codexMessengerArguments(resolved.args, messengerMcp)
           : resolved.args,
       messengerMcp,
       ...(messengerMcp &&
@@ -1212,32 +1214,6 @@ export class ConversationApplicationService {
         }),
       },
     };
-  }
-
-  private codexMessengerArguments(
-    args: string[] | undefined,
-    config: MessengerMcpConfig,
-  ): string[] {
-    const prefix = `mcp_servers.${messengerServerName}`;
-    return [
-      ...(args ?? ["app-server", "--stdio"]),
-      ...Object.entries({
-        command: config.command,
-        args: config.args,
-        env_vars: [messengerTokenVariable],
-        "env.ELECTRON_RUN_AS_NODE": "1",
-        "env.COD_SOCKET_PATH": config.env.COD_SOCKET_PATH,
-        ...(config.env[reviewApprovalQuestionVariable] && {
-          [`env.${reviewApprovalQuestionVariable}`]:
-            config.env[reviewApprovalQuestionVariable],
-        }),
-        enabled_tools: [messengerToolName],
-        [`tools.${messengerToolName}.approval_mode`]: "approve",
-      }).flatMap(([key, value]) => [
-        "-c",
-        `${prefix}.${key}=${JSON.stringify(value)}`,
-      ]),
-    ];
   }
 
   async handoffConversation(
@@ -2064,13 +2040,18 @@ export class ConversationApplicationService {
             confirm = resolve;
           })
         : undefined;
+      const detachedFinalFixture =
+        adapter instanceof DetachedProviderAdapter &&
+        conversation.provider === "codex" &&
+        process.env[detachedMessengerFixture] === "1";
       const turn = adapter.send(
         text,
         images,
         skills,
-        conversation.provider === "claude" || admission
+        conversation.provider === "claude" || admission || detachedFinalFixture
           ? {
               id: userMessageId,
+              ...(detachedFinalFixture && { turnId }),
               accepted: () => {
                 nativeAccepted = true;
                 if (admission && conversation.reviewCommit === admission) {
@@ -2925,6 +2906,22 @@ export class ConversationApplicationService {
         break;
       case "completed":
         if (
+          event.detachedFinal &&
+          event.outcome.status === "completed" &&
+          conversation.detachedOwner &&
+          process.env[detachedMessengerFixture] === "1"
+        ) {
+          try {
+            this.messenger.ledger.importDetachedFinal(
+              conversation,
+              conversation.detachedOwner.generation,
+              event.detachedFinal,
+            );
+          } catch {
+            // A malformed fixture receipt cannot interrupt provider completion.
+          }
+        }
+        if (
           conversation.provider === "claude" &&
           event.outcome.status === "completed"
         )
@@ -3568,8 +3565,36 @@ export class ConversationApplicationService {
             }
             return;
           } catch (error) {
-            if (error instanceof LocalOwnerUnavailable)
+            if (error instanceof LocalOwnerUnavailable) {
               delete conversation.detachedOwner;
+              if (process.env[detachedMessengerFixture] === "1") {
+                try {
+                  const receipt = this.detached.owner.readMessengerFinal(
+                    conversation.id,
+                    cursor.generation,
+                  );
+                  if (
+                    receipt &&
+                    this.messenger.ledger.importDetachedFinal(
+                      conversation,
+                      cursor.generation,
+                      receipt,
+                    )
+                  ) {
+                    this.store.schedulePersist(true);
+                    if (receipt.turnId === turn?.id) {
+                      this.finishTurn(conversation, "completed");
+                      this.activeTurns.delete(conversation.id);
+                      this.externalTurns.delete(conversation.id);
+                      conversation.status = "ready";
+                      return;
+                    }
+                  }
+                } catch {
+                  // Let the existing owner-loss path report an unresolved turn.
+                }
+              }
+            }
             this.finishTurn(conversation, "failed");
             this.externalTurns.delete(conversation.id);
             this.activeTurns.delete(conversation.id);
