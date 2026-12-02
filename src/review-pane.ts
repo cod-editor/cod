@@ -248,11 +248,14 @@ export function reviewPane(
       deliveryAction.removeAttribute("aria-busy");
     }
   });
+  delivery.className = "review-delivery";
   delivery.hidden = true;
   delivery.append(deliveryText, deliveryAction, deliveryNote);
   const roundSelect = select("Round");
   const form = document.createElement("div"),
+    formHeading = document.createElement("div"),
     input = document.createElement("textarea");
+  formHeading.className = "review-comment-heading";
   input.setAttribute("aria-label", "Comment");
   form.hidden = true;
   let savingComment = false;
@@ -309,9 +312,9 @@ export function reviewPane(
     if (!event.repeat) save.click();
   });
   form.append(
+    formHeading,
     input,
     actionRow(
-      save,
       button("Cancel comment", () => {
         forget();
         form.hidden = true;
@@ -320,6 +323,7 @@ export function reviewPane(
         draw();
         focusSelection();
       }),
+      save,
     ),
   );
   input.addEventListener("keydown", (event) => {
@@ -383,6 +387,7 @@ export function reviewPane(
       documentView ? textRange : (existingComment?.anchor ?? selectedRange()),
     );
     form.hidden = false;
+    formHeading.textContent = editing ? "Edit comment" : "Add comment";
     if (existingComment?.outdated) comments.after(form);
     else if (documentView)
       documentView.place(
@@ -536,7 +541,7 @@ export function reviewPane(
       more.focus({ preventScroll: true });
   }
   header.className = "review-header ui-toolbar";
-  form.className = "review-comment-editor ui-stack";
+  form.className = "review-comment-editor review-annotation ui-stack";
   const originLabel = document.createElement("span");
   originLabel.className = "review-origin";
   const more = iconButton("more", "Review actions", () =>
@@ -581,6 +586,7 @@ export function reviewPane(
   context.append(selectField(roundSelect), originLabel);
   const controls = document.createElement("div");
   controls.className = "review-controls";
+  submit.classList.add("primary");
   controls.append(more, previewButton, submit);
   const gitControls = document.createElement("div");
   gitControls.className = "review-change-controls";
@@ -612,17 +618,8 @@ export function reviewPane(
   });
   const position = document.createElement("span");
   gitControls.append(previousChange, position, nextChange, firstChange);
-  header.append(context, gitControls, controls);
-  host.append(
-    header,
-    status,
-    content,
-    form,
-    comments,
-    feedback,
-    delivery,
-    changes,
-  );
+  header.append(context, gitControls, controls, delivery);
+  host.append(header, status, content, form, comments, feedback, changes);
   function chooseRound(roundId: string) {
     selectedRound = roundId;
     selection = end = 0;
@@ -830,6 +827,8 @@ export function reviewPane(
         detail.target.kind === "diff" && gitPath
           ? gitPath.slice(sourcePath.length + 1)
           : sourcePath;
+      if (detail.target.kind === "document")
+        label.replaceChildren(diffPathLabel(sourcePath));
       label.title = `Saved revision ${snapshot.hash}`;
       label.hidden = detail.target.kind === "diff" && Boolean(gitPath);
       content.replaceChildren(label);
@@ -1098,7 +1097,7 @@ export function reviewPane(
         continue;
       const item = document.createElement("div"),
         body = document.createElement("p");
-      item.className = "review-comment";
+      item.className = "review-comment review-annotation";
       item.tabIndex = 0;
       const commentState =
         round.status === "cancelled"
@@ -1109,22 +1108,32 @@ export function reviewPane(
               ? "Sent"
               : "Submitted";
       item.setAttribute("aria-label", `${commentState} comment`);
+      const commentHeader = document.createElement("div");
+      commentHeader.className = "review-comment-header";
       const caption = document.createElement("div");
       caption.className = "review-comment-caption";
       caption.textContent = comment.outdated
         ? `${commentState} · Outdated anchor`
         : commentState;
       body.textContent = comment.body;
-      item.append(caption, body);
+      commentHeader.append(caption);
+      item.append(commentHeader, body);
       if (comment.quote) {
         const quote = document.createElement("blockquote");
         quote.textContent = comment.quote;
         item.append(quote);
       }
       if (round.status === "draft" && round.id === detail.currentRoundId) {
+        const edit = uiButton("Edit", "quiet");
+        edit.classList.add("embedded", "compact-text");
+        edit.onclick = (event) => {
+          event.stopPropagation();
+          openComment(comment.id, comment.body);
+        };
+        commentHeader.append(edit);
         item.onclick = () => openComment(comment.id, comment.body);
         item.onkeydown = (event) => {
-          if (event.key === "Enter") {
+          if (event.target === item && event.key === "Enter") {
             event.preventDefault();
             openComment(comment.id, comment.body);
           }
@@ -1184,6 +1193,7 @@ export function reviewPane(
       else comments.append(item);
     }
     if (!form.hidden) {
+      formHeading.textContent = editing ? "Edit comment" : "Add comment";
       if (staleEditor || round.comments.find((c) => c.id === editing)?.outdated)
         comments.after(form);
       else if (documentView)
@@ -1250,6 +1260,7 @@ export function reviewPane(
       deliveryNote.textContent = "";
     visibleSubmission = round.submission;
     delivery.hidden = !deliveryState;
+    delivery.dataset.state = deliveryState ?? "";
     const canDeliver =
       deliveryState === "queued" || deliveryState === "uncertain";
     deliveryText.textContent = deliveryState
@@ -1258,8 +1269,7 @@ export function reviewPane(
           dispatching: "Sending feedback",
           acknowledged: "Feedback sent",
           cancelled: "Feedback cancelled before sending",
-          uncertain:
-            "Delivery uncertain. Check native history before retrying.",
+          uncertain: "Delivery uncertain",
         }[deliveryState]
       : "";
     if (!canDeliver && focused === deliveryAction) {

@@ -921,10 +921,25 @@ test("Review reconciliation replaces the previous uncertainty warning without re
     "Delivery remains uncertain",
   );
   await expect(reconcile).toBeFocused();
+  await expect(
+    pane(review).locator(".review-header").getByRole("region", {
+      name: "Delivery status",
+      exact: true,
+    }),
+  ).toContainText("Delivery remains uncertain");
   expect((await inspect(review)).rounds[0].submission?.delivery.status).toBe(
     "uncertain",
   );
   expect(await feedbackPrompts(submission.id)).toHaveLength(1);
+  const toolbar = pane(review).locator(".review-header");
+  const round = toolbar.getByRole("combobox", { name: "Round" });
+  const preview = toolbar.getByRole("button", { name: "Preview Markdown" });
+  const [roundBox, previewBox] = await Promise.all([
+    round.boundingBox(),
+    preview.boundingBox(),
+  ]);
+  const centerY = (box: NonNullable<typeof roundBox>) => box.y + box.height / 2;
+  expect(Math.abs(centerY(roundBox!) - centerY(previewBox!))).toBeLessThan(2);
   await shell.page.screenshot({
     path: info.outputPath("review-delivery-missing-receipt.png"),
   });
@@ -935,6 +950,12 @@ test("Review reconciliation replaces the previous uncertainty warning without re
     exact: true,
   });
   await expect(sent).toBeFocused();
+  await expect(
+    pane(review).locator(".review-header").getByRole("region", {
+      name: "Delivery status",
+      exact: true,
+    }),
+  ).toContainText("Feedback sent");
   await expect(reconcile).toBeHidden();
   await expect(deliveryAttempt(review)).toBeEmpty();
   await expect(
@@ -1907,6 +1928,9 @@ test("Diff review keeps unchanged context neutral and anchors keyboard comments 
     "--conversation",
     chat.id,
   );
+  await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(1280, 800),
+  );
   const host = pane(review);
   await expect(host.locator(".review-line")).toHaveCount(32);
   const context = host
@@ -1939,13 +1963,27 @@ test("Diff review keeps unchanged context neutral and anchors keyboard comments 
   const input = host.getByRole("textbox", { name: "Comment", exact: true });
   await expect(input).toBeFocused();
   await input.fill("Removed line needs discussion");
+  const editor = removed.locator("+ .review-comment-editor");
+  await expect(editor).toContainText("Add comment");
+  await shell.page.screenshot({
+    path: info.outputPath("unified-diff-comment-open.png"),
+  });
   await input.press(`${modifier}+Enter`);
   await expect(host.getByLabel("Draft comment", { exact: true })).toContainText(
     "Removed line needs discussion",
   );
   await expect(removed).toBeFocused();
   expect((await inspect(review)).rounds[0].submission).toBeUndefined();
-  await host.screenshot({ path: info.outputPath("unified-diff.png") });
+  const card = removed.locator("+ .review-comment");
+  await card.getByRole("button", { name: "Edit", exact: true }).press("Enter");
+  await expect(input).toHaveValue("Removed line needs discussion");
+  await expect(input).toBeFocused();
+  await input.press(`${modifier}+Enter`);
+  await expect(card).toBeVisible();
+  expect((await card.boundingBox())!.width).toBeLessThan(
+    (await removed.boundingBox())!.width,
+  );
+  await shell.page.screenshot({ path: info.outputPath("unified-diff.png") });
 });
 
 test("Diff review highlights Java source while preserving line text and comment anchors", async ({}, info) => {
@@ -2943,6 +2981,13 @@ test("Markdown document Review wraps long source at the pane edge and keeps logi
     throw new Error(
       "The paragraph must wrap before selecting across its visual lines",
     );
+  });
+  const focusedLine = editor.locator("[data-review-caret]");
+  await expect(focusedLine).toHaveAttribute("data-source-line", "3");
+  await expect(editor).toHaveCSS("outline-style", "none");
+  await expect(editor).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("markdown-source-wrapped-focus.png"),
   });
   for (let index = 0; index < 12; index++)
     await shell.page.keyboard.press("Shift+ArrowRight");

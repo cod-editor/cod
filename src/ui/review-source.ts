@@ -181,6 +181,36 @@ export function createReviewSource(
     return { line, column: prefix.toString().length };
   }
 
+  let caretRow: HTMLElement | undefined;
+  function showCaretLine() {
+    const selection = window.getSelection();
+    const node = selection?.focusNode;
+    const element = node instanceof HTMLElement ? node : node?.parentElement;
+    const selected = element?.closest<HTMLElement>("[data-source-line]");
+    const atEditor =
+      node === editor && selection
+        ? point(editor, selection.focusOffset, false)?.line
+        : undefined;
+    const row =
+      selected?.parentElement === editor
+        ? selected
+        : lines[(atEditor ?? 1) - 1].row;
+    if (caretRow === row) return;
+    caretRow?.removeAttribute("data-review-caret");
+    caretRow = row;
+    row.dataset.reviewCaret = "";
+  }
+  editor.addEventListener("focus", () => {
+    document.addEventListener("selectionchange", showCaretLine);
+    showCaretLine();
+  });
+  const stopShowingCaret = () => {
+    document.removeEventListener("selectionchange", showCaretLine);
+    caretRow?.removeAttribute("data-review-caret");
+    caretRow = undefined;
+  };
+  editor.addEventListener("blur", stopShowingCaret);
+
   function readSelection(): CommentRange | undefined {
     const selection = window.getSelection();
     if (!selection?.rangeCount) return;
@@ -255,7 +285,10 @@ export function createReviewSource(
   return {
     element,
     editor,
-    dispose: () => resize?.disconnect(),
+    dispose() {
+      stopShowingCaret();
+      resize?.disconnect();
+    },
     readSelection,
     firstRange: () => lineRange(1),
     focus(range?: CommentRange) {
