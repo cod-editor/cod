@@ -260,14 +260,26 @@ export function turnWorkStatus(
     .flatMap((tool) => {
       const info = tool.details as Record<string, unknown> | null;
       if (!info || info.type === "functionCallOutput") return [];
-      return [{ phase: tool.phase, info }];
+      const bash =
+        conversation.provider === "claude" && info.kind === "Bash"
+          ? (info.input as Record<string, unknown> | undefined)
+          : undefined;
+      const command = info.command ?? bash?.command;
+      return [
+        {
+          phase: tool.phase,
+          info,
+          command: typeof command === "string" ? command : undefined,
+          background: bash?.run_in_background === true,
+        },
+      ];
     });
   const current = calls
     .filter(
-      ({ phase, info }) =>
-        phase !== "completed" && typeof info.command === "string",
+      ({ phase, command, background }) =>
+        phase !== "completed" && command !== undefined && !background,
     )
-    .at(-1);
+    .at(-1)?.command;
   const status = document.createElement("div");
   status.className = "chat-work-status";
   const label = document.createElement("span");
@@ -284,7 +296,7 @@ export function turnWorkStatus(
     status.append(elapsed);
   }
   const trigger = uiButton(
-    current ? shortCommand(String(current.info.command)) : "Calls",
+    current === undefined ? "Calls" : shortCommand(current),
     "quiet",
   );
   trigger.onclick = (event) =>
@@ -305,15 +317,12 @@ export function turnWorkStatus(
     list.tabIndex = 0;
     list.setAttribute("aria-label", "Current calls");
     trigger.setAttribute("aria-controls", list.id);
-    for (const { info } of calls) {
+    for (const { info, command } of calls) {
       const row = document.createElement("li");
       const text = document.createElement(
-        typeof info.command === "string" ? "code" : "span",
+        command === undefined ? "span" : "code",
       );
-      text.textContent =
-        typeof info.command === "string"
-          ? info.command
-          : compactToolCaption(info);
+      text.textContent = command ?? compactToolCaption(info);
       row.append(text);
       list.append(row);
     }
