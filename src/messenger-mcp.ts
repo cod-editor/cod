@@ -9,7 +9,7 @@ import {
   messengerReviewApprovalSchema,
 } from "./messenger";
 import { defaultSocketPath } from "./paths";
-import { reviewApprovalQuestionEnabled } from "./reviews/commit-intent";
+import { reviewApprovalQuestionEnabled } from "./reviews/chat-intent";
 
 export async function runMessengerStop(): Promise<void> {
   let input = "";

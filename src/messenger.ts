@@ -1,4 +1,4 @@
-import { reviewApprovalQuestionVariable } from "./reviews/commit-intent.ts";
+import { reviewApprovalQuestionVariable } from "./reviews/chat-intent.ts";
 
 export type MessengerQuestion =
   | { kind: "text"; prompt: string }

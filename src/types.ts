@@ -215,7 +215,7 @@ export interface QueuedMessage {
 }
 
 export interface ConversationState {
-  reviewCommit?: import("./reviews/commit-intent").ReviewCommitAdmission;
+  reviewInstruction?: import("./reviews/chat-intent").ReviewChatAdmission;
   /** Effective Claude mode projected into the desktop snapshot only. */
   claudePermissionMode?: import("./providers/types").ClaudePermissionMode;
   initialSelection?: import("./providers/types").ProviderOptions["current"];

@@ -6,10 +6,10 @@ import { isReviewFeedbackPending } from "../reviews/delivery";
 import type { OperationRequest } from "../types";
 import type { MessengerQuestion, ReviewApprovalTarget } from "../messenger";
 import {
-  isExplicitReviewCommit,
+  explicitReviewAction,
   latestUserMessageId,
-  type ReviewCommitIntent,
-} from "../reviews/commit-intent";
+  type ReviewChatIntent,
+} from "../reviews/chat-intent";
 import { ApplicationStateStore } from "./state";
 import type { ConversationApplicationService } from "./conversation-service";
 import { requiredString } from "./request";
@@ -122,11 +122,12 @@ export class ReviewApplicationService {
       });
     });
   }
-  async takeCommitIntent(
+  async takeChatIntent(
     request: OperationRequest,
-  ): Promise<ReviewCommitIntent | undefined> {
+  ): Promise<ReviewChatIntent | undefined> {
     const id = requiredString(request, "id");
-    if (!isExplicitReviewCommit(request.text)) {
+    const action = explicitReviewAction(request.text);
+    if (!action) {
       this.rendered.delete(id);
       return;
     }
@@ -151,10 +152,23 @@ export class ReviewApplicationService {
       )
         return;
       const target = context.snapshots.values().next().value!;
+      const intent = { ...target, nativeId: context.nativeId };
       try {
+        if (action === "approve") {
+          const review = await this.reviews.inspect(target.reviewId);
+          if (
+            review.status !== "draft" ||
+            review.currentRoundId !== target.roundId ||
+            review.snapshotId !== target.snapshotId ||
+            review.originConversationId !== conversation.id ||
+            review.workspaceId !== conversation.workspaceId
+          )
+            return;
+          return { ...intent, action, approvedAt: new Date().toISOString() };
+        }
         return {
-          ...target,
-          nativeId: context.nativeId,
+          ...intent,
+          action,
           ...(await this.reviews.localCommitIntent(
             target.reviewId,
             target.roundId,
@@ -227,12 +241,13 @@ export class ReviewApplicationService {
           ({ id }) => id === roundId,
         )?.completion;
         if (
-          previous?.reason === "committed-from-chat" &&
+          previous &&
+          "instructionId" in previous &&
           previous.instructionId === instructionId &&
           previous.snapshotId === snapshotId
         )
           return { result: previous, conversationId: chat.id };
-        const intent = chat.reviewCommit;
+        const intent = chat.reviewInstruction;
         if (
           !intent?.delivered ||
           intent.instructionId !== instructionId ||
@@ -246,13 +261,16 @@ export class ReviewApplicationService {
           chat.queuedMessages?.length
         )
           throw new Error(
-            "No trusted commit instruction for this Review snapshot",
+            "No trusted chat instruction for this Review snapshot",
           );
-        const result = await this.reviews.completeCommittedRound(
-          intent,
-          instructionId,
-          editorFenceHeld,
-        );
+        const result =
+          intent.action === "approve"
+            ? await this.reviews.completeApprovedRound(intent, editorFenceHeld)
+            : await this.reviews.completeCommittedRound(
+                intent,
+                instructionId,
+                editorFenceHeld,
+              );
         return { result, conversationId: chat.id };
       }
       if (questionId === undefined)

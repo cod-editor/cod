@@ -608,7 +608,7 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
     .toBe(1);
   await shell.send(chat.id, "ok, commit");
   await expect.poll(() => status(chat.id)).toBe("ready");
-  expect((await current()).reviewCommit).toBeUndefined();
+  expect((await current()).reviewInstruction).toBeUndefined();
   await shell.cli("review", "show", "--id", review.id);
   await expect
     .poll(() =>
@@ -652,11 +652,11 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
   await composer.press("Enter");
   await expect(transcript(chat)).toContainText(summaryRequest);
   await expect.poll(() => status(chat.id)).toBe("ready");
-  expect((await current()).reviewCommit).toBeUndefined();
+  expect((await current()).reviewInstruction).toBeUndefined();
   await expect(pane).toBeVisible();
   await composer.fill("ok, commit");
   await composer.press("Enter");
-  const findIntent = async () => (await current()).reviewCommit;
+  const findIntent = async () => (await current()).reviewInstruction;
   await expect.poll(findIntent).toMatchObject({
     snapshotId: refreshed.snapshotId,
     branch: /^refs\/heads\//,
@@ -680,7 +680,7 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
   stale[stale.indexOf("--round") + 1] = review.currentRoundId;
   stale[stale.indexOf("--snapshot") + 1] = review.snapshotId;
   expect((await shell.raw(...stale)).stderr).toContain(
-    "No trusted commit instruction",
+    "No trusted chat instruction",
   );
   expect((await shell.raw(...finish)).stderr).toContain(
     "no matching local commit",
@@ -731,6 +731,203 @@ test("Desktop commit instruction finishes one exact rendered Git Review after re
   ).toBeVisible();
   await shell.page.screenshot({
     path: info.outputPath("review-committed-from-chat.png"),
+  });
+});
+
+test("A direct approval finishes only one exact shown Review without Git", async ({}, info) => {
+  const workspace = await shell.create("Invented explicit approval Review");
+  const folder = shell.folders[0];
+  const git = (...args: string[]) =>
+    promisify(execFile)(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd: folder },
+    );
+  await git("add", "--all");
+  await git("commit", "-qm", "Invented baseline");
+  const head = await git("rev-parse", "HEAD");
+  await writeFile(shell.file, "# Invented specification\n\nAwait approval.\n");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    folder,
+  );
+  const chat = await shell.newChat(workspace, "codex");
+  const current = () =>
+    shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+  const composer = shell
+    .pane(chat.paneId)
+    .getByRole("textbox", { name: "Message", exact: true });
+  const send = async (text: string) => {
+    const count = (await current()).messages.filter(
+      ({ role }) => role === "user",
+    ).length;
+    await composer.fill(text);
+    await composer.press("Enter");
+    await expect
+      .poll(
+        async () =>
+          (await current()).messages.filter(({ role }) => role === "user")
+            .length,
+      )
+      .toBeGreaterThan(count);
+    await expect.poll(() => status(chat.id)).toBe("ready");
+  };
+  await shell.app!.evaluate(({ ipcMain }) => {
+    const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+    ipcMain.removeHandler("cod:invoke");
+    Object.assign(globalThis, { presentedReviews: [] });
+    ipcMain.handle("cod:invoke", async (event, request) => {
+      const result = await original(event, request);
+      if (request.op === "review.rendered")
+        (globalThis as any).presentedReviews.push([
+          request.id,
+          request.snapshot,
+        ]);
+      return result;
+    });
+  });
+  const presentations = () =>
+    shell.app!.evaluate(
+      () => (globalThis as any).presentedReviews as string[][],
+    );
+  const open = () =>
+    shell.cli<ReviewSummary & { paneId: string }>(
+      "review",
+      "open-diff",
+      "--workspace",
+      workspace,
+      "--repo-root",
+      folder,
+      "--conversation",
+      chat.id,
+    );
+  const show = (id: string) =>
+    shell.cli<{ paneId: string }>("review", "show", "--id", id);
+  const review = await open();
+  await expect
+    .poll(presentations)
+    .toContainEqual([review.id, review.snapshotId]);
+  await send("ok");
+  expect((await current()).reviewInstruction).toBeUndefined();
+  await shell.send(chat.id, "approve this review");
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  expect((await current()).reviewInstruction).toBeUndefined();
+  const before = (await presentations()).length;
+  await show(review.id);
+  await expect
+    .poll(async () => (await presentations()).length)
+    .toBeGreaterThan(before);
+  const other = await open();
+  await expect.poll(presentations).toContainEqual([other.id, other.snapshotId]);
+  await send("approve this review");
+  expect((await current()).reviewInstruction).toBeUndefined();
+
+  await show(review.id);
+  await send("Use the original Review.");
+  const contents = "# Invented specification\n\nReady for approval.\n";
+  await writeFile(shell.file, contents);
+  const fresh = await shell.cli<ReviewSummary>(
+    "review",
+    "refresh",
+    "--id",
+    review.id,
+    "--expected-round",
+    review.currentRoundId,
+  );
+  expect(fresh.snapshotId).not.toBe(review.snapshotId);
+  await expect
+    .poll(presentations)
+    .toContainEqual([review.id, fresh.snapshotId]);
+  await send("одобряю ревью");
+  const findIntent = async () => (await current()).reviewInstruction;
+  await expect.poll(findIntent).toMatchObject({
+    action: "approve",
+    reviewId: review.id,
+    roundId: fresh.currentRoundId,
+    snapshotId: fresh.snapshotId,
+    delivered: true,
+  });
+  const instructionId = (await findIntent())!.instructionId;
+  const finish = (target: ReviewSummary) => [
+    "review",
+    "finish",
+    "--id",
+    target.id,
+    "--round",
+    target.currentRoundId,
+    "--snapshot",
+    target.snapshotId,
+    "--instruction-id",
+    instructionId,
+  ];
+  expect((await shell.raw(...finish(review))).stderr).toContain(
+    "No trusted chat instruction",
+  );
+  expect((await shell.raw(...finish(other))).stderr).toContain(
+    "No trusted chat instruction",
+  );
+  let pane = shell.pane(review.paneId);
+  await pane.locator(".review-line[data-diff-kind=added]").first().focus();
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
+  const draft = "A private unfinished comment";
+  await pane.getByRole("textbox", { name: "Comment", exact: true }).fill(draft);
+  expect((await shell.raw(...finish(fresh))).stderr).toContain(
+    "unfinished Review comment",
+  );
+  await shell.stop();
+  await shell.start();
+  expect((await findIntent())?.instructionId).toBe(instructionId);
+  expect((await shell.raw(...finish(fresh))).stderr).toContain(
+    "unfinished Review comment",
+  );
+  pane = shell.pane((await show(review.id)).paneId);
+  await expect(
+    pane.getByRole("textbox", { name: "Comment", exact: true }),
+  ).toHaveValue(draft);
+  await pane.getByRole("button", { name: "Save comment", exact: true }).click();
+  const deleteComment = pane.getByRole("button", {
+    name: "Delete comment",
+    exact: true,
+  });
+  await expect(deleteComment).toBeVisible();
+  expect((await shell.raw(...finish(fresh))).stderr).toContain(
+    "private draft comments",
+  );
+  await deleteComment.click();
+  await expect(deleteComment).toHaveCount(0);
+  const receipt = await shell.cli(...finish(fresh));
+  expect(receipt).toMatchObject({ reason: "approved-in-chat", instructionId });
+  expect(await shell.cli(...finish(fresh))).toEqual(receipt);
+  expect(await shell.cli("review", "inspect", "--id", other.id)).toMatchObject({
+    status: "draft",
+  });
+  expect((await git("rev-parse", "HEAD")).stdout).toBe(head.stdout);
+  expect((await git("status", "--porcelain")).stdout).toBe(
+    ` M ${path.basename(shell.file)}\n`,
+  );
+  expect(await readFile(shell.file, "utf8")).toBe(contents);
+  await pane
+    .getByRole("button", { name: "Review actions", exact: true })
+    .click();
+  await shell.page
+    .getByRole("button", { name: "Review details", exact: true })
+    .click();
+  const details = shell.page.getByRole("dialog", { name: "Review details" });
+  await expect(
+    details.getByText("Approved in chat", { exact: true }),
+  ).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("review-direct-approval.png"),
   });
 });
 

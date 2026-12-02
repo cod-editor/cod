@@ -29,7 +29,7 @@ import { menu } from "./ui/controls";
 import type { AppState, ReviewSummary } from "./types";
 import type { Invoke } from "./ui/contracts";
 import type { ReviewService } from "./reviews/index";
-import { latestUserMessageId } from "./reviews/commit-intent";
+import { latestUserMessageId } from "./reviews/chat-intent";
 import type { ReviewedGitFile } from "./reviews/git-source";
 import { FileTree, type ReviewFilesSource } from "./ui/files";
 type Detail = Awaited<ReturnType<ReviewService["detail"]>>;

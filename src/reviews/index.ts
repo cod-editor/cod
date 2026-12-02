@@ -19,9 +19,9 @@ import {
 } from "./snapshots.ts";
 import { reviewedGitFile, reviewedGitTree } from "./git-source.ts";
 import type { ReviewDeliveryStatus } from "./delivery.ts";
-import type { ReviewApprovalProof } from "../messenger.ts";
+import type { ReviewApprovalTarget } from "../messenger.ts";
 import { ProjectService } from "../projects/index.ts";
-import type { ReviewCommitIntent } from "./commit-intent.ts";
+import type { ReviewCommitIntent } from "./chat-intent.ts";
 interface Comment {
   id: string;
   body: string;
@@ -41,13 +41,17 @@ interface Submission {
     reason?: string;
   };
 }
+type Approval = { approvedAt: string } & (
+  | { questionId: string; instructionId?: never }
+  | { instructionId: string; questionId?: never }
+);
 type Completion = {
   status: "completed";
   reviewId: string;
   roundId: string;
   snapshotId: string;
 } & (
-  | { reason: "approved-in-chat"; questionId: string; approvedAt: string }
+  | ({ reason: "approved-in-chat" } & Approval)
   | { reason: "committed-from-chat"; instructionId: string; commit: string }
 );
 interface Round {
@@ -621,7 +625,7 @@ export class ReviewService {
     });
   }
   completeApprovedRound(
-    proof: ReviewApprovalProof,
+    proof: ReviewApprovalTarget & Approval,
     editorFenceHeld: () => boolean,
   ): Promise<Completion> {
     return this.mutate(async (state) => {
@@ -638,7 +642,8 @@ export class ReviewService {
         throw new Error("Approval belongs to a different Git Review snapshot");
       if (
         round.completion?.reason === "approved-in-chat" &&
-        round.completion.questionId === proof.questionId
+        round.completion.questionId === proof.questionId &&
+        round.completion.instructionId === proof.instructionId
       )
         return round.completion;
       if (round.id !== review.currentRoundId || round.status !== "draft")
@@ -653,8 +658,10 @@ export class ReviewService {
         reviewId: review.id,
         roundId: round.id,
         snapshotId: round.snapshotId,
-        questionId: proof.questionId,
         approvedAt: proof.approvedAt,
+        ...(proof.questionId === undefined
+          ? { instructionId: proof.instructionId }
+          : { questionId: proof.questionId }),
       };
       round.completion = completion;
       round.status = "completed";
