@@ -66,6 +66,17 @@ export class TerminalApplicationService {
         throw new Error("COD_TERMINAL_ARGS must be a JSON array of strings");
       }
     }
+    // macOS desktop launches may omit paths added by the user's login shell.
+    // Apply this only to ordinary terminal defaults, preserving overrides.
+    if (
+      process.platform === "darwin" &&
+      !shell &&
+      args === undefined &&
+      ["bash", "fish", "ksh", "sh", "zsh"].includes(
+        path.basename(process.env.SHELL || "/bin/sh"),
+      )
+    )
+      args = ["-l"];
     return { shell, args };
   }
 
