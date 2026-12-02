@@ -3,6 +3,7 @@ import type { MenuAction } from "./controls";
 import { confirmAction } from "./dialogs";
 import { readPreference } from "./preferences";
 import { isReviewFeedbackPending } from "../reviews/delivery";
+import { hasRunningBackground } from "../conversation-actions";
 import type { AppState, ConversationState, WorkspaceState } from "../types";
 import type { Invoke } from "./contracts";
 type NavigationAction = Exclude<MenuAction, null> & { command?: string };
@@ -25,7 +26,8 @@ export function createWorkspaceNavigation(
     const agents = getState().conversations.filter(
       (c) =>
         c.workspaceId === workspace.id &&
-        ["working", "waiting", "starting"].includes(c.status),
+        (["working", "waiting", "starting"].includes(c.status) ||
+          hasRunningBackground(c)),
     );
     const terminals = [
       ...getState().terminals,

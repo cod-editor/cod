@@ -2378,6 +2378,189 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
   }
 });
 
+test("Overview closes and reopens a connected workspace without losing its session", async ({}) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  test.setTimeout(75_000);
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await desktop.prepare();
+  await linux.prepare();
+  linux.socket = path.join(linux.data, "cod.sock");
+  linux.environment.COD_SOCKET_PATH = linux.socket;
+  const host = spawn(
+    process.execPath,
+    ["dist/workspace-host.cjs", linux.data],
+    {
+      env: linux.environment,
+      stdio: "ignore",
+    },
+  );
+  const exited = once(host, "exit");
+  try {
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+    const previousName = "Invented prior workspace";
+    const targetName = "Invented archived workspace";
+    const previous = await linux.cli<{ id: string }>(
+      "workspace",
+      "create",
+      "--name",
+      previousName,
+    );
+    const target = await linux.cli<{ id: string }>(
+      "workspace",
+      "create",
+      "--name",
+      targetName,
+    );
+    const chat = await linux.newChat(target.id, "codex");
+    const prompt = "Invented discussion before archiving";
+    await linux.send(chat.id, prompt);
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
+    await linux.cli("workspace", "focus", "--id", previous.id);
+
+    await desktop.start();
+    const local = await desktop.create("Invented local workspace");
+    await installWorkspaceRelay(desktop);
+    await connectWorkspace(desktop, linux.socket);
+    const selector = desktop.page.getByRole("button", {
+      name: "Overview",
+      exact: true,
+    });
+    const overview = () => desktop.overview();
+    const targetRow = (closed = false) =>
+      desktop.page.locator(
+        `button.overview-item[data-navigation-key="${closed ? "closed-" : ""}workspace:${target.id}"]`,
+      );
+    const showClosed = async () => {
+      const filter = (await overview()).getByRole("button", {
+        name: "Show closed workspaces and cancelled reviews",
+      });
+      if ((await filter.getAttribute("aria-pressed")) !== "true")
+        await filter.click();
+      await expect(targetRow(true)).toBeVisible();
+    };
+    await expect(selector).toHaveText(`${previousName} (invented-linux)`);
+    await overview();
+    await targetRow().click();
+    await expect(selector).toHaveText(`${targetName} (invented-linux)`);
+    const search = (await overview()).getByRole("combobox");
+    await targetRow().hover();
+    await search.press(`${modifier}+W`);
+    await expect(targetRow()).toHaveCount(0);
+    await expect(selector).toHaveText(`${previousName} (invented-linux)`);
+    expect((await desktop.workspace(local)).name).toBe(
+      "Invented local workspace",
+    );
+
+    await showClosed();
+    await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
+    await expect(selector).toHaveText(
+      `${previousName} (invented-linux, disconnected)`,
+    );
+    await targetRow(true).click();
+    await expect((await overview()).getByRole("alert")).toHaveText(
+      "Reconnect to the Linux workspace first",
+    );
+    expect(
+      (await linux.cli<AppState>("state")).closedWorkspaces?.map(
+        ({ workspace }) => workspace.id,
+      ),
+    ).toContain(target.id);
+    await desktop.page.keyboard.press("Escape");
+    await desktop.command("Reconnect to Linux workspace");
+    await expect(selector).toHaveText(`${previousName} (invented-linux)`);
+    await showClosed();
+    await targetRow(true).click();
+    await expect(selector).toHaveText(`${targetName} (invented-linux)`);
+    expect(await linux.inspect(chat.id)).toMatchObject({
+      nativeId: chat.nativeId,
+      paneId: chat.paneId,
+    });
+    await expect(
+      desktop.pane(chat.paneId).getByText(prompt, { exact: true }),
+    ).toBeVisible();
+
+    const terminal = await linux.cli<{ id: string }>(
+      "terminal",
+      "open",
+      "--workspace",
+      target.id,
+      "--cwd",
+      linux.folders[0],
+    );
+    await expect
+      .poll(
+        async () =>
+          (await linux.cli<AppState>("state")).terminals.find(
+            ({ id }) => id === terminal.id,
+          )?.status,
+      )
+      .toBe("running");
+    await linux.send(chat.id, "[hold] Invented active task");
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("working");
+    const closeFromMenu = async () => {
+      await overview();
+      await targetRow().hover();
+      await search.press("Shift+F10");
+      await desktop.page
+        .locator(".context-menu")
+        .getByRole("button", { name: "Close workspace", exact: true })
+        .click();
+    };
+    await closeFromMenu();
+    const closeGuard = desktop.page.getByRole("dialog", {
+      name: "Close workspace",
+      exact: true,
+    });
+    await expect(
+      closeGuard.getByText(/1 active agent and 1 running terminal/),
+    ).toBeVisible();
+    await closeGuard
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    expect((await linux.workspace(target.id)).name).toBe(targetName);
+    await closeFromMenu();
+    await closeGuard
+      .getByRole("button", { name: "Stop and close", exact: true })
+      .click();
+    await showClosed();
+    await targetRow(true).click();
+    const reopenGuard = desktop.page.getByRole("dialog", {
+      name: "Reopen workspace?",
+      exact: true,
+    });
+    await expect(reopenGuard.getByText(/with new shells/)).toBeVisible();
+    await reopenGuard
+      .getByRole("button", { name: "Reopen workspace", exact: true })
+      .click();
+    await expect(selector).toHaveText(`${targetName} (invented-linux)`);
+    await expect
+      .poll(
+        async () =>
+          (await linux.cli<AppState>("state")).terminals.find(
+            ({ workspaceId }) => workspaceId === target.id,
+          )?.status,
+      )
+      .toBe("running");
+    expect(
+      (await linux.cli<AppState>("state")).terminals.find(
+        ({ workspaceId }) => workspaceId === target.id,
+      )?.id,
+    ).not.toBe(terminal.id);
+  } finally {
+    await desktop.cleanup();
+    if (host.exitCode === null) host.kill("SIGTERM");
+    await exited;
+    await linux.cleanup();
+  }
+});
+
 test("Quick Terminal keeps independent Local and Linux PTYs through disconnect and workspace close", async ({}, info) => {
   test.skip(
     process.platform !== "linux",
@@ -2820,6 +3003,15 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     expect(
       (await linux.raw("review", "inspect", "--id", review.id)).stdout,
     ).not.toContain(message);
+    await expect(
+      desktop.page.evaluate(
+        (id) => window.cod.invoke({ op: "workspace.close", id, force: true }),
+        workspace,
+      ),
+    ).rejects.toThrow(/private review drafts or undelivered feedback/);
+    await expect(
+      reviewPane.getByLabel("Draft comment", { exact: true }),
+    ).toContainText(message);
 
     await writeFile(dropReply, "review.submit");
     await reviewPane

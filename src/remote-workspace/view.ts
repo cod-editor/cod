@@ -6,6 +6,8 @@ const workspaceOperations = new Set([
   "workspace.add-folder",
   "workspace.remove-folder",
   "workspace.settings",
+  "workspace.close",
+  "workspace.reopen",
 ]);
 const groupOperations = new Set([
   "group.ensure",
@@ -76,6 +78,12 @@ export function requestBelongsToHost(
   state: AppState,
   request: OperationRequest,
 ): boolean {
+  if (request.op === "workspace.reopen")
+    return (
+      state.closedWorkspaces?.some(
+        ({ workspace }) => workspace.id === request.id,
+      ) ?? false
+    );
   if (typeof request.workspace === "string")
     return state.workspaces.some(
       (workspace) => workspace.id === request.workspace,
@@ -124,15 +132,22 @@ export function combineWorkspaces(
   },
 ): AppState {
   const { state, alias, connected, reviewAccess, viewing } = host;
+  const localIds = new Set([
+    ...local.workspaces.map(({ id }) => id),
+    ...(local.closedWorkspaces ?? []).map(({ workspace }) => workspace.id),
+  ]);
   if (
-    state.workspaces.some((workspace) =>
-      local.workspaces.some((item) => item.id === workspace.id),
-    )
+    state.workspaces.some(({ id }) => localIds.has(id)) ||
+    state.closedWorkspaces?.some(({ workspace }) => localIds.has(workspace.id))
   )
-    throw new Error("This host contains a workspace already open locally");
+    throw new Error("This host contains a workspace already present locally");
   return {
     ...local,
     workspaces: [...local.workspaces, ...state.workspaces],
+    closedWorkspaces: [
+      ...(local.closedWorkspaces ?? []),
+      ...(state.closedWorkspaces ?? []),
+    ],
     activeWorkspaceId:
       viewing && state.workspaces.some((workspace) => workspace.id === viewing)
         ? viewing

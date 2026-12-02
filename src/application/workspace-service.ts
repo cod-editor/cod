@@ -192,7 +192,10 @@ export class WorkspaceApplicationService {
         typeof request.id === "string" ? request.id : undefined,
       );
       if (!record) throw new Error("No closed workspace to reopen");
-      if (trustedUi && record.terminals.length && request.newShell !== true)
+      if (
+        record.terminals.length &&
+        (request.newShell === false || (trustedUi && request.newShell !== true))
+      )
         throw new Error("Confirm reopening the workspace with new shells");
       assertWorkspaceLayout(record.workspace);
       if (

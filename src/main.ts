@@ -285,6 +285,7 @@ function startReleaseChecks(): void {
 let commandServer: Server | null = null;
 let remoteWorkspace: HostLink | undefined;
 let remoteView: string | undefined;
+let previousRemoteView: string | undefined;
 let attachingWorkspace: AbortController | undefined;
 let displayedWorkspace: string | null = null;
 let workspaceNavigation = 0;
@@ -306,6 +307,13 @@ function displayState(local = operations.snapshot(true)): AppState {
 function showWorkspaceState(local?: AppState) {
   const state = displayState(local);
   if (state.activeWorkspaceId !== displayedWorkspace) {
+    previousRemoteView =
+      remoteView &&
+      remoteWorkspace?.state.workspaces.some(
+        ({ id }) => id === displayedWorkspace,
+      )
+        ? (displayedWorkspace ?? undefined)
+        : undefined;
     displayedWorkspace = state.activeWorkspaceId;
     workspaceNavigation++;
   }
@@ -374,11 +382,12 @@ async function connectRemoteWorkspace(
             remoteView = follow.workspace;
           }
           if (
-            !link.state.workspaces.some(
-              (workspace) => workspace.id === remoteView,
-            )
+            remoteView &&
+            !link.state.workspaces.some(({ id }) => id === remoteView)
           )
-            remoteView = undefined;
+            remoteView = link.state.workspaces.find(
+              ({ id }) => id === previousRemoteView,
+            )?.id;
           if (frame?.type === "state") reconcileQuickTerminalCompanions(link);
           followPreparedWorkspace(link);
           showWorkspaceState();
@@ -411,6 +420,7 @@ async function connectRemoteWorkspace(
     }
     remoteWorkspace?.close();
     pendingWorkspace = undefined;
+    previousRemoteView = undefined;
     remoteWorkspace = link;
     reconcileQuickTerminalCompanions(link);
     if (select) remoteView = link.state.activeWorkspaceId ?? undefined;
@@ -633,9 +643,20 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
     if (canUsePairedDesktop(request) && request.op !== "conversation.send")
       return link.invoke(request);
     validateRemoteRequest(request);
+    if (request.op === "workspace.reopen") {
+      const navigation = ++workspaceNavigation;
+      const reopened = (await link.invoke(request)) as { id: string };
+      if (remoteWorkspace === link && navigation === workspaceNavigation) {
+        pendingWorkspace = { link, id: reopened.id, navigation };
+        followPreparedWorkspace(link);
+        showWorkspaceState();
+      }
+      return reopened;
+    }
     if (request.op === "workspace.focus") {
+      const navigation = ++workspaceNavigation;
       if (link.connected) await link.invoke(request);
-      if (remoteWorkspace === link) {
+      if (remoteWorkspace === link && navigation === workspaceNavigation) {
         remoteView = String(request.id);
         operations.clearBrowserPresentation();
         showWorkspaceState();
@@ -656,12 +677,19 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
     !requestBelongsToHost(operations.snapshot(true), request)
   )
     throw new Error("Select a tab or workspace for this operation");
+  const selectsLocalWorkspace = [
+    "workspace.focus",
+    "workspace.create",
+    "workspace.reopen",
+  ].includes(request.op);
+  const navigation = selectsLocalWorkspace
+    ? ++workspaceNavigation
+    : workspaceNavigation;
   const result = await operations.dispatch(request, true);
   if (
     remoteView &&
-    ["workspace.focus", "workspace.create", "workspace.reopen"].includes(
-      request.op,
-    )
+    selectsLocalWorkspace &&
+    navigation === workspaceNavigation
   ) {
     remoteView = undefined;
     showWorkspaceState();
