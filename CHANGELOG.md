@@ -1,7 +1,5 @@
 # Cod changelog
 
-Use this file for user-facing release notes. Before tagging a release, rename **Unreleased** to the exact version without the `v` prefix. Start with a short summary, group improvements and fixes when helpful, and link to the relevant pull requests. Add a notice when a change requires action.
-
 ## Unreleased
 
 This release brings a new chat experience to Codex and Claude Code, improves reviews and Markdown, and keeps background agent activity from interrupting the workspace you are using.
