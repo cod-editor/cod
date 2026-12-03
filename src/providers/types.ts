@@ -53,7 +53,7 @@ export type ProviderEvent = {
 } & (
   | { type: "state"; state: ProviderState }
   | { type: "background"; activity: BackgroundActivity; removeId?: string }
-  | { type: "turn-started"; nativeTurnId: string }
+  | { type: "turn-started"; nativeTurnId: string; managedInputId?: string }
   | { type: "follow-up-accepted"; itemId: string; nativeTurnId: string }
   | {
       type: "detached-initial-input";
@@ -186,11 +186,13 @@ export interface SteeringInput {
 
 export type DiscoveryScope = "directory" | "all";
 
+export type MessengerToolStatus = "ready" | "unavailable" | "setup-required";
+
 export interface ProviderAdapter {
   readonly provider: ProviderId;
   readonly nativeId: string | null;
   readonly capabilities: ProviderCapabilities;
-  readonly messengerToolStatus?: "ready" | "unavailable";
+  readonly messengerToolStatus?: MessengerToolStatus;
   ensureMessengerReady?(): Promise<void>;
   subscribe(listener: (event: ProviderEvent) => void): () => void;
   create(): Promise<Conversation>;

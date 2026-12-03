@@ -230,7 +230,7 @@ export interface QueuedMessage {
 
 export interface ConversationState {
   /** Current direct owner availability in the desktop snapshot. */
-  messengerToolStatus?: "ready" | "unavailable";
+  messengerToolStatus?: import("./providers/types").MessengerToolStatus;
   /** Effective Claude mode projected into the desktop snapshot only. */
   claudePermissionMode?: import("./providers/types").ClaudePermissionMode;
   initialSelection?: import("./providers/types").ProviderOptions["current"];

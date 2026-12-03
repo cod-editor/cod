@@ -1340,8 +1340,18 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
       runtime.temporary,
       "isolated-native",
     );
-    await runtime.configure({ codex: { portableRollout: true } });
   }
+  await linux.configure({ codex: { portableRollout: true } });
+  await mkdir(desktop.environment.CODEX_HOME);
+  const configureDesktop = (portableReadPath?: string) =>
+    desktop.configure({
+      codex: {
+        portableRollout: true,
+        managedMessengerTrust: "trusted",
+        portableReadPath,
+      },
+    });
+  await configureDesktop();
   linux.socket = path.join(linux.data, "cod.sock");
   linux.environment.COD_SOCKET_PATH = linux.socket;
   const startHost = () =>
@@ -1371,6 +1381,7 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
     // Keep an attached folder whose directory is no longer available.
     await rm(linux.folders[1], { recursive: true });
     await desktop.start();
+    await desktop.installManagedCodex(desktop.environment.CODEX_HOME);
     const source = await desktop.create("Invented desktop project");
     const chat = await desktop.newChat(source, "codex");
     await desktop.send(chat.id, "Invented transfer history");
@@ -1474,11 +1485,9 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
       "_00000000-0000-4000-8000-000000000002.jsonl",
     );
     await writeFile(replacement, linkedHeader);
-    await desktop.configure({
-      codex: { portableRollout: true, portableReadPath: replacement },
-    });
+    await configureDesktop(replacement);
     await expectPreflightRefusal("unsupported linked Codex history");
-    await desktop.configure({ codex: { portableRollout: true } });
+    await configureDesktop();
     await unlink(replacement);
     await writeFile(localRollout, linkedHeader);
     await expectPreflightRefusal("unsupported linked Codex history");
@@ -1758,7 +1767,10 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
   await linux.prepare();
   for (const app of [desktop, linux])
     app.environment.CODEX_HOME = path.join(app.temporary, "invented-native");
-  await desktop.configure({ codex: { portableRollout: true } });
+  await mkdir(desktop.environment.CODEX_HOME);
+  await desktop.configure({
+    codex: { portableRollout: true, managedMessengerTrust: "trusted" },
+  });
   linux.socket = path.join(linux.data, "cod.sock");
   linux.environment.COD_SOCKET_PATH = linux.socket;
   const startHost = () =>
@@ -1786,6 +1798,7 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
       JSON.stringify(linux.folders),
     );
     await desktop.start();
+    await desktop.installManagedCodex(desktop.environment.CODEX_HOME);
     const source = await desktop.create("Invented linked source");
     const chat = await desktop.newChat(source, "codex");
     await desktop.send(chat.id, "Retained invented turn");
@@ -1845,6 +1858,7 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
     await desktop.configure({
       codex: {
         portableRollout: true,
+        managedMessengerTrust: "trusted",
         linkedTransfer: {
           version: "0.172.0",
           rolloutPath: selected,
@@ -2036,7 +2050,7 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
-    await desktop.start();
+    await desktop.startManagedCodex();
 
     const local = await desktop.cli<{ id: string }>(
       ...prepare("local", "Desktop intake", [desktop.folders[0]]),

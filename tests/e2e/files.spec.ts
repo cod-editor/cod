@@ -1,9 +1,16 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test as base, expect, type Locator } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { writeFile, readFile, realpath, rm, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { ChatApp } from "./helpers/chat-fixture/harness";
 import { WorkspaceApp, tabTo, modifier } from "./helpers/workspace-app";
 import { orderedGroups } from "../../src/workspace-layout";
+
+const test = base.extend<{ managedCodex: boolean }>({
+  managedCodex: [false, { option: true }],
+});
+// File-reference cases use the approved managed integration in a disposable profile.
+const it = test.extend({ managedCodex: true });
 
 let app: WorkspaceApp;
 let workspace: string;
@@ -89,8 +96,8 @@ async function activate(target: Locator) {
   await app.page.keyboard.press("Enter");
 }
 
-test.beforeEach(async () => {
-  app = new WorkspaceApp();
+test.beforeEach(async ({ managedCodex }) => {
+  app = managedCodex ? new ChatApp() : new WorkspaceApp();
   await app.prepare();
   app.folders = await Promise.all(
     app.folders.map((folder) => realpath(folder)),
@@ -105,7 +112,8 @@ test.beforeEach(async () => {
     git(folder, "add", "--all");
     git(folder, "commit", "-m", "Invented baseline");
   }
-  await app.start();
+  if (app instanceof ChatApp) await app.startManagedCodex();
+  else await app.start();
   workspace = await app.create("Files fixture");
   for (const folder of app.folders)
     await app.cli(
@@ -639,17 +647,18 @@ test("S3 unsaved drafts survive workspace switches and restart, with external-ch
   await expect(restored).toHaveValue(draft);
 });
 
-test("S3 explicit chat file references show both matching roots and open the keyboard-chosen file", async () => {
-  await app.stop();
-  const recording = path.join(app.temporary, "reference-provider.jsonl");
-  await writeFile(recording, "");
-  app.environment.COD_CODEX_EXECUTABLE = process.execPath;
-  app.environment.COD_CODEX_ARGS = JSON.stringify([
-    path.join(app.root, "tests/e2e/helpers/chat-fixture/provider.mjs"),
-    "codex",
-    recording,
-  ]);
-  await app.start();
+it("S3 explicit chat file references show both matching roots and open the keyboard-chosen file", async () => {
+  if (!(app instanceof ChatApp)) throw new Error("Expected managed Codex");
+  const prompt =
+    "[messenger-media-fixture] Please inspect `same.ts:2` in the intended repository.";
+  await app.configure({
+    codex: {
+      managedMessengerTrust: "trusted",
+      messengerMedia: {
+        [prompt]: { text: "Inspect `same.ts:2`.", final: true },
+      },
+    },
+  });
   const resolution = await app.cli<{ candidates: Array<{ path: string }> }>(
     "file",
     "resolve",
@@ -671,14 +680,7 @@ test("S3 explicit chat file references show both matching roots and open the key
     "--cwd",
     app.folders[0],
   );
-  await app.cli(
-    "conversation",
-    "send",
-    "--id",
-    chat.id,
-    "--text",
-    "Please inspect `same.ts:2` in the intended repository.",
-  );
+  await app.cli("conversation", "send", "--id", chat.id, "--text", prompt);
   await app.cli("group", "toggle-split", "--workspace", workspace);
   const [left, right] = orderedGroups(await app.workspace(workspace));
   await app.cli(
@@ -1135,17 +1137,7 @@ test("A delayed conflict reload leaves a newer split-pane focus alone", async ()
   await expect(peer).toHaveValue("Invented other pane draft");
 });
 
-test("HTML chat references open the browser while explicit file opening retains the source", async ({}, info) => {
-  await app.stop();
-  const recording = path.join(app.temporary, "html-provider.jsonl");
-  await writeFile(recording, "");
-  app.environment.COD_CODEX_EXECUTABLE = process.execPath;
-  app.environment.COD_CODEX_ARGS = JSON.stringify([
-    path.join(app.root, "tests/e2e/helpers/chat-fixture/provider.mjs"),
-    "codex",
-    recording,
-  ]);
-  await app.start();
+it("HTML chat references open the browser while explicit file opening retains the source", async ({}, info) => {
   const file = path.join(app.folders[0], "report.html");
   const source =
     "<!doctype html><title>Chat report</title><h1>Report from chat</h1><!--" +
@@ -1290,17 +1282,7 @@ test("HTML chat references open the browser while explicit file opening retains 
   await expect(editor(document)).toHaveValue(source);
 });
 
-test("Image files open in Cod preview from CLI, tree and external chat paths without editable binary text", async ({}, info) => {
-  await app.stop();
-  const recording = path.join(app.temporary, "image-provider.jsonl");
-  await writeFile(recording, "");
-  app.environment.COD_CODEX_EXECUTABLE = process.execPath;
-  app.environment.COD_CODEX_ARGS = JSON.stringify([
-    path.join(app.root, "tests/e2e/helpers/chat-fixture/provider.mjs"),
-    "codex",
-    recording,
-  ]);
-  await app.start();
+it("Image files open in Cod preview from CLI, tree and external chat paths without editable binary text", async ({}, info) => {
   const images = await app.app!.evaluate(({ nativeImage }) => {
     const image = nativeImage.createFromBitmap(
       Buffer.alloc(1280 * 800 * 4, 150),
@@ -1640,20 +1622,10 @@ test("S3 caret and line numbers match source rows after scroll and wrapping", as
   });
 });
 
-test("S3 chat references reveal a wrapped target every time and preserve the editor draft", async ({}, info) => {
+it("S3 chat references reveal a wrapped target every time and preserve the editor draft", async ({}, info) => {
   const file = path.join(app.folders[0], "sample.py");
   const fixture = pythonFixture(true);
   await writeFile(file, fixture);
-  await app.stop();
-  const recording = path.join(app.temporary, "line-reference-provider.jsonl");
-  await writeFile(recording, "");
-  app.environment.COD_CODEX_EXECUTABLE = process.execPath;
-  app.environment.COD_CODEX_ARGS = JSON.stringify([
-    path.join(app.root, "tests/e2e/helpers/chat-fixture/provider.mjs"),
-    "codex",
-    recording,
-  ]);
-  await app.start();
   await app.cli(
     "settings",
     "update",

@@ -241,6 +241,7 @@ test("Pinned and ordinary dragging clamps to the correct segment and cross-pane 
 });
 
 test("Pinned chat, draft and active native task follow cross-workspace moves and survive view close and workspace recovery", async () => {
+  await app.startManagedCodex();
   const chat = await app.newChat(workspace, "codex");
   await pin(chat.paneId);
   await app.send(chat.id, "Keep working [hold]");

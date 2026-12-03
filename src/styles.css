@@ -521,6 +521,12 @@ body {
   font-size: calc(var(--ui-font-size) - 2px);
   color: var(--muted);
 }
+.conversation-status-with-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
 .async-question-card {
   max-width: 40em;
   margin-block: var(--space-2);

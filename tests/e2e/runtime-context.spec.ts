@@ -12,6 +12,7 @@ test.afterEach(async () => {
 
 for (const provider of ["codex", "kimi"] as const) {
   test(`CLI context follows ${provider} conversation ownership through move and restart`, async () => {
+    if (provider === "codex") await app.startManagedCodex();
     const source = await app.create("Owned context");
     const chat = await app.newChat(source, provider);
     await app.send(chat.id, "PRIVATE_TRANSCRIPT_SENTINEL");

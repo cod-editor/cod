@@ -75,23 +75,333 @@ const status = (id: string) => shell.inspect(id).then((chat) => chat.status);
 const text = (chat: Pick<Chat, "messages">) =>
   chat.messages.map((message) => message.text).join("\n");
 
-async function installManagedTestCodex(profile: string) {
-  await shell.page.evaluate(async (profilePath) => {
-    const preview = (await window.cod.invoke({
-      op: "agent-integration.inspect",
-      provider: "codex",
-      profilePath,
-    })) as { previewHash: string };
-    await window.cod.invoke({
-      op: "agent-integration.install",
-      provider: "codex",
-      profilePath,
-      expectedPreviewHash: preview.previewHash,
-    });
-  }, profile);
+async function expectHiddenNativeReply(
+  chat: { id: string; paneId: string },
+  reply: string,
+) {
+  await expect.poll(() => textFromInspection(chat.id)).toContain(reply);
+  await expect(transcript(chat)).not.toContainText(reply);
 }
 
-test("Managed Codex Messenger requires the owned native Stop before admitting a draft", async () => {
+async function openSavedCodexHistory(workspace: string, text: string) {
+  const nativeId = "codex-fixture-existing-history";
+  const history = shell.recording + ".sessions";
+  await mkdir(history, { recursive: true });
+  await writeFile(
+    path.join(history, nativeId + ".json"),
+    JSON.stringify([
+      {
+        id: "saved-turn",
+        status: "completed",
+        items: [
+          {
+            id: "saved-prompt",
+            type: "userMessage",
+            content: [{ type: "text", text }],
+          },
+          { id: "saved-reply", type: "agentMessage", text: `DONE ${text}` },
+        ],
+      },
+    ]),
+  );
+  return shell.cli<Chat>(
+    "conversation",
+    "resume",
+    "--workspace",
+    workspace,
+    "--provider",
+    "codex",
+    "--cwd",
+    shell.folders[0],
+    "--native-id",
+    nativeId,
+  );
+}
+
+test("Default managed Codex first run recovers the draft after reviewed setup", async ({}, info) => {
+  await shell.stop();
+  const profile = path.join(shell.temporary, "managed-codex-first-run");
+  await mkdir(profile);
+  shell.environment.CODEX_HOME = profile;
+  const draft = "[messenger-media-fixture] Invented first-run draft";
+  const final = "The invented first-run draft is delivered.";
+  const configure = (trust: "untrusted" | "trusted") =>
+    shell.configure({
+      codex: {
+        managedMessengerTrust: trust,
+        messengerExplicitOnly: true,
+        messengerMedia: { [draft]: { text: final, final: true } },
+      },
+    });
+  await configure("untrusted");
+  await shell.start();
+  const workspace = await shell.create("Invented first-run setup");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    shell.folders[0],
+  );
+  const id = (await shell.workspace(workspace)).activePaneId;
+  const pane = () => shell.pane(id);
+  const input = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const selected = async () =>
+    (await shell.cli<AppState>("state")).conversations.find(
+      ({ workspaceId }) => workspaceId === workspace,
+    );
+  await pane().getByRole("button", { name: "Not now", exact: true }).click();
+  await input().fill(draft);
+  await input().press("Enter");
+  await expect(pane()).toContainText(
+    "Review the managed Codex integration to make the messaging Stop hook available.",
+  );
+  await expect(input()).toHaveValue(draft);
+  await expect(
+    pane().getByRole("button", { name: "Set up integration", exact: true }),
+  ).toHaveCount(0);
+  expect(await shell.prompts()).toHaveLength(0);
+  const before = await selected();
+
+  const review = () =>
+    pane().getByRole("button", { name: "Review integration", exact: true });
+  await expect(review()).toBeVisible();
+  await input().press("Shift+Tab");
+  await expect(review()).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("first-run-setup-draft.png"),
+  });
+  await review().press("Enter");
+  const dialog = shell.page.getByRole("dialog", {
+    name: "Install agent integration",
+  });
+  await expect(
+    dialog.getByRole("textbox", { name: "Agent profile directory" }),
+  ).toHaveValue(profile);
+  await dialog
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(dialog).toContainText("messenger-stop-v1");
+  await dialog
+    .getByRole("button", { name: "Install integration", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toHaveText("Integration installed.");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(input()).toHaveValue(draft);
+
+  await shell.stop();
+  await shell.start();
+  await expect(input()).toHaveValue(draft);
+  await input().press("Enter");
+  await expect(pane()).toContainText(
+    "Review and trust the Cod messaging Stop hook in Codex.",
+  );
+  await expect(input()).toHaveValue(draft);
+  expect(await shell.prompts()).toHaveLength(0);
+  await expect(review()).toHaveCount(0);
+  await shell.page.screenshot({
+    path: info.outputPath("first-run-trust-draft.png"),
+  });
+
+  await shell.stop();
+  await configure("trusted");
+  await shell.start();
+  await expect(input()).toHaveValue(draft);
+  expect(await shell.prompts()).toHaveLength(0);
+  await input().press("Enter");
+  await expect(pane().getByText(final, { exact: true })).toBeVisible();
+  await expect(input()).toHaveValue("");
+  await expect.poll(async () => (await selected())?.status).toBe("ready");
+  const saved = await selected();
+  expect(
+    saved?.messages
+      .filter(({ role }) => role === "user")
+      .map(({ text }) => text),
+  ).toEqual([draft]);
+  expect(saved?.messengerMessages?.filter(({ final }) => final)).toHaveLength(
+    1,
+  );
+  if (before) expect(saved?.nativeId).toBe(before.nativeId);
+  expect(await shell.prompts()).toHaveLength(1);
+});
+
+test("An upgraded Codex profile retains its draft and history until exact native Stop trust", async ({}, info) => {
+  await shell.stop();
+  const profile = path.join(shell.temporary, "invented-old-managed-codex");
+  await mkdir(profile);
+  shell.environment.CODEX_HOME = profile;
+  const draft = "[messenger-media-fixture] Invented saved draft across upgrade";
+  const oldPrompt = "An invented message from before the upgrade";
+  const final = "The invented upgraded draft was delivered.";
+  const configure = (trust: "untrusted" | "trusted") =>
+    shell.configure({
+      codex: {
+        managedMessengerTrust: trust,
+        messengerExplicitOnly: true,
+        messengerMedia: { [draft]: { text: final, final: true } },
+      },
+    });
+  await configure("untrusted");
+  await shell.start();
+  await shell.installManagedCodex(profile);
+
+  const hooksPath = path.join(profile, "hooks.json");
+  const configPath = path.join(profile, "config.toml");
+  const manifestPath = path.join(profile, "cod-integration/manifest.json");
+  const runnerPath = path.join(profile, "cod-integration/status-hook.mjs");
+  const hook = (command: string) => ({
+    hooks: [{ type: "command", command, timeout: 5 }],
+  });
+  const unrelatedTrust =
+    '[hooks.state."invented-unrelated-hook"]\ntrusted_hash = "invented"\n';
+  const { stopCommand, ...oldReceipt } = JSON.parse(
+    await readFile(manifestPath, "utf8"),
+  );
+  expect(stopCommand).toBe(`${oldReceipt.command} messenger-stop-v1`);
+  const previousRunner = 'process.stdout.write("{}");\n';
+  await writeFile(runnerPath, previousRunner);
+  oldReceipt.hashes["status-hook.mjs"] = createHash("sha256")
+    .update(previousRunner)
+    .digest("hex");
+  await writeFile(manifestPath, JSON.stringify(oldReceipt, null, 2) + "\n");
+  const original = JSON.parse(await readFile(hooksPath, "utf8"));
+  const unrelatedBefore = hook("echo invented-before");
+  const unrelatedAfter = hook("echo invented-after");
+  const oldHooks = {
+    ...original,
+    hooks: {
+      ...original.hooks,
+      PostToolUse: [...original.hooks.PostToolUse, unrelatedAfter],
+      Stop: [unrelatedBefore, hook(oldReceipt.command), unrelatedAfter],
+    },
+  };
+  const oldHooksText = JSON.stringify(oldHooks, null, 2) + "\n";
+  await writeFile(hooksPath, oldHooksText);
+  await writeFile(configPath, unrelatedTrust);
+
+  const workspace = await shell.create("Invented older Codex chat");
+  const chat = await openSavedCodexHistory(workspace, oldPrompt);
+  const pane = () => shell.pane(chat.paneId);
+  const composer = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const state = () =>
+    shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+  const review = () =>
+    pane().getByRole("button", { name: "Review integration", exact: true });
+  await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
+  await expect.poll(async () => (await state()).status).toBe("ready");
+  await composer().fill(draft);
+  await expect
+    .poll(() => readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId))
+    .toContain(draft);
+  expect(await shell.prompts()).toHaveLength(0);
+  await shell.stop();
+
+  await shell.start();
+  await expect(composer()).toHaveValue(draft);
+  await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
+  await composer().press("Enter");
+  await expect(review()).toBeVisible();
+  expect(await shell.prompts()).toHaveLength(0);
+  expect((await state()).nativeId).toBe(chat.nativeId);
+  await composer().press("Shift+Tab");
+  await expect(review()).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("upgraded-profile-review-integration.png"),
+  });
+  await review().press("Enter");
+  const dialog = shell.page.getByRole("dialog", {
+    name: "Install agent integration",
+  });
+  await expect(
+    dialog.getByRole("textbox", { name: "Agent profile directory" }),
+  ).toHaveValue(profile);
+  await dialog.getByRole("button", { name: "Preview changes" }).click();
+  await expect(dialog).toContainText("messenger-stop-v1");
+  expect(await readFile(hooksPath, "utf8")).toBe(oldHooksText);
+  expect(await readFile(runnerPath, "utf8")).toBe(previousRunner);
+  expect(await readFile(configPath, "utf8")).toBe(unrelatedTrust);
+  await dialog
+    .getByRole("button", { name: "Install integration", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toHaveText("Integration installed.");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  expect(JSON.parse(await readFile(hooksPath, "utf8"))).toEqual({
+    ...oldHooks,
+    hooks: {
+      ...oldHooks.hooks,
+      Stop: [unrelatedBefore, hook(stopCommand), unrelatedAfter],
+    },
+  });
+  const installedRunner = await readFile(runnerPath);
+  expect(installedRunner).toEqual(
+    await readFile("plugins/cod/hooks/status-hook.mjs"),
+  );
+  expect(JSON.parse(await readFile(manifestPath, "utf8"))).toEqual({
+    ...oldReceipt,
+    stopCommand,
+    hashes: {
+      ...oldReceipt.hashes,
+      "status-hook.mjs": createHash("sha256")
+        .update(installedRunner)
+        .digest("hex"),
+    },
+  });
+  expect(await readFile(configPath, "utf8")).toBe(unrelatedTrust);
+
+  await shell.stop();
+  await shell.start();
+  await expect(composer()).toHaveValue(draft);
+  await composer().press("Enter");
+  await expect(pane()).toContainText(
+    "Review and trust the Cod messaging Stop hook in Codex.",
+  );
+  await expect(review()).toHaveCount(0);
+  await expect(composer()).toHaveValue(draft);
+  expect((await state()).nativeId).toBe(chat.nativeId);
+  expect(await shell.prompts()).toHaveLength(0);
+  await shell.page.screenshot({
+    path: info.outputPath("upgraded-profile-trust-draft.png"),
+  });
+
+  await shell.stop();
+  await configure("trusted");
+  await shell.start();
+  await expect(composer()).toHaveValue(draft);
+  await composer().press("Enter");
+  await expect(
+    transcript(chat).getByText(final, { exact: true }),
+  ).toBeVisible();
+  await expect(composer()).toHaveValue("");
+  await expect.poll(async () => (await state()).status).toBe("ready");
+  const admitted = await state();
+  expect(admitted.nativeId).toBe(chat.nativeId);
+  expect(admitted.turns?.at(-1)?.messengerCompletion?.state).toBe("covered");
+  expect(admitted.messengerMessages?.filter(({ final }) => final)).toHaveLength(
+    1,
+  );
+
+  await shell.stop();
+  await shell.start();
+  await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
+  await expect(transcript(chat).getByText(final, { exact: true })).toHaveCount(
+    1,
+  );
+  await expect(composer()).toHaveValue("");
+  const restored = await state();
+  expect(restored.nativeId).toBe(chat.nativeId);
+  expect(
+    restored.messages
+      .filter(({ role }) => role === "user")
+      .map(({ text }) => text),
+  ).toEqual([oldPrompt, draft]);
+  expect(await shell.prompts()).toHaveLength(1);
+  expect(await readFile(configPath, "utf8")).toBe(unrelatedTrust);
+});
+
+test("Managed Codex Messenger requires the owned native Stop before admitting a draft", async ({}, info) => {
   await shell.stop();
   const profile = path.join(shell.temporary, "managed-codex-profile");
   await mkdir(profile);
@@ -111,22 +421,21 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   await configure("untrusted");
   await shell.start();
   const workspace = await shell.create("Invented managed Codex readiness");
-  const chat = await shell.newChat(workspace, "codex");
+  const chat = await openSavedCodexHistory(workspace, oldPrompt);
   const pane = () => shell.pane(chat.paneId);
   const composer = () =>
     pane().getByRole("textbox", { name: "Message", exact: true });
   const state = () =>
     shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
   const submit = () => composer().press(`${modifier}+Enter`);
-  await shell.send(chat.id, oldPrompt);
   await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
   await expect.poll(async () => (await state()).status).toBe("ready");
-  await installManagedTestCodex(profile);
+  await shell.installManagedCodex(profile);
   await shell.stop();
   await shell.start();
   await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
   const previous = await shell.prompts();
-  expect(previous).toHaveLength(1);
+  expect(previous).toHaveLength(0);
 
   await composer().fill(draft);
   await submit();
@@ -134,8 +443,13 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
     "Review and trust the Cod messaging Stop hook in Codex.",
   );
   await expect(composer()).toHaveValue(draft);
-  expect((await state()).turns).toHaveLength(1);
-  expect(await shell.prompts()).toHaveLength(1);
+  expect((await state()).turns ?? []).toHaveLength(0);
+  expect(await shell.prompts()).toHaveLength(0);
+  const review = pane().getByRole("button", {
+    name: "Review integration",
+    exact: true,
+  });
+  await expect(review).toHaveCount(0);
 
   const runner = path.join(profile, "cod-integration/status-hook.mjs");
   const bytes = await readFile(runner);
@@ -148,7 +462,28 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
     "Review the managed Codex integration to make the messaging Stop hook available.",
   );
   await expect(composer()).toHaveValue(draft);
-  expect(await shell.prompts()).toHaveLength(1);
+  expect(await shell.prompts()).toHaveLength(0);
+  await expect(review).toBeVisible();
+  await composer().press("Shift+Tab");
+  await expect(review).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("managed-codex-review-integration.png"),
+  });
+  await shell.page.setViewportSize({ width: 640, height: 800 });
+  await expect(review).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("managed-codex-review-integration-narrow.png"),
+  });
+  await review.press("Enter");
+  const dialog = shell.page.getByRole("dialog", {
+    name: "Install agent integration",
+  });
+  await expect(
+    dialog.getByRole("textbox", { name: "Agent profile directory" }),
+  ).toHaveValue(profile);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(composer()).toHaveValue(draft);
+  expect(await shell.prompts()).toHaveLength(0);
   await writeFile(runner, bytes);
 
   await shell.stop();
@@ -156,7 +491,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   await shell.start();
   await expect(composer()).toHaveValue(draft);
   expect((await state()).nativeId).toBe(chat.nativeId);
-  expect(await shell.prompts()).toHaveLength(1);
+  expect(await shell.prompts()).toHaveLength(0);
   await submit();
   await expect(transcript(chat)).toContainText(final);
   await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
@@ -177,8 +512,8 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
     saved.turns?.at(-1)?.acceptedInputId,
   );
   const prompts = await shell.prompts();
-  expect(prompts).toHaveLength(2);
-  expect(prompts[1].message?.params?.additionalContext).toMatchObject({
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0].message?.params?.additionalContext).toMatchObject({
     "cod-messenger": {
       kind: "application",
       value: expect.stringContaining("user-visible replies"),
@@ -205,118 +540,89 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   );
   await expect(composer()).toHaveValue(failedDraft);
   expect((await state()).nativeId).toBe(chat.nativeId);
-  expect(await shell.prompts()).toHaveLength(3);
+  expect(await shell.prompts()).toHaveLength(2);
 });
 
-for (const managed of [false, true]) {
-  const title = managed
-    ? "Managed Codex Messenger requires a new final after a native steer"
-    : "Codex completion hook requires a new final after a native steer";
-  test(title, async () => {
-    await shell.stop();
-    const profile = path.join(shell.temporary, "managed-steer-profile");
-    const configure = (options = {}) =>
-      shell.configure({
-        codex: {
-          ...(managed && { managedMessengerTrust: "trusted" }),
-          ...options,
-        },
-      });
-    if (managed) {
-      await mkdir(profile);
-      shell.environment.CODEX_HOME = profile;
-      await configure();
-    } else {
-      shell.environment.COD_TEST_MESSENGER = "1";
-      shell.environment.COD_TEST_MESSENGER_FINAL = "1";
-    }
-    await shell.start();
-    if (managed) await installManagedTestCodex(profile);
-    const workspace = await shell.create("Codex final coverage");
-    const chat = await shell.newChat(workspace, "codex");
-    const current = async () =>
-      (await shell.cli<AppState>("state")).conversations.find(
-        ({ id }) => id === chat.id,
-      )!;
-    await shell.send(
-      chat.id,
-      "[messenger-final-then-steer] Initial invented request",
-    );
-    await expect(transcript(chat)).toContainText("Initial result");
-    const initial = (await current()).messengerMessages?.[0]?.coveredInputId;
-    expect(initial).toBeTruthy();
-    const composer = shell
-      .pane(chat.paneId)
-      .getByRole("textbox", { name: "Message", exact: true });
-    await composer.fill("Invented follow-up reached the active provider");
-    await composer.press("Enter");
-    await expect(transcript(chat)).toContainText(
-      "Invented follow-up reached the active provider",
-    );
-    await expect
-      .poll(async () => {
-        const input = (await current()).turns?.at(-1)?.acceptedInputId;
-        return !!input && input !== initial;
-      })
-      .toBe(true);
-    await configure({ completeMessengerAfterSteer: true });
-    await expect.poll(() => status(chat.id)).toBe("ready");
-    const finished = await current();
-    const turn = finished.turns?.at(-1);
-    expect(
-      finished.messengerMessages?.map(({ coveredInputId }) => coveredInputId),
-    ).toEqual([initial, turn?.acceptedInputId]);
-    expect(turn?.messengerCompletion).toEqual({
-      inputId: turn?.acceptedInputId,
-      state: "covered",
-    });
-    expect(
-      (await shell.records()).filter(
-        ({ event }) => event === "messenger-stop-decision",
-      ),
-    ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
-    if (managed) {
-      await expect(transcript(chat)).not.toContainText(
-        "Ordinary assistant output still visible",
-      );
-      const providerSteer = (await shell.records()).find(
-        ({ message }) => message?.method === "turn/steer",
-      );
-      expect(providerSteer?.message?.params?.additionalContext).toMatchObject({
-        "cod-messenger": {
-          kind: "application",
-          value: expect.stringContaining("user-visible replies"),
-        },
-      });
-    } else {
-      await expect(transcript(chat)).toContainText(
-        "Ordinary assistant output still visible",
-      );
-    }
-    await expect(transcript(chat)).not.toContainText(
-      "Send the conclusion for the latest user message",
-    );
-
-    await configure({
-      completeMessengerAfterSteer: true,
-      holdMessengerAfterFinal: true,
-    });
-    await shell.send(
-      chat.id,
-      "[messenger-final-then-steer] Invented request that will be interrupted",
-    );
-    await expect
-      .poll(
-        async () => (await current()).turns?.at(-1)?.messengerCompletion?.state,
-      )
-      .toBe("covered");
-    await shell.cli("conversation", "interrupt", "--id", chat.id);
-    await expect.poll(() => status(chat.id)).toBe("ready");
-    const interrupted = (await current()).turns?.at(-1);
-    expect(interrupted?.outcome).toBe("cancelled");
-    expect(interrupted?.messengerCompletion).toBeUndefined();
+test("Managed Codex Messenger requires a new final after a native steer", async () => {
+  await shell.startManagedCodex();
+  const workspace = await shell.create("Codex final coverage");
+  const chat = await shell.newChat(workspace, "codex");
+  const current = async () =>
+    (await shell.cli<AppState>("state")).conversations.find(
+      ({ id }) => id === chat.id,
+    )!;
+  await shell.send(
+    chat.id,
+    "[messenger-final-then-steer] Initial invented request",
+  );
+  await expect(transcript(chat)).toContainText("Initial result");
+  const initial = (await current()).messengerMessages?.[0]?.coveredInputId;
+  expect(initial).toBeTruthy();
+  const composer = shell
+    .pane(chat.paneId)
+    .getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill("Invented follow-up reached the active provider");
+  await composer.press("Enter");
+  await expect(transcript(chat)).toContainText(
+    "Invented follow-up reached the active provider",
+  );
+  await expect
+    .poll(async () => {
+      const input = (await current()).turns?.at(-1)?.acceptedInputId;
+      return !!input && input !== initial;
+    })
+    .toBe(true);
+  await shell.configureManagedCodex({ completeMessengerAfterSteer: true });
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const finished = await current();
+  const turn = finished.turns?.at(-1);
+  expect(
+    finished.messengerMessages?.map(({ coveredInputId }) => coveredInputId),
+  ).toEqual([initial, turn?.acceptedInputId]);
+  expect(turn?.messengerCompletion).toEqual({
+    inputId: turn?.acceptedInputId,
+    state: "covered",
   });
-}
+  expect(
+    (await shell.records()).filter(
+      ({ event }) => event === "messenger-stop-decision",
+    ),
+  ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
+  await expect(transcript(chat)).not.toContainText(
+    "Ordinary assistant output still visible",
+  );
+  const providerSteer = (await shell.records()).find(
+    ({ message }) => message?.method === "turn/steer",
+  );
+  expect(providerSteer?.message?.params?.additionalContext).toMatchObject({
+    "cod-messenger": {
+      kind: "application",
+      value: expect.stringContaining("user-visible replies"),
+    },
+  });
+  await expect(transcript(chat)).not.toContainText(
+    "Send the conclusion for the latest user message",
+  );
+
+  await shell.configureManagedCodex({
+    completeMessengerAfterSteer: true,
+    holdMessengerAfterFinal: true,
+  });
+  await shell.send(
+    chat.id,
+    "[messenger-final-then-steer] Invented request that will be interrupted",
+  );
+  await expect
+    .poll(
+      async () => (await current()).turns?.at(-1)?.messengerCompletion?.state,
+    )
+    .toBe("covered");
+  await shell.cli("conversation", "interrupt", "--id", chat.id);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const interrupted = (await current()).turns?.at(-1);
+  expect(interrupted?.outcome).toBe("cancelled");
+  expect(interrupted?.messengerCompletion).toBeUndefined();
+});
 
 for (const replaceOwner of [false, true]) {
   test(`Detached Messenger imports one final for the late input after ${replaceOwner ? "owner replacement" : "desktop reopen"}`, async () => {
@@ -456,7 +762,7 @@ for (const managed of [false, true]) {
       shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
     }
     await shell.start();
-    if (managed) await installManagedTestCodex(profile);
+    if (managed) await shell.installManagedCodex(profile);
     try {
       await shell.cli(
         "settings",
@@ -891,9 +1197,7 @@ for (const delivery of ["recorded", "sending"] as const) {
 }
 
 test("Messenger stores a native tool question and delivers its answer once across restart", async ({}, info) => {
-  await shell.stop();
-  shell.environment.COD_TEST_MESSENGER = "1";
-  await shell.start();
+  await shell.startManagedCodex();
   const workspace = await shell.create("Messenger fixture");
   const chat = await shell.newChat(workspace, "codex");
   const current = async () =>
@@ -914,7 +1218,7 @@ test("Messenger stores a native tool question and delivers its answer once acros
   const first = card("What changed?");
   const answer = first.getByRole("textbox", { name: "Your answer" });
   await expect(button("What changed?")).toBeDisabled();
-  await expect(transcript(chat)).toContainText(
+  await expect(transcript(chat)).not.toContainText(
     "Ordinary assistant output still visible",
   );
   await answer.fill("The fixture uses Linux.");
@@ -999,10 +1303,13 @@ test("Messenger stores a native tool question and delivers its answer once acros
   await answerStatus(2);
   await expect(multiple).toContainText("Your answer — Linux, A disposable VM");
   await expect(transcript(chat)).not.toContainText("Cod question answer:");
-  await expect(transcript(chat)).toContainText(
+  await ready();
+  expect(text(await shell.inspect(chat.id))).toContain(
     "Recovered messenger answer received",
   );
-  await ready();
+  await expect(transcript(chat)).not.toContainText(
+    "Recovered messenger answer received",
+  );
   expect((await messages()).length).toBe(3);
   await expect(draft()).toHaveValue("Unsent independent draft");
   const continuation = (await shell.prompts()).filter((record) =>
@@ -1042,7 +1349,7 @@ for (const mode of [
     try {
       await configure(mode === "covered" ? "untrusted" : "trusted");
       await shell.start();
-      await installManagedTestCodex(profile);
+      await shell.installManagedCodex(profile);
       await shell.cli(
         "settings",
         "update",
@@ -1244,7 +1551,7 @@ test("Managed detached Review feedback binds explicit output to its reserved inp
   const owner = new LocalProviderOwner(shell.data);
   try {
     await shell.start();
-    await installManagedTestCodex(profile);
+    await shell.installManagedCodex(profile);
     const configure = (trust: "untrusted" | "trusted") =>
       shell.configure({
         codex: {
@@ -1546,7 +1853,7 @@ for (const recovery of [
         },
       });
       await shell.start();
-      await installManagedTestCodex(profile);
+      await shell.installManagedCodex(profile);
       await shell.cli(
         "settings",
         "update",
@@ -1811,7 +2118,7 @@ test("Managed detached image is captured on the first live final", async () => {
       codex: { managedMessengerTrust: "trusted", detachedMediaSeries: "first" },
     });
     await shell.start();
-    await installManagedTestCodex(profile);
+    await shell.installManagedCodex(profile);
     await shell.cli(
       "settings",
       "update",
@@ -1910,7 +2217,7 @@ test("Managed detached image never dispatches when Cod quits during its input ch
       codex: { managedMessengerTrust: "trusted", detachedMediaSeries: "first" },
     });
     await shell.start();
-    await installManagedTestCodex(profile);
+    await shell.installManagedCodex(profile);
     await shell.cli(
       "settings",
       "update",
@@ -1999,7 +2306,7 @@ test("Managed detached image waits for the admitted steer checkpoint", async () 
   try {
     await configure(true);
     await shell.start();
-    await installManagedTestCodex(profile);
+    await shell.installManagedCodex(profile);
     await shell.cli(
       "settings",
       "update",
@@ -2085,7 +2392,7 @@ for (const secondKind of ["image", "text"]) {
       await writeFile(path.join(root, "second.png"), messengerChart);
       await shell.configure({ codex: { managedMessengerTrust: "trusted" } });
       await shell.start();
-      await installManagedTestCodex(profile);
+      await shell.installManagedCodex(profile);
       await shell.cli(
         "settings",
         "update",
@@ -2256,9 +2563,6 @@ test("Messenger keeps approved table images after the source moves and the conve
     "| Summary chart | ![Overview screenshot](summary.png) |",
     "| Detail chart | ![Detailed screenshot](detail%20view.png) |",
   ].join("\n");
-  await shell.stop();
-  shell.environment.COD_TEST_MESSENGER = "1";
-  shell.environment.COD_TEST_MESSENGER_IMAGES = "1";
   const reportPrompt = "[messenger-media-fixture] Send report";
   const question = { kind: "text", prompt: "Which screenshot should we keep?" };
   const rejected = {
@@ -2272,15 +2576,12 @@ test("Messenger keeps approved table images after the source moves and the conve
       text: "![Wrong type](wrong-type.png)",
     },
   };
-  await shell.configure({
-    codex: {
-      messengerMedia: {
-        ...rejected,
-        [reportPrompt]: { text: report, question },
-      },
+  await shell.startManagedCodex({
+    messengerMedia: {
+      ...rejected,
+      [reportPrompt]: { text: report, question },
     },
   });
-  await shell.start();
   const workspace = await shell.create("Illustrated report fixture");
   await shell.cli(
     "workspace",
@@ -2358,9 +2659,9 @@ test("Messenger keeps approved table images after the source moves and the conve
       image: original[0].images![0].id,
     }),
   ).rejects.toThrow("View the image in Cod");
-  await expect(transcript(chat)).toContainText(
-    "Ordinary assistant output still visible",
-  );
+  const nativeNarration = "Ordinary assistant output still visible";
+  expect(text(await shell.inspect(chat.id))).toContain(nativeNarration);
+  await expect(transcript(chat)).not.toContainText(nativeNarration);
   await table().scrollIntoViewIfNeeded();
   await shell.page.screenshot({ path: info.outputPath("messenger-media.png") });
 
@@ -2368,6 +2669,8 @@ test("Messenger keeps approved table images after the source moves and the conve
   await rename(detail, path.join(folder, "moved.png"));
   await shell.start();
   expect((await current()).messengerMessages).toEqual(original);
+  expect(text(await shell.inspect(chat.id))).toContain(nativeNarration);
+  await expect(transcript(chat)).not.toContainText(nativeNarration);
   await imageLoaded("Summary chart");
   await imageLoaded("Detail chart");
   await expect(card()).toContainText(
@@ -2399,19 +2702,14 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   const final = "The invented chart choice is saved.";
   const rejectedPrompt = "[messenger-media-fixture] Invalid chart";
   await writeFile(path.join(shell.folders[0], "chart.png"), messengerChart);
-  await shell.stop();
-  for (const suffix of ["", "_EXPLICIT", "_FINAL", "_IMAGES", "_POSTS"])
-    shell.environment[`COD_TEST_MESSENGER${suffix}`] = "1";
-  await shell.configure({
-    codex: {
-      messengerExplicitOnly: true,
-      messengerMedia: {
-        [prompt]: { text: visibleReport, question },
-        [rejectedPrompt]: { text: "![Invalid chart](not-present.png)" },
-      },
+  await shell.startManagedCodex({
+    messengerExplicitOnly: true,
+    installedMessengerStop: true,
+    messengerMedia: {
+      [prompt]: { text: visibleReport, question },
+      [rejectedPrompt]: { text: "![Invalid chart](not-present.png)" },
     },
   });
-  await shell.start();
   const workspace = await shell.create("Invented dashboard");
   await shell.cli(
     "workspace",
@@ -2533,17 +2831,21 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   ).toContainText("Provider failed:");
 
   await shell.stop();
-  delete shell.environment.COD_TEST_MESSENGER_FINAL;
   await shell.start();
-  await expect(transcript(chat)).toContainText(narration);
-  await expect(transcript(chat)).toContainText(afterAnswer);
+  await expect(transcript(chat)).not.toContainText(narration);
+  await expect(transcript(chat)).not.toContainText(afterAnswer);
+  const recovered = await current();
+  expect(recovered.messages.map(({ text }) => text)).toEqual(
+    expect.arrayContaining([narration, afterAnswer]),
+  );
   await expect(transcript(chat)).toContainText(final);
   await expect(card()).toContainText("Your answer — Keep the overview");
-  await expect(reportTool()).toHaveCount(2);
-  expect((await current()).nativeId).toBe(chat.nativeId);
+  await expect(reportTool()).toContainText(/mcp tool call · failed/i);
+  expect(recovered.nativeId).toBe(chat.nativeId);
 });
 
 test("The plugin closes only its target Review, preserves comments and leaves chat and Git alone", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Invented review close");
   const folder = shell.folders[0];
   const git = (...args: string[]) =>
@@ -2715,6 +3017,7 @@ test("The plugin closes only its target Review, preserves comments and leaves ch
 });
 
 test("Routine collaboration stays in ordered activity details through completion and reopen", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Invented collaboration workspace");
   const chat = await shell.newChat(workspace, "codex");
   const pane = () => shell.pane(chat.paneId);
@@ -2741,7 +3044,7 @@ test("Routine collaboration stays in ordered activity details through completion
     path: info.outputPath("active-collaboration-collapsed.png"),
   });
 
-  await shell.configure({ codex: { showMixedCollaboration: true } });
+  await shell.configureManagedCodex({ showMixedCollaboration: true });
   await expect(summary()).toHaveText("Calls 4");
   await expect(calls()).toHaveText([
     "spawnAgent",
@@ -2760,8 +3063,10 @@ test("Routine collaboration stays in ordered activity details through completion
   });
   await summary().click();
 
-  await shell.configure({
-    codex: { showMixedCollaboration: true, finishCollaboration: true },
+  await shell.configureManagedCodex({
+    showMixedCollaboration: true,
+    finishCollaboration: true,
+    messengerActivityFinal: "Invented final reply",
   });
   await expect.poll(() => status(chat.id)).toBe("ready");
   await expect(
@@ -2790,7 +3095,7 @@ test("Routine collaboration stays in ordered activity details through completion
 });
 
 test("Markdown file links resolve encoded Unicode without changing literal paths", async ({}, info) => {
-  await shell.configure({ codex: { finalOnly: true } });
+  await shell.startManagedCodex();
   const workspace = await shell.create("Invented Markdown reference workspace");
   const chat = await shell.newChat(workspace, "codex");
   const folder = shell.folders[0];
@@ -2824,16 +3129,22 @@ test("Markdown file links resolve encoded Unicode without changing literal paths
     ),
   ]);
 
-  await shell.send(
-    chat.id,
-    [
-      `[Open encoded note](${encoded}:2)`,
-      `[Open literal percent name](literal%20name.md)`,
-      `[Malformed reference](${malformed})`,
-      `[Escaped separator](${escapedBoundary})`,
-      `[Escaped drive](${escapedDrive})`,
-    ].join("\n\n"),
-  );
+  const prompt = "[messenger-media-fixture] Send invented Markdown links";
+  await shell.configureManagedCodex({
+    messengerMedia: {
+      [prompt]: {
+        text: [
+          `[Open encoded note](${encoded}:2)`,
+          `[Open literal percent name](literal%20name.md)`,
+          `[Malformed reference](${malformed})`,
+          `[Escaped separator](${escapedBoundary})`,
+          `[Escaped drive](${escapedDrive})`,
+        ].join("\n\n"),
+        final: true,
+      },
+    },
+  });
+  await shell.send(chat.id, prompt);
   const reply = transcript(chat).locator(".chat-message.assistant");
   const link = (name: string) => reply.getByRole("link", { name, exact: true });
   const target = () =>
@@ -2905,7 +3216,7 @@ test("Markdown file links resolve encoded Unicode without changing literal paths
 });
 
 test("Assistant visualization links open sandboxed HTML beside the chat", async ({}, info) => {
-  await shell.configure({ codex: { finalOnly: true } });
+  await shell.startManagedCodex();
   const source = await shell.create("Original visualization workspace");
   await shell.cli(
     "workspace",
@@ -2929,22 +3240,28 @@ test("Assistant visualization links open sandboxed HTML beside the chat", async 
   const reference = (file: string, title?: string) =>
     `visualize${JSON.stringify({ path: file, title })}`;
   const marker = reference(file);
-  await shell.send(
-    chat.id,
-    [
-      "I prepared an interactive tally.",
-      marker,
-      "The tally opens in a tab.",
-      reference(alias, "linked tally"),
-      reference(missing, "missing tally"),
-      "\\" + marker,
-      "```text\n" + marker + "\n```",
-      "`" + marker + "`",
-      "> " + marker,
-      marker.slice(0, -1),
-      "[Documentation](https://example.invalid/guide)",
-    ].join("\n\n"),
-  );
+  const prompt = "[messenger-media-fixture] Show the invented visualization";
+  await shell.configureManagedCodex({
+    messengerMedia: {
+      [prompt]: {
+        text: [
+          "I prepared an interactive tally.",
+          marker,
+          "The tally opens in a tab.",
+          reference(alias, "linked tally"),
+          reference(missing, "missing tally"),
+          "\\" + marker,
+          "```text\n" + marker + "\n```",
+          "`" + marker + "`",
+          "> " + marker,
+          marker.slice(0, -1),
+          "[Documentation](https://example.invalid/guide)",
+        ].join("\n\n"),
+        final: true,
+      },
+    },
+  });
+  await shell.send(chat.id, prompt);
   await expect.poll(() => status(chat.id)).toBe("ready");
   const assistantReply = () =>
     transcript(chat).locator(".chat-message.assistant");
@@ -3131,10 +3448,12 @@ test("Collapsed tool history does not materialize output until expanded", async 
 });
 
 test("Failed opening cannot leave stale composer handlers when a pane is reused", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Composer recovery");
   const paneId = (await shell.workspace(workspace)).activePaneId;
-  await shell.configure({
-    codex: { initializeDelayMs: 600, initializeError: true },
+  await shell.configureManagedCodex({
+    initializeDelayMs: 600,
+    initializeError: true,
   });
   const failed = shell.raw(
     "conversation",
@@ -3154,7 +3473,7 @@ test("Failed opening cannot leave stale composer handlers when a pane is reused"
       .getByRole("status", { name: "Conversation status", exact: true }),
   ).toContainText("Starting");
   expect((await failed).code).not.toBe(0);
-  await shell.configure({});
+  await shell.configureManagedCodex();
   const chat = await shell.newChat(workspace, "codex");
   expect(chat.paneId).toBe(paneId);
   const composer = shell
@@ -3213,6 +3532,7 @@ test("Failed opening cannot leave stale composer handlers when a pane is reused"
 
 for (const provider of ["codex", "kimi"] as Provider[]) {
   test(`Chat AC1 ${provider}: UI creates native conversation and streams assistant/tool activity`, async () => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} UI task`);
     await shell.cli(
       "workspace",
@@ -3256,9 +3576,13 @@ for (const provider of ["codex", "kimi"] as Provider[]) {
       .toMatch(new RegExp(`^${provider}-fixture-`));
     const pane = shell.pane(chat.paneId);
     await expect.poll(() => status(chat.id)).toBe("working");
-    await expect(transcript(chat)).toContainText("STREAM unique-ui-turn");
+    if (provider === "codex")
+      await expectHiddenNativeReply(chat, "STREAM unique-ui-turn");
+    else await expect(transcript(chat)).toContainText("STREAM unique-ui-turn");
     await expect.poll(() => status(chat.id)).toBe("ready");
-    await expect(transcript(chat)).toContainText("DONE unique-ui-turn");
+    if (provider === "codex")
+      await expectHiddenNativeReply(chat, "DONE unique-ui-turn");
+    else await expect(transcript(chat)).toContainText("DONE unique-ui-turn");
     await expect(transcript(chat)).not.toContainText("FOREIGN_OUTPUT");
     expect((await shell.inspect(chat.id)).tools.length).toBeGreaterThan(0);
     await expandActivity(pane);
@@ -3268,6 +3592,7 @@ for (const provider of ["codex", "kimi"] as Provider[]) {
 }
 
 test("Chat AC2 routes background streams and permissions without stealing foreground focus", async () => {
+  await shell.startManagedCodex();
   const firstWorkspace = await shell.create("Background Codex");
   const codex = await shell.newChat(firstWorkspace, "codex");
   const secondWorkspace = await shell.create("Foreground Kimi");
@@ -3343,6 +3668,7 @@ test("Chat AC2 routes background streams and permissions without stealing foregr
 
 for (const provider of ["codex", "kimi"] as Provider[]) {
   test(`Chat AC3/AC5 ${provider}: keyboard approvals, interruption and crash recovery`, async () => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} controls`);
     const chat = await shell.newChat(workspace, provider);
     const pane = shell.pane(chat.paneId);
@@ -3408,11 +3734,14 @@ for (const provider of ["codex", "kimi"] as Provider[]) {
     );
     await shell.page.keyboard.press("Enter");
     await expect.poll(() => status(chat.id)).toBe("ready");
-    await expect(transcript(chat)).toContainText(
-      "ALLOWED [approve] keyboard-permission",
-    );
+    const approval = "ALLOWED [approve] keyboard-permission";
+    if (provider === "codex") await expectHiddenNativeReply(chat, approval);
+    else await expect(transcript(chat)).toContainText(approval);
     await shell.send(chat.id, "[hold] cancel-me");
-    await expect(transcript(chat)).toContainText("STREAM [hold] cancel-me");
+    if (provider === "codex")
+      await expectHiddenNativeReply(chat, "STREAM [hold] cancel-me");
+    else
+      await expect(transcript(chat)).toContainText("STREAM [hold] cancel-me");
     await tabTo(
       shell.page,
       pane.getByRole("button", { name: "Stop", exact: true }),
@@ -3434,7 +3763,9 @@ for (const provider of ["codex", "kimi"] as Provider[]) {
     await shell.send(chat.id, "explicit-recovery");
     await expect.poll(() => status(chat.id)).toBe("ready");
     expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
-    await expect(transcript(chat)).toContainText("DONE explicit-recovery");
+    if (provider === "codex")
+      await expectHiddenNativeReply(chat, "DONE explicit-recovery");
+    else await expect(transcript(chat)).toContainText("DONE explicit-recovery");
   });
 }
 
@@ -4297,6 +4628,7 @@ async function captureAndCancelQuit(screenshot: string, closeWindow = false) {
 }
 
 test("Quit dialog names active local chats across workspaces and bounds the list", async ({}, info) => {
+  await shell.startManagedCodex();
   const research = await shell.create("Research");
   const operations = await shell.create("Operations");
   await shell.newChat(research, "codex");
@@ -4434,14 +4766,15 @@ test("Detached local chat falls back to explicit native resume if its owner is g
 
 for (const provider of ["codex", "kimi"] as Provider[]) {
   test(`Chat AC4 ${provider}: restart preserves native identity without replaying inference`, async () => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} restart`);
     const chat = await shell.newChat(workspace, provider);
     await shell.send(chat.id, "finished-before-restart");
     await expect.poll(() => status(chat.id)).toBe("ready");
     await shell.send(chat.id, "[hold] interrupted-by-shutdown");
-    await expect(transcript(chat)).toContainText(
-      "STREAM [hold] interrupted-by-shutdown",
-    );
+    const interrupted = "STREAM [hold] interrupted-by-shutdown";
+    if (provider === "codex") await expectHiddenNativeReply(chat, interrupted);
+    else await expect(transcript(chat)).toContainText(interrupted);
     const promptsBefore = await shell.prompts();
     expect(promptsBefore).toHaveLength(2);
     await shell.stop();
@@ -4464,7 +4797,12 @@ for (const provider of ["codex", "kimi"] as Provider[]) {
     await shell.send(chat.id, "after-explicit-resume");
     await expect.poll(() => status(chat.id)).toBe("ready");
     expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
-    await expect(transcript(chat)).toContainText("DONE after-explicit-resume");
+    if (provider === "codex")
+      await expectHiddenNativeReply(chat, "DONE after-explicit-resume");
+    else
+      await expect(transcript(chat)).toContainText(
+        "DONE after-explicit-resume",
+      );
     const records = await shell.records();
     const resume = records.find(
       (record) =>
@@ -4644,11 +4982,15 @@ for (const provider of ["codex", "kimi"] as Provider[]) {
 }
 
 test("Chat failure isolation: slow failed create/resume retains another conversation's stream, tools and approval", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Failure isolation");
   const survivor = await shell.newChat(workspace, "codex");
-  await shell.configure({
-    kimi: { initializeDelayMs: 1000, initializeError: true },
-  });
+  await shell.configureManagedCodex(
+    {},
+    {
+      kimi: { initializeDelayMs: 1000, initializeError: true },
+    },
+  );
   for (const action of ["create", "resume"]) {
     const prompt = `[approve] survivor-during-${action}`;
     await shell.send(survivor.id, prompt);
@@ -4665,7 +5007,7 @@ test("Chat failure isolation: slow failed create/resume retains another conversa
         ? ["--native-id", "kimi-fixture-known-failure"]
         : []),
     );
-    await expect(transcript(survivor)).toContainText(`STREAM ${prompt}`);
+    await expectHiddenNativeReply(survivor, `STREAM ${prompt}`);
     await expect(
       shell
         .pane(survivor.paneId)
@@ -4689,7 +5031,7 @@ test("Chat failure isolation: slow failed create/resume retains another conversa
       permission.options.find((option) => option.label === "Deny")!.id,
     );
     await expect.poll(() => status(survivor.id)).toBe("ready");
-    await expect(transcript(survivor)).toContainText(`DENIED ${prompt}`);
+    await expectHiddenNativeReply(survivor, `DENIED ${prompt}`);
   }
 });
 
@@ -4804,6 +5146,7 @@ test("Chat close race: workspace removal cancels a pending resumed controller be
 });
 
 test("Chat Codex partial history avoids duplicate/reordered cached items and preserves live tool boundaries", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Partial history fixture");
   const chat = await shell.newChat(workspace, "codex");
   const original = "original-native-items";
@@ -4831,12 +5174,10 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
   await expect(transcript(chat).locator(".turn-activity")).toHaveCount(1);
   await expect(liveTool).toContainText("invented-tool");
   await shell.stop();
-  await shell.configure({ codex: { pagedHistory: true, historyPageSize: 1 } });
+  await shell.configureManagedCodex({ pagedHistory: true, historyPageSize: 1 });
   await shell.start();
   await shell.send(chat.id, "[hold] after-partial-load");
-  await expect(transcript(chat)).toContainText(
-    "STREAM [hold] after-partial-load",
-  );
+  await expectHiddenNativeReply(chat, "STREAM [hold] after-partial-load");
   const restored = await inspectQueuedChat(chat.id);
   const assistant = restored.messages
     .filter((message) => message.role === "assistant")
@@ -4845,7 +5186,8 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
   expect(assistant.split(`DONE ${original}`).length - 1).toBe(1);
   await expandActivity(shell.pane(chat.paneId));
   const rendered = await transcript(chat).innerText();
-  expect(rendered.indexOf(`DONE ${original}`)).toBeLessThan(
+  expect(rendered).not.toContain(`DONE ${original}`);
+  expect(rendered.indexOf(original)).toBeLessThan(
     rendered.indexOf("[hold] after-partial-load"),
   );
   await expect(
@@ -4856,8 +5198,9 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
       message.text.includes(`STREAM ${original}`),
     ),
   ).toHaveLength(1);
-  expect(rendered.indexOf(`STREAM ${original}`)).toBeLessThan(
-    rendered.indexOf(`DONE ${original}`),
+  expect(rendered).not.toContain(`STREAM ${original}`);
+  expect(assistant.indexOf(`STREAM ${original}`)).toBeLessThan(
+    assistant.indexOf(`DONE ${original}`),
   );
   expect(
     restored.tools.filter((tool) => tool.id === ordered.tools[0].id),
@@ -5172,6 +5515,7 @@ for (const interruption of [
   "admission refusal",
 ] as const) {
   test(`Send after image acknowledgment keeps the draft after ${interruption} and allows one explicit retry`, async () => {
+    await shell.startManagedCodex();
     const workspace = await shell.create("Image acknowledgment fixture");
     const chat = await shell.newChat(workspace, "codex");
     const pane = () => shell.pane(chat.paneId);
@@ -5230,6 +5574,7 @@ for (const interruption of [
 }
 
 test("Send after image acknowledgment cannot steer a turn that started during the save", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Image turn identity fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
@@ -5241,7 +5586,12 @@ test("Send after image acknowledgment cannot steer a turn that started during th
   await save.wait();
   await composer.press(`${modifier}+Enter`);
   await shell.send(chat.id, "Concurrent native turn [hold]");
-  await expect(transcript(chat)).toContainText("STREAM Concurrent native turn");
+  await expect
+    .poll(async () => text(await shell.inspect(chat.id)))
+    .toContain("STREAM Concurrent native turn");
+  await expect(transcript(chat)).not.toContainText(
+    "STREAM Concurrent native turn",
+  );
   await save.release();
   await expect(shell.page.locator("#status")).toHaveText(
     "The active turn changed while saving the image. Your message was not sent.",
@@ -5296,6 +5646,7 @@ test("Send after image acknowledgment respects a newer saved draft at admission"
 });
 
 test("Send after image acknowledgment respects a changed tool permission request", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Image permission fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
@@ -5326,13 +5677,31 @@ test("Send after image acknowledgment respects a changed tool permission request
 
 for (const detached of [false, true]) {
   test(`Chat Codex large pasted images survive native echoes in ${detached ? "detached" : "direct"} chat`, async () => {
-    await shell.configure({
-      codex: {
-        echoUserInput: true,
-        steeringReply: true,
-        finishSteeringReply: true,
-      },
-    });
+    const configure = (completeMessengerAfterSteer = false) =>
+      shell.configure({
+        codex: {
+          echoUserInput: true,
+          ...(detached
+            ? { steeringReply: true, finishSteeringReply: true }
+            : {
+                managedMessengerTrust: "trusted",
+                completeMessengerAfterSteer,
+              }),
+        },
+      });
+    if (detached) await configure();
+    else {
+      await shell.stop();
+      const profile = path.join(
+        shell.temporary,
+        "invented-image-paste-profile",
+      );
+      await mkdir(profile);
+      shell.environment.CODEX_HOME = profile;
+      await configure();
+      await shell.start();
+      await shell.installManagedCodex(profile);
+    }
     const owner = new LocalProviderOwner(shell.data);
     try {
       if (detached)
@@ -5368,11 +5737,29 @@ for (const detached of [false, true]) {
         }
         await expect(composer).toHaveValue("");
       };
-      await paste("First image [hold]");
-      await expect(transcript(chat)).toContainText("STREAM First image");
-      await paste("Live image");
+      const firstPrompt = detached
+        ? "First image [hold]"
+        : "[messenger-final-then-steer] First image";
+      await paste(firstPrompt);
       await expect(transcript(chat)).toContainText(
-        "Export verified. The file is ready.",
+        detached ? "STREAM First image" : "Initial result",
+      );
+      await paste("Live image");
+      if (!detached) {
+        await expect
+          .poll(
+            async () =>
+              (await inspectQueuedChat(chat.id)).messages.filter(
+                ({ role }) => role === "user",
+              ).length,
+          )
+          .toBe(2);
+        await configure(true);
+      }
+      await expect(transcript(chat)).toContainText(
+        detached
+          ? "Export verified. The file is ready."
+          : "Result covering the follow-up",
       );
       await expect.poll(() => status(chat.id)).toBe("ready");
       const saved = await inspectQueuedChat(chat.id);
@@ -5385,9 +5772,19 @@ for (const detached of [false, true]) {
             images: message.images?.length,
           })),
       ).toEqual([
-        { text: "First image [hold][Image 1]", images: 1 },
+        { text: `${firstPrompt}[Image 1]`, images: 1 },
         { text: "Live image[Image 1]", images: 1 },
       ]);
+      if (!detached) {
+        const turn = saved.turns?.at(-1);
+        expect(turn?.messengerCompletion).toEqual({
+          inputId: turn?.acceptedInputId,
+          state: "covered",
+        });
+        await expect(transcript(chat)).not.toContainText(
+          "Ordinary assistant output still visible",
+        );
+      }
       expect(
         (await shell.records())
           .filter((record) =>
@@ -5420,9 +5817,28 @@ for (const detached of [false, true]) {
   });
 
   test(`Chat Codex restores a failed image turn and sends the saved draft after restart in ${detached ? "detached" : "direct"} chat`, async () => {
-    await shell.configure({
-      codex: { echoUserInput: true, pagedHistory: true },
-    });
+    const historyOptions = { echoUserInput: true, pagedHistory: true };
+    const earlier = detached
+      ? "Earlier fixture turn"
+      : "[messenger-media-fixture] Earlier fixture turn";
+    const retry = detached
+      ? "Saved retry draft"
+      : "[messenger-media-fixture] Saved retry draft";
+    const retryWithImage = `${retry}[Image 1]`;
+    const retryFinal = detached
+      ? "DONE Saved retry draft"
+      : "Invented result after recovering the saved image";
+    if (detached) await shell.configure({ codex: historyOptions });
+    else
+      await shell.startManagedCodex({
+        ...historyOptions,
+        messengerExplicitOnly: true,
+        messengerMedia: {
+          [earlier]: { text: "Invented earlier result", final: true },
+          // The adapter includes a reference again beside the binary image.
+          [`${retryWithImage}[Image 1]`]: { text: retryFinal, final: true },
+        },
+      });
     const owner = new LocalProviderOwner(shell.data);
     try {
       if (detached)
@@ -5444,7 +5860,7 @@ for (const detached of [false, true]) {
         chat.nativeId + ".json",
       );
 
-      await shell.send(chat.id, "Earlier fixture turn");
+      await shell.send(chat.id, earlier);
       await expect.poll(() => status(chat.id)).toBe("ready");
 
       const draftImages = () =>
@@ -5466,14 +5882,14 @@ for (const detached of [false, true]) {
       ).toHaveLength(2);
       expect(JSON.stringify(stored).length).toBeGreaterThan(8 * 1024 * 1024);
 
-      await composer().fill("Saved retry draft");
+      await composer().fill(retry);
       await pasteLargeFixtureImage(composer());
-      await expect(composer()).toHaveValue("Saved retry draft[Image 1]");
+      await expect(composer()).toHaveValue(retryWithImage);
       await expect(draftImages()).toHaveCount(1);
       await shell.stop();
       if (detached) await owner.stop();
       await shell.start();
-      await expect(composer()).toHaveValue("Saved retry draft[Image 1]");
+      await expect(composer()).toHaveValue(retryWithImage);
       await expect(
         shell.pane(chat.paneId).locator(".composer-images img"),
       ).toHaveCount(1);
@@ -5481,7 +5897,7 @@ for (const detached of [false, true]) {
       expect(await shell.prompts()).toHaveLength(2);
 
       await composer().press(`${modifier}+Enter`);
-      await expect(transcript(chat)).toContainText("DONE Saved retry draft");
+      await expect(transcript(chat)).toContainText(retryFinal);
       await expect(composer()).toHaveValue("");
       await expect.poll(() => status(chat.id)).toBe("ready");
       const resumed = await inspectQueuedChat(chat.id);
@@ -5491,10 +5907,17 @@ for (const detached of [false, true]) {
           .filter((message) => message.role === "user")
           .map(({ text, images }) => ({ text, images: images?.length })),
       ).toEqual([
-        { text: "Earlier fixture turn", images: undefined },
+        { text: earlier, images: undefined },
         { text: "[crash] Saved image prompt[Image 1][Image 2]", images: 2 },
-        { text: "Saved retry draft[Image 1]", images: 1 },
+        { text: retryWithImage, images: 1 },
       ]);
+      if (!detached) {
+        const turn = resumed.turns?.at(-1);
+        expect(turn?.messengerCompletion).toEqual({
+          inputId: turn?.acceptedInputId,
+          state: "covered",
+        });
+      }
       expect(await shell.prompts()).toHaveLength(3);
     } finally {
       if (detached) await owner.stop();
@@ -5634,6 +6057,7 @@ async function removalMenu(id: string) {
 
 for (const provider of ["codex", "kimi"] as const) {
   test(`Chat removal ${provider}: keyboard action removes workspace membership, undo restores draft and native resume keeps history`, async ({}, info) => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`Remove ${provider} task`);
     const chat = await shell.newChat(workspace, provider);
     await shell.send(chat.id, "Invented retained native history");
@@ -5760,6 +6184,7 @@ for (const provider of ["codex", "kimi"] as const) {
 }
 
 test("Chat removal refuses working, waiting and handed-off sessions without stopping their native process", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Removal guards");
   const chat = await shell.newChat(workspace, "codex");
   for (const prompt of [
@@ -5891,6 +6316,7 @@ test("Chat removal preserves unresolved review and interactive-page origins", as
 });
 
 test("Pasted images have stable references at the caret across removal and restart", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Image references");
   const chat = await shell.newChat(workspace, "codex");
   const composer = () =>
@@ -6139,7 +6565,7 @@ async function backgroundFixture(
 
 test("The shared work row keeps counters still when Stop disappears", async ({}, info) => {
   const options = { options: true, reasoningOptions: true };
-  await shell.configure({ codex: { ...options, backgroundActivity: true } });
+  await shell.startManagedCodex({ ...options, backgroundActivity: true });
   const workspace = await shell.create("Invented work row");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
@@ -6166,13 +6592,11 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(effort).toBeVisible();
 
   const command = "npm install --prefix invented-directory --ignore-scripts";
-  await shell.configure({
-    codex: {
-      ...options,
-      foregroundCommand: command,
-      extraTools: 1,
-      toolCommands: ["git clone https://example.invalid/invented"],
-    },
+  await shell.configureManagedCodex({
+    ...options,
+    foregroundCommand: command,
+    extraTools: 1,
+    toolCommands: ["git clone https://example.invalid/invented"],
   });
   await shell.send(chat.id, "[hold] Prepare the invented release");
   const work = row.getByRole("status", { name: "Turn activity" });
@@ -6182,9 +6606,10 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(row.locator(".chat-work-clock")).toHaveText(/\d+s/);
   await expect(row).not.toContainText("invented-directory");
   await expect(stop).toBeVisible();
-  await expect(transcript(chat)).toContainText(
+  expect(text(await shell.inspect(chat.id))).toContain(
     "STREAM [hold] Prepare the invented release",
   );
+  await expect(transcript(chat)).not.toContainText("STREAM [hold]");
   await expect(transcript(chat).locator(".turn-progress")).toHaveCount(0);
   await expect(transcript(chat)).not.toContainText("Worked for");
 
@@ -6295,14 +6720,12 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
 
 test("Composer options align in a draft and an existing chat at both interface sizes", async ({}, info) => {
   const longModel = "Fixture model with a deliberately long readable name";
-  await shell.configure({
-    codex: {
-      options: true,
-      reasoningOptions: true,
-      configuredDraftModel: "fixture-model",
-      configuredDraftReasoning: "medium",
-      modelDisplayName: longModel,
-    },
+  await shell.startManagedCodex({
+    options: true,
+    reasoningOptions: true,
+    configuredDraftModel: "fixture-model",
+    configuredDraftReasoning: "medium",
+    modelDisplayName: longModel,
   });
   const workspace = await shell.create("Composer control geometry");
   await shell.command("New chat");
@@ -6422,7 +6845,7 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
     reasoningOptions: true,
     modelDisplayName: "GPT-6.2-Sol",
   };
-  await shell.configure({ codex: { ...codex, backgroundActivity: true } });
+  await shell.startManagedCodex({ ...codex, backgroundActivity: true });
   await shell.cli("settings", "update", "--values", '{"ui.fontSize":13}');
   const workspace = await shell.create("Composer alignment fixture");
   const chat = await shell.newChat(workspace, "codex");
@@ -6466,7 +6889,7 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
   ]);
   await expect(shells).toHaveCount(0);
 
-  await shell.configure({ codex });
+  await shell.configureManagedCodex(codex);
   await shell.send(chat.id, "Show active controls [hold]");
   await expect(stop).toBeVisible();
   await expect(agents).toHaveText("Agents 1");
@@ -6564,13 +6987,12 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
 
 test("Codex late background results preserve the parent reply, composer and native continuation", async () => {
   const modelLabel = "Fixture model with a deliberately long readable name";
-  await shell.configure({
-    codex: {
-      backgroundActivity: true,
-      options: true,
-      reasoningOptions: true,
-      modelDisplayName: modelLabel,
-    },
+  await shell.startManagedCodex({
+    backgroundActivity: true,
+    options: true,
+    reasoningOptions: true,
+    modelDisplayName: modelLabel,
+    messengerActivityFinal: "Tests are running in the background.",
   });
   const workspace = await shell.create("Background checks");
   await shell.cli("settings", "update", "--values", '{"ui.fontSize":13}');
@@ -6822,13 +7244,13 @@ test("Escape dismisses chat controls before stopping only the focused response",
     reasoningOptions: true,
     modelDisplayName: "Fixture model with a deliberately long readable name",
   };
-  await shell.configure({ codex });
+  await shell.startManagedCodex(codex);
   const workspace = await shell.create("Scoped Escape");
   await shell.cli("settings", "update", "--values", '{"ui.fontSize":13}');
   const other = await shell.newChat(workspace, "codex");
   await shell.send(other.id, "[hold] companion turn");
   await expect.poll(() => status(other.id)).toBe("working");
-  await shell.configure({ codex: { ...codex, backgroundActivity: true } });
+  await shell.configureManagedCodex({ ...codex, backgroundActivity: true });
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
   await shell.cli("conversation", "show", "--id", chat.id);
@@ -6847,9 +7269,9 @@ test("Escape dismisses chat controls before stopping only the focused response",
   });
   await expect(shell.pane(other.paneId)).toBeVisible();
   await expect(pane).toBeVisible();
-  await shell.configure({ codex });
+  await shell.configureManagedCodex(codex);
   await shell.send(chat.id, "[hold] focused turn");
-  await expect(transcript(chat)).toContainText("STREAM [hold] focused turn");
+  await expectHiddenNativeReply(chat, "STREAM [hold] focused turn");
   await expect.poll(() => status(other.id)).toBe("working");
   const interrupts = async () =>
     (await shell.records()).filter(
@@ -6967,10 +7389,8 @@ test("Codex restores and reactivates only confirmed running children", async ({}
     agentNickname: id,
     status: { type },
   });
-  await shell.configure({
-    codex: {
-      childThreads: [row(child, "idle"), row(foreignChild, "active", true)],
-    },
+  await shell.startManagedCodex({
+    childThreads: [row(child, "idle"), row(foreignChild, "active", true)],
   });
   const workspace = await shell.create("Reused checks");
   const chat = await shell.newChat(workspace, "codex");
@@ -7082,15 +7502,13 @@ test("Codex restores and reactivates only confirmed running children", async ({}
   await expect(agents).toHaveCount(0);
 
   await shell.stop();
-  await shell.configure({
-    codex: {
-      childThreads: [
-        row(child, "active"),
-        row(staleChild, "active"),
-        row(foreignChild, "active", true),
-      ],
-      childChangesBeforeList: [{ threadId: staleChild, status: "idle" }],
-    },
+  await shell.configureManagedCodex({
+    childThreads: [
+      row(child, "active"),
+      row(staleChild, "active"),
+      row(foreignChild, "active", true),
+    ],
+    childChangesBeforeList: [{ threadId: staleChild, status: "idle" }],
   });
   await shell.start();
   await shell.cli("conversation", "show", "--id", chat.id);
@@ -7116,14 +7534,12 @@ test("Codex restores and reactivates only confirmed running children", async ({}
 
 test("Codex preserves live child badges when a restored activity list is full", async ({}, info) => {
   const children = ["invented-child-a", "invented-child-b", "invented-child-c"];
-  await shell.configure({
-    codex: {
-      childThreads: children.map((id) => ({
-        id,
-        agentNickname: id,
-        status: { type: "active" },
-      })),
-    },
+  await shell.startManagedCodex({
+    childThreads: children.map((id) => ({
+      id,
+      agentNickname: id,
+      status: { type: "active" },
+    })),
   });
   const workspace = await shell.create("Invented full agent activity");
   const chat = await shell.newChat(workspace, "codex");
@@ -7244,7 +7660,7 @@ test("Codex preserves live child badges when a restored activity list is full", 
 });
 
 test("Codex running background state becomes unknown on restart", async () => {
-  await shell.configure({ codex: { backgroundActivity: "legacy" } });
+  await shell.startManagedCodex({ backgroundActivity: "legacy" });
   const workspace = await shell.create("Interrupted checks");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Check the fixture");
@@ -7297,6 +7713,7 @@ test("Codex running background state becomes unknown on restart", async () => {
 });
 
 test("Queued Codex turns update the transcript and attention without stealing focus", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Queued completions");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Initial turn");
@@ -7341,6 +7758,7 @@ async function textFromInspection(id: string) {
 }
 
 test("Queued Codex turns retain permission and interruption controls", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Queued permission");
   const chat = await shell.newChat(workspace, "codex");
   await queueFixture(chat, "approval", "External approval [approve]");
@@ -7402,6 +7820,8 @@ function inspectQueuedChat(id: string) {
 }
 
 test("Codex tool result CLI targets an idle chat, preserves its draft and restores native activity", async () => {
+  await shell.startManagedCodex({ probeManagedIdleToolFinal: true });
+  const final = "Invented explicit tool result conclusion";
   const workspace = await shell.create("Result destination");
   const chat = await shell.newChat(workspace, "codex");
   const pane = () => shell.pane(chat.paneId);
@@ -7435,20 +7855,26 @@ test("Codex tool result CLI targets an idle chat, preserves its draft and restor
   await expect.poll(() => status(chat.id)).toBe("ready");
   await shell.cli("conversation", "show", "--id", chat.id);
   await expect(composer()).toHaveValue("Keep this draft");
-  await expect(transcript(chat)).toContainText("Tool result received.");
+  await expect(transcript(chat)).toContainText(final);
+  await expect(transcript(chat)).not.toContainText("Tool result received.");
   await expect(item()).toHaveCount(1);
   await expect(item()).toHaveAttribute("data-tool-phase", "completed");
   await expandActivity(pane());
   await item().locator(":scope > summary").click();
   await expect(item().locator("pre")).toHaveText(output);
-  expect(
-    (await shell.inspect(chat.id)).messages.map((message) => message.role),
-  ).toEqual(["assistant"]);
+  const saved = await inspectQueuedChat(chat.id);
+  expect(saved.messages.map((message) => message.role)).toEqual(["assistant"]);
+  const turn = saved.turns?.at(-1);
+  expect(turn?.messengerCompletion).toEqual({
+    inputId: turn?.acceptedInputId,
+    state: "covered",
+  });
   const requests = await shell.prompts();
   expect(requests).toHaveLength(1);
   expect(requests[0].message?.params).toMatchObject({
     threadId: chat.nativeId,
     input: [],
+    additionalContext: { "cod-messenger": { kind: "application" } },
     toolOutput: {
       name: "file_check",
       namespace: "fixture",
@@ -7466,10 +7892,13 @@ test("Codex tool result CLI targets an idle chat, preserves its draft and restor
   );
   await expect(item()).toHaveAttribute("data-tool-phase", "completed");
   await expect(composer()).toHaveValue("Keep this draft");
+  await expect(transcript(chat)).toContainText(final);
+  expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
   expect(await shell.prompts()).toHaveLength(1);
 });
 
 test("Both ordinary Codex send shortcuts steer the same live turn and keep the existing queue", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Steering fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
@@ -7567,6 +7996,7 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
 });
 
 test("Codex steering preserves a rejected draft and reconciles an uncertain receipt after restart", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Steering recovery fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = () => shell.pane(chat.paneId);
@@ -7576,14 +8006,14 @@ test("Codex steering preserves a rejected draft and reconciles an uncertain rece
   await expect
     .poll(() => textFromInspection(chat.id))
     .toContain("STREAM Original task [hold]");
-  await shell.configure({ codex: { steering: "reject" } });
+  await shell.configureManagedCodex({ steering: "reject" });
   await composer().fill("Recoverable follow-up");
   await composer().press("Enter");
   await expect(
     pane().getByRole("status", { name: "Conversation status" }),
   ).toContainText("Fixture turn no longer active");
   await expect(composer()).toHaveValue("Recoverable follow-up");
-  await shell.configure({ codex: { steering: "silent" } });
+  await shell.configureManagedCodex({ steering: "silent" });
   await pasteLargeFixtureImage(composer());
   await expect(pane().locator(".composer-images img")).toHaveCount(1);
   await composer().press("Enter");
@@ -7629,14 +8059,13 @@ for (const outcome of [
   "inconclusive after Stop",
 ] as const)
   test(`Codex reads an exact owner follow-up receipt automatically when ${outcome}`, async () => {
+    await shell.startManagedCodex();
     const reconnect = outcome === "found after restart";
     const completes = outcome === "found after normal completion";
     const found = reconnect || completes;
-    await shell.configure({
-      codex: {
-        steering: found ? "silent" : "absent",
-        inconclusiveSteerReceipt: outcome === "inconclusive after Stop",
-      },
+    await shell.configureManagedCodex({
+      steering: found ? "silent" : "absent",
+      inconclusiveSteerReceipt: outcome === "inconclusive after Stop",
     });
     const workspace = await shell.create("Invented exact owner receipt");
     const chat = await shell.newChat(workspace, "codex");
@@ -7699,7 +8128,7 @@ for (const outcome of [
       );
     } else if (completes) {
       await pane().getByRole("button", { name: "Allow once" }).click();
-      await expect(transcript(chat)).toContainText(`DONE ${successor}`);
+      await expectHiddenNativeReply(chat, `DONE ${successor}`);
       await expect.poll(() => status(chat.id)).toBe("ready");
     } else {
       await pane().getByRole("button", { name: "Stop", exact: true }).click();
@@ -7748,7 +8177,7 @@ for (const outcome of [
       });
       const manual = pane().getByRole("button", { name: "Check delivery" });
       await expect(manual).toBeVisible();
-      await shell.configure({ codex: { steering: "absent" } });
+      await shell.configureManagedCodex({ steering: "absent" });
       await manual.click();
       await expect(
         pane().getByRole("button", { name: "Continue queue" }),
@@ -7760,7 +8189,8 @@ for (const outcome of [
   });
 
 test("Codex does not read back a pending post bound to a different saved native owner", async () => {
-  await shell.configure({ codex: { steering: "silent" } });
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({ steering: "silent" });
   const workspace = await shell.create("Invented receipt owner boundary");
   const chat = await shell.newChat(workspace, "codex");
   const pane = () => shell.pane(chat.paneId);
@@ -7808,11 +8238,12 @@ test("Codex does not read back a pending post bound to a different saved native 
 });
 
 test("A follow-up absent from the finished native turn returns to a paused queue", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Undelivered follow-up fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
   const composer = pane.getByRole("textbox", { name: "Message", exact: true });
-  await shell.configure({ codex: { steering: "absent" } });
+  await shell.configureManagedCodex({ steering: "absent" });
   await shell.send(chat.id, "Original task [hold]");
   await expect
     .poll(() => textFromInspection(chat.id))
@@ -7826,7 +8257,7 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   ).toBeVisible();
   expect(await shell.prompts()).toHaveLength(1);
   await pane.getByRole("button", { name: "Continue queue" }).click();
-  await expect(transcript(chat)).toContainText("DONE Keep this follow-up");
+  await expectHiddenNativeReply(chat, "DONE Keep this follow-up");
   expect(await shell.prompts()).toHaveLength(2);
 });
 
@@ -7876,11 +8307,17 @@ test("Ordinary Kimi ACP send visibly queues when the provider cannot steer", asy
 });
 
 test("Codex tool result CLI joins a busy turn and leaves the human message queued", async () => {
+  const followup = "[messenger-media-fixture] Message after check";
+  const final = "Invented queued message result";
+  await shell.startManagedCodex({
+    messengerExplicitOnly: true,
+    messengerMedia: { [followup]: { text: final, final: true } },
+  });
   const workspace = await shell.create("Running check");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Begin [approve]");
   await expect.poll(() => status(chat.id)).toBe("waiting");
-  await shell.send(chat.id, "Message after check");
+  await shell.send(chat.id, followup);
   const receipt = await shell.cli(
     "conversation",
     "send-tool-result",
@@ -7914,7 +8351,7 @@ test("Codex tool result CLI joins a busy turn and leaves the human message queue
   expect(active.status).toBe("waiting");
   expect(active.turns).toHaveLength(1);
   expect(active.queuedMessages?.map((message) => message.text)).toEqual([
-    "Message after check",
+    followup,
   ]);
   expect(
     active.messages
@@ -7935,16 +8372,22 @@ test("Codex tool result CLI joins a busy turn and leaves the human message queue
     "--option-id",
     "deny",
   );
-  await expect(transcript(chat)).toContainText("DONE Message after check");
+  await expect(transcript(chat)).toContainText(final);
+  await expect.poll(() => status(chat.id)).toBe("ready");
   const finished = await inspectQueuedChat(chat.id);
   expect(finished.turns).toHaveLength(2);
   expect(finished.queuedMessages).toEqual([]);
+  const turn = finished.turns?.at(-1);
+  expect(turn?.messengerCompletion).toEqual({
+    inputId: turn?.acceptedInputId,
+    state: "covered",
+  });
   expect(
     (await shell.prompts()).map((entry) => entry.message?.params?.input),
   ).toMatchObject([
     [{ type: "text", text: "Begin [approve]" }],
     [],
-    [{ type: "text", text: "Message after check" }],
+    [{ type: "text", text: followup }],
   ]);
 });
 
@@ -7971,7 +8414,8 @@ test("Tool result CLI rejects unsupported providers and reserved role flags with
 });
 
 test("Queued turn at completion cannot be cleared by the previous send promise", async () => {
-  await shell.configure({ codex: { queueAfterCompletion: true } });
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({ queueAfterCompletion: true });
   const workspace = await shell.create("Immediate queue");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Initial turn");
@@ -8131,17 +8575,16 @@ for (const mode of [
   "uncertain",
 ] as const)
   test(`Direct Codex active post presentation preserves ${mode} transport behavior`, async ({}, info) => {
+    await shell.startManagedCodex();
     const fixtureMode =
       mode === "rejected"
         ? "reject"
         : mode === "unsupported"
           ? "unsupported"
           : "silent";
-    await shell.configure({
-      codex: {
-        steering: fixtureMode,
-        holdSteeringRejection: mode === "rejected",
-      },
+    await shell.configureManagedCodex({
+      steering: fixtureMode,
+      holdSteeringRejection: mode === "rejected",
     });
     const workspace = await shell.create(
       "Invented direct active post appearance",
@@ -8162,7 +8605,7 @@ for (const mode of [
       pane().getByRole("region", { name: "Queued messages" });
     const holdPrompt = "Hold the invented ordinary turn [hold]";
     const streamed = `STREAM ${holdPrompt}`;
-    const displayedOrder = [holdPrompt, streamed, "Calls 1", submitted];
+    const displayedOrder = [holdPrompt, "Calls 1", submitted];
     const holdTranscript = () =>
       transcript(chat)
         .locator(".chat-message .message-text, .turn-activity > summary")
@@ -8188,8 +8631,10 @@ for (const mode of [
     await expect
       .poll(() => status(chat.id))
       .toBe(mode === "accepted" ? "waiting" : "working");
-    if (mode === "uncertain")
+    if (mode === "uncertain") {
+      await expectHiddenNativeReply(chat, streamed);
       await expect.poll(holdTranscript).toEqual(displayedOrder.slice(0, -1));
+    }
     await input().fill(submitted);
     await input().press("Enter");
     await expect.poll(() => requests("turn/steer")).toHaveLength(1);
@@ -8200,20 +8645,31 @@ for (const mode of [
       await expect(bubble()).toHaveCount(0);
       await expect(followups()).toHaveCount(0);
       await expect(input()).toHaveValue(submitted);
-      await shell.configure({ codex: { steering: "reject" } });
+      await shell.configureManagedCodex({ steering: "reject" });
       await expect(
         pane().getByRole("status", { name: "Conversation status" }),
       ).toContainText("Fixture turn no longer active");
       await expect(input()).toHaveValue(submitted);
       expect((await current()).queuedMessages ?? []).toHaveLength(0);
     } else if (mode === "unsupported") {
-      await expect(pending()).toContainText(submitted);
       await expect(input()).toHaveValue("");
-      await expect(bubble()).toHaveCount(0);
-      const unsent = (await current()).queuedMessages?.[0];
-      expect(unsent).toMatchObject({ status: "queued", text: submitted });
-      expect(unsent?.post).toBeUndefined();
+      await expect(bubble()).toHaveCount(1);
+      await expect(pending()).toHaveCount(0);
+      const unsent = (await current()).queuedMessages![0];
+      const post = unsent.post!;
+      expect(unsent).toMatchObject({
+        status: "queued",
+        text: submitted,
+        presentPost: true,
+        id: post.id,
+      });
       expect(unsent?.resumeAfterReconnect).toBeUndefined();
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+      expect(await requests("turn/start")).toHaveLength(1);
       await pane().getByRole("button", { name: "Stop", exact: true }).click();
       await expect(
         pending().getByRole("button", { name: "Continue queue" }),
@@ -8222,8 +8678,31 @@ for (const mode of [
       await shell.start();
       await shell.cli("conversation", "show", "--id", chat.id);
       expect((await current()).queuePaused).toBe(true);
-      expect((await current()).queuedMessages?.[0]?.id).toBe(unsent?.id);
-      await expect(bubble()).toHaveCount(0);
+      expect((await current()).queuedMessages?.[0]).toMatchObject({
+        id: post.id,
+        post,
+        status: "queued",
+      });
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+      expect(await requests("turn/start")).toHaveLength(1);
+      await pending().getByRole("button", { name: "Continue queue" }).click();
+      await expectHiddenNativeReply(chat, `DONE ${submitted}`);
+      await expect.poll(() => status(chat.id)).toBe("ready");
+      expect(
+        (await current()).messages.filter(
+          ({ post: saved }) => saved?.id === post.id,
+        ),
+      ).toHaveLength(1);
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
     } else {
       await expect(input()).toHaveValue("");
       await expect(bubble()).toHaveCount(1);
@@ -8253,8 +8732,9 @@ for (const mode of [
         await shell.page.screenshot({
           path: info.outputPath("uncertain-running.png"),
         });
-        await shell.configure({
-          codex: { steering: "silent", inconclusiveSteerReceipt: true },
+        await shell.configureManagedCodex({
+          steering: "silent",
+          inconclusiveSteerReceipt: true,
         });
         await pane().getByRole("button", { name: "Stop", exact: true }).click();
         await expect(followups()).toContainText("Follow-up delivery uncertain");
@@ -8291,8 +8771,9 @@ for (const mode of [
       if (mode === "uncertain") {
         // A terminal negative response can conflict with the already loaded
         // exact user item. It must not turn this post into a sendable retry.
-        await shell.configure({
-          codex: { steering: "silent", omitSteerReceipt: true },
+        await shell.configureManagedCodex({
+          steering: "silent",
+          omitSteerReceipt: true,
         });
         const conflict = await shell.page.evaluate(
           ({ id, messageId }) =>
@@ -8309,7 +8790,7 @@ for (const mode of [
           status: "uncertain",
         });
         await expect(bubble()).toHaveCount(1);
-        await shell.configure({ codex: { steering: "silent" } });
+        await shell.configureManagedCodex({ steering: "silent" });
         await followups()
           .getByRole("button", { name: "Check delivery" })
           .click();
@@ -8320,11 +8801,131 @@ for (const mode of [
         expect((await current()).queuePaused).toBe(true);
       }
     }
-    expect(await requests("turn/start")).toHaveLength(1);
+    const starts = await requests("turn/start");
+    expect(starts).toHaveLength(mode === "unsupported" ? 2 : 1);
+    if (mode === "unsupported")
+      expect(starts[1]?.input).toEqual([{ type: "text", text: submitted }]);
     expect(await requests("turn/steer")).toHaveLength(1);
   });
 
+test("Ordinary managed Codex keeps unsupported busy follow-ups in the transcript", async ({}, info) => {
+  expect(shell.environment.COD_TEST_MESSENGER_POSTS).toBeUndefined();
+  await shell.startManagedCodex({ steering: "unsupported" });
+  const workspace = await shell.create("Invented busy Codex task");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = () => shell.pane(chat.paneId);
+  const composer = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const inputs = [
+    "Check a second invented item",
+    "Check the third invented item",
+  ];
+  const draft = "Keep a separate unsent draft through restart";
+  const row = (text: string) =>
+    transcript(chat).locator(".chat-message.user").filter({ hasText: text });
+  const saved = () =>
+    readWorkspaceState(shell.data).conversations.find(
+      ({ id }) => id === chat.id,
+    )!;
+  const requests = async (method: string) =>
+    (await shell.records())
+      .filter(
+        ({ message }) =>
+          message?.method === method &&
+          message.params?.threadId === chat.nativeId,
+      )
+      .map(({ message }) => message!.params!);
+  const assertPosts = async (
+    posts: NonNullable<ConversationState["messages"][number]["post"]>[],
+  ) => {
+    for (const [index, post] of posts.entries()) {
+      const bubble = row(inputs[index]);
+      await expect(bubble).toHaveCount(1);
+      await expect(bubble).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble.locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+    }
+    const ids = await transcript(chat)
+      .locator(".chat-message.user")
+      .evaluateAll((rows) =>
+        rows.map((row) => row.getAttribute("data-message-id")),
+      );
+    expect(ids.filter((id) => posts.some((post) => post.id === id))).toEqual(
+      posts.map(({ id }) => id),
+    );
+  };
+
+  await shell.send(chat.id, "Check the first invented item [approve]");
+  await expect.poll(() => status(chat.id)).toBe("waiting");
+  for (const [index, text] of inputs.entries()) {
+    await composer().fill(text);
+    await composer().press("Enter");
+    await expect(composer()).toHaveValue("");
+    await expect
+      .poll(() => saved().queuedMessages?.[index]?.status)
+      .toBe("queued");
+    await expect(row(text)).toHaveCount(1);
+  }
+  const queued = saved().queuedMessages!;
+  expect(queued.map(({ text }) => text)).toEqual(inputs);
+  const posts = queued.map((entry) => {
+    expect(entry.steering).toBeUndefined();
+    expect(entry.presentPost).toBe(true);
+    expect(entry.resumeAfterReconnect).toBeUndefined();
+    expect(entry.post?.id).toBe(entry.id);
+    return entry.post!;
+  });
+  await assertPosts(posts);
+  await expect(pane().locator(".message-queue")).toHaveCount(0);
+  expect(await requests("turn/start")).toHaveLength(1);
+  expect(
+    (await requests("turn/steer")).map(
+      ({ clientUserMessageId }) => clientUserMessageId,
+    ),
+  ).toEqual([posts[0].id]);
+  await shell.page.screenshot({
+    path: info.outputPath("ordinary-codex-busy-post.png"),
+  });
+
+  await composer().fill(draft);
+  await pane().getByRole("button", { name: "Allow once" }).click();
+  await expectHiddenNativeReply(chat, `DONE ${inputs[1]}`);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const started = await requests("turn/start");
+  expect(started).toHaveLength(3);
+  expect(
+    started
+      .slice(1)
+      .map(
+        ({ input }) =>
+          (input as Array<{ type: string; text?: string }>).find(
+            ({ type }) => type === "text",
+          )?.text,
+      ),
+  ).toEqual(inputs);
+  const delivered = () =>
+    saved()
+      .messages.filter(
+        ({ role, text }) => role === "user" && inputs.includes(text),
+      )
+      .map(({ text, post }) => ({ text, post }));
+  const accepted = inputs.map((text, index) => ({ text, post: posts[index] }));
+  expect(delivered()).toEqual(accepted);
+  expect(saved().queuedMessages ?? []).toHaveLength(0);
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await expect(composer()).toHaveValue(draft);
+  await assertPosts(posts);
+  expect(delivered()).toEqual(accepted);
+  expect(await requests("turn/start")).toEqual(started);
+  expect(await requests("turn/steer")).toHaveLength(1);
+});
+
 test("Ordinary chat shows settled owner timestamps across restart and keeps pending messages separate", async ({}, info) => {
+  await shell.startManagedCodex();
   const setLocale = async (locale: string) => {
     const cdp = await shell.page.context().newCDPSession(shell.page);
     await cdp.send("Emulation.setLocaleOverride", { locale });
@@ -8341,11 +8942,11 @@ test("Ordinary chat shows settled owner timestamps across restart and keeps pend
   const typed = "Write a short update";
   await input().fill(typed);
   await input().press("Enter");
-  await expect(transcript(chat)).toContainText(`DONE ${typed}`);
+  await expectHiddenNativeReply(chat, `DONE ${typed}`);
   await ready();
   const fromCli = "Add the timing from the command line";
   await shell.send(chat.id, fromCli);
-  await expect(transcript(chat)).toContainText(`DONE ${fromCli}`);
+  await expectHiddenNativeReply(chat, `DONE ${fromCli}`);
   await ready();
   const accepted = await inspectQueuedChat(chat.id);
   const checkPosts = async (clock: RegExp) => {
@@ -8385,7 +8986,7 @@ test("Ordinary chat shows settled owner timestamps across restart and keeps pend
     path: info.outputPath("settled-posts-narrow.png"),
   });
   await input().press("Enter");
-  await expect(transcript(chat)).toContainText(`DONE ${unsent}`);
+  await expectHiddenNativeReply(chat, `DONE ${unsent}`);
   await ready();
   await checkPosts(/^\d{2}:\d{2} [AP]M$/);
   expect(await shell.prompts()).toHaveLength(3);
@@ -8401,9 +9002,8 @@ test("Ordinary chat shows settled owner timestamps across restart and keeps pend
 });
 
 test("Messenger Enter shows a durable timestamped post before native intake", async ({}, info) => {
-  await shell.stop();
   shell.environment.COD_TEST_MESSENGER_POSTS = "1";
-  await shell.start();
+  await shell.startManagedCodex();
   const useTwentyFourHourLocale = async () => {
     const cdp = await shell.page.context().newCDPSession(shell.page);
     await cdp.send("Emulation.setLocaleOverride", { locale: "en_GB" });
@@ -8416,8 +9016,10 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
     expect(hourCycle).toBe("h23");
   };
   await useTwentyFourHourLocale();
-  await shell.configure({
-    codex: { options: true, reasoningOptions: true, steering: "reject" },
+  await shell.configureManagedCodex({
+    options: true,
+    reasoningOptions: true,
+    steering: "reject",
   });
   const workspace = await shell.create("Invented Messenger posts");
   const chat = await shell.newChat(workspace, "codex");
@@ -8429,6 +9031,7 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   const state = () => inspectQueuedChat(chat.id);
   const first = "Prepare release notes [approve]";
   const followup = "Include the keyboard controls\nShow the summary first";
+  const approvalReply = "The check finished after permission was granted.";
   await input().fill(first);
   await input().press("Enter");
   await expect.poll(() => status(chat.id)).toBe("waiting");
@@ -8450,8 +9053,11 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   await expect(userPost("Include the keyboard controls")).toHaveCount(0);
   expect((await state()).queuedMessages ?? []).toHaveLength(0);
 
-  await shell.configure({
-    codex: { options: true, reasoningOptions: true, steering: "unsupported" },
+  await shell.configureManagedCodex({
+    options: true,
+    reasoningOptions: true,
+    steering: "unsupported",
+    messengerApprovalFinal: approvalReply,
   });
   await input().press("Enter");
   const bubble = () => userPost("Include the keyboard controls");
@@ -8483,9 +9089,8 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   ).toBeLessThanOrEqual(1);
 
   await pane().getByRole("button", { name: "Allow once" }).click();
-  await expect(transcript(chat)).toContainText(
-    "DONE Include the keyboard controls",
-  );
+  await expectHiddenNativeReply(chat, `ALLOWED ${first}`);
+  await expectHiddenNativeReply(chat, "DONE Include the keyboard controls");
   await expect.poll(() => status(chat.id)).toBe("ready");
   const received = (await state()).messages.filter(
     ({ post }) => post?.id === original!.id,
@@ -8496,7 +9101,7 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   await expect(bubble()).toHaveCount(1);
   await expect(time()).toHaveAttribute("datetime", original!.postedAt);
   const checkOrder = async () => {
-    const laterReply = transcript(chat).getByText(`ALLOWED ${first}`, {
+    const laterReply = transcript(chat).getByText(approvalReply, {
       exact: true,
     });
     expect((await bubble().boundingBox())!.y).toBeLessThan(
@@ -8522,9 +9127,7 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
     path: info.outputPath("messenger-post-narrow.png"),
   });
   await input().press("Enter");
-  await expect(transcript(chat)).toContainText(
-    "DONE Invented independent draft",
-  );
+  await expectHiddenNativeReply(chat, "DONE Invented independent draft");
   await expect.poll(() => status(chat.id)).toBe("ready");
   const restored = await state();
   expect(restored.nativeId).toBe(chat.nativeId);
@@ -8590,16 +9193,21 @@ test("Enter sends chat, Shift Enter inserts a line and IME and model controls do
 
 for (const provider of ["codex", "kimi"] as const) {
   test(`Busy ${provider} chat queues messages, edits in place and cancels without losing the next draft`, async () => {
+    if (provider === "codex")
+      await shell.startManagedCodex({ steering: "unsupported" });
     const workspace = await shell.create("Message queue");
     const chat = await shell.newChat(workspace, provider);
-    if (provider === "codex")
-      await shell.configure({ codex: { steering: "unsupported" } });
     await shell.send(chat.id, "First request [approve]");
     await expect.poll(() => status(chat.id)).toBe("waiting");
     const pane = shell.pane(chat.paneId);
     const input = pane.getByRole("textbox", { name: "Message", exact: true });
-    await input.fill("Original queued text");
-    await input.press("Enter");
+    if (provider === "codex") {
+      // Programmatic admission still uses the editable queue.
+      await shell.send(chat.id, "Original queued text");
+    } else {
+      await input.fill("Original queued text");
+      await input.press("Enter");
+    }
     const queue = pane.getByRole("region", { name: "Queued messages" });
     await expect(queue).toContainText("Original queued text");
     await expect(input).toHaveValue("");
@@ -8699,6 +9307,7 @@ for (const provider of ["codex", "kimi"] as const) {
 }
 
 test("Queued messages and images survive restart and resume explicitly without replaying interrupted sends", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Durable message queue");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Hold initial request [hold]");
@@ -8775,6 +9384,7 @@ test("Queued messages and images survive restart and resume explicitly without r
 });
 
 test("Interrupted sends pause remaining queued messages and restart never repeats an uncertain send", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Queue interruption");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "First request [hold]");
@@ -9839,7 +10449,8 @@ test("Native session picker returns to native browser input on cancel and focuse
 });
 
 test("Codex async questions retain structured replies and composer draft across active and reopened chats", async ({}, info) => {
-  await shell.configure({ codex: { asyncQuestionHold: true } });
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({ asyncQuestionHold: true });
   const workspace = await shell.create(
     "Invented asynchronous question workspace",
   );
@@ -9918,7 +10529,7 @@ test("Codex async questions retain structured replies and composer draft across 
     "An answer was already submitted",
   );
 
-  await shell.configure({ codex: {} });
+  await shell.configureManagedCodex({});
   await expect.poll(() => status(chat.id)).toBe("ready");
   await shell.stop();
   await shell.start();
@@ -9966,8 +10577,10 @@ test("Codex async questions retain structured replies and composer draft across 
 });
 
 test("Codex async question does not queue a reply to a turn that rejects steering", async () => {
-  await shell.configure({
-    codex: { asyncQuestionHold: true, steering: "unsupported" },
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({
+    asyncQuestionHold: true,
+    steering: "unsupported",
   });
   const workspace = await shell.create("Invented unsupported answer workspace");
   const chat = await shell.newChat(workspace, "codex");
@@ -9990,7 +10603,7 @@ test("Codex async question does not queue a reply to a turn that rejects steerin
   await expect(
     first.getByRole("button", { name: "Send answer" }),
   ).toBeEnabled();
-  await shell.configure({ codex: {} });
+  await shell.configureManagedCodex({});
   await expect.poll(() => status(chat.id)).toBe("ready");
   const question = after.messages.find(({ questions }) => questions?.length)
     ?.questions?.[0];
@@ -10009,8 +10622,10 @@ test("Codex async question does not queue a reply to a turn that rejects steerin
 });
 
 test("Codex async question reconciles a missing live echo without retry", async () => {
-  await shell.configure({
-    codex: { asyncQuestionHold: true, steering: "silent" },
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({
+    asyncQuestionHold: true,
+    steering: "silent",
   });
   const workspace = await shell.create("Invented missing answer echo");
   const chat = await shell.newChat(workspace, "codex");
@@ -10024,7 +10639,7 @@ test("Codex async question reconciles a missing live echo without retry", async 
   await expect(
     first().getByRole("button", { name: "Send answer" }),
   ).toHaveCount(0);
-  await shell.configure({ codex: {} });
+  await shell.configureManagedCodex({});
   await expect.poll(() => status(chat.id)).toBe("ready");
   await shell.stop();
   await shell.start();
@@ -10043,12 +10658,11 @@ test("Codex async question reconciles a missing live echo without retry", async 
 
 test("Messenger recovers one proven unaccepted post after reconnect", async () => {
   test.setTimeout(60_000);
-  await shell.stop();
   shell.environment.COD_TEST_MESSENGER_POSTS = "1";
-  await shell.start();
+  await shell.startManagedCodex();
 
   async function park(steering: "unsupported" | "silent", followup: string) {
-    await shell.configure({ codex: { steering } });
+    await shell.configureManagedCodex({ steering });
     const workspace = await shell.create(followup);
     const chat = await shell.newChat(workspace, "codex");
     const input = () =>
@@ -10061,9 +10675,7 @@ test("Messenger recovers one proven unaccepted post after reconnect", async () =
         .filter({ hasText: followup });
     await input().fill("Invented active task [hold]");
     await input().press("Enter");
-    await expect(transcript(chat)).toContainText(
-      "STREAM Invented active task [hold]",
-    );
+    await expectHiddenNativeReply(chat, "STREAM Invented active task [hold]");
     await input().fill(followup);
     await input().press("Enter");
     await expect(input()).toHaveValue("");
@@ -10145,7 +10757,8 @@ test("Messenger recovers one proven unaccepted post after reconnect", async () =
   writeWorkspaceState(shell.data, saved);
   await shell.start();
   await shell.cli("conversation", "show", "--id", known.chat.id);
-  await expect(transcript(known.chat)).toContainText(
+  await expectHiddenNativeReply(
+    known.chat,
     "DONE Invented confirmed unaccepted post",
   );
   await expect.poll(() => status(known.chat.id)).toBe("ready");

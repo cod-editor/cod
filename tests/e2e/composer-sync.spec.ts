@@ -134,6 +134,7 @@ test("Archived composer attachments leave the renderer and restore from disk", a
 });
 
 test("CLI composer updates reach an already hydrated chat with images and skills", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("External draft fixture");
   const chat = await shell.newChat(workspace, "codex");
   const input = shell
@@ -350,6 +351,7 @@ test("CLI updates an already open new-chat draft including its provider", async 
 });
 
 test("A delayed snapshot cannot roll back a single composer's acknowledged draft", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Delayed draft snapshot");
   const chat = await shell.newChat(workspace, "codex");
   const input = shell
@@ -442,10 +444,10 @@ test("A delayed snapshot cannot roll back a single composer's acknowledged draft
 
 for (const queued of [false, true])
   test(`A single composer keeps its next message when ${queued ? "queueing" : "sending"} with delayed state delivery`, async () => {
+    await shell.startManagedCodex(queued ? { steering: "unsupported" } : {});
     const workspace = await shell.create("Send autosave ordering");
     const chat = await shell.newChat(workspace, "codex");
     if (queued) {
-      await shell.configure({ codex: { steering: "unsupported" } });
       await shell.send(chat.id, "[hold] Invented active request");
       await expect
         .poll(async () => (await shell.inspect(chat.id)).status)
@@ -507,6 +509,7 @@ for (const { fails, addsImage } of [
   { fails: true, addsImage: true },
 ])
   test(`Typing during ${fails ? "failed" : "pending"} admission keeps the next message and attachments${addsImage ? " added during admission" : ""}`, async ({}, info) => {
+    await shell.startManagedCodex();
     const workspace = await shell.create("Admission fixture");
     const chat = await shell.newChat(workspace, "codex");
     const input = shell
@@ -623,6 +626,7 @@ for (const { fails, addsImage } of [
   });
 
 test("Composer keeps native composition when the last queued message disappears", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Composition fixture");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "First test turn [hold]");

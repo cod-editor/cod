@@ -263,6 +263,22 @@ function complete(cancelled = false) {
     );
   }
 }
+
+function finishWithExplicitPost(text) {
+  if (!text || provider !== "codex") {
+    complete();
+    return;
+  }
+  const turnId = active.turnId;
+  void messengerCall(nativeId, randomUUID(), { text, final: true })
+    .catch((error) =>
+      record("messenger-test-error", { message: error.message }),
+    )
+    .finally(() => {
+      if (active?.turnId === turnId) complete();
+    });
+}
+
 record("started");
 createInterface({ input: process.stdin }).on("line", (line) =>
   receive(JSON.parse(line)),
@@ -307,7 +323,7 @@ function receive(message, external = false) {
           ? message.result?.decision === "accept"
           : message.result?.outcome?.optionId === "allow-once";
       text(`${allowed ? "ALLOWED" : "DENIED"} ${active.prompt}`);
-      complete();
+      finishWithExplicitPost(allowed && configuration().messengerApprovalFinal);
     }
     return;
   }
@@ -374,8 +390,14 @@ function receive(message, external = false) {
             ];
           }),
       );
+      const inspected = inspectionResponse(
+        message.method,
+        configuration(),
+        nativeId,
+      );
       reply(message, {
         config: {
+          ...inspected?.config,
           mcp_servers: {
             cod_messenger: {
               command: settings.get("command"),
@@ -1057,13 +1079,44 @@ function receive(message, external = false) {
     return;
   }
   if (provider === "codex") {
-    if (!external) reply(message, { turn: { id: active.turnId } });
+    const dropToolReply =
+      toolResult && configuration().probeDropIdleToolResultReply;
+    if (!external && !dropToolReply)
+      reply(message, { turn: { id: active.turnId } });
     notify("turn/started", {
       threadId: nativeId,
       turn: { id: active.turnId, status: "inProgress" },
     });
     if (toolResult) {
       recordToolResult();
+      if (dropToolReply) {
+        later(() => process.exit(1), 20);
+        return;
+      }
+      if (configuration().probeManagedIdleToolFinal) {
+        const turnId = active.turnId;
+        const finishToolResult = async () => {
+          const first = messengerStop(nativeId, turnId, false);
+          record("probe-idle-tool-stop", {
+            decision: first.decision ?? "allow",
+          });
+          await messengerCall(nativeId, randomUUID(), {
+            text: "Invented explicit tool result conclusion",
+            final: true,
+          });
+          const second = messengerStop(nativeId, turnId, true);
+          record("probe-idle-tool-stop", {
+            decision: second.decision ?? "allow",
+          });
+          text("Tool result received.");
+          complete();
+        };
+        void finishToolResult().catch((error) => {
+          record("probe-idle-tool-final-failed", { message: error.message });
+          complete();
+        });
+        return;
+      }
       later(() => {
         text("Tool result received.");
         complete();
@@ -1663,7 +1716,7 @@ function receive(message, external = false) {
       notify("item/started", { threadId: nativeId, turnId, item: rootCommand });
     }
     text("Tests are running in the background.");
-    complete();
+    finishWithExplicitPost(configuration().messengerActivityFinal);
     return;
   }
   if (provider === "codex" && prompt.startsWith("[collab-details]")) {
@@ -1710,7 +1763,7 @@ function receive(message, external = false) {
         if (!configuration().finishCollaboration) later(finish, 30);
         else {
           text("Invented final reply");
-          complete();
+          finishWithExplicitPost(configuration().messengerActivityFinal);
         }
       };
       later(finish, 30);
@@ -1750,7 +1803,7 @@ function receive(message, external = false) {
     later(() => process.exit(23), 200);
     return;
   }
-  later(() => {
+  later(async () => {
     text("FOREIGN_OUTPUT", true);
     if (configuration().narrative)
       text(configuration().narrative, false, "commentary");
@@ -1780,9 +1833,20 @@ function receive(message, external = false) {
         },
       });
     if (provider === "codex") {
-      const { commentaryBetweenTools } = configuration();
+      const { commentaryBetweenTools, messengerBetweenTools } = configuration();
       if (commentaryBetweenTools)
         text(commentaryBetweenTools, false, "commentary");
+      if (messengerBetweenTools) {
+        const turnId = active.turnId;
+        try {
+          await messengerCall(nativeId, randomUUID(), {
+            text: messengerBetweenTools,
+          });
+        } catch (error) {
+          record("messenger-test-error", { message: error.message });
+        }
+        if (active?.turnId !== turnId) return;
+      }
       for (let index = 0; index < (configuration().extraTools ?? 0); index++) {
         const extra = {
           id: `fixture-extra-${active.turnId}-${index}`,
@@ -1850,7 +1914,7 @@ function receive(message, external = false) {
             true,
           );
         if (!configuration().noFinalReply) text(`DONE ${prompt}`);
-        complete();
+        finishWithExplicitPost(configuration().messengerActivityFinal);
       }, configuration().finalDelayMs ?? 500);
   }, configuration().streamDelayMs ?? 200);
 }

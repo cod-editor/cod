@@ -18,8 +18,19 @@ test.setTimeout(90_000);
 test("First-run controls, menus, pending work and failure recovery remain usable", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
+  const profile = path.join(app.temporary, "invented-first-run-codex");
+  const retryPrompt = "[messenger-media-fixture] Retry the same discussion";
+  await mkdir(profile);
+  app.environment.CODEX_HOME = profile;
   await app.configure({
-    codex: { options: true, initializeDelayMs: 2500 },
+    codex: {
+      options: true,
+      initializeDelayMs: 2500,
+      managedMessengerTrust: "trusted",
+      messengerMedia: {
+        [retryPrompt]: { text: "DONE Retry the same discussion", final: true },
+      },
+    },
     kimi: { options: true },
   });
   const observations: unknown[] = [];
@@ -76,6 +87,7 @@ test("First-run controls, menus, pending work and failure recovery remain usable
     await expect(search).toBeFocused();
     await search.press("Escape");
 
+    await app.installManagedCodex(profile);
     const message = app.page.getByRole("textbox", {
       name: "Message",
       exact: true,
@@ -108,7 +120,7 @@ test("First-run controls, menus, pending work and failure recovery remain usable
     await capture("08-provider-error");
     await app.page
       .getByRole("textbox", { name: "Message", exact: true })
-      .fill("Retry the same discussion");
+      .fill(retryPrompt);
     await app.page.keyboard.press(`${modifier}+Enter`);
     await expect(
       app.page.getByText("DONE Retry the same discussion", { exact: true }),
@@ -734,7 +746,6 @@ test("Files panel width resizes by pointer and keyboard, persist, and restore af
 test("Pressed Stop, tab close and menu triggers survive streamed and background state updates", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
-  await app.configure({ codex: { streamDelayMs: 1200 } });
   const server = createServer((_request, response) => {
     response.setHeader("Content-Type", "text/html");
     response.end(
@@ -747,19 +758,20 @@ test("Pressed Stop, tab close and menu triggers survive streamed and background 
     throw new Error("Fixture server unavailable");
   const url = `http://127.0.0.1:${address.port}/`;
   try {
-    await app.start();
+    await app.startManagedCodex({ streamDelayMs: 1200 });
     const workspace = await app.create("Continuous controls");
     const chat = await app.newChat(workspace, "codex");
     await app.send(chat.id, "[hold] Update while pressing Stop");
     const stop = app.page.getByRole("button", { name: "Stop", exact: true });
     await stop.hover();
     const pressed = await stop.elementHandle();
+    const runningCall = app.page.getByRole("button", {
+      name: "echo",
+      exact: true,
+    });
+    await expect(runningCall).toHaveCount(0);
     await app.page.mouse.down();
-    await expect(
-      app.page.getByText("STREAM [hold] Update while pressing Stop", {
-        exact: true,
-      }),
-    ).toBeAttached();
+    await expect(runningCall).toBeVisible();
     expect(await pressed!.evaluate((node) => node.isConnected)).toBe(true);
     await app.page.screenshot({
       path: info.outputPath("stop-held-through-stream.png"),
@@ -894,11 +906,19 @@ test("Pressed Stop, tab close and menu triggers survive streamed and background 
 test("Keyboard model choice retains focus and the next prompt uses the selected native model", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
-  await app.configure({
-    codex: { options: true, multipleModels: true, reasoningOptions: true },
-  });
+  const chosenModelPrompt = "[messenger-media-fixture] Check the chosen model";
   try {
-    await app.start();
+    await app.startManagedCodex({
+      options: true,
+      multipleModels: true,
+      reasoningOptions: true,
+      messengerMedia: {
+        [chosenModelPrompt]: {
+          text: "DONE Check the chosen model",
+          final: true,
+        },
+      },
+    });
     const workspace = await app.create("Choose model");
     const chat = await app.newChat(workspace, "codex");
     const model = app.page.getByRole("button", {
@@ -940,7 +960,7 @@ test("Keyboard model choice retains focus and the next prompt uses the selected 
       name: "Message",
       exact: true,
     });
-    await composer.fill("Check the chosen model");
+    await composer.fill(chosenModelPrompt);
     await composer.press(`${modifier}+Enter`);
     await expect(
       app.page.getByText("DONE Check the chosen model", { exact: true }),
@@ -948,7 +968,9 @@ test("Keyboard model choice retains focus and the next prompt uses the selected 
     expect((await app.prompts()).at(-1)?.message?.params?.model).toBe(
       "fixture-alternate",
     );
-    expect((await app.inspect(chat.id)).status).toBe("ready");
+    await expect
+      .poll(async () => (await app.inspect(chat.id)).status)
+      .toBe("ready");
     await app.page.screenshot({
       path: info.outputPath("model-reasoning-after-send-13.png"),
     });
@@ -960,15 +982,22 @@ test("Keyboard model choice retains focus and the next prompt uses the selected 
 test("New chat aliases recover from zero workspaces without restoring archived sessions or starting inference", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
+  const archivePrompt =
+    "[messenger-media-fixture] Keep this invented history in its archived workspace.";
   try {
-    await app.start();
+    await app.startManagedCodex({
+      messengerMedia: {
+        [archivePrompt]: {
+          text: "DONE Keep this invented history in its archived workspace.",
+          final: true,
+        },
+      },
+    });
     let composer = app.page.getByRole("textbox", {
       name: "Message",
       exact: true,
     });
-    await composer.fill(
-      "Keep this invented history in its archived workspace.",
-    );
+    await composer.fill(archivePrompt);
     await composer.press(`${modifier}+Enter`);
     await expect(
       app.page.getByText(
@@ -979,6 +1008,9 @@ test("New chat aliases recover from zero workspaces without restoring archived s
     const initial = await app.cli<AppState>("state");
     const original = initial.workspaces[0];
     const conversation = initial.conversations[0];
+    await expect
+      .poll(async () => (await app.inspect(conversation.id)).status)
+      .toBe("ready");
     const promptCount = (await app.prompts()).length;
     const sessionRequests = async () =>
       (await app.records()).filter((record) =>
@@ -1050,6 +1082,8 @@ test("New chat aliases recover from zero workspaces without restoring archived s
 test("Session selection stays local and keyboard editor focus has no enclosing bright outline", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
+  const selectionPrompt =
+    "[messenger-media-fixture] Inspect the invented specification.";
   const source = path.join(app.folders[0], "report-export.ts");
   await writeFile(
     source,
@@ -1068,19 +1102,22 @@ export function exportReport(rows: ReportRow[]): string {
 }
 `,
   );
-  await app.configure({
-    codex: {
-      narrative:
-        "I inspected the report export. The existing permissions check can be reused, and quoted CSV values need coverage. I will keep the change small and preserve the current filters.",
-    },
-  });
   try {
-    await app.start();
+    await app.startManagedCodex({
+      messengerMedia: {
+        [selectionPrompt]: {
+          text:
+            "I inspected the report export. The existing permissions check can be reused, and quoted CSV values need coverage. I will keep the change small and preserve the current filters.\n\n" +
+            "DONE Inspect the invented specification.",
+          final: true,
+        },
+      },
+    });
     const composer = app.page.getByRole("textbox", {
       name: "Message",
       exact: true,
     });
-    await composer.fill("Inspect the invented specification.");
+    await composer.fill(selectionPrompt);
     await composer.press(`${modifier}+Enter`);
     await expect(
       app.page.getByText("DONE Inspect the invented specification.", {

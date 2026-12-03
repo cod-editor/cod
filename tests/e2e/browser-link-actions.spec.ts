@@ -11,7 +11,9 @@ import { orderedGroups } from "../../src/workspace-layout";
 import type { AppState } from "../../src/types";
 const execute = promisify(execFile);
 let app: ChatApp, server: Server, origin: string, workspace: string;
-test.beforeEach(async () => {
+const chatLinkMenuScenario =
+  "Chat link menus preserve a cancelled composer draft and explicit handoff never creates a Cod tab";
+test.beforeEach(async ({}, info) => {
   server = createServer((_request, response) => {
     response.setHeader("Content-Type", "text/html");
     const send = () =>
@@ -28,8 +30,11 @@ test.beforeEach(async () => {
   origin = `http://127.0.0.1:${address.port}`;
   app = new ChatApp();
   await app.prepare();
-  await app.configure({ codex: {} });
-  await app.start();
+  if (info.title === chatLinkMenuScenario) await app.startManagedCodex();
+  else {
+    await app.configure({ codex: {} });
+    await app.start();
+  }
   workspace = await app.create("Link actions");
   await app.app!.evaluate(
     ({ shell, app: electron, Menu, dialog, clipboard }) => {
@@ -988,7 +993,7 @@ test("Native editable menus retain clipboard/select/selection focus, reject unsa
     .toBe(true);
 });
 
-test("Chat link menus preserve a cancelled composer draft and explicit handoff never creates a Cod tab", async () => {
+test(chatLinkMenuScenario, async () => {
   const chat = await app.newChat(workspace, "codex");
   await app.send(
     chat.id,
@@ -997,6 +1002,7 @@ test("Chat link menus preserve a cancelled composer draft and explicit handoff n
   await expect
     .poll(async () => (await app.inspect(chat.id)).status)
     .toBe("ready");
+  expect(await app.prompts()).toHaveLength(1);
   const link = app
     .pane(chat.paneId)
     .getByRole("link", { name: "Fixture link", exact: true })

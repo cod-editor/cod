@@ -34,6 +34,7 @@ import type {
   DiscoveryScope,
   PermissionOption,
   ProviderAdapter,
+  MessengerToolStatus,
   ProviderCapabilities,
   ProviderEvent,
   ProviderId,
@@ -69,7 +70,7 @@ interface ActiveTurn {
 }
 
 export class NativeAdapter implements ProviderAdapter {
-  messengerToolStatus?: "ready" | "unavailable";
+  messengerToolStatus?: MessengerToolStatus;
   readonly provider: ProviderId;
   readonly capabilities: ProviderCapabilities;
   private options: AdapterOptions;
@@ -84,6 +85,7 @@ export class NativeAdapter implements ProviderAdapter {
   private paginatedHistory = false;
   private codexVersion?: string;
   private active?: ActiveTurn;
+  private managedIdleResult?: { inputId: string; nativeTurnId?: string };
   private steeringUnavailable = false;
   private finishedTurns = new Set<string>();
   private readonly background = new CodexBackground();
@@ -620,12 +622,15 @@ export class NativeAdapter implements ProviderAdapter {
   }
 
   activeTurnIdentity(): string | undefined {
-    if (
-      this.provider === "codex" &&
-      !this.failure &&
-      !this.closed &&
-      !this.steeringUnavailable
-    )
+    return this.steeringUnavailable ? undefined : this.liveCodexTurnIdentity();
+  }
+
+  unsupportedSteeringTurnIdentity(): string | undefined {
+    return this.steeringUnavailable ? this.liveCodexTurnIdentity() : undefined;
+  }
+
+  private liveCodexTurnIdentity(): string | undefined {
+    if (this.provider === "codex" && !this.failure && !this.closed)
       return this.active?.cancelRequested ? undefined : this.active?.id;
   }
 
@@ -677,7 +682,8 @@ export class NativeAdapter implements ProviderAdapter {
       this.messengerToolStatus = "ready";
       return;
     }
-    this.messengerToolStatus = "unavailable";
+    this.messengerToolStatus =
+      readiness === "stop-unavailable" ? "setup-required" : "unavailable";
     if (readiness === "stop-untrusted")
       throw new Error(
         "Review and trust the Cod messaging Stop hook in Codex. Your message was not sent.",
@@ -956,6 +962,7 @@ export class NativeAdapter implements ProviderAdapter {
   async sendToolResult(
     result: ToolResult,
     requireDispatchedTurn: boolean,
+    managedInputId?: string,
   ): Promise<string> {
     this.ensureOpen();
     if (this.provider !== "codex")
@@ -964,6 +971,20 @@ export class NativeAdapter implements ProviderAdapter {
       throw new Error("Create or resume a native conversation first");
     if (requireDispatchedTurn && !this.active)
       throw new Error("A message is being prepared for this conversation");
+    const managedStart = managedInputId
+      ? { inputId: managedInputId }
+      : undefined;
+    if (managedStart) {
+      if (
+        this.active ||
+        this.managedIdleResult ||
+        this.messengerToolStatus !== "ready"
+      )
+        throw new Error(
+          "The conversation changed while preparing the tool result",
+        );
+      this.managedIdleResult = managedStart;
+    }
 
     try {
       const started = object(
@@ -971,6 +992,7 @@ export class NativeAdapter implements ProviderAdapter {
           threadId: this.id,
           input: [],
           toolOutput: { ...result, retain: true },
+          ...(managedStart && this.codexGuidanceContext()),
           ...(this.active ? {} : this.selection.overrides()),
         }),
       );
@@ -980,11 +1002,18 @@ export class NativeAdapter implements ProviderAdapter {
       // Codex may respond before turn/started. Claim the accepted turn before
       // permitting a pending user message to start another turn.
       this.observeCodexTurnStart(turnId);
+      if (managedStart && this.managedIdleResult?.nativeTurnId !== turnId)
+        throw new Error(
+          "The provider acknowledged a different tool result turn",
+        );
       return turnId;
     } catch (error) {
       throw new Error(
         `Tool result delivery was not confirmed. Inspect native history before resending. ${errorOf(error).message}`,
       );
+    } finally {
+      if (managedStart && this.managedIdleResult === managedStart)
+        this.managedIdleResult = undefined;
     }
   }
 
@@ -997,7 +1026,16 @@ export class NativeAdapter implements ProviderAdapter {
       resolve: () => {},
       reject: () => {},
     };
-    this.emit({ type: "turn-started", nativeTurnId: turnId });
+    const managedStart = this.managedIdleResult;
+    const managedInputId = managedStart?.nativeTurnId
+      ? undefined
+      : managedStart?.inputId;
+    if (managedStart && managedInputId) managedStart.nativeTurnId = turnId;
+    this.emit({
+      type: "turn-started",
+      nativeTurnId: turnId,
+      ...(managedInputId && { managedInputId }),
+    });
     this.state("working");
   }
 

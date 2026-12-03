@@ -583,9 +583,18 @@ export class ConversationApplicationService {
     if (!this.externalTurns.has(id)) this.activeTurns.delete(id);
     this.scheduleQueue(id);
   }
+  private async ensureMessengerReady(adapter: ProviderAdapter): Promise<void> {
+    const status = adapter.messengerToolStatus;
+    try {
+      await adapter.ensureMessengerReady?.();
+    } finally {
+      if (adapter.messengerToolStatus !== status) this.store.notify();
+    }
+  }
+
   async ensureReady(conversation: ConversationState): Promise<void> {
     const adapter = await this.ensureController(conversation);
-    await adapter.ensureMessengerReady?.();
+    await this.ensureMessengerReady(adapter);
     this.assertCurrent(conversation);
   }
   private assertReservedDispatch(
@@ -1324,7 +1333,8 @@ export class ConversationApplicationService {
         : undefined;
     const inspectDirectCodex =
       inspectCodex &&
-      ((await inspectCodex()).managed ||
+      (this.runtime === "desktop" ||
+        (await inspectCodex()).managed ||
         conversation.turns?.some(({ messengerOutput }) => messengerOutput))
         ? inspectCodex
         : undefined;
@@ -2172,12 +2182,24 @@ export class ConversationApplicationService {
         if ((conversation.queuedMessages?.length ?? 0) >= 100)
           throw new Error("Message queue is full");
 
+        const controller = this.controllers.get(conversation.id);
+        const presentManagedPost =
+          trustedUi &&
+          !questionId &&
+          this.runtime !== undefined &&
+          this.currentTurn(conversation) !== undefined &&
+          controller?.messengerToolStatus === "ready" &&
+          (conversation.provider === "claude" ||
+            (controller instanceof NativeAdapter &&
+              controller.nativeId === conversation.nativeId &&
+              controller.unsupportedSteeringTurnIdentity() !== undefined));
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
-          ...(showPendingPost && {
+          ...((showPendingPost || presentManagedPost) && {
             post: this.createPost(conversation, messageId),
           }),
+          ...(presentManagedPost && { presentPost: true }),
           ...(images.length ? { images } : {}),
           ...(skills.length ? { skills } : {}),
           status: "queued",
@@ -2214,7 +2236,7 @@ export class ConversationApplicationService {
         await this.ensureController(conversation),
         trustedUi && !fromQueue && !questionId,
       );
-      await adapter.ensureMessengerReady?.();
+      await this.ensureMessengerReady(adapter);
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
       if (fromQueue && conversation.pendingPermissions.length)
@@ -2459,10 +2481,11 @@ export class ConversationApplicationService {
     submittedDraftVersion?: string,
     showPendingPost = false,
   ) {
-    const isTargetActive = () =>
+    const isSameTurnOwner = () =>
       this.currentTurn(conversation) === localTurnId &&
-      this.controllers.get(conversation.id) === adapter &&
-      adapter.activeTurnIdentity() === nativeTurnId;
+      this.controllers.get(conversation.id) === adapter;
+    const isTargetActive = () =>
+      isSameTurnOwner() && adapter.activeTurnIdentity() === nativeTurnId;
     if (this.steering.has(conversation.id))
       throw new Error("A follow-up is being prepared for the current turn");
 
@@ -2511,7 +2534,7 @@ export class ConversationApplicationService {
           );
         status = await adapter.steer(message, nativeTurnId, message.id);
       } finally {
-        if (!status || (status === "unsupported" && !showPendingPost))
+        if (!status)
           await this.store.change(() => {
             this.assertCurrent(conversation);
             conversation.queuedMessages = conversation.queuedMessages!.filter(
@@ -2521,28 +2544,47 @@ export class ConversationApplicationService {
       }
       if (status === "unsupported") {
         // Method Not Found proves that native input was never admitted.
-        if (showPendingPost)
-          return this.store.change(() => {
-            this.assertCurrent(conversation);
-            if (!conversation.queuedMessages?.includes(message))
-              throw new Error("The pending post changed");
-            this.clearSteeredDraft(conversation, message, writer);
-            delete message.steering;
-            message.status = "queued";
-            if (
-              !(adapter instanceof DetachedProviderAdapter) &&
-              !conversation.pendingPermissions.length
-            )
-              message.resumeAfterReconnect = {
-                workspaceId: conversation.workspaceId,
-                nativeId: conversation.nativeId,
-              };
-            return {
-              id: conversation.id,
-              status: "queued",
-              messageId: message.id,
+        const parked = await this.store.change(() => {
+          this.assertCurrent(conversation);
+          const owner = message.steering?.receiptOwner;
+          const managedPost =
+            this.runtime !== undefined &&
+            adapter.messengerToolStatus === "ready" &&
+            message.presentPost === false &&
+            message.post?.id === message.id &&
+            owner?.workspaceId === conversation.workspaceId &&
+            owner.nativeId === conversation.nativeId &&
+            isSameTurnOwner() &&
+            adapter instanceof NativeAdapter &&
+            adapter.unsupportedSteeringTurnIdentity() === nativeTurnId;
+          if (!showPendingPost && !managedPost) {
+            conversation.queuedMessages = conversation.queuedMessages!.filter(
+              (item) => item !== message,
+            );
+            return;
+          }
+          if (!conversation.queuedMessages?.includes(message))
+            throw new Error("The pending post changed");
+          this.clearSteeredDraft(conversation, message, writer);
+          delete message.steering;
+          message.status = "queued";
+          if (managedPost) message.presentPost = true;
+          if (
+            showPendingPost &&
+            !(adapter instanceof DetachedProviderAdapter) &&
+            !conversation.pendingPermissions.length
+          )
+            message.resumeAfterReconnect = {
+              workspaceId: conversation.workspaceId,
+              nativeId: conversation.nativeId,
             };
-          });
+          return {
+            id: conversation.id,
+            status: "queued",
+            messageId: message.id,
+          };
+        });
+        if (parked) return parked;
         if (this.currentTurn(conversation) !== localTurnId)
           throw new Error(
             "The selected turn has ended. Your message was not sent.",
@@ -3125,10 +3167,36 @@ export class ConversationApplicationService {
       this.assertCurrent(conversation);
       const adapter = await this.ensureController(conversation);
       this.assertCurrent(conversation);
-      const nativeTurnId = await adapter.sendToolResult(
-        { name, namespace, output },
-        this.activeTurns.has(id),
-      );
+      const result = { name, namespace, output };
+      const active = this.activeTurns.has(id);
+      if (
+        this.runtime === "desktop" &&
+        adapter instanceof NativeAdapter &&
+        !active &&
+        !adapter.activeTurnIdentity()
+      ) {
+        await this.ensureMessengerReady(adapter);
+        this.assertCurrent(conversation);
+        if (
+          this.controllers.get(id) !== adapter ||
+          this.activeTurns.has(id) ||
+          adapter.activeTurnIdentity()
+        )
+          throw new Error(
+            "The conversation changed while preparing the tool result",
+          );
+        if (adapter.messengerToolStatus === "ready")
+          return {
+            id,
+            status: "accepted",
+            nativeTurnId: await adapter.sendToolResult(
+              result,
+              false,
+              randomUUID(),
+            ),
+          };
+      }
+      const nativeTurnId = await adapter.sendToolResult(result, active);
       return { id, status: "accepted", nativeTurnId };
     } finally {
       const remaining = this.pendingToolResults.get(id)! - 1;
@@ -3287,7 +3355,11 @@ export class ConversationApplicationService {
     }
     switch (event.type) {
       case "turn-started":
-        this.beginTurn(conversation);
+        this.beginTurn(
+          conversation,
+          event.managedInputId,
+          Boolean(event.managedInputId),
+        );
         this.activeTurns.add(id);
         this.externalTurns.add(id);
         conversation.error = undefined;

@@ -76,9 +76,10 @@ test("Kimi empty completion shows a provider error without adding a reply to old
   ).toHaveCount(0);
 });
 
-test("Streaming keeps unmarked assistant text visible and reuses its Markdown when the turn completes", async () => {
-  await shell.configure({
-    codex: { latencyChunks: 14, holdLatencyCompletion: true },
+test("Managed Codex streaming keeps existing Markdown and composer state without showing raw output", async () => {
+  await shell.startManagedCodex({
+    latencyChunks: 14,
+    holdLatencyCompletion: true,
   });
   const workspace = await shell.create("Invented stream workspace");
   await shell.cli(
@@ -129,28 +130,32 @@ test("Streaming keeps unmarked assistant text visible and reuses its Markdown wh
     };
   });
   await shell.send(chat.id, "[latency-fixture] move-to-final");
-  const liveText = transcript
-    .locator(":scope > .assistant .message-text")
-    .last();
-  await expect(liveText).toContainText(/inventedstream-14-/);
+  await expect
+    .poll(async () =>
+      (await shell.inspect(chat.id)).messages.some(({ text }) =>
+        text.includes("inventedstream-14-"),
+      ),
+    )
+    .toBe(true);
+  await expect(transcript).not.toContainText(/inventedstream-\d+-/);
   await expect(link).toBeFocused();
-  await liveText.evaluate((text) =>
-    Object.assign(window, { fixtureLiveText: text }),
+  await link.evaluate((node) =>
+    Object.assign(window, { fixtureEarlierMarkdownLink: node }),
   );
   const input = pane.getByRole("textbox", { name: "Message", exact: true });
   await input.fill("Invented next draft");
   await input.press("End");
-  await shell.configure({ codex: {} });
-  const finalText = transcript
-    .locator(":scope > .assistant .message-text")
-    .last();
-  await expect(finalText).toContainText(/inventedstream-14-/);
+  await shell.configure({ codex: { managedMessengerTrust: "trusted" } });
+  await expect
+    .poll(async () => (await shell.inspect(chat.id)).status)
+    .toBe("ready");
+  await expect(transcript).not.toContainText(/inventedstream-\d+-/);
   expect(
-    await finalText.evaluate(
-      (text) =>
-        text ===
-        (window as typeof window & { fixtureLiveText: Element })
-          .fixtureLiveText,
+    await link.evaluate(
+      (node) =>
+        node ===
+        (window as typeof window & { fixtureEarlierMarkdownLink: Element })
+          .fixtureEarlierMarkdownLink,
     ),
   ).toBe(true);
   await expect(input).toHaveValue("Invented next draft");
@@ -170,9 +175,10 @@ test("Streaming keeps unmarked assistant text visible and reuses its Markdown wh
   await expect(image).toBeFocused();
 });
 
-test("An accepted in-flight follow-up keeps the next streamed reply between its tool blocks", async ({}, info) => {
-  await shell.configure({
-    codex: { steeringReply: true, holdSteeringReply: true },
+test("Managed Codex follow-up keeps tool order and the composer while hiding raw replies", async ({}, info) => {
+  await shell.startManagedCodex({
+    steeringReply: true,
+    holdSteeringReply: true,
   });
   const workspace = await shell.create("Invented export");
   const chat = await shell.newChat(workspace, "codex");
@@ -188,7 +194,11 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
   const full = partial + " while the export continues.";
   const final = "Export verified. The file is ready.";
   const rows = transcript.locator(":scope > .chat-message");
-  const reply = rows.filter({ hasText: partial }).locator(".message-text");
+  const userPost = rows.filter({ hasText: user });
+  const nativeContains = async (text: string) =>
+    (await shell.inspect(chat.id)).messages.some((item) =>
+      item.text.includes(text),
+    );
   const activity = transcript.locator(":scope > details.turn-activity");
   const original = activity.filter({
     has: shell.page.locator('[title="echo invented-tool"]'),
@@ -212,10 +222,10 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
       ),
     );
   const expectOrder = async (texts: string[], view = transcript) => {
-    const actual = await inspectOrder(view);
+    const actual = (await inspectOrder(view)).join("\n");
     let previous = -1;
     for (const text of texts) {
-      const index = actual.findIndex((value) => value.includes(text));
+      const index = actual.indexOf(text);
       expect(index, `transcript order for ${text}`).toBeGreaterThan(previous);
       previous = index;
     }
@@ -228,18 +238,17 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
   await input.fill(user);
   await input.press("Enter");
 
-  await expect(rows.filter({ hasText: user })).toBeVisible();
-  await expect(reply).toHaveText(partial);
-  await expect(reply).toBeVisible();
+  await expect(userPost).toBeVisible();
+  await expect.poll(() => nativeContains(partial)).toBe(true);
+  await expect(transcript).not.toContainText(partial);
   await expect(progress).toHaveCount(1);
   await expect(original).not.toHaveAttribute("open", "");
   await expect(before).not.toHaveAttribute("open", "");
   await expectOrder([
-    "STREAM Run the demo export",
+    "Run the demo export [hold]",
     "echo invented-tool",
     user,
     "echo before-follow-up-reply",
-    partial,
   ]);
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("");
@@ -253,19 +262,22 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
   await expect(originalSummary).toBeFocused();
   await input.fill("Invented unsent draft");
   await input.press("End");
-  await shell.configure({ codex: { steeringReply: true } });
-  await expect(reply).toHaveText(full);
-  await expect(
-    rows.getByText("Inspecting the generated sample.", {
-      exact: true,
-    }),
-  ).toBeVisible();
+  await shell.configure({
+    codex: { steeringReply: true, managedMessengerTrust: "trusted" },
+  });
+  await expect.poll(() => nativeContains(full)).toBe(true);
+  await expect
+    .poll(() => nativeContains("Inspecting the generated sample."))
+    .toBe(true);
+  await expect(transcript).not.toContainText(full);
+  await expect(transcript).not.toContainText(
+    "Inspecting the generated sample.",
+  );
   await expect(after).not.toHaveAttribute("open", "");
   await expect(original).toHaveAttribute("open", "");
   await expectOrder([
     user,
-    partial,
-    "Inspecting the generated sample.",
+    "echo before-follow-up-reply",
     "node examples/export.mjs",
   ]);
   await expect(progress).toHaveCount(1);
@@ -279,7 +291,7 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
       input.evaluate((field: HTMLTextAreaElement) => field.selectionStart),
     )
     .toBe("Invented unsent draft".length);
-  await reply.evaluate((node) =>
+  await userPost.evaluate((node) =>
     Object.assign(window, { fixtureFollowUp: node }),
   );
   await originalSummary.press("Enter");
@@ -287,24 +299,32 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
   await input.focus();
 
   await shell.page.setViewportSize({ width: 420, height: 650 });
-  await expect(reply).toBeVisible();
+  await expect(userPost).toBeVisible();
   await shell.page.screenshot({
     path: info.outputPath("accepted-follow-up-working-narrow.png"),
   });
   await shell.configure({
-    codex: { steeringReply: true, finishSteeringReply: true },
+    codex: {
+      steeringReply: true,
+      finishSteeringReply: true,
+      managedMessengerTrust: "trusted",
+    },
   });
-  await expect(rows.filter({ hasText: final })).toBeVisible();
-  await expect(reply).toHaveText(full);
+  await expect.poll(() => nativeContains(final)).toBe(true);
+  await expect(transcript).not.toContainText(final);
   expect(
-    await reply.evaluate(
+    await userPost.evaluate(
       (node) =>
         node ===
         (window as Window & { fixtureFollowUp?: Element }).fixtureFollowUp,
     ),
   ).toBe(true);
   await expect(progress).toHaveCount(0);
-  await expectOrder([user, partial, "Inspecting the generated sample.", final]);
+  await expectOrder([
+    user,
+    "echo before-follow-up-reply",
+    "node examples/export.mjs",
+  ]);
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("Invented unsent draft");
   expect((await shell.prompts()).length).toBe(1);
@@ -322,18 +342,16 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
     name: "Conversation transcript",
     exact: true,
   });
-  const reopenedRows = reopenedTranscript.locator(":scope > .chat-message");
-  const reopenedReply = reopenedRows
-    .filter({ hasText: partial })
-    .locator(".message-text");
-  await expect(reopenedReply).toHaveText(full);
-  await expect(reopenedReply).toBeVisible();
-  await expect(reopenedRows.filter({ hasText: final })).toBeVisible();
+  await expect(
+    reopenedTranscript.getByText(user, { exact: true }),
+  ).toBeVisible();
+  await expect(reopenedTranscript).not.toContainText(full);
+  await expect(reopenedTranscript).not.toContainText(final);
   await expect(
     reopened.getByRole("textbox", { name: "Message", exact: true }),
   ).toHaveValue("Invented unsent draft");
   await expectOrder(
-    [user, partial, "Inspecting the generated sample.", final],
+    [user, "echo before-follow-up-reply", "node examples/export.mjs"],
     reopenedTranscript,
   );
   await shell.page.screenshot({

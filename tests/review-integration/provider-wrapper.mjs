@@ -3,11 +3,11 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-const [provider, recording] = process.argv.slice(2);
+const [provider, recording, ...args] = process.argv.slice(2);
 const fixture = fileURLToPath(
   new URL("../e2e/helpers/chat-fixture/provider.mjs", import.meta.url),
 );
-const child = spawn(process.execPath, [fixture, provider, recording], {
+const child = spawn(process.execPath, [fixture, provider, recording, ...args], {
   stdio: ["pipe", "pipe", "pipe"],
 });
 let disconnect = false,

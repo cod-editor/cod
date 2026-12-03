@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { WorkspaceApp } from "../workspace-app";
 
@@ -66,6 +66,39 @@ export class ChatApp extends WorkspaceApp {
   }
   send(id: string, text: string) {
     return this.cli("conversation", "send", "--id", id, "--text", text);
+  }
+  async installManagedCodex(profile: string) {
+    await this.page.evaluate(async (profilePath) => {
+      const preview = (await window.cod.invoke({
+        op: "agent-integration.inspect",
+        provider: "codex",
+        profilePath,
+      })) as { previewHash: string };
+      await window.cod.invoke({
+        op: "agent-integration.install",
+        provider: "codex",
+        profilePath,
+        expectedPreviewHash: preview.previewHash,
+      });
+    }, profile);
+  }
+  async startManagedCodex(options: Record<string, unknown> = {}) {
+    await this.stop();
+    const profile = path.join(this.temporary, "invented-managed-codex-profile");
+    await mkdir(profile);
+    this.environment.CODEX_HOME = profile;
+    await this.configureManagedCodex(options);
+    await this.start();
+    await this.installManagedCodex(profile);
+  }
+  async configureManagedCodex(
+    options: Record<string, unknown> = {},
+    otherProviders: Record<string, unknown> = {},
+  ) {
+    await this.configure({
+      ...otherProviders,
+      codex: { ...options, managedMessengerTrust: "trusted" },
+    });
   }
   async configure(value: Record<string, unknown>) {
     const file = this.recording + ".config.json";
