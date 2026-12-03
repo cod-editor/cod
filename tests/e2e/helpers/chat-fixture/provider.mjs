@@ -937,6 +937,78 @@ function receive(message, external = false) {
     void ask().catch(fail);
     return;
   }
+  if (provider === "codex" && prompt === "[detached-ordinary-post]") {
+    const turnId = active.turnId;
+    const publish = async () => {
+      record("detached-ordinary-post-waiting");
+      while (
+        !configuration().releaseDetachedOrdinaryPost &&
+        active?.turnId === turnId
+      )
+        await new Promise((resolve) => later(resolve, 20));
+      if (active?.turnId !== turnId) return;
+      const invoke = async (position, text) => {
+        const id = `invented-plain-post-${position}-${turnId}`;
+        const tool = {
+          id,
+          type: "mcpToolCall",
+          server: "cod_messenger",
+          tool: "send_message",
+        };
+        notify("item/started", { threadId: nativeId, turnId, item: tool });
+        const input = { text };
+        const answer = await messengerCall(nativeId, id, input);
+        if (
+          position === "first" &&
+          configuration().holdDetachedOrdinaryReplay
+        ) {
+          record("detached-ordinary-post-live", {
+            messageId: answer.structuredContent.messageId,
+          });
+          while (
+            configuration().holdDetachedOrdinaryReplay &&
+            active?.turnId === turnId
+          )
+            await new Promise((resolve) => later(resolve, 20));
+        }
+        const repeat = await messengerCall(nativeId, id, input);
+        const conflict = await messengerCall(nativeId, id, {
+          text: "Invented conflicting post.",
+        }).then(
+          () => false,
+          () => true,
+        );
+        record("detached-ordinary-post-accepted", {
+          messageId: answer.structuredContent.messageId,
+          repeatedId: repeat.structuredContent.messageId,
+          conflict,
+        });
+        notify("item/completed", {
+          threadId: nativeId,
+          turnId,
+          item: {
+            ...tool,
+            status: "completed",
+            result: { content: answer.content },
+          },
+        });
+      };
+      await invoke(
+        "first",
+        "Invented first checkpoint from the detached owner.",
+      );
+      await invoke(
+        "second",
+        "Invented second checkpoint from the detached owner.",
+      );
+      complete();
+    };
+    void publish().catch((error) => {
+      record("detached-ordinary-post-rejected", { message: error.message });
+      complete();
+    });
+    return;
+  }
   const mediaSeries = /^\[detached-media-series:(first|second)\]$/.exec(prompt);
   if (provider === "codex" && mediaSeries) {
     const [, name] = mediaSeries;

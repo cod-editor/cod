@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFile, readdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
@@ -33,6 +34,17 @@ export interface DetachedFinalReceipt extends DetachedInput {
   text: string;
   state: "pending" | "completed";
   media?: DetachedMedia;
+}
+
+export interface DetachedPlainPost extends Omit<
+  DetachedFinalReceipt,
+  "state" | "media"
+> {
+  workspaceId: string;
+}
+
+export interface DetachedPlainCheckpoint extends DetachedPlainPost {
+  sequence: number;
 }
 
 export interface DetachedQuestion extends DetachedInput {
@@ -123,10 +135,65 @@ export function readDetachedFinal(
   }
 }
 
+function plainPostDirectory(profile: string, id: string, generation: string) {
+  return receiptFile(profile, id, generation) + ".posts";
+}
+
+function plainPostFile(profile: string, post: DetachedPlainPost) {
+  const key = createHash("sha256")
+    .update(JSON.stringify([post.nativeId, post.nativeTurnId, post.callId]))
+    .digest("hex");
+  return path.join(
+    plainPostDirectory(profile, post.conversationId, post.generation),
+    key + ".json",
+  );
+}
+
+export async function readDetachedPlainPosts(
+  profile: string,
+  id: string,
+  generation: string,
+): Promise<DetachedPlainCheckpoint[]> {
+  const directory = plainPostDirectory(profile, id, generation);
+  const entries = await readdir(directory, { withFileTypes: true }).catch(
+    () => [],
+  );
+  const posts: DetachedPlainCheckpoint[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue;
+    try {
+      const file = path.join(directory, entry.name);
+      if ((await stat(file)).size > 512 * 1024) continue;
+      const post = JSON.parse(
+        await readFile(file, "utf8"),
+      ) as DetachedPlainCheckpoint;
+      if (
+        post?.conversationId === id &&
+        post.generation === generation &&
+        Number.isSafeInteger(post.sequence) &&
+        post.sequence > 0 &&
+        file === plainPostFile(profile, post)
+      )
+        posts.push(post);
+    } catch {
+      // A missing or malformed checkpoint has no authority over other posts.
+    }
+  }
+  return posts.sort((a, b) => a.sequence - b.sequence);
+}
+
+export async function removeDetachedPlainPost(
+  profile: string,
+  post: DetachedPlainPost,
+): Promise<void> {
+  await unlink(plainPostFile(profile, post)).catch(() => undefined);
+}
+
 export class DetachedMessenger {
   private input?: DetachedInput;
   private steers = new Set<string>();
   private calls = new Map<string, string>();
+  private plainPosts = new Map<string, DetachedPlainPost>();
   private receipt?: DetachedFinalReceipt;
   private question?: PendingQuestion;
   private questionJournal?: DetachedQuestionJournal;
@@ -146,6 +213,7 @@ export class DetachedMessenger {
     this.input = input;
     this.steers.clear();
     this.calls.clear();
+    this.plainPosts.clear();
     this.receipt = undefined;
   }
 
@@ -207,15 +275,8 @@ export class DetachedMessenger {
     const nativeId = this.adapter.nativeId;
     const nativeTurnId = this.adapter.activeTurnIdentity();
     const callId = source.callId;
-    if (
-      (!input.final && !input.question) ||
-      typeof callId !== "string" ||
-      !callId ||
-      callId.length > 256
-    )
-      throw new Error(
-        "This fixture expects an explicit Messenger final or question",
-      );
+    if (typeof callId !== "string" || !callId || callId.length > 256)
+      throw new Error("This detached Messenger call has no native identity");
     // The local MCP request and provider notifications arrive on separate
     // sockets. Require the exact provider event even when it arrives second.
     const expectedTurn = this.input?.turnId;
@@ -256,6 +317,41 @@ export class DetachedMessenger {
         text: input.text,
         question: input.question,
       });
+    }
+    if (!input.final) {
+      const duplicate = this.plainPosts.get(callId);
+      if (duplicate) {
+        if (
+          duplicate.inputId !== this.input.inputId ||
+          duplicate.text !== input.text
+        )
+          throw new Error(
+            "This native call already posted a different message",
+          );
+        return { messageId: duplicate.messageId };
+      }
+      if (messengerImageReferences(input.text).length)
+        throw new Error("Detached image attachments require a final message");
+      const post: DetachedPlainPost = {
+        ...this.input,
+        conversationId: this.conversationId,
+        workspaceId: this.workspaceId,
+        generation: this.generation,
+        nativeId,
+        nativeTurnId,
+        callId,
+        messageId: randomUUID(),
+        postedAt: new Date().toISOString(),
+        text: input.text,
+      };
+      this.publish({
+        type: "detached-plain-post",
+        provider: "codex",
+        nativeId,
+        post,
+      });
+      this.plainPosts.set(callId, post);
+      return { messageId: post.messageId };
     }
     const previous = this.receipt;
     if (previous?.inputId === this.input.inputId) {
@@ -341,6 +437,10 @@ export class DetachedMessenger {
     });
     this.question = { receipt, response, resolve, reject };
     return response;
+  }
+
+  checkpointPlainPost(post: DetachedPlainPost, sequence: number): void {
+    saveReceipt(plainPostFile(this.profile, post), { ...post, sequence });
   }
 
   checkpointQuestion(question: DetachedQuestion, sequence: number): void {
