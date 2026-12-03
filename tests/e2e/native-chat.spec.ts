@@ -8179,8 +8179,9 @@ for (const outcome of [
       await expect(manual).toBeVisible();
       await shell.configureManagedCodex({ steering: "absent" });
       await manual.click();
+      await expect(pane().locator(".message-queue")).toHaveCount(0);
       await expect(
-        pane().getByRole("button", { name: "Continue queue" }),
+        pane().getByRole("button", { name: "Resume sending" }),
       ).toBeVisible();
       await expect(composer()).toHaveValue("Keep the independent next draft");
     }
@@ -8253,10 +8254,10 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   await expect(composer).toHaveValue("");
   await shell.cli("conversation", "interrupt", "--id", chat.id);
   await expect(
-    pane.getByRole("button", { name: "Continue queue" }),
+    pane.getByRole("button", { name: "Resume sending" }),
   ).toBeVisible();
   expect(await shell.prompts()).toHaveLength(1);
-  await pane.getByRole("button", { name: "Continue queue" }).click();
+  await pane.getByRole("button", { name: "Resume sending" }).click();
   await expectHiddenNativeReply(chat, "DONE Keep this follow-up");
   expect(await shell.prompts()).toHaveLength(2);
 });
@@ -8603,6 +8604,10 @@ for (const mode of [
       pane().getByRole("region", { name: "Pending follow-ups" });
     const pending = () =>
       pane().getByRole("region", { name: "Queued messages" });
+    const resume = () =>
+      pane().getByRole("button", { name: "Resume sending", exact: true });
+    const check = () =>
+      bubble().getByRole("button", { name: "Check delivery", exact: true });
     const holdPrompt = "Hold the invented ordinary turn [hold]";
     const streamed = `STREAM ${holdPrompt}`;
     const displayedOrder = [holdPrompt, "Calls 1", submitted];
@@ -8670,10 +8675,16 @@ for (const mode of [
         post.postedAt,
       );
       expect(await requests("turn/start")).toHaveLength(1);
+      const draft = "Keep the independent draft";
+      await input().fill(draft);
+      await expect
+        .poll(() =>
+          readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
+        )
+        .toContain(draft);
       await pane().getByRole("button", { name: "Stop", exact: true }).click();
-      await expect(
-        pending().getByRole("button", { name: "Continue queue" }),
-      ).toBeVisible();
+      await expect(resume()).toHaveCount(1);
+      await expect(pending()).toHaveCount(0);
       await shell.stop();
       await shell.start();
       await shell.cli("conversation", "show", "--id", chat.id);
@@ -8690,7 +8701,63 @@ for (const mode of [
         post.postedAt,
       );
       expect(await requests("turn/start")).toHaveLength(1);
-      await pending().getByRole("button", { name: "Continue queue" }).click();
+      await expect(resume()).toHaveCount(1);
+      await expect(pending()).toHaveCount(0);
+      await shell.page.screenshot({ path: info.outputPath("paused.png") });
+      const edit = bubble().getByRole("button", {
+        name: "Edit message",
+        exact: true,
+      });
+      await edit.focus();
+      await edit.press("Enter");
+      const editor = bubble().getByRole("textbox", {
+        name: "Edit message",
+        exact: true,
+      });
+      await expect(editor).toBeFocused();
+      await editor.fill("Invented unsaved edit");
+      await editor.press("Escape");
+      await expect(edit).toBeFocused();
+      await expect(editor).toHaveCount(0);
+      await expect(bubble().locator(".message-text")).toHaveText(submitted);
+      await edit.press("Enter");
+      await expect(editor).toBeFocused();
+      await shell.app!.evaluate(({ ipcMain }, id) => {
+        const handler = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (request.op === "conversation.queue-edit" && request.id === id) {
+            (globalThis as any).queueCancelHeld = true;
+            await gate;
+          }
+          return handler(event, request);
+        });
+        (globalThis as any).releaseQueueCancel = () => {
+          ipcMain.removeHandler("cod:invoke");
+          ipcMain.handle("cod:invoke", handler);
+          release();
+        };
+      }, chat.id);
+      await editor.press("Escape");
+      await expect
+        .poll(() =>
+          shell.app!.evaluate(() => (globalThis as any).queueCancelHeld),
+        )
+        .toBe(true);
+      await input().focus();
+      await shell.app!.evaluate(() => (globalThis as any).releaseQueueCancel());
+      await expect(editor).toHaveCount(0);
+      await expect(input()).toBeFocused();
+      await expect(input()).toHaveValue(draft);
+      await expect(pane()).toHaveAttribute("data-active", "true");
+      await resume().focus();
+      await resume().press("Enter");
+      await expect(input()).toBeFocused();
+      await expect(input()).toHaveValue(draft);
       await expectHiddenNativeReply(chat, `DONE ${submitted}`);
       await expect.poll(() => status(chat.id)).toBe("ready");
       expect(
@@ -8737,11 +8804,13 @@ for (const mode of [
           inconclusiveSteerReceipt: true,
         });
         await pane().getByRole("button", { name: "Stop", exact: true }).click();
-        await expect(followups()).toContainText("Follow-up delivery uncertain");
-        await expect(followups()).not.toContainText(submitted);
-        await expect(
-          followups().getByRole("button", { name: "Check delivery" }),
-        ).toBeVisible();
+        await expect(bubble().getByRole("status")).toHaveText(
+          "Follow-up delivery uncertain",
+        );
+        await expect(bubble().locator(".message-text")).toHaveText(submitted);
+        await expect(followups()).toHaveCount(0);
+        await expect(check()).toHaveCount(1);
+        await expect(resume()).toHaveCount(0);
         expect((await current()).queuedMessages?.[0]).toMatchObject({
           id: post!.id,
           status: "uncertain",
@@ -8750,9 +8819,9 @@ for (const mode of [
         await shell.stop();
         await shell.start();
         await shell.cli("conversation", "show", "--id", chat.id);
-        await expect(
-          followups().getByRole("button", { name: "Check delivery" }),
-        ).toBeVisible();
+        await expect(check()).toBeVisible();
+        await expect(followups()).toHaveCount(0);
+        await expect(resume()).toHaveCount(0);
         const restored = await current();
         expect(restored.queuePaused).toBe(true);
         expect(
@@ -8791,9 +8860,17 @@ for (const mode of [
         });
         await expect(bubble()).toHaveCount(1);
         await shell.configureManagedCodex({ steering: "silent" });
-        await followups()
-          .getByRole("button", { name: "Check delivery" })
-          .click();
+        await shell.app!.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(780, 650),
+        );
+        await check().focus();
+        await expect(check()).toBeFocused();
+        await shell.page.screenshot({
+          path: info.outputPath("uncertain-narrow.png"),
+        });
+        await check().press("Enter");
+        await expect(check()).toHaveCount(0);
+        await expect(input()).toBeFocused();
         await expect(followups()).toHaveCount(0);
         await expect(bubble()).toHaveCount(1);
         await expect(bubble()).toHaveAttribute("data-message-id", post!.id);

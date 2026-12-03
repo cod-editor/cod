@@ -1533,6 +1533,53 @@ export function createConversationViews({
       await invoke("conversation.interrupt", { id });
   }
 
+  function postRecoveryButton(
+    label: string,
+    key: string,
+    action: () => Promise<unknown>,
+  ) {
+    let focusPane: HTMLElement | null = null;
+    const button = paneButton(label, async () => {
+      const pane = focusPane;
+      try {
+        await action();
+      } finally {
+        if (pane)
+          requestAnimationFrame(() => {
+            if (
+              !pane.isConnected ||
+              pane.dataset.active !== "true" ||
+              document.activeElement !== document.body
+            )
+              return;
+            const next = pane.querySelector<HTMLButtonElement>(
+              `[data-focus-key="${CSS.escape(key)}"]`,
+            );
+            (
+              next ??
+              pane.querySelector<HTMLTextAreaElement>(".composer textarea")
+            )?.focus({
+              preventScroll: true,
+            });
+          });
+      }
+    });
+    button.dataset.focusKey = key;
+    button.setAttribute("data-post-recovery-action", "");
+    button.addEventListener(
+      "click",
+      () => {
+        // The shared action button disables itself and blurs before awaiting work.
+        focusPane =
+          document.activeElement === button
+            ? button.closest<HTMLElement>("[data-pane-id]")
+            : null;
+      },
+      { capture: true },
+    );
+    return button;
+  }
+
   function renderConversation(
     conversation: import("../types").ConversationState,
     previous?: HTMLElement,
@@ -1556,6 +1603,7 @@ export function createConversationViews({
     transcript.setAttribute("aria-label", "Conversation transcript");
     transcript.tabIndex = 0;
     const timeline = timelineFor(conversation);
+    const postRows = new Map<string, HTMLElement>();
     const count = Math.max(
       historyCounts.get(conversation.id) ?? 0,
       recentCount(timeline),
@@ -1765,6 +1813,7 @@ export function createConversationViews({
           );
         if (entry.message.role === "system") row.append(role);
         if (post) {
+          postRows.set(post.id, row);
           const time = document.createElement("time");
           time.className = "chat-post-time";
           time.dateTime = post.postedAt;
@@ -1954,23 +2003,35 @@ export function createConversationViews({
       review.dataset.focusKey = "conversation-review-integration";
       currentStatus.replaceChildren(message, review);
     }
-    currentStatus.hidden = !currentStatus.textContent;
     body.append(currentStatus);
 
     const queueMessages = conversation.queuedMessages ?? [];
     const claudeQueue = conversation.provider === "claude";
+    const managedHistory = conversation.turns?.some(
+      ({ messengerOutput }) => messengerOutput,
+    );
+    const inlineRecovery = (message: QueuedMessage) =>
+      managedHistory &&
+      !message.pageId &&
+      message.presentPost !== undefined &&
+      presentsPendingPost(message);
     const waiting = queueMessages.filter(
       (m) =>
         !(m.presentPost === false && m.status === "sending") &&
         (!presentsPendingPost(m) ||
           (m.presentPost !== undefined &&
-            (m.status === "uncertain" || conversation.queuePaused))) &&
+            (m.status === "uncertain" ||
+              conversation.queuePaused ||
+              (inlineRecovery(m) && m.editing)))) &&
         (claudeQueue || m.status !== "sending" || m.steering),
     );
     if (waiting.length) {
       const queue = document.createElement("section");
       queue.className = "message-queue";
-      const hasQueue = waiting.some((message) => !message.steering);
+      const legacyWaiting = waiting.filter(
+        (message) => !inlineRecovery(message),
+      );
+      const hasQueue = legacyWaiting.some((message) => !message.steering);
       queue.setAttribute(
         "aria-label",
         hasQueue ? "Queued messages" : "Pending follow-ups",
@@ -1981,7 +2042,7 @@ export function createConversationViews({
         heading.textContent = conversation.queuePaused
           ? "Queue paused"
           : claudeQueue &&
-              waiting.some((message) => message.status === "queued")
+              legacyWaiting.some((message) => message.status === "queued")
             ? conversation.pendingPermissions.length
               ? "Queued · Waiting for approval"
               : conversation.status === "working"
@@ -1990,24 +2051,40 @@ export function createConversationViews({
             : "Queued";
         queue.append(heading);
       }
+      const resumeCandidates =
+        legacyWaiting.length === waiting.length ? waiting : queueMessages;
       if (
         conversation.queuePaused &&
-        waiting.every((m) => m.status === "queued")
+        resumeCandidates.every((m) => m.status === "queued")
       ) {
-        const resume = paneButton("Continue queue", () =>
-          invoke("conversation.queue-resume", { id: conversation.id }),
-        );
+        const resumeSending = () =>
+          invoke("conversation.queue-resume", { id: conversation.id });
+        const resume = legacyWaiting.length
+          ? paneButton("Continue queue", resumeSending)
+          : postRecoveryButton("Resume sending", "resume-posts", resumeSending);
         resume.classList.add("quiet");
-        queue.append(resume);
+        if (legacyWaiting.length) queue.append(resume);
+        else {
+          if (!currentStatus.textContent)
+            currentStatus.textContent = "Sending paused";
+          currentStatus.classList.add("conversation-status-with-action");
+          currentStatus.append(actionRow(resume));
+        }
       }
       for (const message of waiting) {
+        const inline = inlineRecovery(message);
+        const target = inline
+          ? (postRows.get(message.id) ?? currentStatus)
+          : queue;
         const row = document.createElement("div");
-        row.className = "queued-message";
+        row.className = inline
+          ? "queued-message chat-post-recovery"
+          : "queued-message";
         row.dataset.focusKey = `queued:${message.id}`;
         if (message.pageId) {
           row.textContent =
             structuredMessageLabel(message.text, getState()) ?? "Page response";
-          queue.append(row);
+          target.append(row);
           continue;
         }
         if (message.steering || message.status === "sending") {
@@ -2034,25 +2111,29 @@ export function createConversationViews({
                 : "Waiting for the current turn to take this follow-up";
           row.append(status);
           if (message.status === "uncertain" && !claudeQueue) {
-            row.append(
-              actionRow(
-                paneButton("Check delivery", () =>
-                  invoke("conversation.check-steer", {
-                    id: conversation.id,
-                    messageId: message.id,
-                  }),
-                ),
-              ),
-            );
+            const checkDelivery = () =>
+              invoke("conversation.check-steer", {
+                id: conversation.id,
+                messageId: message.id,
+              });
+            const check = inline
+              ? postRecoveryButton(
+                  "Check delivery",
+                  `check-post:${message.id}`,
+                  checkDelivery,
+                )
+              : paneButton("Check delivery", checkDelivery);
+            row.append(actionRow(check));
           }
-          queue.append(row);
+          target.append(row);
           continue;
         }
         if (message.editing && !queueEdits.has(message.id))
           queueEdits.set(message.id, message.text);
+        const editLabel = inline ? "Edit message" : "Edit queued message";
         if (queueEdits.has(message.id)) {
           const field = document.createElement("textarea");
-          field.setAttribute("aria-label", "Edit queued message");
+          field.setAttribute("aria-label", editLabel);
           field.value = queueEdits.get(message.id)!;
           field.oninput = () => queueEdits.set(message.id, field.value);
           const save = paneButton("Save", async () => {
@@ -2064,14 +2145,19 @@ export function createConversationViews({
             queueEdits.delete(message.id);
             invalidate();
           });
-          let escapeOrigin: EventTarget | null = null;
+          let cancelOrigin: EventTarget | null = null;
           const cancel = paneButton("Cancel", async () => {
-            const origin = escapeOrigin ?? document.activeElement;
+            const origin = cancelOrigin ?? document.activeElement;
+            cancelOrigin = null;
             const inEditedRow = (element: EventTarget | null) =>
               element instanceof Element &&
               element.closest<HTMLElement>(".queued-message")?.dataset
                 .focusKey === row.dataset.focusKey;
             const focusedRow = inEditedRow(origin);
+            const pane =
+              inline && origin instanceof HTMLElement
+                ? origin.closest<HTMLElement>("[data-pane-id]")
+                : undefined;
             await invoke("conversation.queue-edit", {
               id: conversation.id,
               messageId: message.id,
@@ -2082,20 +2168,31 @@ export function createConversationViews({
               (inEditedRow(document.activeElement) ||
                 document.activeElement === document.body);
             invalidate();
-            if (returnFocus)
-              requestAnimationFrame(() => {
-                if (
-                  !document.hasFocus() ||
-                  document.activeElement !== document.body
-                )
-                  return;
-                panes
-                  .querySelector<HTMLButtonElement>(
-                    `[data-focus-key="queued:${message.id}"] button[aria-label="Edit queued message"]`,
-                  )
-                  ?.focus();
-              });
+            if (!returnFocus) return;
+            const selector = `[data-focus-key="queued:${message.id}"] button[aria-label="${editLabel}"]`;
+            if (inline) {
+              if (pane?.isConnected && pane.dataset.active === "true")
+                pane
+                  .querySelector<HTMLButtonElement>(selector)
+                  ?.focus({ preventScroll: true });
+              return;
+            }
+            requestAnimationFrame(() => {
+              if (
+                document.hasFocus() &&
+                document.activeElement === document.body
+              )
+                panes.querySelector<HTMLButtonElement>(selector)?.focus();
+            });
           });
+          if (inline)
+            cancel.addEventListener(
+              "click",
+              () => {
+                cancelOrigin ??= document.activeElement;
+              },
+              { capture: true },
+            );
           cancel.dataset.focusKey = `queue-edit-cancel:${message.id}`;
           cancel.classList.add("quiet");
           const cancelOnEscape = (event: KeyboardEvent) => {
@@ -2103,9 +2200,9 @@ export function createConversationViews({
             event.preventDefault();
             event.stopPropagation();
             if (event.repeat) return;
-            escapeOrigin = event.currentTarget;
+            cancelOrigin = event.currentTarget;
             cancel.click();
-            escapeOrigin = null;
+            cancelOrigin = null;
           };
           field.onkeydown = cancelOnEscape;
           save.onkeydown = cancelOnEscape;
@@ -2137,7 +2234,7 @@ export function createConversationViews({
               });
             });
             edit.classList.add("quiet");
-            edit.setAttribute("aria-label", "Edit queued message");
+            edit.setAttribute("aria-label", editLabel);
             actions.append(edit);
           } else {
             const warning = document.createElement("span");
@@ -2145,23 +2242,37 @@ export function createConversationViews({
               "Delivery uncertain. Check the conversation before resending.";
             row.append(warning);
           }
-          const remove = paneButton(
-            message.status === "uncertain" ? "Dismiss" : "Cancel",
-            () =>
-              invoke("conversation.queue-remove", {
-                id: conversation.id,
-                messageId: message.id,
-              }),
-          );
+          const removeLabel =
+            message.status === "uncertain" ? "Dismiss" : "Cancel";
+          const removeMessage = () =>
+            invoke("conversation.queue-remove", {
+              id: conversation.id,
+              messageId: message.id,
+            });
+          const remove = inline
+            ? postRecoveryButton(
+                removeLabel,
+                `remove-post:${message.id}`,
+                removeMessage,
+              )
+            : paneButton(removeLabel, removeMessage);
           remove.classList.add("quiet");
-          remove.setAttribute("aria-label", "Cancel queued message");
+          remove.setAttribute(
+            "aria-label",
+            inline
+              ? message.status === "uncertain"
+                ? "Dismiss delivery warning"
+                : "Cancel message"
+              : "Cancel queued message",
+          );
           actions.append(remove);
           row.append(actions);
         }
-        queue.append(row);
+        target.append(row);
       }
-      body.append(queue);
+      if (legacyWaiting.length) body.append(queue);
     }
+    currentStatus.hidden = !currentStatus.textContent;
 
     const composer = document.createElement("div");
     composer.className = "composer";
@@ -2677,20 +2788,31 @@ export function createConversationViews({
       const id = "chat:" + conversation.id;
       const previous = views.get(id);
       const active = document.activeElement;
-      const focusedActivity =
-        document.hasFocus() && previous?.contains(active)
-          ? active?.closest<HTMLElement>("[data-activity-kind]")?.dataset
-              .activityKind
+      const focused =
+        document.hasFocus() &&
+        active instanceof HTMLElement &&
+        previous?.contains(active)
+          ? active
           : undefined;
+      const focusedActivity = focused?.closest<HTMLElement>(
+        "[data-activity-kind]",
+      )?.dataset.activityKind;
+      const focusedPostRecovery = focused?.hasAttribute(
+        "data-post-recovery-action",
+      )
+        ? focused.dataset.focusKey
+        : undefined;
       const { body, contents, retained } = renderConversation(
         conversation,
         previous,
       );
       const view = stable(id, body, retained);
       if (
-        focusedActivity &&
-        !view.querySelector(`[data-activity-kind="${focusedActivity}"]`) &&
-        document.activeElement === document.body
+        document.activeElement === document.body &&
+        ((focusedActivity &&
+          !view.querySelector(`[data-activity-kind="${focusedActivity}"]`)) ||
+          (focusedPostRecovery &&
+            !view.querySelector(`[data-focus-key="${focusedPostRecovery}"]`)))
       )
         view.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus({
           preventScroll: true,

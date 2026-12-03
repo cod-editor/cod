@@ -423,9 +423,31 @@ for (const scenario of [
         expect(model.turns.some(({ text }) => text.includes(followup))).toBe(
           false,
         );
-        await pane()
-          .getByRole("button", { name: "Continue queue", exact: true })
-          .click();
+        const resume = pane().getByRole("button", {
+          name: "Resume sending",
+          exact: true,
+        });
+        await expect(resume).toHaveCount(1);
+        await expect(pane().locator(".message-queue")).toHaveCount(0);
+        await expect(
+          bubble().getByRole("button", {
+            name: "Cancel message",
+            exact: true,
+          }),
+        ).toBeVisible();
+        await app.page.screenshot({
+          path: info.outputPath("claude-paused-post.png"),
+        });
+        await app.app!.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(780, 650),
+        );
+        await resume.focus();
+        await expect(resume).toBeFocused();
+        await app.page.screenshot({
+          path: info.outputPath("claude-paused-post-narrow.png"),
+        });
+        await resume.press("Enter");
+        await expect(composer()).toBeFocused();
       } else if (needsApproval) {
         await deny().click();
       } else {
@@ -1074,7 +1096,8 @@ for (const scenario of ["combined", "later", "failed"]) {
         expect(
           (await current())?.messages.filter(({ role }) => role === "user"),
         ).toHaveLength(1);
-        await expect(button("Continue queue")).toBeVisible();
+        await expect(button("Resume sending")).toHaveCount(1);
+        await expect(app.page.locator(".message-queue")).toHaveCount(0);
         expect(
           (await current())?.queuedMessages?.find(({ id }) => id === post.id)
             ?.post,
@@ -1085,7 +1108,14 @@ for (const scenario of ["combined", "later", "failed"]) {
           followup,
         ]);
         await expect(composer()).toHaveValue(draft);
-        await button("Cancel queued message").click();
+        const cancel = bubble().getByRole("button", {
+          name: "Cancel message",
+          exact: true,
+        });
+        await expect(cancel).toHaveCount(1);
+        await cancel.focus();
+        await cancel.press("Enter");
+        await expect(composer()).toBeFocused();
         await expect(bubble()).toHaveCount(0);
         await composer().press(`${modifier}+Enter`);
         await expect.poll(async () => (await current())?.status).toBe("ready");
@@ -1390,13 +1420,13 @@ test("Claude failure closes approvals without restoring an active turn", async (
     await app.stop();
     await app.start();
     await expect(composer()).toHaveValue(draft);
-    await expect(button("Continue queue")).toBeVisible();
+    await expect(button("Resume sending")).toBeVisible();
     expect(await received()).toEqual([first]);
-    await button("Continue queue").click();
+    await button("Resume sending").click();
     await expect.poll(received).toEqual([first, queued]);
     await expect.poll(async () => (await current())?.status).toBe("ready");
     await expect(composer()).toHaveValue(draft);
-    await expect(button("Continue queue")).toHaveCount(0);
+    await expect(button("Resume sending")).toHaveCount(0);
     expect(await current()).toMatchObject({
       id: chat.id,
       nativeId: chat.nativeId,
