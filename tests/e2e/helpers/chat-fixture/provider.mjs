@@ -418,6 +418,13 @@ function receive(message, external = false) {
       });
       return;
     }
+    if (configuration().inconclusiveSteerReceipt) {
+      reply(message, {
+        data: [{ turnId: "invented-unrelated-turn", item: turn.items[0] }],
+        nextCursor: null,
+      });
+      return;
+    }
     const isPaged =
       configuration().pagedHistory && params.sortDirection === "desc";
     const offset = params.cursor ? Number(params.cursor.split("-").at(-1)) : 0;
