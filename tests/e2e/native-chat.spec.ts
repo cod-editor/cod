@@ -8596,6 +8596,7 @@ for (const mode of [
       pane().getByRole("textbox", { name: "Message", exact: true });
     const current = () => inspectQueuedChat(chat.id);
     const submitted = "Invented active follow-up with stable presentation";
+    const later = "Invented post while sending is paused";
     const bubble = () =>
       transcript(chat)
         .locator(".chat-message.user")
@@ -8754,11 +8755,63 @@ for (const mode of [
       await expect(input()).toBeFocused();
       await expect(input()).toHaveValue(draft);
       await expect(pane()).toHaveAttribute("data-active", "true");
+      await input().fill(later);
+      await input().press("Enter");
+      const laterBubble = () =>
+        transcript(chat)
+          .locator(".chat-message.user")
+          .filter({ hasText: later });
+      await expect(laterBubble()).toHaveCount(1);
+      const parked = (await current()).queuedMessages!;
+      expect(parked.map(({ text }) => text)).toEqual([submitted, later]);
+      const laterPost = parked[1].post!;
+      expect(parked[1]).toMatchObject({
+        id: laterPost.id,
+        status: "queued",
+        presentPost: true,
+      });
+      expect(laterPost.order).toBeGreaterThan(post.order);
+      const expectLaterPost = async () => {
+        await expect(laterBubble()).toHaveCount(1);
+        await expect(laterBubble()).toHaveAttribute(
+          "data-message-id",
+          laterPost.id,
+        );
+        await expect(laterBubble().locator("time")).toHaveAttribute(
+          "datetime",
+          laterPost.postedAt,
+        );
+        await expect(pending()).toHaveCount(0);
+      };
+      await expectLaterPost();
+      await input().fill(draft);
+      await expect
+        .poll(() =>
+          readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
+        )
+        .toContain(draft);
+      await shell.stop();
+      await shell.start();
+      await shell.cli("conversation", "show", "--id", chat.id);
+      await expectLaterPost();
+      await expect(input()).toHaveValue(draft);
+      expect((await current()).queuedMessages).toEqual(parked);
+      expect(await requests("turn/start")).toHaveLength(1);
+      await shell.page.screenshot({
+        path: info.outputPath("paused-posts-restored.png"),
+      });
       await resume().focus();
       await resume().press("Enter");
       await expect(input()).toBeFocused();
       await expect(input()).toHaveValue(draft);
       await expectHiddenNativeReply(chat, `DONE ${submitted}`);
+      await expectHiddenNativeReply(chat, `DONE ${later}`);
+      await expectLaterPost();
+      expect(
+        (await current()).messages.find(
+          ({ post: saved }) => saved?.id === laterPost.id,
+        )?.post,
+      ).toEqual(laterPost);
       await expect.poll(() => status(chat.id)).toBe("ready");
       expect(
         (await current()).messages.filter(
@@ -8879,9 +8932,12 @@ for (const mode of [
       }
     }
     const starts = await requests("turn/start");
-    expect(starts).toHaveLength(mode === "unsupported" ? 2 : 1);
+    expect(starts).toHaveLength(mode === "unsupported" ? 3 : 1);
     if (mode === "unsupported")
-      expect(starts[1]?.input).toEqual([{ type: "text", text: submitted }]);
+      expect(starts.slice(1).map((start) => start?.input)).toEqual([
+        [{ type: "text", text: submitted }],
+        [{ type: "text", text: later }],
+      ]);
     expect(await requests("turn/steer")).toHaveLength(1);
   });
 

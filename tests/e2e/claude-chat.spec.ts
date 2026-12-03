@@ -292,6 +292,8 @@ for (const scenario of [
     const first = "Check the invented release summary";
     const followup = "Add the sample installation notes";
     const afterRestart = "Confirm which sample version was used";
+    const later = "Add an invented note while sending is paused";
+    const laterFinal = "The additional note is included.";
     const firstFinal = "The sample release summary is checked.";
     const followupFinal = "The sample installation notes are included.";
     const restartFinal = "The sample version is 1.2.3.";
@@ -310,6 +312,7 @@ for (const scenario of [
         [first, { text: firstFinal, final: true }],
         [followup, { text: followupFinal, final: true }],
         [afterRestart, { text: restartFinal, final: true }],
+        [later, { text: laterFinal, final: true }],
       ]),
       needsApproval ? undefined : { prompt: first, release: held },
     );
@@ -424,6 +427,45 @@ for (const scenario of [
         expect(model.turns.some(({ text }) => text.includes(followup))).toBe(
           false,
         );
+        await send(later);
+        const laterBubble = () =>
+          transcript().locator(".chat-message.user").filter({ hasText: later });
+        await expect(laterBubble()).toHaveCount(1);
+        const parked = (await current()).queuedMessages!;
+        expect(parked.map(({ text }) => text)).toEqual([followup, later]);
+        const laterPost = parked[1].post!;
+        expect(parked[1]).toMatchObject({
+          id: laterPost.id,
+          status: "queued",
+          presentPost: true,
+        });
+        expect(laterPost.order).toBeGreaterThan(post.order);
+        const expectLaterPost = async () => {
+          await expect(laterBubble()).toHaveCount(1);
+          await expect(laterBubble()).toHaveAttribute(
+            "data-message-id",
+            laterPost.id,
+          );
+          await expect(laterBubble().locator("time")).toHaveAttribute(
+            "datetime",
+            laterPost.postedAt,
+          );
+          await expect(pane().locator(".message-queue")).toHaveCount(0);
+        };
+        await expectLaterPost();
+        await composer().fill(afterRestart);
+        await expect.poll(draft).toBe(afterRestart);
+        await app.stop();
+        await app.start();
+        await app.cli("conversation", "show", "--id", chat.id);
+        await expectLaterPost();
+        await expect(composer()).toHaveValue(afterRestart);
+        expect((await current()).queuedMessages).toEqual(parked);
+        expect(
+          model.turns.some(
+            ({ text }) => text.includes(followup) || text.includes(later),
+          ),
+        ).toBe(false);
         const resume = pane().getByRole("button", {
           name: "Resume sending",
           exact: true,
@@ -449,6 +491,20 @@ for (const scenario of [
         });
         await resume.press("Enter");
         await expect(composer()).toBeFocused();
+        await expect(
+          transcript().getByText(laterFinal, { exact: true }),
+        ).toBeVisible();
+        await expectLaterPost();
+        expect(
+          (await current()).messages.find(
+            ({ post: saved }) => saved?.id === laterPost.id,
+          )?.post,
+        ).toEqual(laterPost);
+        expect(
+          model.turns
+            .map(({ text }) => text.split("\n").at(-1))
+            .filter((text) => text === followup || text === later),
+        ).toEqual([followup, later]);
       } else if (needsApproval) {
         await deny().click();
       } else {
