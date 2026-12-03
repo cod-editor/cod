@@ -1873,7 +1873,7 @@ for (const recovery of [
         },
       });
       await shell.start();
-      await installManagedTestCodex(profile);
+      await shell.installManagedCodex(profile);
       await shell.cli(
         "settings",
         "update",
@@ -2138,7 +2138,7 @@ test("Managed detached image is captured on the first live final", async () => {
       codex: { managedMessengerTrust: "trusted", detachedMediaSeries: "first" },
     });
     await shell.start();
-    await installManagedTestCodex(profile);
+    await shell.installManagedCodex(profile);
     await shell.cli(
       "settings",
       "update",
@@ -2237,7 +2237,7 @@ test("Managed detached image never dispatches when Cod quits during its input ch
       codex: { managedMessengerTrust: "trusted", detachedMediaSeries: "first" },
     });
     await shell.start();
-    await installManagedTestCodex(profile);
+    await shell.installManagedCodex(profile);
     await shell.cli(
       "settings",
       "update",
@@ -2326,7 +2326,7 @@ test("Managed detached image waits for the admitted steer checkpoint", async () 
   try {
     await configure(true);
     await shell.start();
-    await installManagedTestCodex(profile);
+    await shell.installManagedCodex(profile);
     await shell.cli(
       "settings",
       "update",
@@ -2412,7 +2412,7 @@ for (const secondKind of ["image", "text"]) {
       await writeFile(path.join(root, "second.png"), messengerChart);
       await shell.configure({ codex: { managedMessengerTrust: "trusted" } });
       await shell.start();
-      await installManagedTestCodex(profile);
+      await shell.installManagedCodex(profile);
       await shell.cli(
         "settings",
         "update",
