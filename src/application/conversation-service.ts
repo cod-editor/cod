@@ -598,18 +598,26 @@ export class ConversationApplicationService {
       throw new Error("Conversation controller changed before sending");
   }
 
-  private async checkpointDetachedInput(
+  private checkpointDetachedInput(
     conversation: ConversationState,
     adapter: ProviderAdapter,
+    turnId: string,
+    messageId: string,
   ): Promise<void> {
     // The owner reads registered roots from SQLite and requires this exact
     // unfinished input. Save it before the native call can request an image.
-    await this.store.serialize(() => {
-      this.assertReservedDispatch(conversation, adapter);
-      this.store.scheduleConversationCheckpoint(conversation.id);
-      return this.store.persist("conversation");
+    return this.store.serialize(async () => {
+      try {
+        this.assertReservedDispatch(conversation, adapter);
+        this.store.scheduleConversationCheckpoint(conversation.id);
+        await this.store.persist("conversation");
+        this.assertReservedDispatch(conversation, adapter);
+      } catch (error) {
+        // Shutdown and other mutations must see rollback before they save.
+        this.discardUnsentInput(conversation, turnId, messageId);
+        throw error;
+      }
     });
-    this.assertReservedDispatch(conversation, adapter);
   }
 
   private discardUnsentInput(
@@ -653,7 +661,12 @@ export class ConversationApplicationService {
     let started = false;
     try {
       if (detachedSubmission && adapter.messengerToolStatus === "ready")
-        await this.checkpointDetachedInput(conversation, adapter);
+        await this.checkpointDetachedInput(
+          conversation,
+          adapter,
+          turnId,
+          messageId,
+        );
       if (!(await authorizeDispatch())) return false;
       this.assertReservedDispatch(conversation, adapter);
       this.store.notify();
@@ -2250,14 +2263,13 @@ export class ConversationApplicationService {
       conversation.messages.push(userMessage);
       const managedDetached =
         detachedCodexOwner && adapter.messengerToolStatus === "ready";
-      if (managedDetached) {
-        try {
-          await this.checkpointDetachedInput(conversation, adapter);
-        } catch (error) {
-          this.discardUnsentInput(conversation, turnId, userMessage.id);
-          throw error;
-        }
-      }
+      if (managedDetached)
+        await this.checkpointDetachedInput(
+          conversation,
+          adapter,
+          turnId,
+          userMessage.id,
+        );
       conversation.error = undefined;
       conversation.acknowledgedCompletionRevision =
         conversation.completionRevision ?? 0;
