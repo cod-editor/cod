@@ -4986,7 +4986,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
     await expect(selector).toHaveText(
       "Invented delivery (invented-linux, disconnected)",
     );
-    await startHost();
+    const reopenedHost = await startHost();
     await desktop.command("Reconnect to Linux workspace");
     await expect(selector).toHaveText("Invented delivery (invented-linux)");
     await expect(composer()).toHaveValue(concurrent);
@@ -5010,6 +5010,28 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       text: "",
       clearedFromVersion: newer.version,
     });
+    await ready();
+    const matchingPosts = async () =>
+      (await current()).messages
+        .filter(({ role, text }) => role === "user" && text === concurrent)
+        .map(({ post }) => post);
+    const savedPosts = await matchingPosts();
+    expect(savedPosts).toHaveLength(2);
+    expect(savedPosts.map((post) => post?.id)).not.toContain(undefined);
+    expect(savedPosts[0]?.id).not.toBe(savedPosts[1]?.id);
+    reopenedHost.kill("SIGTERM");
+    await exited;
+    await expect(selector).toContainText("disconnected");
+    await startHost();
+    await desktop.command("Reconnect to Linux workspace");
+    await expect(selector).toHaveText("Invented delivery (invented-linux)");
+    await enter("Invented new turn after repeated posts");
+    await expect(bubble("Invented new turn after repeated posts")).toHaveCount(
+      1,
+    );
+    await ready();
+    expect(await matchingPosts()).toEqual(savedPosts);
+    await expect(bubble(concurrent)).toHaveCount(2);
   } finally {
     try {
       await desktop.cleanup();

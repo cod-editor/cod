@@ -54,6 +54,7 @@ interface ActiveTurn {
   outputReceived?: boolean;
   id?: string;
   external?: boolean;
+  identifyInput?: (nativeTurnId: string, nativeItemId: string) => void;
   cancelRequested?: boolean;
   buffer: RpcMessage[];
   resolve(value: TurnOutcome): void;
@@ -726,11 +727,28 @@ export class NativeAdapter implements ProviderAdapter {
     return null;
   }
 
+  private identifyCodexInput(
+    active: ActiveTurn,
+    item: Record<string, unknown>,
+  ): void {
+    if (
+      !active.identifyInput ||
+      !active.id ||
+      item.type !== "userMessage" ||
+      typeof item.id !== "string" ||
+      typeof item.clientId === "string"
+    )
+      return;
+    const accept = active.identifyInput;
+    delete active.identifyInput;
+    accept(active.id, item.id);
+  }
+
   async send(
     text: string,
     images: import("./types").ImageAttachment[] = [],
     selectedSkills: Array<{ name: string; path: string }> = [],
-    submission?: { id: string; accepted(): void },
+    submission?: Parameters<ProviderAdapter["send"]>[3],
   ): Promise<TurnOutcome> {
     this.ensureOpen();
     const cancellationSequence = this.cancellationSequence;
@@ -772,6 +790,7 @@ export class NativeAdapter implements ProviderAdapter {
         buffer: [],
         resolve,
         reject,
+        identifyInput: submission?.identifyInput,
         // Codex acknowledges turn/start separately from native completion.
         // A quiet accepted turn is still owned until completion or disconnect.
         timer: this.provider === "kimi" ? this.kimiTurnTimer() : undefined,
@@ -791,10 +810,15 @@ export class NativeAdapter implements ProviderAdapter {
             }),
           );
           if (this.active !== active) return;
-          active.id = string(object(started.turn).id);
+          const turn = object(started.turn);
+          active.id = string(turn.id);
           if (!active.id)
             throw new Error("Provider omitted native turn identity");
           submission?.accepted();
+          if (Array.isArray(turn.items)) {
+            for (const item of turn.items)
+              this.identifyCodexInput(active, object(item));
+          }
           const buffered = active.buffer.splice(0);
           for (const message of buffered) this.receive(message);
           if (this.active === active && active.cancelRequested)
@@ -1021,6 +1045,7 @@ export class NativeAdapter implements ProviderAdapter {
         message.method === "item/completed"
       ) {
         const item = object(p.item);
+        if (this.active) this.identifyCodexInput(this.active, item);
         if (
           item.type === "userMessage" &&
           typeof item.id === "string" &&

@@ -2051,7 +2051,7 @@ export class ConversationApplicationService {
           ? undefined
           : this.createPost(conversation, userMessageId);
       const turnId = this.beginTurn(conversation, userMessageId);
-      conversation.messages.push({
+      const userMessage: ConversationMessage = {
         id:
           conversation.provider === "claude"
             ? `claude/live/${conversation.nativeId}/${userMessageId}`
@@ -2062,7 +2062,8 @@ export class ConversationApplicationService {
         ...(images.length ? { images } : {}),
         ...(post && { post }),
         order: post?.order ?? this.nextOrder(conversation),
-      });
+      };
+      conversation.messages.push(userMessage);
       conversation.error = undefined;
       conversation.acknowledgedCompletionRevision =
         conversation.completionRevision ?? 0;
@@ -2101,15 +2102,34 @@ export class ConversationApplicationService {
         adapter instanceof DetachedProviderAdapter &&
         conversation.provider === "codex" &&
         process.env[detachedMessengerFixture] === "1";
+      const identifyCodexPost =
+        !!post &&
+        conversation.provider === "codex" &&
+        !(adapter instanceof DetachedProviderAdapter);
       const turn = adapter.send(
         text,
         images,
         skills,
-        conversation.provider === "claude" || detachedFinalFixture
+        conversation.provider === "claude" ||
+          detachedFinalFixture ||
+          identifyCodexPost
           ? {
               id: userMessageId,
               ...(detachedFinalFixture && { turnId }),
+              ...(identifyCodexPost && {
+                identifyInput: (nativeTurnId: string, nativeItemId: string) => {
+                  if (
+                    !this.isCurrent(conversation) ||
+                    this.controllers.get(conversation.id) !== adapter ||
+                    !conversation.messages.includes(userMessage)
+                  )
+                    return;
+                  userMessage.nativeMessageId = `codex/${conversation.nativeId}/${nativeTurnId}/${nativeItemId}`;
+                  this.store.scheduleConversationCheckpoint(conversation.id);
+                },
+              }),
               accepted: () => {
+                if (identifyCodexPost) return;
                 nativeAccepted = true;
                 confirm?.();
                 this.scheduleQueue(conversation.id);
