@@ -1313,7 +1313,7 @@ export class ConversationApplicationService {
     let adapter: ProviderAdapter;
     const provider = conversation.provider;
     const directClaudeMessenger =
-      this.runtime === "desktop" && !onEvent && provider === "claude";
+      this.runtime !== undefined && !onEvent && provider === "claude";
     const profilePath = env.CODEX_HOME || path.join(os.homedir(), ".codex");
     const inspectCodex =
       this.runtime !== undefined && !onEvent && provider === "codex"
