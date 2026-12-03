@@ -8652,13 +8652,24 @@ for (const mode of [
       await expect(input()).toHaveValue(submitted);
       expect((await current()).queuedMessages ?? []).toHaveLength(0);
     } else if (mode === "unsupported") {
-      await expect(pending()).toContainText(submitted);
       await expect(input()).toHaveValue("");
-      await expect(bubble()).toHaveCount(0);
-      const unsent = (await current()).queuedMessages?.[0];
-      expect(unsent).toMatchObject({ status: "queued", text: submitted });
-      expect(unsent?.post).toBeUndefined();
+      await expect(bubble()).toHaveCount(1);
+      await expect(pending()).toHaveCount(0);
+      const unsent = (await current()).queuedMessages![0];
+      const post = unsent.post!;
+      expect(unsent).toMatchObject({
+        status: "queued",
+        text: submitted,
+        presentPost: true,
+        id: post.id,
+      });
       expect(unsent?.resumeAfterReconnect).toBeUndefined();
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+      expect(await requests("turn/start")).toHaveLength(1);
       await pane().getByRole("button", { name: "Stop", exact: true }).click();
       await expect(
         pending().getByRole("button", { name: "Continue queue" }),
@@ -8667,8 +8678,32 @@ for (const mode of [
       await shell.start();
       await shell.cli("conversation", "show", "--id", chat.id);
       expect((await current()).queuePaused).toBe(true);
-      expect((await current()).queuedMessages?.[0]?.id).toBe(unsent?.id);
-      await expect(bubble()).toHaveCount(0);
+      expect((await current()).queuedMessages?.[0]).toMatchObject({
+        id: post.id,
+        post,
+        status: "queued",
+      });
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+      expect(await requests("turn/start")).toHaveLength(1);
+      await pending().getByRole("button", { name: "Continue queue" }).click();
+      await expectHiddenNativeReply(chat, `DONE ${submitted}`);
+      await expect.poll(() => status(chat.id)).toBe("ready");
+      expect(await requests("turn/start")).toHaveLength(2);
+      expect(
+        (await current()).messages.filter(
+          ({ post: saved }) => saved?.id === post.id,
+        ),
+      ).toHaveLength(1);
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
     } else {
       await expect(input()).toHaveValue("");
       await expect(bubble()).toHaveCount(1);
@@ -8770,6 +8805,93 @@ for (const mode of [
     expect(await requests("turn/start")).toHaveLength(1);
     expect(await requests("turn/steer")).toHaveLength(1);
   });
+
+test("Ordinary managed Codex keeps an unsupported busy follow-up in the transcript until normal delivery", async ({}, info) => {
+  expect(shell.environment.COD_TEST_MESSENGER_POSTS).toBeUndefined();
+  await shell.startManagedCodex({ steering: "unsupported" });
+  const workspace = await shell.create("Invented busy Codex task");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = () => shell.pane(chat.paneId);
+  const composer = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const input = "Check a second invented item";
+  const draft = "Keep a third draft through restart";
+  const row = () =>
+    transcript(chat).locator(".chat-message.user").filter({ hasText: input });
+  const saved = () =>
+    readWorkspaceState(shell.data).conversations.find(
+      ({ id }) => id === chat.id,
+    )!;
+  const starts = async () =>
+    (await shell.prompts()).filter(
+      ({ message }) => message?.params?.threadId === chat.nativeId,
+    );
+
+  await shell.send(chat.id, "Check the first invented item [approve]");
+  await expect.poll(() => status(chat.id)).toBe("waiting");
+  await composer().fill(input);
+  await composer().press("Enter");
+  await expect(composer()).toHaveValue("");
+  await expect.poll(() => saved().queuedMessages?.[0]?.status).toBe("queued");
+  await expect(row()).toHaveCount(1);
+  const queued = saved().queuedMessages![0];
+  const post = queued.post!;
+  const before = {
+    visiblePosts: await row().count(),
+    separateQueue: await pane().locator(".message-queue").count(),
+    durableTimestamp: Boolean(queued.post?.postedAt),
+    nativeStarts: (await starts()).length,
+  };
+  await info.attach("before-native-admission", {
+    body: JSON.stringify(before),
+    contentType: "application/json",
+  });
+  expect(queued.text).toBe(input);
+  expect(queued.steering).toBeUndefined();
+  expect(queued.presentPost).toBe(true);
+  expect(queued.id).toBe(post.id);
+  expect(before.nativeStarts).toBe(1);
+  expect(before).toEqual({
+    visiblePosts: 1,
+    separateQueue: 0,
+    durableTimestamp: true,
+    nativeStarts: 1,
+  });
+  await expect(row()).toHaveAttribute("data-message-id", post.id);
+  await expect(row().locator("time")).toHaveAttribute(
+    "datetime",
+    post.postedAt,
+  );
+  await shell.page.screenshot({
+    path: info.outputPath("ordinary-codex-busy-post.png"),
+  });
+
+  await composer().fill(draft);
+  await pane().getByRole("button", { name: "Allow once" }).click();
+  await expectHiddenNativeReply(chat, `DONE ${input}`);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  expect(await starts()).toHaveLength(2);
+  const delivered = () =>
+    saved().messages.filter(
+      ({ role, text }) => role === "user" && text === input,
+    );
+  expect(delivered()).toHaveLength(1);
+  expect(delivered()[0].post).toEqual(post);
+  expect(saved().queuedMessages ?? []).toHaveLength(0);
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await expect(composer()).toHaveValue(draft);
+  await expect(row()).toHaveCount(1);
+  await expect(row()).toHaveAttribute("data-message-id", post.id);
+  await expect(row().locator("time")).toHaveAttribute(
+    "datetime",
+    post.postedAt,
+  );
+  expect(delivered()).toHaveLength(1);
+  expect(delivered()[0].post).toEqual(post);
+  expect(await starts()).toHaveLength(2);
+});
 
 test("Ordinary chat shows settled owner timestamps across restart and keeps pending messages separate", async ({}, info) => {
   await shell.startManagedCodex();
@@ -9048,8 +9170,13 @@ for (const provider of ["codex", "kimi"] as const) {
     await expect.poll(() => status(chat.id)).toBe("waiting");
     const pane = shell.pane(chat.paneId);
     const input = pane.getByRole("textbox", { name: "Message", exact: true });
-    await input.fill("Original queued text");
-    await input.press("Enter");
+    if (provider === "codex") {
+      // Programmatic admission still uses the editable queue.
+      await shell.send(chat.id, "Original queued text");
+    } else {
+      await input.fill("Original queued text");
+      await input.press("Enter");
+    }
     const queue = pane.getByRole("region", { name: "Queued messages" });
     await expect(queue).toContainText("Original queued text");
     await expect(input).toHaveValue("");

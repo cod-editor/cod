@@ -2530,7 +2530,7 @@ export class ConversationApplicationService {
           );
         status = await adapter.steer(message, nativeTurnId, message.id);
       } finally {
-        if (!status || (status === "unsupported" && !showPendingPost))
+        if (!status)
           await this.store.change(() => {
             this.assertCurrent(conversation);
             conversation.queuedMessages = conversation.queuedMessages!.filter(
@@ -2540,28 +2540,45 @@ export class ConversationApplicationService {
       }
       if (status === "unsupported") {
         // Method Not Found proves that native input was never admitted.
-        if (showPendingPost)
-          return this.store.change(() => {
-            this.assertCurrent(conversation);
-            if (!conversation.queuedMessages?.includes(message))
-              throw new Error("The pending post changed");
-            this.clearSteeredDraft(conversation, message, writer);
-            delete message.steering;
-            message.status = "queued";
-            if (
-              !(adapter instanceof DetachedProviderAdapter) &&
-              !conversation.pendingPermissions.length
-            )
-              message.resumeAfterReconnect = {
-                workspaceId: conversation.workspaceId,
-                nativeId: conversation.nativeId,
-              };
-            return {
-              id: conversation.id,
-              status: "queued",
-              messageId: message.id,
+        const parked = await this.store.change(() => {
+          this.assertCurrent(conversation);
+          const owner = message.steering?.receiptOwner;
+          const managedPost =
+            this.runtime === "desktop" &&
+            adapter.messengerToolStatus === "ready" &&
+            message.presentPost === false &&
+            message.post?.id === message.id &&
+            owner?.workspaceId === conversation.workspaceId &&
+            owner.nativeId === conversation.nativeId &&
+            isTargetActive();
+          if (!showPendingPost && !managedPost) {
+            conversation.queuedMessages = conversation.queuedMessages!.filter(
+              (item) => item !== message,
+            );
+            return;
+          }
+          if (!conversation.queuedMessages?.includes(message))
+            throw new Error("The pending post changed");
+          this.clearSteeredDraft(conversation, message, writer);
+          delete message.steering;
+          message.status = "queued";
+          if (managedPost) message.presentPost = true;
+          if (
+            showPendingPost &&
+            !(adapter instanceof DetachedProviderAdapter) &&
+            !conversation.pendingPermissions.length
+          )
+            message.resumeAfterReconnect = {
+              workspaceId: conversation.workspaceId,
+              nativeId: conversation.nativeId,
             };
-          });
+          return {
+            id: conversation.id,
+            status: "queued",
+            messageId: message.id,
+          };
+        });
+        if (parked) return parked;
         if (this.currentTurn(conversation) !== localTurnId)
           throw new Error(
             "The selected turn has ended. Your message was not sent.",
