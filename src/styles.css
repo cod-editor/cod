@@ -26,11 +26,14 @@ body {
 .titlebar-center:has(#status:not(:empty, .with-overview)) #workspace-selector {
   display: none;
 }
+.app-header:has(#status.with-overview:not(:empty)) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+}
 .titlebar-center:has(#status.with-overview:not(:empty)) {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-1);
+  gap: var(--space-3);
 }
 .titlebar-center:has(#status.with-overview:not(:empty)) > * {
   min-width: 0;
