@@ -323,7 +323,7 @@ export class ReviewApplicationService {
     this.conversations.reserve(conversation.id);
     this.reviewDispatches.add(submission.id);
     const target = { id, roundId, submissionId: submission.id };
-    let checkingReadiness = false;
+    let dispatchMarked = false;
     try {
       if (submission.delivery.status === "uncertain") {
         const found = await this.conversations.findFreshUserMessage(
@@ -344,32 +344,33 @@ export class ReviewApplicationService {
             "Delivery remains uncertain. Inspect the frozen feedback and native history; do not resend automatically.",
           );
       } else if (submission.delivery.status === "queued") {
-        checkingReadiness = true;
         await this.conversations.ensureReady(conversation);
-        checkingReadiness = false;
-        this.conversations.assertCurrent(conversation);
-        const dispatch = await this.reviews.markDispatching(target);
-        if (dispatch.delivery.status === "cancelled") return dispatch;
-        if (conversation.error?.startsWith(queuedFeedbackError))
-          delete conversation.error;
-        await this.refreshReviews();
         try {
-          this.conversations.assertCurrent(conversation);
-          if (this.store.closing) throw new Error("Cod is shutting down");
-          await this.conversations.sendReserved(
+          const sent = await this.conversations.sendReserved(
             conversation,
             submission.envelope,
             submission.id,
-          );
-          await this.reviews.acknowledge({
-            ...target,
-            receipt: {
-              nativeId: conversation.nativeId,
-              evidence: "native-turn-completed",
-              submissionId: submission.id,
+            async () => {
+              const dispatch = await this.reviews.markDispatching(target);
+              if (dispatch.delivery.status === "cancelled") return false;
+              dispatchMarked = true;
+              if (conversation.error?.startsWith(queuedFeedbackError))
+                delete conversation.error;
+              await this.refreshReviews();
+              return true;
             },
-          });
-        } catch {
+          );
+          if (sent)
+            await this.reviews.acknowledge({
+              ...target,
+              receipt: {
+                nativeId: conversation.nativeId,
+                evidence: "native-turn-completed",
+                submissionId: submission.id,
+              },
+            });
+        } catch (error) {
+          if (!dispatchMarked) throw error;
           await this.reviews.markUncertain({
             ...target,
             reason:
@@ -387,7 +388,7 @@ export class ReviewApplicationService {
         )?.submission;
         if (current?.delivery.status === "cancelled") return current;
         if (this.conversations.isCurrent(conversation)) {
-          if (!checkingReadiness) conversation.status = "failed";
+          if (dispatchMarked) conversation.status = "failed";
           conversation.error = `${queuedFeedbackError}${error instanceof Error ? error.message : String(error)}`;
         }
       }
