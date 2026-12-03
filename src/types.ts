@@ -415,7 +415,6 @@ export interface OperationRequest {
 
 export interface CodBridge {
   readonly messengerExplicitFixture: boolean;
-  readonly messengerWorkRowFixture: boolean;
   readonly messengerPostsFixture: boolean;
   onReleaseUpdate(
     callback: (

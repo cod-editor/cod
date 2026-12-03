@@ -53,7 +53,6 @@ async function prepareExplicitClaude(app: WorkspaceApp, endpoint: string) {
     COD_TEST_MESSENGER_EXPLICIT: "1",
     COD_TEST_MESSENGER_IMAGES: "1",
     COD_TEST_MESSENGER_POSTS: "1",
-    COD_TEST_MESSENGER_WORK_ROW: "1",
     COD_CLAUDE_EXECUTABLE: executable,
     CLAUDE_CONFIG_DIR: path.join(app.temporary, "explicit-claude"),
     ANTHROPIC_AUTH_TOKEN: "invented-explicit-token",
@@ -2352,7 +2351,6 @@ test("Claude Messenger work row keeps Bash arguments in Calls", async ({}, info)
     ])
       delete app.environment[name];
     Object.assign(app.environment, {
-      COD_TEST_MESSENGER_WORK_ROW: "1",
       COD_CLAUDE_EXECUTABLE: executable,
       CLAUDE_CONFIG_DIR: path.join(app.temporary, "native-work-row"),
       ANTHROPIC_AUTH_TOKEN: "invented-work-row-token",

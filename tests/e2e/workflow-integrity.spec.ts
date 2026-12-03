@@ -864,8 +864,10 @@ test("Agent messages stay visible between collapsed tool groups while working an
     const transcript = app.page.locator(".transcript");
     const progressText = transcript.getByText(instruction, { exact: true });
     await expect(progressText).toBeAttached();
-    const working = transcript.getByRole("status", { name: "Turn activity" });
-    await expect(working).toHaveText(/Working · \d+s/);
+    const workRow = app.page.locator(".chat-work-row");
+    const working = workRow.getByRole("status", { name: "Turn activity" });
+    await expect(working).toHaveText("Working");
+    await expect(workRow.locator(".chat-work-clock")).toHaveText(/\d+s/);
     await app.page.screenshot({
       path: info.outputPath("working-in-turn-activity.png"),
     });
@@ -895,7 +897,7 @@ test("Agent messages stay visible between collapsed tool groups while working an
         [...row.parentElement!.children].indexOf(row),
       ),
     ).toBeLessThan(order);
-    await expect(current.locator(".current-tool")).toHaveText("Run echo");
+    await expect(current.locator(":scope > summary")).toHaveText("Calls 3");
     await expect(current.locator(".tool-activity")).toHaveCount(3);
     expect(
       await current.evaluate((row) =>
@@ -911,7 +913,7 @@ test("Agent messages stay visible between collapsed tool groups while working an
     await expect(current).toHaveAttribute("open", "");
     await expect(currentSummary).toBeFocused();
     await expect(progressText).toBeVisible();
-    await expect(working).toHaveText(/Working · [1-9]\d*s/);
+    await expect(workRow.locator(".chat-work-clock")).toHaveText(/[1-9]\d*s/);
     await currentSummary.press("Enter");
     await expect(current).not.toHaveAttribute("open", "");
     await expect(transcript.locator(":scope > .tool-activity")).toHaveCount(0);
@@ -920,11 +922,8 @@ test("Agent messages stay visible between collapsed tool groups while working an
     ).toBeHidden();
     const liveState = await app.cli<AppState>("state");
     const conversationId = liveState.conversations[0].id;
-    await expect(current.locator(":scope > summary")).toHaveAttribute(
-      "aria-label",
-      /Worked for \d+s/,
-    );
     await expect(working).toHaveCount(0);
+    await expect(current.locator(":scope > summary")).toHaveText("Calls 3");
     await expect(
       transcript.getByText("DONE Search and inspect the invented files.", {
         exact: true,
@@ -1046,14 +1045,19 @@ test("Agent messages stay visible between collapsed tool groups while working an
       .poll(async () => (await app.inspect(conversationId)).status)
       .toBe("working");
     const runningTurn = app.page.locator("details.turn-activity").last();
-    await expect(runningTurn.locator(".current-tool")).toHaveText("Run echo");
+    const currentCommand = workRow.getByRole("button", {
+      name: "echo",
+      exact: true,
+    });
+    await expect(currentCommand).toBeVisible();
     await expect(runningTurn.locator(".tool-activity").first()).toBeHidden();
-    await runningTurn.scrollIntoViewIfNeeded();
     await app.page.screenshot({
       path: info.outputPath("live-current-action.png"),
     });
-    await runningTurn.locator(":scope > summary").click();
-    await expect(runningTurn.locator(".tool-activity").first()).toBeVisible();
+    await currentCommand.click();
+    await expect(
+      workRow.getByRole("list", { name: "Current calls" }),
+    ).toContainText("echo invented-tool");
     await app.page.screenshot({
       path: info.outputPath("live-expanded-actions.png"),
     });
@@ -1069,15 +1073,13 @@ test("Agent messages stay visible between collapsed tool groups while working an
       conversationId,
     );
     expect(observed.turns!.at(-1)!.outcome).toBe("cancelled");
-    const stopped = app.page
-      .locator(".turn-activity")
-      .filter({ hasText: /Stopped after/ })
-      .last();
-    await expect(stopped).toBeVisible();
-    await expect(stopped).toHaveAttribute("open", "");
-    await stopped.scrollIntoViewIfNeeded();
+    await expect(working).toHaveCount(0);
+    await expect(runningTurn.locator(":scope > summary")).toHaveText(
+      /Calls \d+/,
+    );
+    await expect(transcript).not.toContainText("Stopped after");
     await app.page.screenshot({
-      path: info.outputPath("cancelled-turn-duration.png"),
+      path: info.outputPath("cancelled-turn-with-history.png"),
     });
     await app.send(conversationId, "[crash]");
     await expect
@@ -1322,7 +1324,7 @@ test("Imported native history does not invent duration and final-only live repli
     );
     const pane = app.pane(chat.paneId),
       activity = pane.locator("details.turn-activity");
-    await expect(activity.locator(":scope > summary")).toHaveText("Activity");
+    await expect(activity.locator(":scope > summary")).toHaveText(/Calls \d+/);
     await expect(
       pane.getByText("Imported final answer.", { exact: true }),
     ).toBeVisible();
@@ -1355,7 +1357,7 @@ test("Imported native history does not invent duration and final-only live repli
     await expect
       .poll(async () => (await app.inspect(chat.id)).status)
       .toBe("ready");
-    await expect(pane.locator("div.turn-activity")).toHaveText(/Worked for/);
+    await expect(pane.locator("div.turn-activity")).toHaveCount(0);
     await expect(pane.locator("details.turn-activity")).toHaveCount(1);
     await app.page.screenshot({
       path: info.outputPath("final-only-turn-duration.png"),

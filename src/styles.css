@@ -1715,34 +1715,9 @@ browser-action-list::part(action):focus-visible {
   max-width: 100%;
   white-space: nowrap;
 }
-.turn-activity .current-tool {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .turn-activity > summary > .icon,
 .turn-activity > summary > span:first-of-type {
   flex: none;
-}
-
-.turn-progress {
-  color: var(--muted);
-  font-size: calc(var(--ui-font-size) - 1px);
-  padding-bottom: 10px;
-  margin-bottom: 12px;
-  border-bottom: 1px solid var(--line);
-}
-.live-activity > summary {
-  font-size: var(--ui-font-size);
-  color: var(--text-primary);
-  padding: 4px 0;
-}
-.live-activity > summary .current-tool {
-  flex: 0 1 auto;
-}
-.live-activity > .tool-activity {
-  border-left: 1px solid var(--line);
-  padding-left: 14px;
-  margin-left: 8px;
 }
 
 .workspace-name-input {
@@ -2577,14 +2552,6 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 .composer-background-list pre {
   margin: 4px 0;
   white-space: pre-wrap;
-}
-
-.composer:has(.composer-background) {
-  position: relative;
-}
-
-.composer:has(.composer-background-list) {
-  overflow: visible;
 }
 
 .chat-work-row {
