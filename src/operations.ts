@@ -27,7 +27,7 @@ import { FileApplicationService } from "./application/file-service";
 import { TerminalApplicationService } from "./application/terminal-service";
 import { ApplicationStateStore } from "./application/state";
 import { requiredString } from "./application/request";
-import { reviewApprovalQuestionEnabled } from "./reviews/chat-intent";
+import { isReviewFeedbackPending } from "./reviews/delivery";
 import type { BrowserWindow, Session } from "electron";
 import { desktopWorkspaceOperations, operations } from "./command-catalog";
 import type { BuildInfo } from "./build-info";
@@ -59,40 +59,40 @@ export class ApplicationOperations {
   onDidChange: ((state: AppState) => void) | undefined;
   onDidTerminal: ((event: TerminalUiEvent) => void) | undefined;
 
-  completeReviewFromChat(
-    request: OperationRequest,
-    editorFenceHeld: () => boolean,
-  ) {
-    const questionId =
-      typeof request.questionId === "string" ? request.questionId : undefined;
-    const instructionId =
-      typeof request.instructionId === "string"
-        ? request.instructionId
-        : undefined;
-    if (Boolean(questionId) === Boolean(instructionId))
-      throw new Error("Specify one approval question or commit instruction ID");
-    return this.reviews.completeFromChat(
-      requiredString(request, "id"),
-      requiredString(request, "round"),
-      requiredString(request, "snapshot"),
-      questionId,
-      instructionId,
-      editorFenceHeld,
-    );
-  }
-  recordRenderedReview(request: OperationRequest) {
-    return this.reviews.recordRendered(request);
-  }
-  async sendDesktopConversation(request: OperationRequest) {
-    const intent = await this.reviews.takeChatIntent(request);
-    return this.conversations.sendConversation(
-      request,
-      false,
-      true,
-      undefined,
-      undefined,
-      intent,
-    );
+  closeReview(id: string, editorFenceHeld: () => boolean) {
+    return this.store.change(async () => {
+      const review = await this.reviews.inspect(id);
+      const workspace = this.store.workspace(review.workspaceId);
+      const pane = workspace.panes.find(
+        (item) => item.kind === "review" && item.reviewId === id,
+      );
+      if (pane?.pinned) throw new Error("Unpin the Review before closing it");
+      if (
+        review.rounds.some((round) =>
+          isReviewFeedbackPending(round.submission?.delivery.status),
+        )
+      )
+        throw new Error("Resolve pending feedback before removing the review");
+      if (!editorFenceHeld())
+        throw new Error("Could not verify the Review editor has no draft");
+      if (review.status === "draft")
+        await this.reviews.reviewOperation(
+          {
+            op: "review.cancel",
+            id,
+            roundId: review.currentRoundId,
+            expectedVersion: review.version,
+          },
+          true,
+        );
+      if (pane)
+        await this.workspaces.closePane({
+          op: "pane.close",
+          workspace: workspace.id,
+          id: pane.id,
+        });
+      return { reviewId: id, closed: true as const };
+    });
   }
 
   constructor(
@@ -144,10 +144,6 @@ export class ApplicationOperations {
         : undefined,
       claudeApi,
       this.browserHost ? () => this.settings.claudePermissions : undefined,
-      this.browserHost && reviewApprovalQuestionEnabled()
-        ? (conversation, request) =>
-            this.reviews.approvalQuestion(conversation, request)
-        : undefined,
       this.browserHost && process.env.COD_TEST_MESSENGER_IMAGES === "1"
         ? (workspace, path) =>
             this.files.readImage({
@@ -561,7 +557,7 @@ export class ApplicationOperations {
             ? operations
             : operations.filter(
                 (op) =>
-                  op !== "review.finish" &&
+                  op !== "review.close" &&
                   !op.startsWith("browser.") &&
                   !op.startsWith("page.") &&
                   !desktopWorkspaceOperations.has(op),

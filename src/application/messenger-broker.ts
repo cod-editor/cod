@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   MessengerAnswer,
-  MessengerQuestion,
   MessengerMessage,
-  ReviewApprovalTarget,
   MessengerStopOutput,
 } from "../messenger";
 import { MessengerLedger, type ReadWorkspaceImage } from "./messenger-ledger";
@@ -22,10 +20,6 @@ type Owner = {
 };
 
 type MessengerReply = { messageId: string; answer?: MessengerAnswer };
-type BoundReviewQuestion = {
-  target: ReviewApprovalTarget;
-  input: { question: MessengerQuestion };
-};
 type Waiting = {
   conversationId: string;
   promise: Promise<MessengerReply>;
@@ -47,10 +41,6 @@ export class MessengerBroker {
 
   constructor(
     private readonly store: ApplicationStateStore,
-    private readonly prepareReviewApproval?: (
-      conversationId: string,
-      request: Record<string, unknown>,
-    ) => Promise<BoundReviewQuestion>,
     readWorkspaceImage?: ReadWorkspaceImage,
   ) {
     this.ledger = new MessengerLedger(store, readWorkspaceImage);
@@ -174,22 +164,6 @@ export class MessengerBroker {
       )
         throw new Error("The messenger owner changed");
     };
-    const request = object(input);
-    let approval: BoundReviewQuestion | undefined;
-    if (request.reviewApproval !== undefined) {
-      if (!this.prepareReviewApproval)
-        throw new Error("Review approval is unavailable on this host");
-      if (
-        request.question !== undefined ||
-        request.text !== undefined ||
-        request.final !== undefined
-      )
-        throw new Error("A Review approval is its own question");
-      approval = await this.prepareReviewApproval(
-        conversationId,
-        object(request.reviewApproval),
-      );
-    }
     const published = await this.ledger.publish(
       conversationId,
       {
@@ -197,9 +171,8 @@ export class MessengerBroker {
         callId,
         finalCoverage: session.finalCoverage,
       },
-      approval?.input ?? input,
+      input,
       verify,
-      approval?.target,
     );
     if (!published.question) return { messageId: published.id };
     verify();

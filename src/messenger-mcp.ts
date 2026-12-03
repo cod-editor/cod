@@ -6,10 +6,8 @@ import {
   messengerToolDescription,
   messengerToolName,
   messengerToolSchema,
-  messengerReviewApprovalSchema,
 } from "./messenger";
 import { defaultSocketPath } from "./paths";
-import { reviewApprovalQuestionEnabled } from "./reviews/chat-intent";
 
 export async function runMessengerStop(): Promise<void> {
   let input = "";
@@ -92,15 +90,7 @@ export async function runMessengerMcp(): Promise<void> {
             {
               name: messengerToolName,
               description: messengerToolDescription,
-              inputSchema: reviewApprovalQuestionEnabled()
-                ? {
-                    ...messengerToolSchema,
-                    properties: {
-                      ...messengerToolSchema.properties,
-                      reviewApproval: messengerReviewApprovalSchema,
-                    },
-                  }
-                : messengerToolSchema,
+              inputSchema: messengerToolSchema,
               _meta: { "anthropic/alwaysLoad": true },
               annotations: { destructiveHint: false, openWorldHint: false },
             },

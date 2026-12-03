@@ -22,7 +22,6 @@ export function messengerStop(sessionId, turnId, active) {
 }
 
 export async function messengerCall(threadId, callId, args, environment) {
-  const reviewFlag = "COD_EXPERIMENTAL_REVIEW_APPROVAL_QUESTION";
   const values = new Map(
     process.argv.flatMap((argument, index) => {
       if (argument !== "-c") return [];
@@ -49,7 +48,6 @@ export async function messengerCall(threadId, callId, args, environment) {
       ...process.env,
       COD_SOCKET_PATH: values.get("env.COD_SOCKET_PATH"),
       ELECTRON_RUN_AS_NODE: values.get("env.ELECTRON_RUN_AS_NODE"),
-      [reviewFlag]: values.get(`env.${reviewFlag}`),
       ...environment,
     },
     stdio: ["pipe", "pipe", "inherit"],
@@ -72,13 +70,6 @@ export async function messengerCall(threadId, callId, args, environment) {
       listing.result.tools[0].name !== "send_message"
     )
       throw new Error("Unexpected messenger tool listing");
-    if (
-      Object.hasOwn(
-        listing.result.tools[0].inputSchema.properties,
-        "reviewApproval",
-      ) !== Boolean(values.get(`env.${reviewFlag}`))
-    )
-      throw new Error("Review approval schema must match its activation gate");
     const response = await send(3, "tools/call", {
       name: "send_message",
       arguments: args,

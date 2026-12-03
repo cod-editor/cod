@@ -1,4 +1,3 @@
-import { reviewApprovalQuestionVariable } from "./reviews/chat-intent.ts";
 import type { ConversationState } from "./types.ts";
 
 export function nextConversationOrder(conversation: ConversationState): number {
@@ -28,19 +27,6 @@ export type MessengerAnswer =
   | { kind: "text"; text: string }
   | { kind: "single" | "multiple"; selected: string[]; other?: string };
 
-export interface ReviewApprovalTarget {
-  workspaceId: string;
-  conversationId: string;
-  reviewId: string;
-  roundId: string;
-  snapshotId: string;
-}
-
-export interface ReviewApprovalProof extends ReviewApprovalTarget {
-  questionId: string;
-  approvedAt: string;
-}
-
 export interface MessengerMessage {
   id: string;
   nativeId: string;
@@ -55,7 +41,6 @@ export interface MessengerMessage {
   final: boolean;
   images?: Array<{ id: string; reference: string }>;
   question?: MessengerQuestion;
-  reviewApproval?: ReviewApprovalTarget;
   answer?: {
     value: MessengerAnswer;
     submittedAt: string;
@@ -100,17 +85,6 @@ export interface MessengerMcpConfig {
 }
 export const messengerToolDescription =
   "Send a message to the person using Cod. Optionally ask one question. Set final only when the text gives the outcome and no answer is needed.";
-
-export const messengerReviewApprovalSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["id", "round", "snapshot"],
-  properties: {
-    id: { type: "string", maxLength: 128 },
-    round: { type: "string", maxLength: 128 },
-    snapshot: { type: "string", maxLength: 128 },
-  },
-} as const;
 
 export const messengerToolSchema = {
   type: "object",
@@ -256,10 +230,6 @@ export function codexMessengerArguments(
       env_vars: [messengerTokenVariable],
       "env.ELECTRON_RUN_AS_NODE": "1",
       "env.COD_SOCKET_PATH": config.env.COD_SOCKET_PATH,
-      ...(config.env[reviewApprovalQuestionVariable] && {
-        [`env.${reviewApprovalQuestionVariable}`]:
-          config.env[reviewApprovalQuestionVariable],
-      }),
       enabled_tools: [messengerToolName],
       [`tools.${messengerToolName}.approval_mode`]: "approve",
     }).flatMap(([key, value]) => [

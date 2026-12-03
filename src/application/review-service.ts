@@ -1,15 +1,8 @@
 import { trustedReviewOperations } from "../command-catalog";
 import { randomUUID } from "node:crypto";
-import path from "node:path";
 import { ReviewService } from "../reviews";
 import { isReviewFeedbackPending } from "../reviews/delivery";
 import type { OperationRequest } from "../types";
-import type { MessengerQuestion, ReviewApprovalTarget } from "../messenger";
-import {
-  explicitReviewAction,
-  latestUserMessageId,
-  type ReviewChatIntent,
-} from "../reviews/chat-intent";
 import { ApplicationStateStore } from "./state";
 import type { ConversationApplicationService } from "./conversation-service";
 import { requiredString } from "./request";
@@ -25,21 +18,11 @@ type ReviewConversationPort = Pick<
   | "assertCurrent"
   | "sendReserved"
   | "isCurrent"
-  | "requireReviewApproval"
 >;
 export class ReviewApplicationService {
   private readonly reviews: ReviewService;
   private readonly reviewDispatches = new Set<string>();
   private readonly reviewJobs = new Set<Promise<unknown>>();
-  private readonly rendered = new Map<
-    string,
-    {
-      anchor?: string;
-      nativeId: string;
-      workspaceId: string;
-      snapshots: Map<string, ReviewApprovalTarget>;
-    }
-  >();
   constructor(
     private readonly store: ApplicationStateStore,
     private readonly conversations: ReviewConversationPort,
@@ -50,6 +33,9 @@ export class ReviewApplicationService {
       conversationWorkspace: async (id) =>
         store.data.conversations.find((c) => c.id === id)?.workspaceId,
     });
+  }
+  inspect(id: string) {
+    return this.reviews.inspect(id);
   }
   list(workspace?: string) {
     return this.reviews.list(workspace);
@@ -67,248 +53,6 @@ export class ReviewApplicationService {
   async reconcileOrigins(): Promise<void> {
     await this.reviews.reconcileOrigins();
     this.store.data.reviews = await this.reviews.list();
-  }
-  async recordRendered(request: OperationRequest) {
-    await this.store.serialize(async () => {
-      const review = await this.reviews.inspect(requiredString(request, "id"));
-      const workspace = this.store.workspace(review.workspaceId);
-      const pane = workspace.panes.find(({ id }) => id === request.paneId);
-      if (
-        review.target.kind !== "diff" ||
-        !review.originConversationId ||
-        this.store.data.activeWorkspaceId !== workspace.id ||
-        pane?.kind !== "review" ||
-        pane.reviewId !== review.id ||
-        !workspace.groups.some(
-          (group) => !group.hidden && group.activePaneId === pane.id,
-        )
-      )
-        return;
-      const conversation = this.store.conversation(review.originConversationId);
-      if (!conversation.nativeId || conversation.workspaceId !== workspace.id)
-        return;
-      if (
-        review.status !== "draft" ||
-        review.currentRoundId !== request.round ||
-        review.snapshotId !== request.snapshot
-      ) {
-        this.rendered.delete(conversation.id);
-        return;
-      }
-      const anchor = latestUserMessageId(conversation.messages);
-      let context = this.rendered.get(conversation.id);
-      if (
-        !context ||
-        context.anchor !== anchor ||
-        context.nativeId !== conversation.nativeId ||
-        context.workspaceId !== workspace.id
-      ) {
-        context = {
-          anchor,
-          nativeId: conversation.nativeId,
-          workspaceId: workspace.id,
-          snapshots: new Map(),
-        };
-        this.rendered.set(conversation.id, context);
-      }
-      if (context.snapshots.size >= 2 && !context.snapshots.has(review.id))
-        return;
-      context.snapshots.set(review.id, {
-        workspaceId: workspace.id,
-        conversationId: conversation.id,
-        reviewId: review.id,
-        roundId: review.currentRoundId,
-        snapshotId: review.snapshotId,
-      });
-    });
-  }
-  async takeChatIntent(
-    request: OperationRequest,
-  ): Promise<ReviewChatIntent | undefined> {
-    const id = requiredString(request, "id");
-    const requestAction = explicitReviewAction(request.text);
-    if (!requestAction) {
-      this.rendered.delete(id);
-      return;
-    }
-    return this.store.serialize(async () => {
-      const conversation = this.store.conversation(id);
-      const context = this.rendered.get(conversation.id);
-      this.rendered.delete(conversation.id);
-      if (
-        (Array.isArray(request.images) && request.images.length > 0) ||
-        (Array.isArray(request.skills) && request.skills.length > 0) ||
-        !context ||
-        context.snapshots.size !== 1 ||
-        context.nativeId !== conversation.nativeId ||
-        context.workspaceId !== conversation.workspaceId ||
-        this.store.data.activeWorkspaceId !== conversation.workspaceId ||
-        context.anchor !== latestUserMessageId(conversation.messages) ||
-        conversation.provider !== "codex" ||
-        this.conversations.isActive(conversation.id) ||
-        conversation.queuedMessages?.length ||
-        conversation.transfer ||
-        conversation.handoffTerminalId
-      )
-        return;
-      const target = context.snapshots.values().next().value!;
-      const intent = { ...target, nativeId: context.nativeId };
-      try {
-        const { action } = requestAction;
-        if (action === "approve") {
-          const review = await this.reviews.inspect(target.reviewId);
-          if (
-            review.status !== "draft" ||
-            review.currentRoundId !== target.roundId ||
-            review.snapshotId !== target.snapshotId ||
-            review.originConversationId !== conversation.id ||
-            review.workspaceId !== conversation.workspaceId
-          )
-            return;
-          return { ...intent, action, approvedAt: new Date().toISOString() };
-        }
-        if (action === "merge") {
-          return {
-            ...intent,
-            action,
-            ...(await this.reviews.localMergeIntent(
-              target.reviewId,
-              target.roundId,
-              target.snapshotId,
-              requestAction.source,
-              requestAction.destination,
-            )),
-          };
-        }
-        return {
-          ...intent,
-          action,
-          ...(await this.reviews.localCommitIntent(
-            target.reviewId,
-            target.roundId,
-            target.snapshotId,
-          )),
-        };
-      } catch {
-        return undefined;
-      }
-    });
-  }
-  async approvalQuestion(
-    conversationId: string,
-    values: Record<string, unknown>,
-  ): Promise<{
-    target: ReviewApprovalTarget;
-    input: { question: MessengerQuestion };
-  }> {
-    const request = { ...values, op: "review.approval-question" };
-    const review = await this.reviews.inspect(requiredString(request, "id"));
-    const conversation = this.store.conversation(conversationId);
-    if (
-      review.target.kind !== "diff" ||
-      review.workspaceId !== conversation.workspaceId ||
-      review.originConversationId !== conversation.id ||
-      review.currentRoundId !== requiredString(request, "round") ||
-      review.snapshotId !== requiredString(request, "snapshot") ||
-      review.status !== "draft"
-    )
-      throw new Error(
-        "This approval must target the current Git Review round in this chat",
-      );
-    const round = review.rounds.find(({ id }) => id === review.currentRoundId)!;
-    return {
-      target: {
-        workspaceId: review.workspaceId,
-        conversationId: conversation.id,
-        reviewId: review.id,
-        roundId: review.currentRoundId,
-        snapshotId: review.snapshotId,
-      },
-      input: {
-        question: {
-          kind: "single",
-          prompt: `Approve ${path.basename(review.target.repoRoot)} changes (round ${round.number})?`,
-          allowOther: false,
-          options: [
-            { id: "approve", label: "Approve" },
-            { id: "keep-open", label: "Keep open" },
-          ],
-        },
-      },
-    };
-  }
-  async completeFromChat(
-    id: string,
-    roundId: string,
-    snapshotId: string,
-    questionId: string | undefined,
-    instructionId: string | undefined,
-    editorFenceHeld: () => boolean,
-  ) {
-    const { result, conversationId } = await this.store.serialize(async () => {
-      const review = await this.reviews.inspect(id);
-      if (!review.originConversationId)
-        throw new Error("This Review has no originating conversation");
-      if (instructionId !== undefined) {
-        const chat = this.store.conversation(review.originConversationId);
-        const previous = review.rounds.find(
-          ({ id }) => id === roundId,
-        )?.completion;
-        if (
-          previous &&
-          "instructionId" in previous &&
-          previous.instructionId === instructionId &&
-          previous.snapshotId === snapshotId
-        )
-          return { result: previous, conversationId: chat.id };
-        const intent = chat.reviewInstruction;
-        if (
-          !intent?.delivered ||
-          intent.instructionId !== instructionId ||
-          intent.nativeId !== chat.nativeId ||
-          intent.workspaceId !== chat.workspaceId ||
-          intent.reviewId !== id ||
-          intent.roundId !== roundId ||
-          intent.snapshotId !== snapshotId ||
-          chat.transfer ||
-          chat.handoffTerminalId ||
-          chat.queuedMessages?.length
-        )
-          throw new Error(
-            "No trusted chat instruction for this Review snapshot",
-          );
-        const result =
-          intent.action === "approve"
-            ? await this.reviews.completeApprovedRound(intent, editorFenceHeld)
-            : await this.reviews.completeGitRound(
-                intent,
-                instructionId,
-                editorFenceHeld,
-              );
-        return { result, conversationId: chat.id };
-      }
-      if (questionId === undefined)
-        throw new Error(
-          "An exact approval, commit or merge instruction is required",
-        );
-      const proof = await this.conversations.requireReviewApproval(
-        {
-          workspaceId: review.workspaceId,
-          conversationId: review.originConversationId,
-          reviewId: id,
-          roundId,
-          snapshotId,
-        },
-        questionId,
-      );
-      const result = await this.reviews.completeApprovedRound(
-        proof,
-        editorFenceHeld,
-      );
-      return { result, conversationId: review.originConversationId };
-    });
-    await this.refreshReviews(conversationId);
-    return result;
   }
   async refreshReviews(finishedOrigin?: string): Promise<void> {
     const reviews = await this.reviews.list();
@@ -336,10 +80,8 @@ export class ReviewApplicationService {
     request: OperationRequest,
     trusted: boolean,
   ): Promise<unknown> {
-    if (request.op === "review.finish")
-      throw new Error(
-        "Completing a Review requires its trusted desktop editor",
-      );
+    if (request.op === "review.close")
+      throw new Error("Closing a Review requires its trusted desktop editor");
     const privateOps: readonly string[] = trustedReviewOperations;
     if (privateOps.includes(request.op) && !trusted)
       throw new Error("Review draft access requires the trusted desktop UI");
@@ -432,7 +174,7 @@ export class ReviewApplicationService {
       this.store.presentReview(presentation.paneId);
       return presentation;
     }
-    if (request.op === "review.inspect") return this.reviews.inspect(id);
+    if (request.op === "review.inspect") return this.inspect(id);
     if (request.op === "review.detail") return this.reviews.detail(id);
     if (request.op === "review.file-tree")
       return this.reviews.fileTree(
