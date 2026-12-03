@@ -2182,12 +2182,21 @@ export class ConversationApplicationService {
         if ((conversation.queuedMessages?.length ?? 0) >= 100)
           throw new Error("Message queue is full");
 
+        const presentManagedClaudePost =
+          trustedUi &&
+          !questionId &&
+          this.runtime === "desktop" &&
+          conversation.provider === "claude" &&
+          this.currentTurn(conversation) !== undefined &&
+          this.controllers.get(conversation.id)?.messengerToolStatus ===
+            "ready";
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
-          ...(showPendingPost && {
+          ...((showPendingPost || presentManagedClaudePost) && {
             post: this.createPost(conversation, messageId),
           }),
+          ...(presentManagedClaudePost && { presentPost: true }),
           ...(images.length ? { images } : {}),
           ...(skills.length ? { skills } : {}),
           status: "queued",

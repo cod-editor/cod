@@ -288,180 +288,256 @@ test("Ordinary Claude retains an unavailable Messenger draft for one retry", asy
   }
 });
 
-test("Claude explicit Messenger posts while busy and preserves its final and timestamp across restart", async ({}, info) => {
-  const app = new WorkspaceApp();
-  const first = "Check the invented release summary";
-  const followup = "Add the sample installation notes";
-  const afterRestart = "Confirm which sample version was used";
-  const firstFinal = "The sample release summary is checked.";
-  const followupFinal = "The sample installation notes are included.";
-  const restartFinal = "The sample version is 1.2.3.";
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const model = await loopbackModel(
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    new Map([
-      [first, { text: firstFinal, final: true }],
-      [followup, { text: followupFinal, final: true }],
-      [afterRestart, { text: restartFinal, final: true }],
-    ]),
-    { prompt: first, release: held },
-  );
-  try {
-    await prepareExplicitClaude(app, model.endpoint);
-    await app.start();
-    const workspace = await app.create("Invented release notes");
-    const chat = await app.cli<{ id: string; paneId: string }>(
-      "conversation",
-      "create",
-      "--workspace",
-      workspace,
-      "--provider",
-      "claude",
-      "--cwd",
-      app.folders[0],
+for (const scenario of [
+  "active response",
+  "pending approval",
+  "paused restart",
+] as const)
+  test(`Ordinary Claude keeps a busy post in the chat (${scenario})`, async ({}, info) => {
+    const app = new WorkspaceApp();
+    const first = "Check the invented release summary";
+    const followup = "Add the sample installation notes";
+    const afterRestart = "Confirm which sample version was used";
+    const firstFinal = "The sample release summary is checked.";
+    const followupFinal = "The sample installation notes are included.";
+    const restartFinal = "The sample version is 1.2.3.";
+    const needsApproval = scenario !== "active response";
+    const restartPending = scenario === "paused restart";
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const model = await loopbackModel(
+      undefined,
+      needsApproval ? new Map([[first, "invented-busy-marker"]]) : undefined,
+      undefined,
+      undefined,
+      new Map([
+        [first, { text: firstFinal, final: true }],
+        [followup, { text: followupFinal, final: true }],
+        [afterRestart, { text: restartFinal, final: true }],
+      ]),
+      needsApproval ? undefined : { prompt: first, release: held },
     );
-    const current = async () =>
-      (await app.cli<AppState>("state")).conversations.find(
-        ({ id }) => id === chat.id,
-      )!;
-    const pane = () => app.pane(chat.paneId);
-    const transcript = () =>
-      pane().getByRole("region", { name: "Conversation transcript" });
-    const bubble = () =>
-      transcript().locator(".chat-message.user").filter({ hasText: followup });
-    const stop = () =>
-      pane().getByRole("button", { name: "Stop", exact: true });
-    const send = async (prompt: string) => {
-      const input = pane().getByRole("textbox", {
-        name: "Message",
-        exact: true,
+    try {
+      await prepareOrdinaryClaude(app, model.endpoint);
+      expect(
+        Object.keys(app.environment).filter((key) =>
+          key.startsWith("COD_TEST_MESSENGER"),
+        ),
+      ).toEqual([]);
+      await app.start();
+      const workspace = await app.create("Invented release notes");
+      await app.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        app.folders[0],
+      );
+      const chat = await app.cli<{ id: string; paneId: string }>(
+        "conversation",
+        "create",
+        "--workspace",
+        workspace,
+        "--provider",
+        "claude",
+        "--cwd",
+        app.folders[0],
+      );
+      const current = async () =>
+        (await app.cli<AppState>("state")).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const pane = () => app.pane(chat.paneId);
+      const composer = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      const deny = () =>
+        pane().getByRole("button", { name: "Deny", exact: true });
+      const draft = async () =>
+        (await app.cli<AppState>("state")).workspaces.find(
+          ({ id }) => id === workspace,
+        )?.chatDrafts?.[chat.paneId]?.text;
+      const transcript = () =>
+        pane().getByRole("region", { name: "Conversation transcript" });
+      const bubble = () =>
+        transcript()
+          .locator(".chat-message.user")
+          .filter({ hasText: followup });
+      const stop = () =>
+        pane().getByRole("button", { name: "Stop", exact: true });
+      const send = async (prompt: string) => {
+        await composer().fill(prompt);
+        await composer().press("Enter");
+        await expect(composer()).toHaveValue("");
+      };
+      await send(first);
+      await expect
+        .poll(() =>
+          model.turns.some(({ text }) => text.split("\n").at(-1) === first),
+        )
+        .toBe(true);
+      if (needsApproval) await expect(deny()).toBeVisible();
+      const original = await current();
+      expect(original.turns?.at(-1)?.messengerOutput).toBe(true);
+      const firstPost = original.messages.find(
+        ({ text }) => text === first,
+      )?.post;
+      expect(firstPost).toBeTruthy();
+      expect(firstPost!.id).toBe(original.turns?.at(-1)?.acceptedInputId);
+      await expect(stop()).toBeVisible();
+      await send(followup);
+      await expect(bubble()).toHaveCount(1);
+      await expect(pane().locator(".message-queue")).toHaveCount(0);
+      await expect(stop()).toBeVisible();
+      const pending = (await current()).queuedMessages?.find(
+        ({ text }) => text === followup,
+      );
+      expect(pending?.post).toBeTruthy();
+      expect(pending?.presentPost).toBe(true);
+      const post = pending!.post!;
+      expect(post.id).toBe(pending!.id);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+      expect(model.turns.some(({ text }) => text.includes(followup))).toBe(
+        false,
+      );
+      await app.page.screenshot({
+        path: info.outputPath("claude-explicit-busy-post.png"),
       });
-      await input.fill(prompt);
-      await input.press("Enter");
-      await expect(input).toHaveValue("");
-    };
-    await send(first);
-    await expect
-      .poll(() =>
-        model.turns.some(({ text }) => text.split("\n").at(-1) === first),
-      )
-      .toBe(true);
-    const original = await current();
-    const firstPost = original.messages.find(
-      ({ text }) => text === first,
-    )?.post;
-    expect(firstPost).toBeTruthy();
-    expect(firstPost!.id).toBe(original.turns?.at(-1)?.acceptedInputId);
-    await expect(stop()).toBeVisible();
-    await send(followup);
-    await expect(bubble()).toHaveCount(1);
-    await expect(pane().locator(".message-queue")).toHaveCount(0);
-    await expect(stop()).toBeVisible();
-    const pending = (await current()).queuedMessages?.find(
-      ({ text }) => text === followup,
-    );
-    expect(pending?.post).toBeTruthy();
-    const post = pending!.post!;
-    await expect(bubble()).toHaveAttribute("data-message-id", post.id);
-    await expect(bubble().locator("time")).toHaveAttribute(
-      "datetime",
-      post.postedAt,
-    );
-    expect(model.turns.some(({ text }) => text.includes(followup))).toBe(false);
-    await app.page.screenshot({
-      path: info.outputPath("claude-explicit-busy-post.png"),
-    });
 
-    release();
-    await expect(
-      transcript().getByText(followupFinal, { exact: true }),
-    ).toBeVisible();
-    await expect.poll(async () => (await current()).status).toBe("ready");
-    await expect(stop()).toHaveCount(0);
-    const complete = await current();
-    const savedFollowup = complete.messages.find(
-      ({ role, text }) => role === "user" && text === followup,
-    );
-    expect(savedFollowup).toBeTruthy();
-    const receipt = complete.turns?.find(
-      ({ id }) => id === savedFollowup!.turnId,
-    );
-    const nativeMessageId = savedFollowup!.id.split("/").at(-1);
-    expect(savedFollowup!.id).toBe(
-      `claude/live/${complete.nativeId}/${nativeMessageId}`,
-    );
-    expect(complete.queuedMessages ?? []).toHaveLength(0);
-    expect(savedFollowup!.post).toEqual(post);
-    expect(
-      model.turns.filter(({ text }) => text.split("\n").at(-1) === followup),
-    ).toHaveLength(1);
-    expect(
-      complete.messengerMessages?.map(({ text, coveredInputId }) => ({
-        text,
-        coveredInputId,
-      })),
-    ).toEqual([
-      { text: firstFinal, coveredInputId: firstPost?.id },
-      { text: followupFinal, coveredInputId: nativeMessageId },
-    ]);
-    expect(receipt?.acceptedInputId).toBe(nativeMessageId);
-    expect(receipt?.messengerCompletion).toEqual({
-      inputId: nativeMessageId,
-      state: "covered",
-    });
-    await expect(bubble()).toHaveCount(1);
-    await expect(bubble().locator("time")).toHaveAttribute(
-      "datetime",
-      post.postedAt,
-    );
+      await composer().fill(afterRestart);
+      await expect.poll(draft).toBe(afterRestart);
+      if (restartPending) {
+        await app.quitWithChoice("Stop");
+        await app.start();
+        await app.cli("conversation", "show", "--id", chat.id);
+        await expect(deny()).toHaveCount(0);
+        await expect(composer()).toHaveValue(afterRestart);
+        await expect(bubble()).toHaveCount(1);
+        await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+        await expect(bubble().locator("time")).toHaveAttribute(
+          "datetime",
+          post.postedAt,
+        );
+        expect((await current()).queuedMessages).toEqual([
+          expect.objectContaining({ id: post.id, post, status: "queued" }),
+        ]);
+        expect(model.turns.some(({ text }) => text.includes(followup))).toBe(
+          false,
+        );
+        await pane()
+          .getByRole("button", { name: "Continue queue", exact: true })
+          .click();
+      } else if (needsApproval) {
+        await deny().click();
+      } else {
+        release();
+      }
+      await expect(
+        transcript().getByText(followupFinal, { exact: true }),
+      ).toBeVisible();
+      await expect.poll(async () => (await current()).status).toBe("ready");
+      await expect(stop()).toHaveCount(0);
+      const complete = await current();
+      const savedFollowup = complete.messages.find(
+        ({ role, text }) => role === "user" && text === followup,
+      );
+      expect(savedFollowup).toBeTruthy();
+      const receipt = complete.turns?.find(
+        ({ id }) => id === savedFollowup!.turnId,
+      );
+      const nativeMessageId = savedFollowup!.id.split("/").at(-1);
+      expect(savedFollowup!.id).toBe(
+        `claude/live/${complete.nativeId}/${nativeMessageId}`,
+      );
+      expect(complete.queuedMessages ?? []).toHaveLength(0);
+      expect(savedFollowup!.post).toEqual(post);
+      expect(
+        model.turns.filter(({ text }) => text.split("\n").at(-1) === followup),
+      ).toHaveLength(1);
+      const finals = complete.messengerMessages?.map(
+        ({ text, coveredInputId }) => ({
+          text,
+          coveredInputId,
+        }),
+      );
+      const followupReceipt = {
+        text: followupFinal,
+        coveredInputId: nativeMessageId,
+      };
+      if (needsApproval) {
+        expect(finals?.filter(({ text }) => text === followupFinal)).toEqual([
+          followupReceipt,
+        ]);
+        await expect(
+          access(path.join(app.folders[0], "invented-busy-marker")),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        expect(finals).toEqual([
+          { text: firstFinal, coveredInputId: firstPost?.id },
+          followupReceipt,
+        ]);
+      }
+      expect(receipt?.acceptedInputId).toBe(nativeMessageId);
+      expect(receipt?.messengerCompletion).toEqual({
+        inputId: nativeMessageId,
+        state: "covered",
+      });
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
 
-    const modelRequests = model.turns.length;
-    await app.stop();
-    await app.start();
-    await expect(bubble()).toHaveCount(1);
-    await expect(bubble().locator("time")).toHaveAttribute(
-      "datetime",
-      post.postedAt,
-    );
-    expect((await current()).nativeId).toBe(complete.nativeId);
-    expect((await current()).messengerMessages).toEqual(
-      complete.messengerMessages,
-    );
-    expect(model.turns).toHaveLength(modelRequests);
-    await send(afterRestart);
-    await expect(
-      transcript().getByText(restartFinal, { exact: true }),
-    ).toBeVisible();
-    await expect.poll(async () => (await current()).status).toBe("ready");
-    const resumed = await current();
-    expect(resumed.nativeId).toBe(complete.nativeId);
-    expect(
-      resumed.messages.filter(({ text }) => text === followup),
-    ).toHaveLength(1);
-    expect(resumed.messengerMessages?.slice(0, -1)).toEqual(
-      complete.messengerMessages,
-    );
-    expect(
-      model.turns
-        .slice(modelRequests)
-        .filter(({ text }) => text.includes(followup)),
-    ).toHaveLength(0);
-    await expect(pane().locator(".message-queue")).toHaveCount(0);
-    await app.page.screenshot({
-      path: info.outputPath("claude-explicit-reopened.png"),
-    });
-  } finally {
-    release();
-    await app.cleanup();
-    await model.close();
-  }
-});
+      const modelRequests = model.turns.length;
+      await expect(composer()).toHaveValue(afterRestart);
+      await app.stop();
+      await app.start();
+      await expect(composer()).toHaveValue(afterRestart);
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+      expect((await current()).nativeId).toBe(complete.nativeId);
+      expect((await current()).messengerMessages).toEqual(
+        complete.messengerMessages,
+      );
+      expect(model.turns).toHaveLength(modelRequests);
+      await composer().press("Enter");
+      await expect(
+        transcript().getByText(restartFinal, { exact: true }),
+      ).toBeVisible();
+      await expect.poll(async () => (await current()).status).toBe("ready");
+      const resumed = await current();
+      expect(resumed.nativeId).toBe(complete.nativeId);
+      expect(
+        resumed.messages.filter(({ text }) => text === followup),
+      ).toHaveLength(1);
+      expect(resumed.messengerMessages?.slice(0, -1)).toEqual(
+        complete.messengerMessages,
+      );
+      expect(
+        model.turns
+          .slice(modelRequests)
+          .filter(({ text }) => text.includes(followup)),
+      ).toHaveLength(0);
+      await expect(pane().locator(".message-queue")).toHaveCount(0);
+      await app.page.screenshot({
+        path: info.outputPath("claude-explicit-reopened.png"),
+      });
+    } finally {
+      release();
+      await app.cleanup();
+      await model.close();
+    }
+  });
 
 test("Claude native messenger keeps a pending question across a full process restart", async () => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
