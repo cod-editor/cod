@@ -2337,7 +2337,6 @@ export function createConversationViews({
     const provider = conversation?.provider ?? started?.provider;
     if (remote && host && provider && hostProviderProblem(host, provider))
       return;
-    const usesNativeDraftVersion = provider === "claude";
     const turn = conversation?.turns?.at(-1);
     const expectedTurn = turn && !turn.finishedAt ? turn.id : undefined;
     const imagePhase = loadingImages.get(id);
@@ -2463,7 +2462,7 @@ export function createConversationViews({
           images,
           skills,
           writer,
-          ...(usesNativeDraftVersion ? { draftVersion: submittedVersion } : {}),
+          draftVersion: submittedVersion,
           ...imageAdmission,
           ...((expectedTurn || imageAdmission) && {
             expectedTurn: expectedTurn ?? null,
@@ -2483,28 +2482,32 @@ export function createConversationViews({
       pendingSends.delete(id);
     }
 
-    if (usesNativeDraftVersion) {
-      const currentVersion =
-        versions.get(id) ?? (started ? submittedVersion : "");
-      const paneId = conversation?.paneId ?? started?.paneId;
-      const draft = paneId
-        ? getState().workspaces.find(({ id }) => id === owner)?.chatDrafts?.[
-            paneId
-          ]
-        : undefined;
-      if (
-        dirtyComposers.has(id) ||
-        (currentVersion !== submittedVersion &&
-          !(
-            draft?.version === currentVersion &&
-            draft.clearedFromVersion === submittedVersion
-          ))
-      ) {
-        invalidate();
-        return;
-      }
+    const currentVersion =
+      versions.get(id) ?? (started ? submittedVersion : "");
+    const paneId = conversation?.paneId ?? started?.paneId;
+    const draft = paneId
+      ? getState().workspaces.find(({ id }) => id === owner)?.chatDrafts?.[
+          paneId
+        ]
+      : undefined;
+    const draftChanged =
+      currentVersion !== submittedVersion &&
+      !(
+        draft?.version === currentVersion &&
+        draft.clearedFromVersion === submittedVersion
+      );
+    const draftSaving = dirtyComposers.has(id);
+    if (
+      composerConflicts.has(id) ||
+      (provider === "claude" && (draftChanged || draftSaving)) ||
+      (draftChanged &&
+        draft?.version === currentVersion &&
+        draft.writer !== writer)
+    ) {
+      invalidate();
+      return;
     }
-    if (composerDrafts.get(id) === text) {
+    if (!draftChanged && !draftSaving && composerDrafts.get(id) === text) {
       composerDrafts.delete(id);
       skillDrafts.delete(id);
     }

@@ -457,6 +457,11 @@ export function commitHistory(
   const cachedMessages = new Map(
     conversation.messages.map((row) => [row.id, row]),
   );
+  const cachedNativeMessages = new Map(
+    conversation.messages.flatMap((row) =>
+      row.nativeMessageId ? ([[row.nativeMessageId, row]] as const) : [],
+    ),
+  );
   const cachedTools = new Map(conversation.tools.map((row) => [row.id, row]));
   for (const cached of [...conversation.messages, ...conversation.tools]) {
     const canonical = /^codex\/[^/]+\/[^/]+\/[^/]+$/.test(cached.id);
@@ -482,6 +487,7 @@ export function commitHistory(
     for (const message of native) {
       const cached =
         cachedMessages.get(message.id) ??
+        cachedNativeMessages.get(message.id) ??
         cachedMessages.get(
           `${conversation.provider}/live/${conversation.nativeId}/${itemId(message.id)}`,
         );
@@ -517,6 +523,7 @@ export function commitHistory(
     const sameText = conversation.messages.filter(
       (cached) =>
         samePrompt(cached) &&
+        !cached.nativeMessageId &&
         (!staged.partial ||
           (message.role === "user" &&
             !cached.id.includes("/") &&
@@ -536,6 +543,7 @@ export function commitHistory(
         ? conversation.messages.filter(
             (other) =>
               other.images?.length === digests.length &&
+              !other.nativeMessageId &&
               samePrompt(other) &&
               equalDigests(imageDigests(other)),
           )
@@ -571,6 +579,7 @@ export function commitHistory(
       message.phase ??= cached.phase;
       message.questions ??= cached.questions;
       message.post ??= cached.post;
+      message.nativeMessageId ??= cached.nativeMessageId;
       message.interactive ||= cached.interactive;
     }
   }

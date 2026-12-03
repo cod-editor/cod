@@ -203,7 +203,12 @@ export interface ProviderAdapter {
     text: string,
     images?: ImageAttachment[],
     skills?: Array<{ name: string; path: string }>,
-    submission?: { id: string; turnId?: string; accepted(): void },
+    submission?: {
+      id: string;
+      turnId?: string;
+      accepted(): void;
+      identifyInput?(nativeTurnId: string, nativeItemId: string): void;
+    },
   ): Promise<TurnOutcome>;
   activeTurnIdentity(): string | undefined;
   steer(

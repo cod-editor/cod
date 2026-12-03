@@ -178,6 +178,7 @@ export interface ConversationMessage {
   questions?: import("./codex-questions").CodexQuestion[];
   images?: import("./providers/types").ImageAttachment[];
   id: string;
+  nativeMessageId?: string;
   role: "user" | "assistant" | "system";
   text: string;
   order: number;

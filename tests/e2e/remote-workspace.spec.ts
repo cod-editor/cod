@@ -4756,6 +4756,293 @@ test("Paired desktop answers the installed host native Codex question once acros
   }
 });
 
+test("Linux post receipt belongs to the host through a lost paired send reply", async () => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  let host: ChildProcess | undefined;
+  let exited: Promise<unknown> | undefined;
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  try {
+    desktop.environment.COD_TEST_MESSENGER_POSTS = "1";
+    linux.socket = path.join(linux.data, "cod.sock");
+    Object.assign(linux.environment, {
+      HOME: linux.temporary,
+      CODEX_HOME: path.join(linux.temporary, "invented-codex-profile"),
+      COD_SOCKET_PATH: linux.socket,
+      COD_TEST_MESSENGER_POSTS: "1",
+    });
+    const startHost = async () => {
+      const child = spawn(
+        process.execPath,
+        ["dist/workspace-host.cjs", linux.data],
+        { env: linux.environment, stdio: "ignore" },
+      );
+      host = child;
+      exited = once(child, "exit");
+      await expect
+        .poll(async () => (await linux.raw("capabilities")).code)
+        .toBe(0);
+      return child;
+    };
+    const firstHost = await startHost();
+    const workspace = (await linux.state()).activeWorkspaceId!;
+    await linux.cli(
+      "workspace",
+      "rename",
+      "--id",
+      workspace,
+      "--name",
+      "Invented delivery",
+    );
+    const chat = await linux.newChat(workspace, "codex");
+    await linux.cli("conversation", "show", "--id", chat.id);
+    await desktop.start();
+    const reply = path.join(desktop.temporary, "drop-next-post");
+    await installWorkspaceRelay(desktop, reply);
+    await connectWorkspace(desktop, linux.socket);
+    const pane = () => desktop.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const bubble = (prompt: string) =>
+      pane().locator(".chat-message.user").filter({ hasText: prompt });
+    const status = () =>
+      pane().getByRole("status", { name: "Conversation status" });
+    const current = () =>
+      linux.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const enter = async (prompt: string) => {
+      await composer().fill(prompt);
+      await composer().press("Enter");
+    };
+    const ready = () =>
+      expect.poll(async () => (await current()).status).toBe("ready");
+    const nativePrompts = async (method: string) =>
+      (await linux.records()).filter(
+        ({ message }) =>
+          message?.method === method &&
+          message.params?.threadId === chat.nativeId,
+      );
+
+    const idle = "Invented unpaired idle send";
+    await enter(idle);
+    await expect(bubble(idle)).toHaveCount(1);
+    await expect(composer()).toHaveValue("");
+    await ready();
+    const unpairedPosts = (await current()).messages.filter(
+      ({ role, text }) => role === "user" && text === idle,
+    );
+    expect(unpairedPosts).toHaveLength(1);
+    expect(unpairedPosts[0].post?.id).toBe(unpairedPosts[0].id);
+    await expect(bubble(idle).locator("time")).toHaveAttribute(
+      "datetime",
+      unpairedPosts[0].post!.postedAt,
+    );
+    const cliPrompt = "Keep the invented turn open [hold]";
+    await linux.send(chat.id, cliPrompt);
+    const cliPost = (await current()).messages.find(
+      ({ role, text }) => role === "user" && text === cliPrompt,
+    );
+    expect(cliPost?.post).toMatchObject({ id: cliPost?.id });
+    await expect(
+      pane().getByRole("status", { name: "Turn activity" }),
+    ).toHaveText("Working");
+    const rejected = "Keep this unpaired busy draft";
+    await enter(rejected);
+    await expect(status()).toContainText(
+      "Wait for the active or queued Codex work before sending",
+    );
+    await expect(composer()).toHaveValue(rejected);
+    await expect(bubble(rejected)).toHaveCount(0);
+    const waiting = await current();
+    expect(waiting.queuedMessages ?? []).toHaveLength(0);
+    expect(waiting.messages.some(({ text }) => text === rejected)).toBe(false);
+    expect(await nativePrompts("turn/steer")).toHaveLength(0);
+
+    const key = path.join(desktop.temporary, "invented-desktop");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    await writeFile(
+      path.join(linux.data, "desktop-signers"),
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    const late = "Invented paired follow-up after the reply drops";
+    await writeFile(reply, "conversation.send");
+    await enter(late);
+    await expect(status()).toContainText(
+      "The Linux host did not confirm this message.",
+    );
+    await expect(composer()).toHaveValue(late);
+    await composer().press("Enter");
+    await expect
+      .poll(async () => (await nativePrompts("turn/steer")).length)
+      .toBe(1);
+    const hostPost = (await current()).messages.find(
+      ({ role, text }) => role === "user" && text === late,
+    )?.post;
+    expect(hostPost).toBeTruthy();
+    expect(
+      (await nativePrompts("turn/steer"))[0].message?.params
+        ?.clientUserMessageId,
+    ).toBe(hostPost!.id);
+    await desktop.command("Reconnect to Linux workspace");
+    await expect(composer()).toHaveValue("");
+    await expect(status()).toHaveCount(0);
+    await expect(bubble(late)).toHaveCount(1);
+    await expect(bubble(late)).toHaveAttribute("data-message-id", hostPost!.id);
+    await expect(bubble(late).locator("time")).toHaveAttribute(
+      "datetime",
+      hostPost!.postedAt,
+    );
+    expect(await nativePrompts("turn/steer")).toHaveLength(1);
+
+    await linux.cli("conversation", "interrupt", "--id", chat.id);
+    await ready();
+    await expect(
+      pane().getByRole("status", { name: "Turn activity" }),
+    ).toHaveCount(0);
+    const pairedIdle = "Invented paired idle send";
+    await enter(pairedIdle);
+    await expect(bubble(pairedIdle)).toHaveCount(1);
+    await expect(composer()).toHaveValue("");
+    await ready();
+    const settled = await current();
+    expect(
+      settled.messages.filter(
+        ({ role, text }) => role === "user" && text === late,
+      ),
+    ).toHaveLength(1);
+    const idlePost = settled.messages.find(
+      ({ role, text }) => role === "user" && text === pairedIdle,
+    )?.post;
+    expect(idlePost).toBeTruthy();
+    await expect(bubble(pairedIdle).locator("time")).toHaveAttribute(
+      "datetime",
+      idlePost!.postedAt,
+    );
+    await expect(
+      pane().getByRole("status", { name: "Turn activity" }),
+    ).toHaveCount(0);
+
+    const concurrent = "Same text in a newer host draft";
+    const hold = reply + ".hold";
+    const hostDraft = async () =>
+      (await linux.cli<AppState>("state")).workspaces.find(
+        ({ id }) => id === workspace,
+      )?.chatDrafts?.[chat.paneId];
+    await writeFile(hold, "conversation.send");
+    await enter(concurrent);
+    await expect
+      .poll(() =>
+        access(hold + ".seen").then(
+          () => true,
+          () => false,
+        ),
+      )
+      .toBe(true);
+    const original = await hostDraft();
+    expect(original?.text).toBe(concurrent);
+    const otherWriter = "invented-second-writer";
+    const newer = (await invokeCommand(linux.socket, {
+      op: "conversation.composer",
+      workspace,
+      paneId: chat.paneId,
+      text: concurrent,
+      expectedVersion: original?.version,
+      writer: otherWriter,
+    })) as { version: string };
+    expect(newer.version).not.toBe(original?.version);
+    await unlink(hold);
+    await expect(bubble(concurrent)).toHaveCount(1);
+    await ready();
+    expect(await hostDraft()).toMatchObject({
+      text: concurrent,
+      writer: otherWriter,
+      version: newer.version,
+    });
+    await expect(composer()).toHaveValue(concurrent);
+    await expect(
+      pane().getByRole("status", { name: "Turn activity" }),
+    ).toHaveCount(0);
+    const durable = (await current()).messages.find(
+      ({ role, text }) => role === "user" && text === concurrent,
+    )?.post;
+    expect(durable).toBeTruthy();
+    firstHost.kill("SIGTERM");
+    await exited;
+    const selector = desktop.page.getByRole("button", {
+      name: "Overview",
+      exact: true,
+    });
+    await expect(selector).toHaveText(
+      "Invented delivery (invented-linux, disconnected)",
+    );
+    const reopenedHost = await startHost();
+    await desktop.command("Reconnect to Linux workspace");
+    await expect(selector).toHaveText("Invented delivery (invented-linux)");
+    await expect(composer()).toHaveValue(concurrent);
+    await expect(bubble(concurrent)).toHaveAttribute(
+      "data-message-id",
+      durable!.id,
+    );
+    await expect(bubble(concurrent).locator("time")).toHaveAttribute(
+      "datetime",
+      durable!.postedAt,
+    );
+    await expect.poll(hostDraft).toMatchObject({
+      text: concurrent,
+      writer: otherWriter,
+      version: newer.version,
+    });
+    await composer().press("Enter");
+    await expect(bubble(concurrent)).toHaveCount(2);
+    await expect(composer()).toHaveValue("");
+    await expect.poll(hostDraft).toMatchObject({
+      text: "",
+      clearedFromVersion: newer.version,
+    });
+    await ready();
+    const matchingPosts = async () =>
+      (await current()).messages
+        .filter(({ role, text }) => role === "user" && text === concurrent)
+        .map(({ post }) => post);
+    const savedPosts = await matchingPosts();
+    expect(savedPosts).toHaveLength(2);
+    expect(savedPosts.map((post) => post?.id)).not.toContain(undefined);
+    expect(savedPosts[0]?.id).not.toBe(savedPosts[1]?.id);
+    reopenedHost.kill("SIGTERM");
+    await exited;
+    await expect(selector).toContainText("disconnected");
+    await startHost();
+    await desktop.command("Reconnect to Linux workspace");
+    await expect(selector).toHaveText("Invented delivery (invented-linux)");
+    await enter("Invented new turn after repeated posts");
+    await expect(bubble("Invented new turn after repeated posts")).toHaveCount(
+      1,
+    );
+    await ready();
+    expect(await matchingPosts()).toEqual(savedPosts);
+    await expect(bubble(concurrent)).toHaveCount(2);
+  } finally {
+    try {
+      await desktop.cleanup();
+    } finally {
+      host?.kill("SIGTERM");
+      await exited;
+      await linux.cleanup();
+    }
+  }
+});
+
 test("Paired Linux review and approval preserve privacy, draft and exactly-once native feedback", async ({}) => {
   test.skip(
     process.platform !== "linux",

@@ -5632,6 +5632,14 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
   await expect
     .poll(() => textFromInspection(chat.id))
     .toContain("STREAM Original task [hold]");
+  const admitted = await inspectQueuedChat(chat.id);
+  const originalPost = admitted.messages.find(
+    ({ role, text }) => role === "user" && text === "Original task [hold]",
+  );
+  expect(originalPost?.post).toMatchObject({
+    id: admitted.turns?.[0].acceptedInputId,
+    postedAt: expect.any(String),
+  });
   await shell.send(chat.id, "Keep waiting");
   await composer.fill("First live follow-up");
   await composer.press("Enter");
@@ -5784,6 +5792,26 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   await pane.getByRole("button", { name: "Continue queue" }).click();
   await expect(transcript(chat)).toContainText("DONE Keep this follow-up");
   expect(await shell.prompts()).toHaveLength(2);
+});
+
+test("Kimi ordinary transcript holds its order around repeated sends", async () => {
+  const workspace = await shell.create("Invented Kimi post replay");
+  const chat = await shell.newChat(workspace, "kimi");
+  const repeated = "Two separate Kimi sends with the same text";
+  const between = "Unique post in the middle";
+  for (const prompt of [repeated, between, repeated]) {
+    await shell.send(chat.id, prompt);
+    await expect.poll(() => status(chat.id)).toBe("ready");
+  }
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  const next = "New Kimi send to force native resume";
+  await shell.send(chat.id, next);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect(
+    transcript(chat).locator(".chat-message.user .message-text"),
+  ).toHaveText([repeated, between, repeated, next]);
 });
 
 test("Ordinary Kimi ACP send visibly queues when the provider cannot steer", async () => {

@@ -1882,7 +1882,7 @@ export class ConversationApplicationService {
     const awaitNativeReceipt =
       conversation.provider === "claude" && !fromQueue && !questionId;
     const submittedDraftVersion =
-      awaitNativeReceipt && typeof request.draftVersion === "string"
+      !fromQueue && !questionId && typeof request.draftVersion === "string"
         ? request.draftVersion
         : undefined;
     const text = typeof request.text === "string" ? request.text : "";
@@ -1918,7 +1918,7 @@ export class ConversationApplicationService {
       throw new Error("Claude Code already saved that prompt.");
     this.assertStableClaudePermissions(conversation.id);
     const directCodexSend = trustedUi && conversation.provider === "codex";
-    const showPost =
+    const showPendingPost =
       trustedUi &&
       !fromQueue &&
       !questionId &&
@@ -1968,7 +1968,8 @@ export class ConversationApplicationService {
           { id: randomUUID(), text, images, skills, status: "sending" },
           request.writer as string | undefined,
           questionId,
-          showPost,
+          submittedDraftVersion,
+          showPendingPost,
         );
         if (steered) return steered;
       }
@@ -1995,7 +1996,9 @@ export class ConversationApplicationService {
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
-          ...(showPost && { post: this.createPost(conversation, messageId) }),
+          ...(showPendingPost && {
+            post: this.createPost(conversation, messageId),
+          }),
           ...(images.length ? { images } : {}),
           ...(skills.length ? { skills } : {}),
           status: "queued",
@@ -2017,14 +2020,14 @@ export class ConversationApplicationService {
     try {
       // Capture the submitted version after pending composer writes and before native startup.
       const draftVersion = !fromQueue
-        ? await this.store.serialize(() =>
-            awaitNativeReceipt
-              ? (submittedDraftVersion ??
-                this.store.workspace(conversation.workspaceId).chatDrafts?.[
-                  conversation.paneId
-                ]?.version ??
-                "")
-              : undefined,
+        ? await this.store.serialize(
+            () =>
+              submittedDraftVersion ??
+              (awaitNativeReceipt
+                ? (this.store.workspace(conversation.workspaceId).chatDrafts?.[
+                    conversation.paneId
+                  ]?.version ?? "")
+                : undefined),
           )
         : undefined;
       const adapter = await this.applyClaudePermissionPreference(
@@ -2040,15 +2043,25 @@ export class ConversationApplicationService {
         throw new Error("A turn is already active for this conversation");
       delete conversation.initialSelection;
       const userMessageId = randomUUID();
+      const canIdentifyCodexInput =
+        conversation.provider === "codex" &&
+        !(adapter instanceof DetachedProviderAdapter);
+      // A settled post may affect replay order only when the conversation owner
+      // can identify its native input independently of the prompt text.
+      const assignPost =
+        !questionId &&
+        (showPendingPost ||
+          canIdentifyCodexInput ||
+          conversation.provider === "claude");
       const post = fromQueue
         ? conversation.queuedMessages?.find(
             ({ id }) => id === request.queuedMessageId,
           )?.post
-        : showPost
+        : assignPost
           ? this.createPost(conversation, userMessageId)
           : undefined;
       const turnId = this.beginTurn(conversation, userMessageId);
-      conversation.messages.push({
+      const userMessage: ConversationMessage = {
         id:
           conversation.provider === "claude"
             ? `claude/live/${conversation.nativeId}/${userMessageId}`
@@ -2059,7 +2072,8 @@ export class ConversationApplicationService {
         ...(images.length ? { images } : {}),
         ...(post && { post }),
         order: post?.order ?? this.nextOrder(conversation),
-      });
+      };
+      conversation.messages.push(userMessage);
       conversation.error = undefined;
       conversation.acknowledgedCompletionRevision =
         conversation.completionRevision ?? 0;
@@ -2081,7 +2095,7 @@ export class ConversationApplicationService {
         };
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
-      } else if (post) {
+      } else if (showPendingPost || (fromQueue && post)) {
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
       } else {
@@ -2098,15 +2112,31 @@ export class ConversationApplicationService {
         adapter instanceof DetachedProviderAdapter &&
         conversation.provider === "codex" &&
         process.env[detachedMessengerFixture] === "1";
+      const identifyCodexPost = !!post && canIdentifyCodexInput;
       const turn = adapter.send(
         text,
         images,
         skills,
-        conversation.provider === "claude" || detachedFinalFixture
+        conversation.provider === "claude" ||
+          detachedFinalFixture ||
+          identifyCodexPost
           ? {
               id: userMessageId,
               ...(detachedFinalFixture && { turnId }),
+              ...(identifyCodexPost && {
+                identifyInput: (nativeTurnId: string, nativeItemId: string) => {
+                  if (
+                    !this.isCurrent(conversation) ||
+                    this.controllers.get(conversation.id) !== adapter ||
+                    !conversation.messages.includes(userMessage)
+                  )
+                    return;
+                  userMessage.nativeMessageId = `codex/${conversation.nativeId}/${nativeTurnId}/${nativeItemId}`;
+                  this.store.scheduleConversationCheckpoint(conversation.id);
+                },
+              }),
               accepted: () => {
+                if (identifyCodexPost) return;
                 nativeAccepted = true;
                 confirm?.();
                 this.scheduleQueue(conversation.id);
@@ -2213,18 +2243,13 @@ export class ConversationApplicationService {
     writer?: string,
   ): void {
     const version = message.steering?.draftVersion;
-    if (
-      !version ||
-      this.store.workspace(conversation.workspaceId).chatDrafts?.[
-        conversation.paneId
-      ]?.version !== version
-    )
-      return;
+    if (!version) return;
     this.clearSubmittedDraft(
       conversation,
       message.text,
       message.images ?? [],
       writer,
+      version,
     );
   }
 
@@ -2236,7 +2261,8 @@ export class ConversationApplicationService {
     message: QueuedMessage,
     writer?: string,
     questionId?: string,
-    showPost = false,
+    submittedDraftVersion?: string,
+    showPendingPost = false,
   ) {
     const isTargetActive = () =>
       this.currentTurn(conversation) === localTurnId &&
@@ -2260,12 +2286,14 @@ export class ConversationApplicationService {
           localTurnId,
           draftVersion: questionId
             ? undefined
-            : this.store.workspace(conversation.workspaceId).chatDrafts?.[
+            : (submittedDraftVersion ??
+              this.store.workspace(conversation.workspaceId).chatDrafts?.[
                 conversation.paneId
-              ]?.version,
+              ]?.version),
         };
 
-        if (showPost) message.post = this.createPost(conversation, message.id);
+        if (showPendingPost)
+          message.post = this.createPost(conversation, message.id);
         queue.push(message);
       });
       let status;
