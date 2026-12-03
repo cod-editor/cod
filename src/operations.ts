@@ -144,15 +144,13 @@ export class ApplicationOperations {
         : undefined,
       claudeApi,
       this.browserHost ? () => this.settings.claudePermissions : undefined,
-      this.browserHost || process.env.COD_TEST_MESSENGER === "1"
-        ? (workspace, path) =>
-            this.files.readImage({
-              op: "file.image",
-              workspace,
-              path,
-              workspaceOnly: true,
-            })
-        : undefined,
+      (workspace, path) =>
+        this.files.readImage({
+          op: "file.image",
+          workspace,
+          path,
+          workspaceOnly: true,
+        }),
       !!this.browserHost,
     );
     this.reviews = new ReviewApplicationService(this.store, this.conversations);

@@ -4972,7 +4972,7 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
     }
   });
 
-test("Paired host Messenger retains one scoped chart and one exact answer through lost reply and restart", async () => {
+test("Paired host Messenger retains one scoped chart and one exact answer through lost reply and restart", async ({}, info) => {
   test.skip(
     process.platform !== "linux",
     "The production workspace host runs on Linux",
@@ -5048,6 +5048,10 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     expect(record.nativeId).toBe(chat.nativeId);
     expect(record.question?.prompt).toBe(title);
     const unpairedWatch = await readUnpairedWatch(linux.socket);
+    expect(
+      unpairedWatch.conversations.find(({ id }) => id === chat.id)
+        ?.messengerMessages?.[0],
+    ).toEqual(record);
     expect(JSON.stringify(unpairedWatch)).not.toContain(imageBytes);
 
     await desktop.start();
@@ -5088,6 +5092,9 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
       0,
     );
 
+    await desktop.page.screenshot({
+      path: info.outputPath("paired-messenger-unpaired.png"),
+    });
     const key = path.join(desktop.temporary, "invented-messenger-key");
     execFileSync("/usr/bin/ssh-keygen", [
       "-q",
@@ -5098,8 +5105,9 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
       "-f",
       key,
     ]);
+    const signers = path.join(linux.data, "desktop-signers");
     await writeFile(
-      path.join(linux.data, "desktop-signers"),
+      signers,
       'cod-desktop namespaces="cod-review" ' +
         (await readFile(key + ".pub", "utf8")),
       { mode: 0o600 },
@@ -5132,6 +5140,13 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     await draft.fill("Keep the unrelated Linux composer draft.");
     const input = form.getByRole("textbox", { name: "Your answer" });
     await input.fill(answerText);
+    await expect(input).toBeFocused();
+    await expect(
+      form.getByRole("button", { name: "Send answer" }),
+    ).toBeVisible();
+    await desktop.page.screenshot({
+      path: info.outputPath("paired-messenger-question.png"),
+    });
     await writeFile(replyFile, "conversation.messenger-answer");
     await input.press("Enter");
     await expect
@@ -5202,6 +5217,15 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     ]);
     expect(await linux.prompts()).toHaveLength(1);
     expect(await desktop.prompts()).toHaveLength(0);
+    await desktop.page.screenshot({
+      path: info.outputPath("paired-messenger-recovered.png"),
+    });
+
+    await unlink(signers);
+    await expect(invoke(image)).rejects.toThrow(/access was revoked/);
+    await expect(
+      reopened.getByRole("img", { name: "Paired chart" }),
+    ).toHaveCount(0);
   } finally {
     await desktop.cleanup();
     await stop();
