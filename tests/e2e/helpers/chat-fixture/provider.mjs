@@ -960,7 +960,10 @@ function receive(message, external = false) {
         },
       });
       const final = await messengerCall(nativeId, id, {
-        text: `Invented chart ${name}\n\n![Invented ${name} chart](${name}.png)`,
+        text:
+          name === "second" && configuration().detachedMediaPlainSecond
+            ? "Invented text-only second final"
+            : `Invented chart ${name}\n\n![Invented ${name} chart](${name}.png)`,
         final: true,
       });
       record("detached-media-series-final", {

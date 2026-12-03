@@ -147,7 +147,9 @@ export class MessengerLedger {
     generation: string,
     receipt: DetachedFinalReceipt,
   ): boolean {
-    const turn = conversation.turns?.find(({ id }) => id === receipt.turnId);
+    const turns = conversation.turns ?? [];
+    const turnIndex = turns.findIndex(({ id }) => id === receipt.turnId);
+    const turn = turns[turnIndex];
     if (
       receipt.state !== "completed" ||
       receipt.conversationId !== conversation.id ||
@@ -170,13 +172,27 @@ export class MessengerLedger {
         previous.coveredInputId === receipt.inputId &&
         previous.text === input.text
       );
+    let order = nextConversationOrder(conversation);
+    if (receipt.media && turnIndex < turns.length - 1) {
+      const laterTurns = new Set(
+        turns.slice(turnIndex + 1).map(({ id }) => id),
+      );
+      // A recovered final still belongs before the user starts a later turn.
+      for (const message of conversation.messages)
+        if (
+          message.role === "user" &&
+          message.turnId &&
+          laterTurns.has(message.turnId)
+        )
+          order = Math.min(order, message.order - 0.5);
+    }
     messages.push({
       id: receipt.messageId,
       nativeId: receipt.nativeId,
       callId: receipt.callId,
       turnId: turn.id,
       coveredInputId: receipt.inputId,
-      order: nextConversationOrder(conversation),
+      order,
       postedAt: receipt.postedAt,
       ...input,
     });

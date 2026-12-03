@@ -102,6 +102,8 @@ export interface ConversationViewPort {
   ): void;
 }
 const queuedApprovalPending = new Error("A Claude Code approval is pending");
+const detachedMediaRecoveryError =
+  "Cod could not save the detached response. Reopen Cod to recover it.";
 
 export class ConversationApplicationService {
   private controllers = new Map<string, ProviderAdapter>();
@@ -4265,9 +4267,12 @@ export class ConversationApplicationService {
                     this.externalTurns.delete(conversation.id);
                     conversation.status = waitingMedia ? "failed" : "ready";
                     if (waitingMedia)
-                      conversation.error =
-                        "Cod could not save the detached response. Reopen Cod to recover it.";
-                    else if (receipt?.media) delete conversation.error;
+                      conversation.error = detachedMediaRecoveryError;
+                    else if (
+                      receipt?.media ||
+                      conversation.error === detachedMediaRecoveryError
+                    )
+                      delete conversation.error;
                     this.store.schedulePersist(true);
                     return;
                   }
