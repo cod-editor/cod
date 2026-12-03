@@ -50,7 +50,11 @@ export class ApplicationStateStore {
   private queue: Promise<unknown> = Promise.resolve();
   private pendingDrafts = new Map<
     string,
-    { mutation: () => unknown | Promise<unknown>; promise: Promise<unknown> }
+    {
+      mutation: () => unknown | Promise<unknown>;
+      promise: Promise<unknown>;
+      finishCoalescing(): void;
+    }
   >();
   private timer?: NodeJS.Timeout;
   private conversationCheckpoint?: NodeJS.Timeout;
@@ -440,6 +444,8 @@ export class ApplicationStateStore {
   }
   /** A change confined to open workspace layout cannot mutate closed archives. */
   changeLayout<T>(mutation: () => T): Promise<T> {
+    // Keep the draft write first without delaying selection for more edits.
+    for (const draft of this.pendingDrafts.values()) draft.finishCoalescing();
     return this.serialize(() => this.commitChange(mutation, {}, true));
   }
   /** Coalesce only consecutive trusted text edits, never across another operation. */
@@ -452,9 +458,19 @@ export class ApplicationStateStore {
       pending.mutation = mutation;
       return pending.promise;
     }
-    const entry = { mutation, promise: Promise.resolve() as Promise<unknown> };
+    let finishCoalescing!: () => void;
+    const coalesced = new Promise<void>((resolve) => {
+      finishCoalescing = resolve;
+    });
+    const entry = {
+      mutation,
+      promise: Promise.resolve() as Promise<unknown>,
+      finishCoalescing,
+    };
     entry.promise = this.serialize(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      const timer = setTimeout(finishCoalescing, 150);
+      await coalesced;
+      clearTimeout(timer);
       if (this.pendingDrafts.get(key) === entry) this.pendingDrafts.delete(key);
       return this.commitDraft(entry.mutation);
     });
