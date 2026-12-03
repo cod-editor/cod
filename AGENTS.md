@@ -11,6 +11,8 @@
 
 - Use [GitHub Issues](https://github.com/cod-editor/cod/issues) for the queue. Search for an existing issue, write observable acceptance, and apply `in-progress` before implementation. Prioritize new defects at the next safe checkpoint. Use separate worktrees for independent work. Link the PR and close only after delivery.
 - Public issues and PRs use invented data. Keep real profiles, raw logs, screenshots, transcripts and paths in ignored local artifacts. Stage specific files. Commit coherent changes and merge through a PR after required checks.
+- Include a user-facing entry under **Unreleased** in `CHANGELOG.md` in the same PR as each user-visible change. For internal-only changes, explicitly mark release notes as **N/A** in the PR handoff.
+- Before tagging a release, rename **Unreleased** to the exact version without the `v` prefix. Start with a short summary, group improvements and fixes when helpful, link to the relevant pull requests, and call out any action required from users.
 - Check `npm run check`, `npm run build` and `npm run test:unit` before pushing. Verify changed and neighboring behavior in [isolated Electron](.agents/skills/cod-verify/SKILL.md). Never open test windows on the user's active desktop or disable Chromium's sandbox. Run long macOS jobs with `caffeinate -dimsu`.
 - For visual changes open the candidate screenshot in the reported state and inspect the whole row or column at readable size. Check baselines, icon centers, gaps and focus. Record the visual review separately from geometry assertions.
 - Keep local `master` clean. After a checked merge, fast-forward only a clean `master`. Use `npm run --silent delivery:status` to distinguish source, build and running app.
