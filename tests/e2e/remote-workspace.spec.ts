@@ -5073,21 +5073,44 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
         (await readFile(key + ".pub", "utf8")),
       { mode: 0o600 },
     );
-    await desktop.start();
-    await installWorkspaceRelay(desktop);
+    const connect = async (publicKey?: string) => {
+      await desktop.start();
+      await installWorkspaceRelay(desktop);
+      await connectWorkspace(desktop, linux.socket, publicKey);
+    };
+    await connect();
+    const invoke = (request: Parameters<typeof window.cod.invoke>[0]) =>
+      desktop.page.evaluate(
+        (operation) => window.cod.invoke(operation),
+        request,
+      );
+    await expect(
+      invoke({
+        op: "conversation.messenger-answer",
+        id: chat.id,
+        messageId: "invented-missing-question",
+        answer: { kind: "text", text: answer },
+      }),
+    ).rejects.toThrow(/Pair this desktop/);
+    await expect(
+      invoke({
+        op: "conversation.messenger-image",
+        id: chat.id,
+        message: "invented-missing-message",
+        image: "invented-missing-image",
+      }),
+    ).rejects.toThrow(/Pair this desktop/);
     await connectWorkspace(desktop, linux.socket, key + ".pub");
-    const pane = desktop.pane(chat.paneId);
-    const composer = pane.getByRole("textbox", {
-      name: "Message",
-      exact: true,
-    });
-    const submit = () => composer.press(`${modifier}+Enter`);
-    await composer.fill(prompt);
+    const pane = () => desktop.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const submit = () => composer().press(`${modifier}+Enter`);
+    await composer().fill(prompt);
     await submit();
-    await expect(pane).toContainText(
+    await expect(pane()).toContainText(
       "Review and trust the Cod messaging Stop hook in Codex.",
     );
-    await expect(composer).toHaveValue(prompt);
+    await expect(composer()).toHaveValue(prompt);
     expect(await linux.prompts()).toHaveLength(1);
     expect((await inspect(chat.id)).turns ?? []).toHaveLength(0);
 
@@ -5096,28 +5119,39 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
       Buffer.concat([bytes, Buffer.from("\n// Invented changed runner\n")]),
     );
     await submit();
-    await expect(pane).toContainText(
+    await expect(pane()).toContainText(
       "Review the managed Codex integration to make the messaging Stop hook available.",
     );
-    await expect(composer).toHaveValue(prompt);
+    await expect(composer()).toHaveValue(prompt);
     expect(await linux.prompts()).toHaveLength(1);
     await writeFile(runner, bytes);
 
+    await expect
+      .poll(
+        async () =>
+          (await linux.cli<AppState>("state")).workspaces.find(
+            ({ id }) => id === workspace,
+          )?.chatDrafts?.[chat.paneId]?.text,
+      )
+      .toBe(prompt);
+    await desktop.stop();
     await configure("trusted");
+    await connect(key + ".pub");
+    await expect(composer()).toHaveValue(prompt);
     await submit();
-    const question = pane.getByRole("form", { name: title });
+    const question = pane().getByRole("form", { name: title });
     await expect(
-      pane.getByRole("img", { name: "Hosted chart" }),
+      pane().getByRole("img", { name: "Hosted chart" }),
     ).toHaveAttribute("src", `data:image/png;base64,${image}`);
     const field = question.getByRole("textbox", { name: "Your answer" });
     await field.fill(answer);
     await field.press("Enter");
     await expect(question).toContainText(answer);
-    await expect(pane).toContainText(final);
-    await expect(pane).not.toContainText(
+    await expect(pane()).toContainText(final);
+    await expect(pane()).not.toContainText(
       "Ordinary provider narration after answering",
     );
-    await expect(composer).toHaveValue("");
+    await expect(composer()).toHaveValue("");
     await expect
       .poll(async () => (await inspect(chat.id)).status)
       .toBe("ready");

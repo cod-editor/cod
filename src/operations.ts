@@ -151,7 +151,7 @@ export class ApplicationOperations {
           path,
           workspaceOnly: true,
         }),
-      !!this.browserHost,
+      this.browserHost ? "desktop" : "workspace-host",
     );
     this.reviews = new ReviewApplicationService(this.store, this.conversations);
     this.workspaces = new WorkspaceApplicationService(

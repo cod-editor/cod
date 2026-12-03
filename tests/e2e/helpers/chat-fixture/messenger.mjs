@@ -4,20 +4,22 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 
 export function messengerStop(sessionId, turnId, active, installed = false) {
-  const manifest = installed
-    ? JSON.parse(
-        readFileSync(
-          path.join(process.env.CODEX_HOME, "cod-integration/manifest.json"),
-          "utf8",
-        ),
-      )
-    : undefined;
-  const command = manifest?.stopCommand;
-  if (installed && typeof command !== "string")
-    throw new Error("Missing installed fixture Stop command");
+  const node = process.env.COD_NODE_PATH;
+  let command;
+  if (installed) {
+    const directory = path.join(process.env.CODEX_HOME, "cod-integration");
+    const manifest = JSON.parse(
+      readFileSync(path.join(directory, "manifest.json"), "utf8"),
+    );
+    const quote = (part) => "'" + part.replaceAll("'", "'\\''") + "'";
+    const runner = quote(path.join(directory, "status-hook.mjs"));
+    command = `ELECTRON_RUN_AS_NODE=1 ${quote(node)} ${runner} 'codex' messenger-stop-v1`;
+    if (manifest.stopCommand !== command)
+      throw new Error("Installed fixture Stop command does not match");
+  }
   return JSON.parse(
     execFileSync(
-      installed ? "/bin/sh" : process.env.COD_NODE_PATH,
+      installed ? "/bin/sh" : node,
       installed
         ? ["-c", command]
         : [process.env.COD_CLI_PATH, "--cod-messenger-stop"],
