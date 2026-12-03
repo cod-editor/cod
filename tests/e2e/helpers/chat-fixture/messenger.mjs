@@ -1,11 +1,28 @@
 import { execFileSync, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { createInterface } from "node:readline";
 
-export function messengerStop(sessionId, turnId, active) {
+export function messengerStop(sessionId, turnId, active, installed = false) {
+  const node = process.env.COD_NODE_PATH;
+  let command;
+  if (installed) {
+    const directory = path.join(process.env.CODEX_HOME, "cod-integration");
+    const manifest = JSON.parse(
+      readFileSync(path.join(directory, "manifest.json"), "utf8"),
+    );
+    const quote = (part) => "'" + part.replaceAll("'", "'\\''") + "'";
+    const runner = quote(path.join(directory, "status-hook.mjs"));
+    command = `ELECTRON_RUN_AS_NODE=1 ${quote(node)} ${runner} 'codex' messenger-stop-v1`;
+    if (manifest.stopCommand !== command)
+      throw new Error("Installed fixture Stop command does not match");
+  }
   return JSON.parse(
     execFileSync(
-      process.env.COD_NODE_PATH,
-      [process.env.COD_CLI_PATH, "--cod-messenger-stop"],
+      installed ? "/bin/sh" : node,
+      installed
+        ? ["-c", command]
+        : [process.env.COD_CLI_PATH, "--cod-messenger-stop"],
       {
         timeout: 5000,
         encoding: "utf8",
