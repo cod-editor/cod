@@ -583,9 +583,18 @@ export class ConversationApplicationService {
     if (!this.externalTurns.has(id)) this.activeTurns.delete(id);
     this.scheduleQueue(id);
   }
+  private async ensureMessengerReady(adapter: ProviderAdapter): Promise<void> {
+    const status = adapter.messengerToolStatus;
+    try {
+      await adapter.ensureMessengerReady?.();
+    } finally {
+      if (adapter.messengerToolStatus !== status) this.store.notify();
+    }
+  }
+
   async ensureReady(conversation: ConversationState): Promise<void> {
     const adapter = await this.ensureController(conversation);
-    await adapter.ensureMessengerReady?.();
+    await this.ensureMessengerReady(adapter);
     this.assertCurrent(conversation);
   }
   private assertReservedDispatch(
@@ -2214,7 +2223,7 @@ export class ConversationApplicationService {
         await this.ensureController(conversation),
         trustedUi && !fromQueue && !questionId,
       );
-      await adapter.ensureMessengerReady?.();
+      await this.ensureMessengerReady(adapter);
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
       if (fromQueue && conversation.pendingPermissions.length)

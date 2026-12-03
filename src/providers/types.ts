@@ -186,11 +186,13 @@ export interface SteeringInput {
 
 export type DiscoveryScope = "directory" | "all";
 
+export type MessengerToolStatus = "ready" | "unavailable" | "setup-required";
+
 export interface ProviderAdapter {
   readonly provider: ProviderId;
   readonly nativeId: string | null;
   readonly capabilities: ProviderCapabilities;
-  readonly messengerToolStatus?: "ready" | "unavailable";
+  readonly messengerToolStatus?: MessengerToolStatus;
   ensureMessengerReady?(): Promise<void>;
   subscribe(listener: (event: ProviderEvent) => void): () => void;
   create(): Promise<Conversation>;

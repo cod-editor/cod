@@ -91,7 +91,7 @@ async function installManagedTestCodex(profile: string) {
   }, profile);
 }
 
-test("Managed Codex Messenger requires the owned native Stop before admitting a draft", async () => {
+test("Managed Codex Messenger requires the owned native Stop before admitting a draft", async ({}, info) => {
   await shell.stop();
   const profile = path.join(shell.temporary, "managed-codex-profile");
   await mkdir(profile);
@@ -136,6 +136,11 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   await expect(composer()).toHaveValue(draft);
   expect((await state()).turns).toHaveLength(1);
   expect(await shell.prompts()).toHaveLength(1);
+  const review = pane().getByRole("button", {
+    name: "Review integration",
+    exact: true,
+  });
+  await expect(review).toHaveCount(0);
 
   const runner = path.join(profile, "cod-integration/status-hook.mjs");
   const bytes = await readFile(runner);
@@ -147,6 +152,27 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   await expect(pane()).toContainText(
     "Review the managed Codex integration to make the messaging Stop hook available.",
   );
+  await expect(composer()).toHaveValue(draft);
+  expect(await shell.prompts()).toHaveLength(1);
+  await expect(review).toBeVisible();
+  await composer().press("Shift+Tab");
+  await expect(review).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("managed-codex-review-integration.png"),
+  });
+  await shell.page.setViewportSize({ width: 640, height: 800 });
+  await expect(review).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("managed-codex-review-integration-narrow.png"),
+  });
+  await review.press("Enter");
+  const dialog = shell.page.getByRole("dialog", {
+    name: "Install agent integration",
+  });
+  await expect(
+    dialog.getByRole("textbox", { name: "Agent profile directory" }),
+  ).toHaveValue(profile);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(composer()).toHaveValue(draft);
   expect(await shell.prompts()).toHaveLength(1);
   await writeFile(runner, bytes);

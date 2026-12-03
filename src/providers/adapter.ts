@@ -34,6 +34,7 @@ import type {
   DiscoveryScope,
   PermissionOption,
   ProviderAdapter,
+  MessengerToolStatus,
   ProviderCapabilities,
   ProviderEvent,
   ProviderId,
@@ -69,7 +70,7 @@ interface ActiveTurn {
 }
 
 export class NativeAdapter implements ProviderAdapter {
-  messengerToolStatus?: "ready" | "unavailable";
+  messengerToolStatus?: MessengerToolStatus;
   readonly provider: ProviderId;
   readonly capabilities: ProviderCapabilities;
   private options: AdapterOptions;
@@ -677,7 +678,8 @@ export class NativeAdapter implements ProviderAdapter {
       this.messengerToolStatus = "ready";
       return;
     }
-    this.messengerToolStatus = "unavailable";
+    this.messengerToolStatus =
+      readiness === "stop-unavailable" ? "setup-required" : "unavailable";
     if (readiness === "stop-untrusted")
       throw new Error(
         "Review and trust the Cod messaging Stop hook in Codex. Your message was not sent.",

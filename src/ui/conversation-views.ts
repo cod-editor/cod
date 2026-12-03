@@ -1870,7 +1870,16 @@ export function createConversationViews({
     groupTurnActivity(transcript);
     const remoteHost = getState().remoteWorkspace;
     const remote = remoteHost?.ids.includes(conversation.workspaceId);
-    const setup = remote ? null : integration.offer(conversation.provider);
+    const needsCodexSetup =
+      !remote &&
+      !conversation.handoffTerminalId &&
+      !conversation.transfer &&
+      conversation.provider === "codex" &&
+      conversation.messengerToolStatus === "setup-required";
+    const setup =
+      remote || needsCodexSetup
+        ? null
+        : integration.offer(conversation.provider);
     if (setup && !conversation.messages.length && !conversation.error)
       transcript.append(setup);
     body.append(transcript);
@@ -1922,9 +1931,11 @@ export function createConversationViews({
         ? `Provider failed${remote ? ` on "${remoteHost?.alias}"` : ""}: ${conversation.error}`
         : conversation.status === "starting"
           ? `Starting ${providerLabel(conversation.provider)}...`
-          : conversation.messengerToolStatus === "unavailable"
-            ? "Cod messaging is unavailable."
-            : "");
+          : needsCodexSetup
+            ? "Codex messaging setup needs review."
+            : conversation.messengerToolStatus === "unavailable"
+              ? "Cod messaging is unavailable."
+              : "");
     if (conversation.handoffTerminalId)
       currentStatus.textContent =
         "Open in the CLI terminal. Exit the CLI before returning to chat.";
@@ -1946,6 +1957,16 @@ export function createConversationViews({
           }),
         ),
       );
+    }
+    if (needsCodexSetup && !unconfirmed) {
+      currentStatus.classList.add("conversation-status-with-action");
+      const message = document.createElement("span");
+      message.textContent = currentStatus.textContent;
+      const review = paneButton("Review integration", async () =>
+        integration.open("codex"),
+      );
+      review.dataset.focusKey = "conversation-review-integration";
+      currentStatus.replaceChildren(message, review);
     }
     currentStatus.hidden = !currentStatus.textContent;
     body.append(currentStatus);
