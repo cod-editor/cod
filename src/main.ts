@@ -1519,11 +1519,12 @@ async function start(): Promise<void> {
       ) {
         throw new Error("Operation rejected from an untrusted renderer");
       }
-      if (request.op === "conversation.messenger-image") {
+      if (
+        request.op === "conversation.send" ||
+        request.op === "conversation.messenger-answer" ||
+        request.op === "conversation.messenger-image"
+      )
         requireShellRenderer(event);
-        return operations.dispatch(request, true);
-      }
-      if (request.op === "conversation.send") requireShellRenderer(event);
       const tracked = request.op === "pane.close";
       const started = Date.now();
       if (tracked) runtimeJournal?.record("close-tab-request");

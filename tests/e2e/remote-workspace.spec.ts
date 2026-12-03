@@ -5041,7 +5041,10 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     await expect
       .poll(async () => (await inspect(chat.id)).messengerMessages?.length)
       .toBe(1);
-    const record = (await inspect(chat.id)).messengerMessages![0];
+    const admitted = await inspect(chat.id);
+    const acceptedInputId = admitted.turns?.at(-1)?.acceptedInputId;
+    expect(acceptedInputId).toEqual(expect.any(String));
+    const record = admitted.messengerMessages![0];
     expect(record.nativeId).toBe(chat.nativeId);
     expect(record.question?.prompt).toBe(title);
     const unpairedWatch = await readUnpairedWatch(linux.socket);
@@ -5062,9 +5065,10 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     await expect(
       form.getByRole("button", { name: "Send answer" }),
     ).toBeDisabled();
-    await expect(invoke(answer)).rejects.toThrow(
-      /Pair this desktop|unavailable/,
+    await expect(form.getByRole("status")).toHaveText(
+      "Pair this desktop to answer this question.",
     );
+    await expect(invoke(answer)).rejects.toThrow(/Pair this desktop/);
     expect(
       (await inspect(chat.id)).messengerMessages![0].answer,
     ).toBeUndefined();
@@ -5142,14 +5146,24 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     await desktop.command("Reconnect to Linux workspace");
     await expect(form).toContainText(`Your answer — ${answerText}`);
     await expect(draft).toHaveValue("Keep the unrelated Linux composer draft.");
+    expect(await invoke(answer)).toMatchObject({
+      id: record.id,
+      answer: { value: answer.answer, delivery: "delivered" },
+    });
     await expect(
       invoke({ ...answer, answer: { kind: "text", text: "Different answer" } }),
     ).rejects.toThrow(/An answer was already saved/);
 
     await unlink(chart);
+    await desktop.stop();
     await stop();
     await start();
-    await desktop.command("Reconnect to Linux workspace");
+    expect(JSON.stringify(await readUnpairedWatch(linux.socket))).not.toContain(
+      imageBytes,
+    );
+    await desktop.start();
+    await installWorkspaceRelay(desktop, replyFile);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
     await expect(form).toContainText(`Your answer — ${answerText}`);
     await expect(thumbnail).toHaveAttribute(
       "src",
@@ -5158,6 +5172,9 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     await expect(draft).toHaveValue("Keep the unrelated Linux composer draft.");
     const recovered = await inspect(chat.id);
     expect(recovered.nativeId).toBe(chat.nativeId);
+    expect(recovered.turns?.map((turn) => turn.acceptedInputId)).toEqual([
+      acceptedInputId,
+    ]);
     expect(recovered.messengerMessages).toEqual([
       {
         ...record,

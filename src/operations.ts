@@ -144,7 +144,7 @@ export class ApplicationOperations {
         : undefined,
       claudeApi,
       this.browserHost ? () => this.settings.claudePermissions : undefined,
-      this.browserHost
+      this.browserHost || process.env.COD_TEST_MESSENGER === "1"
         ? (workspace, path) =>
             this.files.readImage({
               op: "file.image",
