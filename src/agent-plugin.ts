@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import {
-  readFile,
   writeFile,
   mkdir,
   lstat,
@@ -19,6 +18,7 @@ import {
   hash,
   managedStopCommand,
   read,
+  readIntegrationAsset,
   runnerCommand,
   safeAncestors,
   type Manifest,
@@ -297,7 +297,6 @@ async function planIntegration(
       },
     };
 
-  const root = options.bundleRoot ?? path.resolve(__dirname, "..");
   await safeAncestors(directory);
   const manifestPath = path.join(directory, "manifest.json");
   const previousText = await read(manifestPath);
@@ -313,14 +312,13 @@ async function planIntegration(
   // Codex reviews the new Stop declaration separately from the status hooks.
   const stopCommand =
     options.provider === "codex" ? managedStopCommand(command) : undefined;
-  const runner = await readFile(
-    path.join(root, "plugins/cod/hooks/status-hook.mjs"),
-    "utf8",
-  );
-  const skill = await readFile(
-    path.join(root, "plugins/cod/skills/cod/SKILL.md"),
-    "utf8",
-  );
+  const [runner, skill] = await Promise.all([
+    readIntegrationAsset(
+      "plugins/cod/hooks/status-hook.mjs",
+      options.bundleRoot,
+    ),
+    readIntegrationAsset("plugins/cod/skills/cod/SKILL.md", options.bundleRoot),
+  ]);
   const payloads: Record<string, string> = {
     "status-hook.mjs": runner,
     "SKILL.md": skill,
