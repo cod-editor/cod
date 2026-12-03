@@ -1,0 +1,93 @@
+import { createHash } from "node:crypto";
+import { lstat, readFile } from "node:fs/promises";
+import path from "node:path";
+
+export const hash = (contents: string | Buffer) =>
+  createHash("sha256").update(contents).digest("hex");
+const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
+export const runnerCommand = (
+  provider: string,
+  nodePath: string,
+  runnerPath: string,
+) =>
+  `ELECTRON_RUN_AS_NODE=1 ${quote(nodePath)} ${quote(runnerPath)} ${quote(provider)}`;
+export const managedStopCommand = (command: string) =>
+  `${command} messenger-stop-v1`;
+export async function read(file: string): Promise<string | null> {
+  try {
+    if ((await lstat(file)).isSymbolicLink())
+      throw new Error(`Refusing symlink: ${file}`);
+    return await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+export async function safeAncestors(file: string) {
+  let current = path.resolve(file);
+  while (current !== path.dirname(current)) {
+    try {
+      if ((await lstat(current)).isSymbolicLink())
+        throw new Error(`Refusing symlink: ${current}`);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    current = path.dirname(current);
+  }
+}
+export type Manifest = {
+  hashes: Record<string, string>;
+  command: string;
+  stopCommand?: string;
+  block?: string;
+  linkedCommands?: string[];
+};
+
+export async function inspectManagedCodexMessaging(options: {
+  profilePath: string;
+  bundleRoot?: string;
+  nodePath?: string;
+}): Promise<{
+  managed: boolean;
+  stop?: { sourcePath: string; command: string };
+}> {
+  if (!path.isAbsolute(options.profilePath)) return { managed: false };
+  const profile = path.resolve(options.profilePath);
+  const directory = path.join(profile, "cod-integration");
+  const runnerPath = path.join(directory, "status-hook.mjs");
+  const root = options.bundleRoot ?? path.resolve(__dirname, "..");
+  const command = runnerCommand(
+    "codex",
+    options.nodePath ?? process.execPath,
+    runnerPath,
+  );
+  const stop = managedStopCommand(command);
+  let managed = false;
+  try {
+    await safeAncestors(directory);
+    const manifest: Manifest | null = JSON.parse(
+      (await read(path.join(directory, "manifest.json"))) ?? "null",
+    );
+    managed =
+      typeof manifest?.stopCommand === "string" &&
+      manifest.stopCommand.endsWith(" messenger-stop-v1");
+    if (!managed) return { managed };
+    const [installedRunner, bundledRunner] = await Promise.all([
+      read(runnerPath),
+      readFile(path.join(root, "plugins/cod/hooks/status-hook.mjs"), "utf8"),
+    ]);
+    if (
+      installedRunner === bundledRunner &&
+      manifest?.command === command &&
+      manifest.stopCommand === stop &&
+      manifest.hashes?.["status-hook.mjs"] === hash(bundledRunner)
+    )
+      return {
+        managed,
+        stop: { sourcePath: path.join(profile, "hooks.json"), command: stop },
+      };
+  } catch {
+    // Managed files that are missing, malformed, or substituted are not usable.
+  }
+  return { managed };
+}

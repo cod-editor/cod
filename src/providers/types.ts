@@ -109,6 +109,9 @@ export type ProviderEvent = {
   | { type: "diagnostic"; message: string }
 );
 export interface AdapterOptions {
+  readCodexStop?: () => Promise<
+    import("./codex-messenger-readiness").ManagedCodexStop | undefined
+  >;
   directClaudeMessenger?: boolean;
   messengerMcp?: import("../messenger").MessengerMcpConfig;
   messengerStop?: (
@@ -187,6 +190,7 @@ export interface ProviderAdapter {
   readonly nativeId: string | null;
   readonly capabilities: ProviderCapabilities;
   readonly messengerToolStatus?: "ready" | "unavailable";
+  ensureMessengerReady?(): Promise<void>;
   subscribe(listener: (event: ProviderEvent) => void): () => void;
   create(): Promise<Conversation>;
   resume(nativeId: string): Promise<Conversation>;

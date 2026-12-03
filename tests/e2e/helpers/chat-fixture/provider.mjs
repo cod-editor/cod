@@ -299,6 +299,108 @@ function receive(message, external = false) {
     }, configuration().optionDelayMs ?? 0);
     return;
   }
+  const managedTrust =
+    provider === "codex" &&
+    nativeId &&
+    ["config/read", "mcpServerStatus/list", "hooks/list"].includes(
+      message.method,
+    ) &&
+    configuration().managedMessengerTrust;
+  if (managedTrust) {
+    if (message.method === "config/read") {
+      const prefix = "mcp_servers.cod_messenger.";
+      const settings = new Map(
+        process.argv
+          .filter(
+            (argument, index) =>
+              process.argv[index - 1] === "-c" && argument.startsWith(prefix),
+          )
+          .map((argument) => {
+            const end = argument.indexOf("=");
+            return [
+              argument.slice(prefix.length, end),
+              JSON.parse(argument.slice(end + 1)),
+            ];
+          }),
+      );
+      reply(message, {
+        config: {
+          mcp_servers: {
+            cod_messenger: {
+              command: settings.get("command"),
+              args: settings.get("args"),
+              env_vars: settings.get("env_vars"),
+              env: {
+                ELECTRON_RUN_AS_NODE: settings.get("env.ELECTRON_RUN_AS_NODE"),
+                COD_SOCKET_PATH: settings.get("env.COD_SOCKET_PATH"),
+              },
+              enabled_tools: settings.get("enabled_tools"),
+              tools: {
+                send_message: {
+                  approval_mode: settings.get(
+                    "tools.send_message.approval_mode",
+                  ),
+                },
+              },
+            },
+          },
+        },
+      });
+      return;
+    }
+    if (message.method === "mcpServerStatus/list") {
+      reply(message, {
+        data:
+          params.threadId === nativeId
+            ? [
+                {
+                  name: "cod_messenger",
+                  runtimeStatus: "connected",
+                  environmentId: null,
+                  pluginId: null,
+                  httpOrigin: null,
+                  tools: { send_message: { name: "send_message" } },
+                },
+              ]
+            : [],
+      });
+      return;
+    }
+    if (message.method === "hooks/list") {
+      const profile = process.env.CODEX_HOME;
+      const manifest = JSON.parse(
+        readFileSync(
+          path.join(profile, "cod-integration/manifest.json"),
+          "utf8",
+        ),
+      );
+      reply(message, {
+        data:
+          params.threadId === nativeId
+            ? [
+                {
+                  cwd: process.cwd(),
+                  errors: [],
+                  hooks: [
+                    {
+                      eventName: "stop",
+                      handlerType: "command",
+                      command: manifest.stopCommand,
+                      sourcePath: path.join(profile, "hooks.json"),
+                      matcher: null,
+                      async: false,
+                      enabled: true,
+                      trustStatus: managedTrust,
+                      currentHash: "sha256:" + "a".repeat(64),
+                    },
+                  ],
+                },
+              ]
+            : [],
+      });
+      return;
+    }
+  }
   if (
     message.method === "config/read" &&
     !nativeId &&

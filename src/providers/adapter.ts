@@ -1,4 +1,5 @@
 import { codexQuestions, questionAnswers } from "../codex-questions.ts";
+import { messengerGuidance, messengerServerName } from "../messenger.ts";
 import { codexHistoryTurns } from "../conversation-history.ts";
 import {
   codexHistoryPage,
@@ -7,6 +8,11 @@ import {
 } from "./codex-history.ts";
 import { CodexBackground } from "./codex-background.ts";
 import { listCodexChildren } from "./codex-children.ts";
+import {
+  codexMessengerReadiness,
+  type ManagedCodexStop,
+  type CodexMessengerReadiness,
+} from "./codex-messenger-readiness.ts";
 import { NativeInspection, type InspectionSection } from "./inspection.ts";
 import { ProviderOptionError } from "./option-error.ts";
 import { NativeSelection, readCodexDraftOptions } from "./selection.ts";
@@ -63,6 +69,7 @@ interface ActiveTurn {
 }
 
 export class NativeAdapter implements ProviderAdapter {
+  messengerToolStatus?: "ready" | "unavailable";
   readonly provider: ProviderId;
   readonly capabilities: ProviderCapabilities;
   private options: AdapterOptions;
@@ -622,6 +629,83 @@ export class NativeAdapter implements ProviderAdapter {
       return this.active?.cancelRequested ? undefined : this.active?.id;
   }
 
+  async checkCodexMessengerReadiness(
+    stop: ManagedCodexStop,
+  ): Promise<CodexMessengerReadiness> {
+    const { rpc, id } = this;
+    const mcp = this.options.messengerMcp;
+    if (this.provider !== "codex" || !mcp || !rpc || !id)
+      return "tool-unavailable";
+    const cwd = this.cwd;
+    const [config, inventory, hooks] = await Promise.all([
+      rpc
+        .request(
+          "config/read",
+          { cwd, includeLayers: false },
+          2_000,
+          "read-only",
+        )
+        .catch(() => undefined),
+      rpc
+        .request(
+          "mcpServerStatus/list",
+          {
+            threadId: id,
+            serverName: messengerServerName,
+            detail: "toolsAndAuthOnly",
+          },
+          2_000,
+          "read-only",
+        )
+        .catch(() => undefined),
+      rpc
+        .request("hooks/list", { threadId: id }, 2_000, "read-only")
+        .catch(() => undefined),
+    ]);
+    if (this.rpc !== rpc || this.id !== id || this.cwd !== cwd || this.closed)
+      return "tool-unavailable";
+    return codexMessengerReadiness(config, inventory, hooks, cwd, mcp, stop);
+  }
+
+  async ensureMessengerReady(): Promise<void> {
+    if (!this.options.readCodexStop) return;
+    const stop = await this.options.readCodexStop();
+    const readiness = stop
+      ? await this.checkCodexMessengerReadiness(stop)
+      : "stop-unavailable";
+    if (readiness === "ready") {
+      this.messengerToolStatus = "ready";
+      return;
+    }
+    this.messengerToolStatus = "unavailable";
+    if (readiness === "stop-untrusted")
+      throw new Error(
+        "Review and trust the Cod messaging Stop hook in Codex. Your message was not sent.",
+      );
+    if (readiness === "stop-unavailable")
+      throw new Error(
+        "Review the managed Codex integration to make the messaging Stop hook available. Your message was not sent.",
+      );
+    throw new Error(
+      "Codex could not connect to Cod messaging. Your message was not sent. Retry when the connection is available.",
+    );
+  }
+
+  private codexGuidanceContext() {
+    if (!this.options.readCodexStop) return {};
+    return {
+      additionalContext:
+        this.messengerToolStatus === "ready"
+          ? {
+              "cod-messenger": {
+                kind: "application",
+                value: messengerGuidance,
+              },
+            }
+          : {},
+    };
+  }
+
   async steer(
     { text, images = [], skills = [] }: SteeringInput,
     expectedTurnId: string,
@@ -645,6 +729,7 @@ export class NativeAdapter implements ProviderAdapter {
             expectedTurnId,
             clientUserMessageId: clientId,
             input: this.codexInput(text, images, resolvedSkills),
+            ...this.codexGuidanceContext(),
           },
           undefined,
           "reconcile",
@@ -806,6 +891,7 @@ export class NativeAdapter implements ProviderAdapter {
             await this.rpc!.request("turn/start", {
               threadId: this.id,
               input: this.codexInput(text, images, resolvedSkills),
+              ...this.codexGuidanceContext(),
               ...this.selection.overrides(),
             }),
           );

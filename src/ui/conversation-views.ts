@@ -1909,7 +1909,7 @@ export function createConversationViews({
         : conversation.status === "starting"
           ? `Starting ${providerLabel(conversation.provider)}...`
           : conversation.messengerToolStatus === "unavailable"
-            ? "Claude did not make the Cod messaging tool available."
+            ? "Cod messaging is unavailable."
             : "");
     if (conversation.handoffTerminalId)
       currentStatus.textContent =

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -15,6 +15,14 @@ import {
 import path from "node:path";
 import os from "node:os";
 import { applyEdits, modify } from "jsonc-parser";
+import {
+  hash,
+  managedStopCommand,
+  read,
+  runnerCommand,
+  safeAncestors,
+  type Manifest,
+} from "./agent-plugin-receipt.ts";
 
 export type IntegrationProvider = "codex" | "claude" | "kimi";
 export interface IntegrationOptions {
@@ -67,42 +75,10 @@ const events = [
   "PostToolUse",
   "Stop",
 ];
-const hash = (contents: string | Buffer) =>
-  createHash("sha256").update(contents).digest("hex");
-const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
 const begin = "# BEGIN Cod managed hooks";
 const end = "# END Cod managed hooks";
 const maxLinkedSettingsBytes = 4 * 1024 * 1024;
 const activeInstalls = new Set<string>();
-async function read(file: string): Promise<string | null> {
-  try {
-    if ((await lstat(file)).isSymbolicLink())
-      throw new Error(`Refusing symlink: ${file}`);
-    return await readFile(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
-async function safeAncestors(file: string) {
-  let current = path.resolve(file);
-  while (current !== path.dirname(current)) {
-    try {
-      if ((await lstat(current)).isSymbolicLink())
-        throw new Error(`Refusing symlink: ${current}`);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    current = path.dirname(current);
-  }
-}
-type Manifest = {
-  hashes: Record<string, string>;
-  command: string;
-  block?: string;
-  linkedCommands?: string[];
-};
-
 function stamp(info: BigIntStats): string {
   return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
 }
@@ -329,7 +305,14 @@ async function planIntegration(
     ? JSON.parse(previousText)
     : undefined;
   const runnerPath = path.join(directory, "status-hook.mjs");
-  const command = `ELECTRON_RUN_AS_NODE=1 ${quote(options.nodePath ?? process.execPath)} ${quote(runnerPath)} ${quote(options.provider)}`;
+  const command = runnerCommand(
+    options.provider,
+    options.nodePath ?? process.execPath,
+    runnerPath,
+  );
+  // Codex reviews the new Stop declaration separately from the status hooks.
+  const stopCommand =
+    options.provider === "codex" ? managedStopCommand(command) : undefined;
   const runner = await readFile(
     path.join(root, "plugins/cod/hooks/status-hook.mjs"),
     "utf8",
@@ -395,13 +378,14 @@ async function planIntegration(
       add: {},
       remove: {},
     };
-    const desired = managedHook(command);
     const oldCommands = [
       previous?.command,
       ...(previous?.linkedCommands ?? []),
     ].filter((item): item is string => !!item && item !== command);
     const managedCommands = [command, ...oldCommands];
     for (const event of events) {
+      const stop = event === "Stop" && stopCommand !== undefined;
+      const desired = managedHook(stop ? stopCommand : command);
       let entries: unknown[] = hooks[event] ?? [];
       if (!Array.isArray(entries))
         throw new Error(`Invalid hook list: ${event}`);
@@ -430,7 +414,9 @@ async function planIntegration(
         continue;
       }
       if (previous) {
-        const owned = managedHook(previous.command);
+        const owned = managedHook(
+          stop ? (previous.stopCommand ?? previous.command) : previous.command,
+        );
         const index = entries.findIndex(
           (entry) => JSON.stringify(entry) === JSON.stringify(owned),
         );
@@ -438,6 +424,10 @@ async function planIntegration(
           throw new Error(
             `Managed ${event} hook was edited; merge it manually`,
           );
+        if (options.provider === "codex") {
+          entries[index] = desired;
+          continue;
+        }
         entries = entries.filter((_, at) => at !== index);
       }
       hooks[event] = [...entries, desired];
@@ -466,6 +456,7 @@ async function planIntegration(
       Object.entries(payloads).map(([name, text]) => [name, hash(text)]),
     ),
     command,
+    ...(stopCommand ? { stopCommand } : {}),
     ...(block ? { block } : {}),
   };
   const manifestText = JSON.stringify(manifest, null, 2) + "\n";

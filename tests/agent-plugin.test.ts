@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   mkdtemp,
   readFile,
@@ -18,7 +19,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   inspectIntegration,
   installIntegration,
@@ -164,6 +165,133 @@ for (const provider of ["codex", "claude", "kimi"] as const) {
     }
   });
 }
+test("Codex upgrades only the managed Stop declaration and preserves native hook trust settings", async () => {
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "cod-managed-stop-")),
+  );
+  try {
+    const profilePath = path.join(root, "invented Codex profile");
+    await mkdir(profilePath);
+    const configPath = path.join(profilePath, "hooks.json");
+    const trustPath = path.join(profilePath, "config.toml");
+    const trust =
+      '[hooks.state."invented-old-hook"]\ntrusted_hash = "invented"\n';
+    await writeFile(trustPath, trust);
+    const destination = path.join(profilePath, "cod-integration");
+    const runner = path.join(destination, "status-hook.mjs");
+    const manifestPath = path.join(destination, "manifest.json");
+    const options = {
+      provider: "codex" as const,
+      profilePath,
+      bundleRoot: process.cwd(),
+    };
+    const installedHook = (command: string) => ({
+      hooks: [{ type: "command", command, timeout: 5 }],
+    });
+    const first = await inspectIntegration(options);
+    await installIntegration({
+      ...options,
+      expectedPreviewHash: first.previewHash,
+    });
+    const fresh = JSON.parse(await readFile(configPath, "utf8"));
+    const { stopCommand, ...oldReceipt } = JSON.parse(
+      await readFile(manifestPath, "utf8"),
+    );
+    assert.equal(stopCommand, `${oldReceipt.command} messenger-stop-v1`);
+    assert.deepEqual(Object.keys(fresh.hooks), [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PermissionRequest",
+      "PostToolUse",
+      "Stop",
+    ]);
+    for (const [name, entries] of Object.entries(fresh.hooks))
+      assert.deepEqual(entries, [
+        installedHook(name === "Stop" ? stopCommand : oldReceipt.command),
+      ]);
+
+    const oldRunner = 'process.stdout.write("{}");\n';
+    await writeFile(runner, oldRunner);
+    oldReceipt.hashes["status-hook.mjs"] = createHash("sha256")
+      .update(oldRunner)
+      .digest("hex");
+    await writeFile(manifestPath, JSON.stringify(oldReceipt, null, 2) + "\n");
+    const personalBefore = installedHook("echo before");
+    const personalAfter = installedHook("echo after");
+    const legacy = {
+      hooks: {
+        ...fresh.hooks,
+        PostToolUse: [...fresh.hooks.PostToolUse, personalAfter],
+        Stop: [
+          personalBefore,
+          installedHook(oldReceipt.command),
+          personalAfter,
+        ],
+      },
+      inventedPreference: true,
+    };
+    const legacyText = JSON.stringify(legacy, null, 2) + "\n";
+    await writeFile(configPath, legacyText);
+    const upgrade = await inspectIntegration(options);
+    assert.equal(await readFile(configPath, "utf8"), legacyText);
+    assert.equal(await readFile(runner, "utf8"), oldRunner);
+    assert.equal(await readFile(trustPath, "utf8"), trust);
+
+    // Replacing an unrelated hook after reviewing also requires a fresh preview.
+    const revisited = structuredClone(legacy);
+    revisited.hooks.Stop[0] = installedHook("echo updated-before");
+    const revisitedText = JSON.stringify(revisited, null, 2) + "\n";
+    await writeFile(configPath, revisitedText);
+    await assert.rejects(
+      installIntegration({
+        ...options,
+        expectedPreviewHash: upgrade.previewHash,
+      }),
+      /preview changed/,
+    );
+    assert.equal(await readFile(runner, "utf8"), oldRunner);
+    const reviewed = await inspectIntegration(options);
+    const installed = await installIntegration({
+      ...options,
+      expectedPreviewHash: reviewed.previewHash,
+    });
+    assert.equal(installed.installed, true);
+    assert.ok(
+      (
+        await Promise.all(
+          installed.backups.map((file) => readFile(file, "utf8")),
+        )
+      ).includes(revisitedText),
+    );
+    const upgraded = JSON.parse(await readFile(configPath, "utf8"));
+    revisited.hooks.Stop[1] = installedHook(stopCommand);
+    assert.deepEqual(upgraded, revisited);
+    const bundledRunner = await readFile("plugins/cod/hooks/status-hook.mjs");
+    assert.deepEqual(await readFile(runner), bundledRunner);
+    assert.deepEqual(JSON.parse(await readFile(manifestPath, "utf8")), {
+      ...oldReceipt,
+      stopCommand,
+      hashes: {
+        ...oldReceipt.hashes,
+        "status-hook.mjs": createHash("sha256")
+          .update(bundledRunner)
+          .digest("hex"),
+      },
+    });
+    assert.equal(await readFile(trustPath, "utf8"), trust);
+
+    upgraded.hooks.Stop[1].hooks[0].timeout = 4;
+    await writeFile(configPath, JSON.stringify(upgraded, null, 2) + "\n");
+    await assert.rejects(
+      inspectIntegration(options),
+      /Managed Stop hook was edited/,
+    );
+    assert.equal(await readFile(trustPath, "utf8"), trust);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("install rejects config races and edited owned hook scripts", async () => {
   const profilePath = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "cod-plugin-")),
@@ -657,6 +785,10 @@ test("hook events invoke status CLI for the bound conversation, not payload iden
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
+    assert.equal(calls[0].includes("--context"), false);
+    assert.deepEqual(calls[1].slice(-2), ["--context", "Approval requested"]);
+    assert.equal(calls[2].includes("--context"), false);
+    assert.equal(calls[3].includes("--context"), false);
     assert.equal(calls.length, 4);
     assert.deepEqual(
       calls.map((call) => call[5]),
@@ -669,6 +801,126 @@ test("hook events invoke status CLI for the bound conversation, not payload iden
         "--id",
         "bound-conversation",
       ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the versioned Codex Stop forwards only the bound completion fields", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-stop-hook-"));
+  try {
+    const recording = path.join(directory, "calls.json");
+    const cli = path.join(directory, "cli.mjs");
+    await writeFile(
+      cli,
+      `import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const check = args[0] === "--cod-messenger-stop";
+const event = check ? JSON.parse(readFileSync(0, "utf8")) : undefined;
+appendFileSync(process.env.RECORDING, JSON.stringify({ args, event }) + "\\n");
+if (check) {
+  if (process.env.STOP_REPLY === "fail") process.exit(1);
+  process.stdout.write(process.env.STOP_REPLY);
+}`,
+    );
+    const event = {
+      hook_event_name: "Stop",
+      session_id: "native-fixture",
+      turn_id: "turn-fixture",
+      stop_hook_active: false,
+      last_assistant_message: "Invented private output",
+    };
+    const hook = path.resolve("plugins/cod/hooks/status-hook.mjs");
+    const call = async (
+      reply: string,
+      provider: string,
+      variant = "",
+      input: Record<string, unknown> = event,
+      token = "invented-owner",
+    ) => {
+      await writeFile(recording, "");
+      const stdout = execFileSync(process.execPath, [hook, provider, variant], {
+        input: JSON.stringify(input),
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          ...process.env,
+          COD_CONVERSATION_ID: "bound-conversation",
+          COD_SOCKET_PATH: path.join(directory, "fixture.sock"),
+          COD_NODE_PATH: process.execPath,
+          COD_CLI_PATH: cli,
+          COD_MESSENGER_OWNER: token,
+          RECORDING: recording,
+          STOP_REPLY: reply,
+        },
+      });
+      const calls = (await readFile(recording, "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      return { result: stdout ? JSON.parse(stdout) : undefined, calls };
+    };
+    const reminder = {
+      decision: "block",
+      reason: "Send the explicit final.",
+    };
+    const reply = JSON.stringify(reminder);
+    const marked = await call(reply, "codex", "messenger-stop-v1");
+    assert.deepEqual(marked, {
+      result: reminder,
+      calls: [
+        {
+          args: ["--cod-messenger-stop"],
+          event: {
+            hook_event_name: "Stop",
+            session_id: "native-fixture",
+            turn_id: "turn-fixture",
+            stop_hook_active: false,
+          },
+        },
+      ],
+    });
+    const pass = await call("{}", "codex", "messenger-stop-v1", {
+      ...event,
+      stop_hook_active: true,
+    });
+    assert.deepEqual(pass.result, {});
+    assert.equal(pass.calls[0].event.stop_hook_active, true);
+    assert.deepEqual(pass.calls[1].args.slice(0, 6), [
+      "conversation",
+      "report-status",
+      "--id",
+      "bound-conversation",
+      "--status",
+      "ready",
+    ]);
+    for (const invalid of ["invalid", "fail"]) {
+      const unavailable = await call(invalid, "codex", "messenger-stop-v1");
+      assert.deepEqual(unavailable.result, {});
+      assert.deepEqual(
+        unavailable.calls.map(({ args }) => args[0]),
+        ["--cod-messenger-stop", "conversation"],
+      );
+    }
+    for (const [provider, variant, token] of [
+      ["codex", "", "invented-owner"],
+      ["claude", "messenger-stop-v1", "invented-owner"],
+      ["codex", "messenger-stop-v1", ""],
+    ]) {
+      const ordinary = await call(reply, provider, variant, event, token);
+      assert.deepEqual(ordinary.result, {});
+      assert.deepEqual(
+        ordinary.calls.map(({ args }) => args[0]),
+        ["conversation"],
+      );
+    }
+    assert.deepEqual(
+      await call(reply, "codex", "messenger-stop-v1", {
+        ...event,
+        agent_id: "invented-child",
+      }),
+      { result: undefined, calls: [] },
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
