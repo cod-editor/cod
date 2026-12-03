@@ -4881,9 +4881,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
     ).toBe(hostPost!.id);
     await desktop.command("Reconnect to Linux workspace");
     await expect(composer()).toHaveValue("");
-    await expect(status()).not.toContainText(
-      "The Linux host did not confirm this message.",
-    );
+    await expect(status()).toHaveCount(0);
     await expect(bubble(late)).toHaveCount(1);
     await expect(bubble(late)).toHaveAttribute("data-message-id", hostPost!.id);
     await expect(bubble(late).locator("time")).toHaveAttribute(
