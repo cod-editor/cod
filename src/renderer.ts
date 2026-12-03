@@ -254,15 +254,15 @@ function activeWorkspace(): WorkspaceState | undefined {
   );
 }
 
-function setStatus(message: string): void {
+let statusTimeout: number | undefined;
+function setStatus(message: string, { keepOverview = false } = {}): void {
+  window.clearTimeout(statusTimeout);
+  status.classList.toggle("with-overview", keepOverview);
   status.textContent = message;
   status.title = message;
-  const current = message;
-  window.setTimeout(() => {
-    if (status.textContent === current) {
-      status.textContent = "";
-      status.title = "";
-    }
+  statusTimeout = window.setTimeout(() => {
+    status.textContent = "";
+    status.title = "";
   }, 5000);
 }
 

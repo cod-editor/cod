@@ -2554,6 +2554,9 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     await expect(desktop.page.locator("html")).toHaveCSS("font-size", "13px");
     await openDialog();
     await expect(alias()).toBeFocused();
+    await expect(dialog()).toHaveAccessibleDescription(
+      /If the host has an active workspace, Cod opens it.*Overview from the workspace name in the title bar.*return to your local chat/,
+    );
     const socket = () =>
       dialog().getByRole("textbox", { name: "Linux socket path (optional)" });
     await expect(socket()).toHaveCount(0);
@@ -2605,6 +2608,25 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     await alias().press("Enter");
     await expect(dialog()).toHaveCount(0);
     await expect(title()).toHaveText("Linux fixture (invented-linux)");
+    const connectionStatus = desktop.page.locator("#status");
+    await expect(connectionStatus).toHaveText("Connected to invented-linux.");
+    for (const element of [title(), connectionStatus])
+      await expect
+        .poll(() =>
+          element.evaluate(
+            (node) =>
+              node.clientWidth > 0 && node.scrollWidth <= node.clientWidth,
+          ),
+        )
+        .toBe(true);
+    await desktop.page.screenshot({
+      path: info.outputPath("ssh-alias-connected.png"),
+    });
+    await title().click();
+    await expect(desktop.row("Linux fixture").first()).toContainText(
+      "Linux fixture (invented-linux)",
+    );
+    await desktop.page.keyboard.press("Escape");
     expect(JSON.parse(await readFile(savedTarget, "utf8"))).toEqual({
       alias: "invented-linux",
     });
@@ -3031,6 +3053,82 @@ for (const paired of [false, true]) {
     }
   });
 }
+
+test("Connect reports an empty Linux host and keeps the local composer in place", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  test.setTimeout(60_000);
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await desktop.prepare();
+  await linux.prepare();
+  linux.socket = path.join(linux.data, "cod.sock");
+  linux.environment.COD_SOCKET_PATH = linux.socket;
+  const host = spawn(
+    process.execPath,
+    ["dist/workspace-host.cjs", linux.data],
+    { env: linux.environment, stdio: "ignore" },
+  );
+  const exited = once(host, "exit");
+  try {
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+    for (const workspace of (await linux.state()).workspaces)
+      await linux.cli("workspace", "close", "--id", workspace.id);
+    expect((await linux.state()).activeWorkspaceId).toBeNull();
+
+    await desktop.start();
+    await installWorkspaceRelay(desktop, undefined, linux.socket);
+    const workspace = await desktop.create("Desktop source");
+    const pane = desktop.pane(
+      (await desktop.workspace(workspace)).activePaneId,
+    );
+    const composer = pane.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    const title = desktop.page.getByRole("button", {
+      name: "Overview",
+      exact: true,
+    });
+    await desktop.page.getByRole("button", { name: "Not now" }).click();
+    await composer.fill("Invented local draft");
+    await desktop.command("Connect to Linux workspace");
+    const dialog = desktop.page.getByRole("dialog", {
+      name: "Connect to Linux workspace",
+    });
+    const alias = dialog.getByRole("textbox", { name: "SSH host alias" });
+    await expect(alias).toBeFocused();
+    await alias.fill("invented-linux");
+    await alias.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(title).toHaveText("Desktop source");
+    await expect(title).toBeVisible();
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("Invented local draft");
+    await expect(desktop.page.locator("#status")).toHaveText(
+      "Connected to invented-linux.",
+    );
+    await desktop.page.screenshot({
+      path: info.outputPath("ssh-alias-connected-empty.png"),
+    });
+    await title.click();
+    await expect(
+      desktop.page.getByRole("dialog", { name: "Overview" }),
+    ).toContainText("Connected to invented-linux. No open Linux workspaces.");
+    await desktop.page.screenshot({
+      path: info.outputPath("ssh-alias-overview-empty.png"),
+    });
+  } finally {
+    try {
+      await desktop.cleanup();
+    } finally {
+      host.kill("SIGTERM");
+      await exited;
+      await linux.cleanup();
+    }
+  }
+});
 
 test("A paired Linux form restores one origin-bound receipt after a lost reply and restart", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
