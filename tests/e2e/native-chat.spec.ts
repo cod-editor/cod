@@ -75,6 +75,14 @@ const status = (id: string) => shell.inspect(id).then((chat) => chat.status);
 const text = (chat: Pick<Chat, "messages">) =>
   chat.messages.map((message) => message.text).join("\n");
 
+async function expectHiddenNativeReply(
+  chat: { id: string; paneId: string },
+  reply: string,
+) {
+  await expect.poll(() => textFromInspection(chat.id)).toContain(reply);
+  await expect(transcript(chat)).not.toContainText(reply);
+}
+
 async function openSavedCodexHistory(workspace: string, text: string) {
   const nativeId = "codex-fixture-existing-history";
   const history = shell.recording + ".sessions";
@@ -7255,7 +7263,7 @@ test("Escape dismisses chat controls before stopping only the focused response",
   await expect(pane).toBeVisible();
   await shell.configureManagedCodex(codex);
   await shell.send(chat.id, "[hold] focused turn");
-  await expect(transcript(chat)).toContainText("STREAM [hold] focused turn");
+  await expectHiddenNativeReply(chat, "STREAM [hold] focused turn");
   await expect.poll(() => status(other.id)).toBe("working");
   const interrupts = async () =>
     (await shell.records()).filter(
@@ -7697,6 +7705,7 @@ test("Codex running background state becomes unknown on restart", async () => {
 });
 
 test("Queued Codex turns update the transcript and attention without stealing focus", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Queued completions");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Initial turn");
@@ -7741,6 +7750,7 @@ async function textFromInspection(id: string) {
 }
 
 test("Queued Codex turns retain permission and interruption controls", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Queued permission");
   const chat = await shell.newChat(workspace, "codex");
   await queueFixture(chat, "approval", "External approval [approve]");
@@ -7978,6 +7988,7 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
 });
 
 test("Codex steering preserves a rejected draft and reconciles an uncertain receipt after restart", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Steering recovery fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = () => shell.pane(chat.paneId);
@@ -7987,14 +7998,14 @@ test("Codex steering preserves a rejected draft and reconciles an uncertain rece
   await expect
     .poll(() => textFromInspection(chat.id))
     .toContain("STREAM Original task [hold]");
-  await shell.configure({ codex: { steering: "reject" } });
+  await shell.configureManagedCodex({ steering: "reject" });
   await composer().fill("Recoverable follow-up");
   await composer().press("Enter");
   await expect(
     pane().getByRole("status", { name: "Conversation status" }),
   ).toContainText("Fixture turn no longer active");
   await expect(composer()).toHaveValue("Recoverable follow-up");
-  await shell.configure({ codex: { steering: "silent" } });
+  await shell.configureManagedCodex({ steering: "silent" });
   await pasteLargeFixtureImage(composer());
   await expect(pane().locator(".composer-images img")).toHaveCount(1);
   await composer().press("Enter");
@@ -8040,14 +8051,13 @@ for (const outcome of [
   "inconclusive after Stop",
 ] as const)
   test(`Codex reads an exact owner follow-up receipt automatically when ${outcome}`, async () => {
+    await shell.startManagedCodex();
     const reconnect = outcome === "found after restart";
     const completes = outcome === "found after normal completion";
     const found = reconnect || completes;
-    await shell.configure({
-      codex: {
-        steering: found ? "silent" : "absent",
-        inconclusiveSteerReceipt: outcome === "inconclusive after Stop",
-      },
+    await shell.configureManagedCodex({
+      steering: found ? "silent" : "absent",
+      inconclusiveSteerReceipt: outcome === "inconclusive after Stop",
     });
     const workspace = await shell.create("Invented exact owner receipt");
     const chat = await shell.newChat(workspace, "codex");
@@ -8159,7 +8169,7 @@ for (const outcome of [
       });
       const manual = pane().getByRole("button", { name: "Check delivery" });
       await expect(manual).toBeVisible();
-      await shell.configure({ codex: { steering: "absent" } });
+      await shell.configureManagedCodex({ steering: "absent" });
       await manual.click();
       await expect(
         pane().getByRole("button", { name: "Continue queue" }),
@@ -8171,7 +8181,8 @@ for (const outcome of [
   });
 
 test("Codex does not read back a pending post bound to a different saved native owner", async () => {
-  await shell.configure({ codex: { steering: "silent" } });
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({ steering: "silent" });
   const workspace = await shell.create("Invented receipt owner boundary");
   const chat = await shell.newChat(workspace, "codex");
   const pane = () => shell.pane(chat.paneId);
@@ -8219,11 +8230,12 @@ test("Codex does not read back a pending post bound to a different saved native 
 });
 
 test("A follow-up absent from the finished native turn returns to a paused queue", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Undelivered follow-up fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
   const composer = pane.getByRole("textbox", { name: "Message", exact: true });
-  await shell.configure({ codex: { steering: "absent" } });
+  await shell.configureManagedCodex({ steering: "absent" });
   await shell.send(chat.id, "Original task [hold]");
   await expect
     .poll(() => textFromInspection(chat.id))
@@ -8394,7 +8406,8 @@ test("Tool result CLI rejects unsupported providers and reserved role flags with
 });
 
 test("Queued turn at completion cannot be cleared by the previous send promise", async () => {
-  await shell.configure({ codex: { queueAfterCompletion: true } });
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({ queueAfterCompletion: true });
   const workspace = await shell.create("Immediate queue");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Initial turn");
@@ -8554,17 +8567,16 @@ for (const mode of [
   "uncertain",
 ] as const)
   test(`Direct Codex active post presentation preserves ${mode} transport behavior`, async ({}, info) => {
+    await shell.startManagedCodex();
     const fixtureMode =
       mode === "rejected"
         ? "reject"
         : mode === "unsupported"
           ? "unsupported"
           : "silent";
-    await shell.configure({
-      codex: {
-        steering: fixtureMode,
-        holdSteeringRejection: mode === "rejected",
-      },
+    await shell.configureManagedCodex({
+      steering: fixtureMode,
+      holdSteeringRejection: mode === "rejected",
     });
     const workspace = await shell.create(
       "Invented direct active post appearance",
@@ -8585,7 +8597,7 @@ for (const mode of [
       pane().getByRole("region", { name: "Queued messages" });
     const holdPrompt = "Hold the invented ordinary turn [hold]";
     const streamed = `STREAM ${holdPrompt}`;
-    const displayedOrder = [holdPrompt, streamed, "Calls 1", submitted];
+    const displayedOrder = [holdPrompt, "Calls 1", submitted];
     const holdTranscript = () =>
       transcript(chat)
         .locator(".chat-message .message-text, .turn-activity > summary")
@@ -8611,8 +8623,10 @@ for (const mode of [
     await expect
       .poll(() => status(chat.id))
       .toBe(mode === "accepted" ? "waiting" : "working");
-    if (mode === "uncertain")
+    if (mode === "uncertain") {
+      await expectHiddenNativeReply(chat, streamed);
       await expect.poll(holdTranscript).toEqual(displayedOrder.slice(0, -1));
+    }
     await input().fill(submitted);
     await input().press("Enter");
     await expect.poll(() => requests("turn/steer")).toHaveLength(1);
@@ -8623,7 +8637,7 @@ for (const mode of [
       await expect(bubble()).toHaveCount(0);
       await expect(followups()).toHaveCount(0);
       await expect(input()).toHaveValue(submitted);
-      await shell.configure({ codex: { steering: "reject" } });
+      await shell.configureManagedCodex({ steering: "reject" });
       await expect(
         pane().getByRole("status", { name: "Conversation status" }),
       ).toContainText("Fixture turn no longer active");
@@ -8676,8 +8690,9 @@ for (const mode of [
         await shell.page.screenshot({
           path: info.outputPath("uncertain-running.png"),
         });
-        await shell.configure({
-          codex: { steering: "silent", inconclusiveSteerReceipt: true },
+        await shell.configureManagedCodex({
+          steering: "silent",
+          inconclusiveSteerReceipt: true,
         });
         await pane().getByRole("button", { name: "Stop", exact: true }).click();
         await expect(followups()).toContainText("Follow-up delivery uncertain");
@@ -8714,8 +8729,9 @@ for (const mode of [
       if (mode === "uncertain") {
         // A terminal negative response can conflict with the already loaded
         // exact user item. It must not turn this post into a sendable retry.
-        await shell.configure({
-          codex: { steering: "silent", omitSteerReceipt: true },
+        await shell.configureManagedCodex({
+          steering: "silent",
+          omitSteerReceipt: true,
         });
         const conflict = await shell.page.evaluate(
           ({ id, messageId }) =>
@@ -8732,7 +8748,7 @@ for (const mode of [
           status: "uncertain",
         });
         await expect(bubble()).toHaveCount(1);
-        await shell.configure({ codex: { steering: "silent" } });
+        await shell.configureManagedCodex({ steering: "silent" });
         await followups()
           .getByRole("button", { name: "Check delivery" })
           .click();
@@ -8748,6 +8764,7 @@ for (const mode of [
   });
 
 test("Ordinary chat shows settled owner timestamps across restart and keeps pending messages separate", async ({}, info) => {
+  await shell.startManagedCodex();
   const setLocale = async (locale: string) => {
     const cdp = await shell.page.context().newCDPSession(shell.page);
     await cdp.send("Emulation.setLocaleOverride", { locale });
@@ -8764,11 +8781,11 @@ test("Ordinary chat shows settled owner timestamps across restart and keeps pend
   const typed = "Write a short update";
   await input().fill(typed);
   await input().press("Enter");
-  await expect(transcript(chat)).toContainText(`DONE ${typed}`);
+  await expectHiddenNativeReply(chat, `DONE ${typed}`);
   await ready();
   const fromCli = "Add the timing from the command line";
   await shell.send(chat.id, fromCli);
-  await expect(transcript(chat)).toContainText(`DONE ${fromCli}`);
+  await expectHiddenNativeReply(chat, `DONE ${fromCli}`);
   await ready();
   const accepted = await inspectQueuedChat(chat.id);
   const checkPosts = async (clock: RegExp) => {
@@ -8808,7 +8825,7 @@ test("Ordinary chat shows settled owner timestamps across restart and keeps pend
     path: info.outputPath("settled-posts-narrow.png"),
   });
   await input().press("Enter");
-  await expect(transcript(chat)).toContainText(`DONE ${unsent}`);
+  await expectHiddenNativeReply(chat, `DONE ${unsent}`);
   await ready();
   await checkPosts(/^\d{2}:\d{2} [AP]M$/);
   expect(await shell.prompts()).toHaveLength(3);
@@ -8824,9 +8841,8 @@ test("Ordinary chat shows settled owner timestamps across restart and keeps pend
 });
 
 test("Messenger Enter shows a durable timestamped post before native intake", async ({}, info) => {
-  await shell.stop();
   shell.environment.COD_TEST_MESSENGER_POSTS = "1";
-  await shell.start();
+  await shell.startManagedCodex();
   const useTwentyFourHourLocale = async () => {
     const cdp = await shell.page.context().newCDPSession(shell.page);
     await cdp.send("Emulation.setLocaleOverride", { locale: "en_GB" });
@@ -8839,8 +8855,10 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
     expect(hourCycle).toBe("h23");
   };
   await useTwentyFourHourLocale();
-  await shell.configure({
-    codex: { options: true, reasoningOptions: true, steering: "reject" },
+  await shell.configureManagedCodex({
+    options: true,
+    reasoningOptions: true,
+    steering: "reject",
   });
   const workspace = await shell.create("Invented Messenger posts");
   const chat = await shell.newChat(workspace, "codex");
@@ -8873,8 +8891,10 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   await expect(userPost("Include the keyboard controls")).toHaveCount(0);
   expect((await state()).queuedMessages ?? []).toHaveLength(0);
 
-  await shell.configure({
-    codex: { options: true, reasoningOptions: true, steering: "unsupported" },
+  await shell.configureManagedCodex({
+    options: true,
+    reasoningOptions: true,
+    steering: "unsupported",
   });
   await input().press("Enter");
   const bubble = () => userPost("Include the keyboard controls");
@@ -9013,10 +9033,10 @@ test("Enter sends chat, Shift Enter inserts a line and IME and model controls do
 
 for (const provider of ["codex", "kimi"] as const) {
   test(`Busy ${provider} chat queues messages, edits in place and cancels without losing the next draft`, async () => {
+    if (provider === "codex")
+      await shell.startManagedCodex({ steering: "unsupported" });
     const workspace = await shell.create("Message queue");
     const chat = await shell.newChat(workspace, provider);
-    if (provider === "codex")
-      await shell.configure({ codex: { steering: "unsupported" } });
     await shell.send(chat.id, "First request [approve]");
     await expect.poll(() => status(chat.id)).toBe("waiting");
     const pane = shell.pane(chat.paneId);
@@ -9122,6 +9142,7 @@ for (const provider of ["codex", "kimi"] as const) {
 }
 
 test("Queued messages and images survive restart and resume explicitly without replaying interrupted sends", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Durable message queue");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Hold initial request [hold]");
@@ -9198,6 +9219,7 @@ test("Queued messages and images survive restart and resume explicitly without r
 });
 
 test("Interrupted sends pause remaining queued messages and restart never repeats an uncertain send", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Queue interruption");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "First request [hold]");
@@ -10262,7 +10284,8 @@ test("Native session picker returns to native browser input on cancel and focuse
 });
 
 test("Codex async questions retain structured replies and composer draft across active and reopened chats", async ({}, info) => {
-  await shell.configure({ codex: { asyncQuestionHold: true } });
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({ asyncQuestionHold: true });
   const workspace = await shell.create(
     "Invented asynchronous question workspace",
   );
@@ -10341,7 +10364,7 @@ test("Codex async questions retain structured replies and composer draft across 
     "An answer was already submitted",
   );
 
-  await shell.configure({ codex: {} });
+  await shell.configureManagedCodex({});
   await expect.poll(() => status(chat.id)).toBe("ready");
   await shell.stop();
   await shell.start();
@@ -10389,8 +10412,10 @@ test("Codex async questions retain structured replies and composer draft across 
 });
 
 test("Codex async question does not queue a reply to a turn that rejects steering", async () => {
-  await shell.configure({
-    codex: { asyncQuestionHold: true, steering: "unsupported" },
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({
+    asyncQuestionHold: true,
+    steering: "unsupported",
   });
   const workspace = await shell.create("Invented unsupported answer workspace");
   const chat = await shell.newChat(workspace, "codex");
@@ -10413,7 +10438,7 @@ test("Codex async question does not queue a reply to a turn that rejects steerin
   await expect(
     first.getByRole("button", { name: "Send answer" }),
   ).toBeEnabled();
-  await shell.configure({ codex: {} });
+  await shell.configureManagedCodex({});
   await expect.poll(() => status(chat.id)).toBe("ready");
   const question = after.messages.find(({ questions }) => questions?.length)
     ?.questions?.[0];
@@ -10432,8 +10457,10 @@ test("Codex async question does not queue a reply to a turn that rejects steerin
 });
 
 test("Codex async question reconciles a missing live echo without retry", async () => {
-  await shell.configure({
-    codex: { asyncQuestionHold: true, steering: "silent" },
+  await shell.startManagedCodex();
+  await shell.configureManagedCodex({
+    asyncQuestionHold: true,
+    steering: "silent",
   });
   const workspace = await shell.create("Invented missing answer echo");
   const chat = await shell.newChat(workspace, "codex");
@@ -10447,7 +10474,7 @@ test("Codex async question reconciles a missing live echo without retry", async 
   await expect(
     first().getByRole("button", { name: "Send answer" }),
   ).toHaveCount(0);
-  await shell.configure({ codex: {} });
+  await shell.configureManagedCodex({});
   await expect.poll(() => status(chat.id)).toBe("ready");
   await shell.stop();
   await shell.start();
@@ -10466,12 +10493,11 @@ test("Codex async question reconciles a missing live echo without retry", async 
 
 test("Messenger recovers one proven unaccepted post after reconnect", async () => {
   test.setTimeout(60_000);
-  await shell.stop();
   shell.environment.COD_TEST_MESSENGER_POSTS = "1";
-  await shell.start();
+  await shell.startManagedCodex();
 
   async function park(steering: "unsupported" | "silent", followup: string) {
-    await shell.configure({ codex: { steering } });
+    await shell.configureManagedCodex({ steering });
     const workspace = await shell.create(followup);
     const chat = await shell.newChat(workspace, "codex");
     const input = () =>
@@ -10484,9 +10510,7 @@ test("Messenger recovers one proven unaccepted post after reconnect", async () =
         .filter({ hasText: followup });
     await input().fill("Invented active task [hold]");
     await input().press("Enter");
-    await expect(transcript(chat)).toContainText(
-      "STREAM Invented active task [hold]",
-    );
+    await expectHiddenNativeReply(chat, "STREAM Invented active task [hold]");
     await input().fill(followup);
     await input().press("Enter");
     await expect(input()).toHaveValue("");
