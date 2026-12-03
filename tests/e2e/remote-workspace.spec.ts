@@ -4756,6 +4756,201 @@ test("Paired desktop answers the installed host native Codex question once acros
   }
 });
 
+for (const receipt of ["found", "absent", "inconclusive"] as const)
+  test(`Paired Linux owner reconciles a ${receipt} Codex receipt without replay after reconnect and Stop`, async () => {
+    test.skip(
+      process.platform !== "linux",
+      "The workspace host requires Linux",
+    );
+    const desktop = new ChatApp();
+    const linux = new ChatApp();
+    let host: ChildProcess | undefined;
+    let exited: Promise<unknown> | undefined;
+    await Promise.all([desktop.prepare(), linux.prepare()]);
+    try {
+      linux.socket = path.join(linux.data, "cod.sock");
+      Object.assign(linux.environment, {
+        HOME: linux.temporary,
+        CODEX_HOME: path.join(linux.temporary, "invented-codex-owner"),
+        COD_SOCKET_PATH: linux.socket,
+        COD_TEST_MESSENGER_POSTS: "1",
+        COD_TEST_MESSENGER_RECEIPT_READBACK: "1",
+      });
+      await linux.configure({
+        codex: {
+          steering: receipt === "found" ? "silent" : "absent",
+          inconclusiveSteerReceipt: receipt === "inconclusive",
+        },
+      });
+      host = spawn(process.execPath, ["dist/workspace-host.cjs", linux.data], {
+        env: linux.environment,
+        stdio: "ignore",
+      });
+      exited = once(host, "exit");
+      await expect
+        .poll(async () => (await linux.raw("capabilities")).code)
+        .toBe(0);
+      const workspace = (await linux.state()).activeWorkspaceId!;
+      await linux.cli(
+        "workspace",
+        "rename",
+        "--id",
+        workspace,
+        "--name",
+        "Invented paired receipt",
+      );
+      const chat = await linux.newChat(workspace, "codex");
+      await linux.cli("conversation", "show", "--id", chat.id);
+      await desktop.start();
+      const relay = path.join(desktop.temporary, "drop-codex-receipt");
+      await installWorkspaceRelay(desktop, relay);
+      await connectWorkspace(desktop, linux.socket);
+      const pane = () => desktop.pane(chat.paneId);
+      const composer = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      const status = () =>
+        pane().getByRole("status", { name: "Conversation status" });
+      const current = () =>
+        linux.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const requests = async (method: string) =>
+        (await linux.records())
+          .filter(
+            ({ message }) =>
+              message?.method === method &&
+              message.params?.threadId === chat.nativeId,
+          )
+          .map(({ message }) => message?.params);
+      const submit = async (text: string) => {
+        await composer().fill(text);
+        await composer().press("Enter");
+      };
+      await linux.send(chat.id, "Keep the paired native turn open [hold]");
+      await expect(
+        pane().getByRole("status", { name: "Turn activity" }),
+      ).toHaveText("Working");
+      const denied = "Keep the unpaired draft until explicitly sent";
+      await submit(denied);
+      await expect(status()).toContainText(
+        "Wait for the active or queued Codex work before sending",
+      );
+      await expect(composer()).toHaveValue(denied);
+      expect(await requests("turn/steer")).toHaveLength(0);
+
+      const key = path.join(desktop.temporary, "invented-receipt-desktop");
+      execFileSync("/usr/bin/ssh-keygen", [
+        "-q",
+        "-N",
+        "",
+        "-t",
+        "ed25519",
+        "-f",
+        key,
+      ]);
+      await writeFile(
+        path.join(linux.data, "desktop-signers"),
+        'cod-desktop namespaces="cod-review" ' +
+          (await readFile(key + ".pub", "utf8")),
+        { mode: 0o600 },
+      );
+      await connectWorkspace(desktop, linux.socket, key + ".pub");
+      const followup = "Invented exact paired follow-up";
+      await writeFile(relay, "conversation.send");
+      await submit(followup);
+      await expect(status()).toContainText(
+        "The Linux host did not confirm this message.",
+      );
+      await composer().press("Enter");
+      await expect
+        .poll(async () => (await current()).queuedMessages?.[0]?.status)
+        .toBe("sending");
+      const pending = (await current()).queuedMessages?.[0];
+      expect(pending?.steering?.nativeTurnId).toBeTruthy();
+      expect(pending?.post?.id).toBe(pending?.id);
+      expect(await requests("turn/steer")).toMatchObject([
+        {
+          expectedTurnId: pending?.steering?.nativeTurnId,
+          clientUserMessageId: pending?.id,
+        },
+      ]);
+      await desktop.command("Reconnect to Linux workspace");
+      await expect(composer()).toHaveValue("");
+      await expect(status()).toHaveCount(0);
+      expect((await current()).queuedMessages?.[0]?.status).toBe("sending");
+      const next = "Keep the independent paired draft";
+      await composer().fill(next);
+      await expect
+        .poll(
+          async () =>
+            (await linux.cli<AppState>("state")).workspaces.find(
+              ({ id }) => id === workspace,
+            )?.chatDrafts?.[chat.paneId]?.text,
+        )
+        .toBe(next);
+      await pane().getByRole("button", { name: "Stop", exact: true }).click();
+      await expect
+        .poll(() => requests("turn/interrupt"))
+        .toMatchObject([{ turnId: pending?.steering?.nativeTurnId }]);
+      await expect
+        .poll(() => requests("thread/items/list"))
+        .toContainEqual(
+          expect.objectContaining({
+            threadId: chat.nativeId,
+            turnId: pending?.steering?.nativeTurnId,
+          }),
+        );
+      await expect(
+        pane().getByRole("button", { name: "Stop", exact: true }),
+      ).toHaveCount(0);
+      await expect(composer()).toHaveValue(next);
+      if (receipt === "found") {
+        await expect
+          .poll(async () => (await current()).queuedMessages ?? [])
+          .toHaveLength(0);
+        const bubble = pane()
+          .locator(".chat-message.user")
+          .filter({ hasText: followup });
+        await expect(bubble).toHaveCount(1);
+        await expect(bubble).toHaveAttribute("data-message-id", pending!.id);
+        expect(
+          (await current()).messages.filter(
+            ({ post }) => post?.id === pending?.id,
+          ),
+        ).toHaveLength(1);
+      } else {
+        await expect.poll(current).toMatchObject({
+          queuePaused: true,
+          queuedMessages: [
+            {
+              id: pending?.id,
+              status: receipt === "absent" ? "queued" : "uncertain",
+              post: pending?.post,
+            },
+          ],
+        });
+        expect(
+          (await current()).messages.some(
+            ({ post }) => post?.id === pending?.id,
+          ),
+        ).toBe(false);
+      }
+      expect(await requests("turn/steer")).toHaveLength(1);
+      expect(await requests("turn/start")).toHaveLength(1);
+    } finally {
+      try {
+        await desktop.cleanup();
+      } finally {
+        host?.kill("SIGTERM");
+        await exited;
+        await linux.cleanup();
+      }
+    }
+  });
+
 test("Linux post receipt belongs to the host through a lost paired send reply", async () => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   const desktop = new ChatApp();
