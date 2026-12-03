@@ -937,6 +937,45 @@ function receive(message, external = false) {
     void ask().catch(fail);
     return;
   }
+  const mediaSeries = /^\[detached-media-series:(first|second)\]$/.exec(prompt);
+  if (provider === "codex" && mediaSeries) {
+    const [, name] = mediaSeries;
+    const turnId = active.turnId;
+    const id = `invented-media-series-${name}-${turnId}`;
+    const finish = async () => {
+      while (
+        configuration().detachedMediaSeries !== name &&
+        active?.turnId === turnId
+      )
+        await new Promise((resolve) => later(resolve, 20));
+      if (active?.turnId !== turnId) return;
+      notify("item/started", {
+        threadId: nativeId,
+        turnId,
+        item: {
+          id,
+          type: "mcpToolCall",
+          server: "cod_messenger",
+          tool: "send_message",
+        },
+      });
+      const final = await messengerCall(nativeId, id, {
+        text: `Invented chart ${name}\n\n![Invented ${name} chart](${name}.png)`,
+        final: true,
+      });
+      record("detached-media-series-final", {
+        name,
+        messageId: final.structuredContent.messageId,
+        turnId,
+      });
+      complete();
+    };
+    void finish().catch((error) => {
+      record("detached-media-series-failed", { name, message: error.message });
+      complete();
+    });
+    return;
+  }
   if (provider === "codex" && prompt === "[detached-final-fixture]") {
     const turnId = active.turnId;
     const startCall = (id) =>

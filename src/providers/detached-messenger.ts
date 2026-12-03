@@ -7,6 +7,7 @@ import { object } from "../application/request";
 import { messengerImageReferences } from "../application/messenger-media";
 import {
   captureDetachedMedia,
+  checkpointDetachedMedia,
   removeDetachedMedia,
   type DetachedMedia,
 } from "./detached-media";
@@ -194,6 +195,7 @@ export class DetachedMessenger {
       this.input = undefined;
       if (!receipt) return undefined;
       const complete = { ...receipt, state: "completed" } as const;
+      if (complete.media) checkpointDetachedMedia(this.profile, complete);
       this.save(complete);
       return complete;
     }

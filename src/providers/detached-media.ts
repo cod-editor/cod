@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { readFile, stat, unlink } from "node:fs/promises";
+import { readFile, readdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -104,6 +104,65 @@ function mediaFile(profile: string, receipt: DetachedFinalReceipt): string {
   return path.join(profile, "detached-messenger", key + ".images");
 }
 
+function manifestDirectory(profile: string, id: string, generation: string) {
+  const name = createHash("sha256")
+    .update(JSON.stringify([id, generation]))
+    .digest("hex");
+  return path.join(profile, "detached-messenger", name + ".media");
+}
+
+function mediaManifest(profile: string, receipt: DetachedFinalReceipt): string {
+  return path.join(
+    manifestDirectory(profile, receipt.conversationId, receipt.generation),
+    path.basename(mediaFile(profile, receipt)) + ".json",
+  );
+}
+
+export function checkpointDetachedMedia(
+  profile: string,
+  receipt: DetachedFinalReceipt,
+): void {
+  const file = mediaManifest(profile, receipt);
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file + ".pending", JSON.stringify(receipt), { mode: 0o600 });
+  renameSync(file + ".pending", file);
+}
+
+export async function readDetachedMediaFinals(
+  profile: string,
+  conversationId: string,
+  generation: string,
+): Promise<DetachedFinalReceipt[]> {
+  const directory = manifestDirectory(profile, conversationId, generation);
+  const entries = await readdir(directory, { withFileTypes: true }).catch(
+    () => [],
+  );
+  const receipts: DetachedFinalReceipt[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.images\.json$/.test(entry.name))
+      continue;
+    try {
+      const file = path.join(directory, entry.name);
+      if ((await stat(file)).size > 1024 * 1024) continue;
+      const receipt = JSON.parse(
+        await readFile(file, "utf8"),
+      ) as DetachedFinalReceipt;
+      if (
+        receipt?.state === "completed" &&
+        receipt.media &&
+        receipt.conversationId === conversationId &&
+        receipt.generation === generation &&
+        typeof receipt.postedAt === "string" &&
+        mediaManifest(profile, receipt) === file
+      )
+        receipts.push(receipt);
+    } catch {
+      // A malformed or already consumed file has no authority over other finals.
+    }
+  }
+  return receipts.sort((a, b) => a.postedAt.localeCompare(b.postedAt));
+}
+
 export async function captureDetachedMedia(
   profile: string,
   workspaceId: string,
@@ -204,4 +263,5 @@ export async function removeDetachedMedia(
   receipt: DetachedFinalReceipt,
 ): Promise<void> {
   await unlink(mediaFile(profile, receipt)).catch(() => undefined);
+  await unlink(mediaManifest(profile, receipt)).catch(() => undefined);
 }

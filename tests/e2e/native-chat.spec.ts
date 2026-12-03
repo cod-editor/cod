@@ -1076,6 +1076,143 @@ for (const recovery of [
   });
 }
 
+test("Detached media preserves the first failed import when a second final completes", async ({}, info) => {
+  await shell.stop();
+  const owner = new LocalProviderOwner(shell.data);
+  const root = shell.folders[0];
+  shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
+  shell.environment.COD_TEST_MESSENGER_IMAGES = "1";
+  try {
+    await writeFile(path.join(root, "first.png"), messengerChart);
+    await writeFile(path.join(root, "second.png"), messengerChart);
+    await shell.start();
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented detached media series");
+    await shell.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      root,
+    );
+    const chat = await shell.newChat(workspace, "codex");
+    const state = () =>
+      readWorkspaceState(shell.data).conversations.find(
+        ({ id }) => id === chat.id,
+      )!;
+    const inspect = () =>
+      shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const release = (name: string) =>
+      shell.configure({ codex: { detachedMediaSeries: name } });
+    const replies = async () =>
+      (await shell.records()).filter(
+        ({ event }) => event === "detached-media-series-final",
+      );
+    await shell.send(chat.id, "[detached-media-series:first]");
+    const generation = (await inspect()).detachedOwner!.generation;
+    const socket = await localOwnerSockets(shell.data);
+    await shell.quitWithChoice("Leave Running");
+    await release("first");
+    await expect
+      .poll(() => readDetachedFinal(shell.data, chat.id, generation)?.state)
+      .toBe("completed");
+    const first = readDetachedFinal(shell.data, chat.id, generation)!;
+    {
+      using db = openWorkspaceState(shell.data);
+      db.exec(`CREATE TRIGGER reject_test_image BEFORE INSERT ON records
+        WHEN NEW.kind = 'messenger-image' AND json_extract(NEW.body, '$.name') = 'first.png' BEGIN
+          SELECT RAISE(ABORT, 'Invented first image commit rejection');
+        END;`);
+    }
+    await shell.start();
+    expect((await inspect()).messengerMessages ?? []).toHaveLength(0);
+    expect(
+      (await inspect()).turns?.at(-1)?.messengerCompletion,
+    ).toBeUndefined();
+    expect(await localOwnerSockets(shell.data)).toEqual(socket);
+    expect(await readDetachedMedia(shell.data, first)).toHaveLength(1);
+    const composer = shell
+      .pane(chat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("[detached-media-series:second]");
+    await composer.press("Enter");
+    await expect.poll(() => state().turns?.length).toBe(2);
+    expect(state().detachedOwner?.generation).toBe(generation);
+    await release("second");
+    await expect.poll(replies).toHaveLength(2);
+    const second = readDetachedFinal(shell.data, chat.id, generation)!;
+    await expect
+      .poll(
+        () =>
+          state().messengerMessages?.find(({ id }) => id === second.messageId)
+            ?.images?.length,
+      )
+      .toBe(1);
+    expect(await localOwnerSockets(shell.data)).toEqual(socket);
+    expect(await readDetachedMedia(shell.data, first)).toHaveLength(1);
+    await shell.stop();
+    {
+      using db = openWorkspaceState(shell.data);
+      db.exec("DROP TRIGGER reject_test_image");
+    }
+    await shell.start();
+    const committed = () =>
+      state()
+        .messengerMessages?.map(({ id }) => id)
+        .sort();
+    await writeFile(
+      info.outputPath("media-series.json"),
+      JSON.stringify({
+        sameGeneration: generation,
+        committed: committed(),
+        expected: [first.messageId, second.messageId].sort(),
+        firstSidecarStillPresent: await readDetachedMedia(
+          shell.data,
+          first,
+        ).then(
+          () => true,
+          () => false,
+        ),
+        prompts: (await shell.prompts()).length,
+      }),
+    );
+    await expect
+      .poll(committed)
+      .toEqual([first.messageId, second.messageId].sort());
+    const charts = () =>
+      shell
+        .pane(chat.paneId)
+        .locator(
+          'img[alt="Invented first chart"], img[alt="Invented second chart"]',
+        );
+    const chartState = () =>
+      charts().evaluateAll((images) =>
+        images.map((image) => ({
+          name: (image as HTMLImageElement).alt,
+          width: (image as HTMLImageElement).naturalWidth,
+        })),
+      );
+    const expectedCharts = [
+      { name: "Invented first chart", width: 120 },
+      { name: "Invented second chart", width: 120 },
+    ];
+    await expect.poll(chartState).toEqual(expectedCharts);
+    await shell.stop();
+    await expect(readDetachedMedia(shell.data, first)).rejects.toThrow();
+    await shell.start();
+    await expect.poll(chartState).toEqual(expectedCharts);
+    expect(await shell.prompts()).toHaveLength(2);
+  } finally {
+    await owner.stop();
+  }
+});
+
 test("Messenger keeps approved table images after the source moves and the conversation restarts", async ({}, info) => {
   const folder = shell.folders[0];
   const image = messengerChart;
