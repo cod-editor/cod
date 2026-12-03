@@ -237,11 +237,22 @@ test("Claude explicit Messenger posts while busy and preserves its final and tim
     await expect.poll(async () => (await current()).status).toBe("ready");
     await expect(stop()).toHaveCount(0);
     const complete = await current();
-    const last = complete.turns?.at(-1);
+    const savedFollowup = complete.messages.find(
+      ({ role, text }) => role === "user" && text === followup,
+    );
+    expect(savedFollowup).toBeTruthy();
+    const receipt = complete.turns?.find(
+      ({ id }) => id === savedFollowup!.turnId,
+    );
+    const nativeMessageId = savedFollowup!.id.split("/").at(-1);
+    expect(savedFollowup!.id).toBe(
+      `claude/live/${complete.nativeId}/${nativeMessageId}`,
+    );
     expect(complete.queuedMessages ?? []).toHaveLength(0);
+    expect(savedFollowup!.post).toEqual(post);
     expect(
-      complete.messages.find(({ text }) => text === followup)?.post,
-    ).toEqual(post);
+      model.turns.filter(({ text }) => text.split("\n").at(-1) === followup),
+    ).toHaveLength(1);
     expect(
       complete.messengerMessages?.map(({ text, coveredInputId }) => ({
         text,
@@ -249,11 +260,11 @@ test("Claude explicit Messenger posts while busy and preserves its final and tim
       })),
     ).toEqual([
       { text: firstFinal, coveredInputId: firstPost?.id },
-      { text: followupFinal, coveredInputId: post.id },
+      { text: followupFinal, coveredInputId: nativeMessageId },
     ]);
-    expect(last?.acceptedInputId).toBe(post.id);
-    expect(last?.messengerCompletion).toEqual({
-      inputId: post.id,
+    expect(receipt?.acceptedInputId).toBe(nativeMessageId);
+    expect(receipt?.messengerCompletion).toEqual({
+      inputId: nativeMessageId,
       state: "covered",
     });
     await expect(bubble()).toHaveCount(1);
