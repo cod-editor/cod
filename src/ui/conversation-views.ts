@@ -1231,15 +1231,26 @@ export function createConversationViews({
         : message.presentPost || message.status === "uncertain")
     );
   }
+  function messengerOutputTurns(conversation: ConversationState): Set<string> {
+    return new Set(
+      (conversation.turns ?? [])
+        .filter(({ messengerOutput }) => messengerOutput)
+        .map(({ id }) => id),
+    );
+  }
   function visibleMessagesFor(conversation: ConversationState) {
-    const nativeMessages = explicitMessengerFixture(conversation)
-      ? conversation.messages.filter(
-          (message) =>
-            message.role !== "assistant" ||
-            message.interactive ||
-            message.questions?.length,
-        )
-      : conversation.messages;
+    const fixture = explicitMessengerFixture(conversation);
+    const explicit = messengerOutputTurns(conversation);
+    const nativeMessages =
+      fixture || explicit.size
+        ? conversation.messages.filter(
+            (message) =>
+              message.role !== "assistant" ||
+              message.interactive ||
+              message.questions?.length ||
+              (!fixture && !explicit.has(message.turnId ?? "")),
+          )
+        : conversation.messages;
     const pendingPosts = (conversation.queuedMessages ?? []).filter(
       presentsPendingPost,
     );
@@ -1275,7 +1286,9 @@ export function createConversationViews({
   }
   function visibleToolsFor(conversation: ConversationState) {
     const { tools, messengerMessages } = conversation;
-    if (!explicitMessengerFixture(conversation) || !messengerMessages?.length)
+    const fixture = explicitMessengerFixture(conversation);
+    const explicit = messengerOutputTurns(conversation);
+    if ((!fixture && !explicit.size) || !messengerMessages?.length)
       return tools;
     const messages = new Map(
       messengerMessages
@@ -1289,6 +1302,7 @@ export function createConversationViews({
       const details = tool.details as Record<string, unknown> | null;
       if (
         !tool.turnId ||
+        (!fixture && !explicit.has(tool.turnId)) ||
         tool.phase !== "completed" ||
         details?.status !== "completed" ||
         details.error ||
@@ -1885,6 +1899,16 @@ export function createConversationViews({
     currentStatus.className = "conversation-status";
     currentStatus.setAttribute("role", "status");
     currentStatus.setAttribute("aria-label", "Conversation status");
+    const latestTurn = conversation.turns?.at(-1);
+    const missingFinal =
+      latestTurn?.messengerOutput &&
+      latestTurn.outcome === "completed" &&
+      !conversation.messengerMessages?.some(
+        (message) =>
+          message.turnId === latestTurn.id &&
+          message.final &&
+          message.coveredInputId === latestTurn.acceptedInputId,
+      );
     currentStatus.textContent =
       sendErrors.get(conversation.id) ??
       (remote && remoteHost
@@ -1894,7 +1918,11 @@ export function createConversationViews({
         ? `Provider failed${remote ? ` on "${remoteHost?.alias}"` : ""}: ${conversation.error}`
         : conversation.status === "starting"
           ? `Starting ${providerLabel(conversation.provider)}...`
-          : "");
+          : missingFinal
+            ? "The agent finished without sending a final message."
+            : conversation.messengerToolStatus === "unavailable"
+              ? "Claude did not make the Cod messaging tool available."
+              : "");
     if (conversation.handoffTerminalId)
       currentStatus.textContent =
         "Open in the CLI terminal. Exit the CLI before returning to chat.";

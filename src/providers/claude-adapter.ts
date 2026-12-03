@@ -19,6 +19,7 @@ import { ProviderOptionError } from "./option-error.ts";
 import { claudeModelName } from "./claude-model-label.ts";
 import { emptyHistory, stageClaudeHistory } from "../conversation-history.ts";
 import { claudePromptText, trailingImageMarker } from "../message-label.ts";
+import { messengerServerName, messengerToolName } from "../messenger.ts";
 import type {
   AdapterOptions,
   BackgroundActivity,
@@ -200,6 +201,7 @@ function userInput(
 }
 
 export class ClaudeAdapter implements ProviderAdapter {
+  messengerToolStatus?: "ready" | "unavailable";
   readonly provider = "claude" as const;
   readonly capabilities: ProviderCapabilities = {
     nativeResume: true,
@@ -355,6 +357,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         resume: Boolean(history),
         allowBypass: this.options.claudeBypassAllowed,
         canUseTool: this.canUseTool,
+        directClaudeMessenger: this.options.directClaudeMessenger,
         messengerMcp: this.options.messengerMcp,
         messengerStop: this.options.messengerStop,
       },
@@ -369,6 +372,35 @@ export class ClaudeAdapter implements ProviderAdapter {
       throw new Error("Could not open the native Claude Code session");
     }
     await this.restoreSelection();
+    if (this.options.directClaudeMessenger) {
+      const registrations = await this.native
+        .messengerStatus()
+        .catch(() => undefined);
+      const servers = registrations?.filter(
+        ({ name }) => name === messengerServerName,
+      );
+      const server = servers?.length === 1 ? servers[0] : undefined;
+      const expected = this.options.messengerMcp;
+      const config = server?.config;
+      const owned =
+        !!expected &&
+        server?.source === "dynamic" &&
+        !!config &&
+        "command" in config &&
+        config.command === expected.command &&
+        config.args?.length === expected.args.length &&
+        config.args.every((arg, index) => arg === expected.args[index]);
+      this.messengerToolStatus =
+        owned &&
+        server?.status === "connected" &&
+        server.tools?.some(
+          ({ name }) =>
+            name === messengerToolName ||
+            name === `mcp__${messengerServerName}__${messengerToolName}`,
+        )
+          ? "ready"
+          : "unavailable";
+    }
     if (this.closed) {
       await this.native.dispose();
       throw new Error("Claude Code controller was closed");

@@ -61,7 +61,7 @@ async function prepareExplicitClaude(app: WorkspaceApp, endpoint: string) {
   });
 }
 
-test("Claude native completion hook asks for a missing final inside the provider without exposing ordinary output in the explicit fixture", async () => {
+test("Ordinary desktop Claude uses Messenger and the native completion hook", async () => {
   const app = new ChatApp();
   const reason =
     "Send the conclusion for the latest user message with send_message(final=true).";
@@ -73,14 +73,31 @@ test("Claude native completion hook asks for a missing final inside the provider
     new Map([
       [
         reason,
-        { text: "An explicit final from the native continuation", final: true },
+        {
+          text: "An explicit final from the native continuation\n\n![Invented chart](chart.png)",
+          final: true,
+        },
       ],
     ]),
   );
   try {
     await prepareExplicitClaude(app, model.endpoint);
+    for (const suffix of ["", "_FINAL", "_EXPLICIT", "_IMAGES", "_POSTS"])
+      delete app.environment[`COD_TEST_MESSENGER${suffix}`];
+    await writeFile(
+      path.join(app.folders[0], "chart.png"),
+      Buffer.from(pixel, "base64"),
+    );
     await app.start();
     const workspace = await app.create("Claude final coverage");
+    await app.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      app.folders[0],
+    );
     const chat = await app.cli<{ id: string; paneId: string }>(
       "conversation",
       "create",
@@ -102,6 +119,7 @@ test("Claude native completion hook asks for a missing final inside the provider
       )
       .toBe("covered");
     const saved = await current();
+    expect(saved.turns?.at(-1)?.messengerOutput).toBe(true);
     expect(saved.messengerMessages).toHaveLength(1);
     expect(saved.messengerMessages?.[0]?.coveredInputId).toBe(
       saved.turns?.at(-1)?.acceptedInputId,
@@ -119,6 +137,9 @@ test("Claude native completion hook asks for a missing final inside the provider
     await expect(app.pane(chat.paneId)).toContainText(
       "An explicit final from the native continuation",
     );
+    await expect(
+      app.pane(chat.paneId).getByRole("img", { name: "Invented chart" }),
+    ).toBeVisible();
     await expect(app.pane(chat.paneId)).not.toContainText(reason);
     expect(saved.messages.some(({ text }) => text.includes(imageReply))).toBe(
       true,
@@ -132,6 +153,26 @@ test("Claude native completion hook asks for a missing final inside the provider
       .toBe("missing");
     expect((await current()).messengerMessages).toHaveLength(1);
     await expect(app.pane(chat.paneId)).not.toContainText(reason);
+    await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
+    await expect(
+      app
+        .pane(chat.paneId)
+        .getByRole("status", { name: "Conversation status" }),
+    ).toHaveText("The agent finished without sending a final message.");
+    await app.stop();
+    await app.start();
+    await app.cli("conversation", "show", "--id", chat.id);
+    await app.cli(
+      "conversation",
+      "native-inspect",
+      "--id",
+      chat.id,
+      "--section",
+      "status",
+    );
+    await expect(app.pane(chat.paneId)).toContainText(
+      "An explicit final from the native continuation",
+    );
     await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
   } finally {
     await app.cleanup();
@@ -347,7 +388,6 @@ test("Claude native messenger keeps a pending question across a full process res
     ])
       delete app.environment[name];
     Object.assign(app.environment, {
-      COD_TEST_MESSENGER: "1",
       COD_CLAUDE_EXECUTABLE: executable,
       CLAUDE_CONFIG_DIR: path.join(app.temporary, "messenger-claude"),
       ANTHROPIC_AUTH_TOKEN: "invented-messenger-token",

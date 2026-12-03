@@ -480,6 +480,7 @@ export class ConversationApplicationService {
     readMessengerWorkspaceImage?: ConstructorParameters<
       typeof MessengerBroker
     >[1],
+    private readonly desktop = false,
   ) {
     this.messenger = new MessengerBroker(store, readMessengerWorkspaceImage);
   }
@@ -511,11 +512,13 @@ export class ConversationApplicationService {
   private beginTurn(
     conversation: ConversationState,
     acceptedInputId?: string,
+    messengerOutput = false,
   ): string {
     const id = randomUUID();
     (conversation.turns ??= []).push({
       id,
       ...(acceptedInputId && { acceptedInputId }),
+      ...(messengerOutput && { messengerOutput: true }),
       startedAt: new Date().toISOString(),
     });
     this.turnClocks.set(conversation.id, {
@@ -1201,11 +1204,15 @@ export class ConversationApplicationService {
     };
     let adapter: ProviderAdapter;
     const provider = conversation.provider;
+    const directClaudeMessenger =
+      this.desktop && !onEvent && provider === "claude";
     const checkMessengerCompletion =
-      process.env.COD_TEST_MESSENGER_FINAL === "1";
-    // Keep the tool in isolated acceptance until chat can render and answer it.
+      directClaudeMessenger || process.env.COD_TEST_MESSENGER_FINAL === "1";
     const messengerMcp =
-      !onEvent && process.env.COD_TEST_MESSENGER === "1" && provider !== "kimi"
+      directClaudeMessenger ||
+      (!onEvent &&
+        process.env.COD_TEST_MESSENGER === "1" &&
+        provider !== "kimi")
         ? this.messengerConfig(
             conversation.id,
             () => {
@@ -1243,14 +1250,17 @@ export class ConversationApplicationService {
           ? codexMessengerArguments(resolved.args, messengerMcp)
           : resolved.args,
       messengerMcp,
+      directClaudeMessenger,
       ...(messengerMcp &&
         provider === "claude" &&
         checkMessengerCompletion && {
           messengerStop: (event: import("../messenger").MessengerStopInput) =>
-            this.messenger.stop(
-              messengerMcp.env[messengerTokenVariable],
-              event,
-            ),
+            directClaudeMessenger && adapter.messengerToolStatus !== "ready"
+              ? Promise.resolve({})
+              : this.messenger.stop(
+                  messengerMcp.env[messengerTokenVariable],
+                  event,
+                ),
         }),
       unrecordedClaudeId:
         object(conversation.metadata).unrecorded === true
@@ -1618,6 +1628,16 @@ export class ConversationApplicationService {
       throw new Error(
         conversation.error ?? "The native Claude Code connection ended",
       );
+  }
+
+  messengerToolStatus(conversation: ConversationState) {
+    const adapter = this.controllers.get(conversation.id);
+    if (
+      adapter?.nativeId === conversation.nativeId &&
+      !conversation.handoffTerminalId &&
+      !conversation.transfer
+    )
+      return adapter.messengerToolStatus;
   }
 
   claudePermissionMode(id: string) {
@@ -2097,7 +2117,11 @@ export class ConversationApplicationService {
         : assignPost
           ? this.createPost(conversation, userMessageId)
           : undefined;
-      const turnId = this.beginTurn(conversation, userMessageId);
+      const turnId = this.beginTurn(
+        conversation,
+        userMessageId,
+        adapter.messengerToolStatus === "ready",
+      );
       const userMessage: ConversationMessage = {
         id:
           conversation.provider === "claude"
