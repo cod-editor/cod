@@ -1,8 +1,40 @@
 // Status policy belongs to this shipped integration, not the application transport.
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+
+function checkMessengerStop(event) {
+  try {
+    const result = JSON.parse(
+      execFileSync(
+        process.env.COD_NODE_PATH,
+        [process.env.COD_CLI_PATH, "--cod-messenger-stop"],
+        {
+          input: JSON.stringify({
+            hook_event_name: "Stop",
+            session_id: event.session_id,
+            turn_id: event.turn_id,
+            stop_hook_active: event.stop_hook_active,
+          }),
+          encoding: "utf8",
+          timeout: 2200,
+          maxBuffer: 16384,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        },
+      ),
+    );
+    if (
+      result?.decision === "block" &&
+      typeof result.reason === "string" &&
+      result.reason.trim()
+    )
+      return { decision: "block", reason: result.reason };
+  } catch {
+    // An unavailable Messenger leaves ordinary Stop behavior intact.
+  }
+  return {};
+}
 
 const identity = process.env.COD_CONVERSATION_ID;
 if (identity && process.env.COD_SOCKET_PATH) {
@@ -42,13 +74,28 @@ if (identity && process.env.COD_SOCKET_PATH) {
       /* Missing context must not block the agent. */
     }
   }
-  const status = {
+  let status = {
     UserPromptSubmit: "working",
     PermissionRequest: "waiting",
     PostToolUse: "working",
     Stop: "ready",
   }[name];
-  if (name === "Stop") process.stdout.write("{}");
+  if (name === "Stop") {
+    // The existing status hook stays status-only. Native Codex reviews the
+    // separate, versioned Stop definition before this branch can run.
+    const result =
+      process.argv[2] === "codex" &&
+      process.argv[3] === "messenger-stop-v1" &&
+      process.env.COD_MESSENGER_OWNER &&
+      process.env.COD_NODE_PATH &&
+      process.env.COD_CLI_PATH &&
+      typeof event.session_id === "string" &&
+      typeof event.turn_id === "string"
+        ? checkMessengerStop(event)
+        : {};
+    process.stdout.write(JSON.stringify(result));
+    if (result.decision === "block") status = undefined;
+  }
   if (status && process.env.COD_NODE_PATH && process.env.COD_CLI_PATH) {
     await new Promise((resolve) => {
       execFile(
@@ -63,8 +110,9 @@ if (identity && process.env.COD_SOCKET_PATH) {
           status,
           "--source",
           "hook",
-          "--context",
-          name === "PermissionRequest" ? "Approval requested" : "",
+          ...(name === "PermissionRequest"
+            ? ["--context", "Approval requested"]
+            : []),
         ],
         {
           timeout: 2500,

@@ -18,7 +18,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   inspectIntegration,
   installIntegration,
@@ -657,6 +657,10 @@ test("hook events invoke status CLI for the bound conversation, not payload iden
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
+    assert.equal(calls[0].includes("--context"), false);
+    assert.deepEqual(calls[1].slice(-2), ["--context", "Approval requested"]);
+    assert.equal(calls[2].includes("--context"), false);
+    assert.equal(calls[3].includes("--context"), false);
     assert.equal(calls.length, 4);
     assert.deepEqual(
       calls.map((call) => call[5]),
@@ -669,6 +673,126 @@ test("hook events invoke status CLI for the bound conversation, not payload iden
         "--id",
         "bound-conversation",
       ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the versioned Codex Stop forwards only the bound completion fields", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-stop-hook-"));
+  try {
+    const recording = path.join(directory, "calls.json");
+    const cli = path.join(directory, "cli.mjs");
+    await writeFile(
+      cli,
+      `import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const check = args[0] === "--cod-messenger-stop";
+const event = check ? JSON.parse(readFileSync(0, "utf8")) : undefined;
+appendFileSync(process.env.RECORDING, JSON.stringify({ args, event }) + "\\n");
+if (check) {
+  if (process.env.STOP_REPLY === "fail") process.exit(1);
+  process.stdout.write(process.env.STOP_REPLY);
+}`,
+    );
+    const event = {
+      hook_event_name: "Stop",
+      session_id: "native-fixture",
+      turn_id: "turn-fixture",
+      stop_hook_active: false,
+      last_assistant_message: "Invented private output",
+    };
+    const hook = path.resolve("plugins/cod/hooks/status-hook.mjs");
+    const call = async (
+      reply: string,
+      provider: string,
+      variant = "",
+      input: Record<string, unknown> = event,
+      token = "invented-owner",
+    ) => {
+      await writeFile(recording, "");
+      const stdout = execFileSync(process.execPath, [hook, provider, variant], {
+        input: JSON.stringify(input),
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          ...process.env,
+          COD_CONVERSATION_ID: "bound-conversation",
+          COD_SOCKET_PATH: path.join(directory, "fixture.sock"),
+          COD_NODE_PATH: process.execPath,
+          COD_CLI_PATH: cli,
+          COD_MESSENGER_OWNER: token,
+          RECORDING: recording,
+          STOP_REPLY: reply,
+        },
+      });
+      const calls = (await readFile(recording, "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      return { result: stdout ? JSON.parse(stdout) : undefined, calls };
+    };
+    const reminder = {
+      decision: "block",
+      reason: "Send the explicit final.",
+    };
+    const reply = JSON.stringify(reminder);
+    const marked = await call(reply, "codex", "messenger-stop-v1");
+    assert.deepEqual(marked, {
+      result: reminder,
+      calls: [
+        {
+          args: ["--cod-messenger-stop"],
+          event: {
+            hook_event_name: "Stop",
+            session_id: "native-fixture",
+            turn_id: "turn-fixture",
+            stop_hook_active: false,
+          },
+        },
+      ],
+    });
+    const pass = await call("{}", "codex", "messenger-stop-v1", {
+      ...event,
+      stop_hook_active: true,
+    });
+    assert.deepEqual(pass.result, {});
+    assert.equal(pass.calls[0].event.stop_hook_active, true);
+    assert.deepEqual(pass.calls[1].args.slice(0, 6), [
+      "conversation",
+      "report-status",
+      "--id",
+      "bound-conversation",
+      "--status",
+      "ready",
+    ]);
+    for (const invalid of ["invalid", "fail"]) {
+      const unavailable = await call(invalid, "codex", "messenger-stop-v1");
+      assert.deepEqual(unavailable.result, {});
+      assert.deepEqual(
+        unavailable.calls.map(({ args }) => args[0]),
+        ["--cod-messenger-stop", "conversation"],
+      );
+    }
+    for (const [provider, variant, token] of [
+      ["codex", "", "invented-owner"],
+      ["claude", "messenger-stop-v1", "invented-owner"],
+      ["codex", "messenger-stop-v1", ""],
+    ]) {
+      const ordinary = await call(reply, provider, variant, event, token);
+      assert.deepEqual(ordinary.result, {});
+      assert.deepEqual(
+        ordinary.calls.map(({ args }) => args[0]),
+        ["conversation"],
+      );
+    }
+    assert.deepEqual(
+      await call(reply, "codex", "messenger-stop-v1", {
+        ...event,
+        agent_id: "invented-child",
+      }),
+      { result: undefined, calls: [] },
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
