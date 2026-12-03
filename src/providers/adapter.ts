@@ -1,4 +1,5 @@
 import { codexQuestions, questionAnswers } from "../codex-questions.ts";
+import { messengerServerName } from "../messenger.ts";
 import { codexHistoryTurns } from "../conversation-history.ts";
 import {
   codexHistoryPage,
@@ -7,6 +8,11 @@ import {
 } from "./codex-history.ts";
 import { CodexBackground } from "./codex-background.ts";
 import { listCodexChildren } from "./codex-children.ts";
+import {
+  codexMessengerReadiness,
+  type ManagedCodexStop,
+  type CodexMessengerReadiness,
+} from "./codex-messenger-readiness.ts";
 import { NativeInspection, type InspectionSection } from "./inspection.ts";
 import { ProviderOptionError } from "./option-error.ts";
 import { NativeSelection, readCodexDraftOptions } from "./selection.ts";
@@ -620,6 +626,44 @@ export class NativeAdapter implements ProviderAdapter {
       !this.steeringUnavailable
     )
       return this.active?.cancelRequested ? undefined : this.active?.id;
+  }
+
+  async checkCodexMessengerReadiness(
+    stop: ManagedCodexStop,
+  ): Promise<CodexMessengerReadiness> {
+    const { rpc, id } = this;
+    const mcp = this.options.messengerMcp;
+    if (this.provider !== "codex" || !mcp || !rpc || !id)
+      return "tool-unavailable";
+    const cwd = this.cwd;
+    const [config, inventory, hooks] = await Promise.all([
+      rpc
+        .request(
+          "config/read",
+          { cwd, includeLayers: false },
+          2_000,
+          "read-only",
+        )
+        .catch(() => undefined),
+      rpc
+        .request(
+          "mcpServerStatus/list",
+          {
+            threadId: id,
+            serverName: messengerServerName,
+            detail: "toolsAndAuthOnly",
+          },
+          2_000,
+          "read-only",
+        )
+        .catch(() => undefined),
+      rpc
+        .request("hooks/list", { threadId: id }, 2_000, "read-only")
+        .catch(() => undefined),
+    ]);
+    if (this.rpc !== rpc || this.id !== id || this.cwd !== cwd || this.closed)
+      return "tool-unavailable";
+    return codexMessengerReadiness(config, inventory, hooks, cwd, mcp, stop);
   }
 
   async steer(
