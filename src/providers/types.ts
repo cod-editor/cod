@@ -53,7 +53,7 @@ export type ProviderEvent = {
 } & (
   | { type: "state"; state: ProviderState }
   | { type: "background"; activity: BackgroundActivity; removeId?: string }
-  | { type: "turn-started"; nativeTurnId: string }
+  | { type: "turn-started"; nativeTurnId: string; managedInputId?: string }
   | { type: "follow-up-accepted"; itemId: string; nativeTurnId: string }
   | {
       type: "detached-initial-input";

@@ -64,34 +64,81 @@ const sendResult = (chat: { id: string }) =>
     "Invented durable tool result",
   );
 
-test("Default route probe: idle tool result can dispatch before setup", async () => {
+test("Default route probe: idle tool result cannot dispatch before setup", async () => {
+  const { chat, draft, composer, inspect } = await setupChat();
+  await expect(sendResult(chat)).rejects.toThrow(
+    "Review the managed Codex integration",
+  );
+  expect((await inspect()).turns ?? []).toHaveLength(0);
+  expect(await app.prompts()).toHaveLength(0);
+  await expect(composer()).toHaveValue(draft);
+});
+
+test("Default route probe: admitted idle tool result uses its owned managed turn", async () => {
+  await app.configure({
+    codex: {
+      managedMessengerTrust: "trusted",
+      probeManagedIdleToolFinal: true,
+    },
+  });
+  await installManagedTestCodex();
   const { chat, draft, pane, composer, inspect } = await setupChat();
   await expect(sendResult(chat)).resolves.toMatchObject({
     status: "accepted",
     nativeTurnId: "turn-1",
   });
-  await expect(
-    pane().getByRole("region", { name: "Conversation transcript" }),
-  ).toContainText("Tool result received.");
+  const transcript = () =>
+    pane().getByRole("region", { name: "Conversation transcript" });
+  await expect(transcript()).toContainText(
+    "Invented explicit tool result conclusion",
+  );
+  await expect(transcript()).not.toContainText("Tool result received.");
   await expect.poll(async () => (await inspect()).status).toBe("ready");
-  expect((await inspect()).turns?.at(-1)?.messengerOutput).toBeUndefined();
+  const saved = await inspect();
+  const turn = saved.turns?.at(-1);
+  expect(turn?.messengerOutput).toBe(true);
+  expect(turn?.messengerCompletion).toEqual({
+    inputId: turn?.acceptedInputId,
+    state: "covered",
+  });
+  expect(saved.messages.filter(({ role }) => role === "user")).toHaveLength(0);
   expect(
     (await app.records()).filter(
       ({ message }) => message?.method === "hooks/list",
     ),
-  ).toHaveLength(0);
-  expect(await app.prompts()).toHaveLength(1);
+  ).toHaveLength(1);
+  const prompts = await app.prompts();
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0].message?.params).toMatchObject({
+    input: [],
+    toolOutput: {
+      name: "probe",
+      output: "Invented durable tool result",
+      retain: true,
+    },
+    additionalContext: { "cod-messenger": { kind: "application" } },
+  });
   await expect(composer()).toHaveValue(draft);
   await app.stop();
   await app.start();
   await app.cli("conversation", "show", "--id", chat.id);
   await expect(composer()).toHaveValue(draft);
+  await expect(transcript()).toContainText(
+    "Invented explicit tool result conclusion",
+  );
+  await expect(transcript()).not.toContainText("Tool result received.");
   expect((await inspect()).nativeId).toBe(chat.nativeId);
   expect(await app.prompts()).toHaveLength(1);
 });
 
 test("Default route probe: lost idle tool result acknowledgement is not replayed", async () => {
-  await app.configure({ codex: { probeDropIdleToolResultReply: true } });
+  await app.configure({
+    codex: {
+      managedMessengerTrust: "trusted",
+      probeDropIdleToolResultReply: true,
+    },
+  });
+  await installManagedTestCodex();
   const { chat, draft, composer, inspect } = await setupChat();
   await expect(sendResult(chat)).rejects.toThrow(
     "Tool result delivery was not confirmed",
@@ -111,6 +158,7 @@ test("Default route probe: lost idle tool result acknowledgement is not replayed
   await app.cli("conversation", "show", "--id", chat.id);
   await expect(composer()).toHaveValue(draft);
   expect((await inspect()).nativeId).toBe(chat.nativeId);
+  expect((await inspect()).turns?.at(-1)?.messengerOutput).toBe(true);
   expect(
     (await inspect()).tools.filter(
       ({ details }) =>

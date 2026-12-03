@@ -3135,10 +3135,36 @@ export class ConversationApplicationService {
       this.assertCurrent(conversation);
       const adapter = await this.ensureController(conversation);
       this.assertCurrent(conversation);
-      const nativeTurnId = await adapter.sendToolResult(
-        { name, namespace, output },
-        this.activeTurns.has(id),
-      );
+      const result = { name, namespace, output };
+      const active = this.activeTurns.has(id);
+      if (
+        this.desktop &&
+        adapter instanceof NativeAdapter &&
+        !active &&
+        !adapter.activeTurnIdentity()
+      ) {
+        await this.ensureMessengerReady(adapter);
+        this.assertCurrent(conversation);
+        if (
+          this.controllers.get(id) !== adapter ||
+          this.activeTurns.has(id) ||
+          adapter.activeTurnIdentity()
+        )
+          throw new Error(
+            "The conversation changed while preparing the tool result",
+          );
+        if (adapter.messengerToolStatus === "ready")
+          return {
+            id,
+            status: "accepted",
+            nativeTurnId: await adapter.sendToolResult(
+              result,
+              false,
+              randomUUID(),
+            ),
+          };
+      }
+      const nativeTurnId = await adapter.sendToolResult(result, active);
       return { id, status: "accepted", nativeTurnId };
     } finally {
       const remaining = this.pendingToolResults.get(id)! - 1;
@@ -3297,7 +3323,11 @@ export class ConversationApplicationService {
     }
     switch (event.type) {
       case "turn-started":
-        this.beginTurn(conversation);
+        this.beginTurn(
+          conversation,
+          event.managedInputId,
+          Boolean(event.managedInputId),
+        );
         this.activeTurns.add(id);
         this.externalTurns.add(id);
         conversation.error = undefined;

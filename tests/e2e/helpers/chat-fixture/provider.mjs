@@ -1071,6 +1071,21 @@ function receive(message, external = false) {
         later(() => process.exit(1), 20);
         return;
       }
+      if (configuration().probeManagedIdleToolFinal) {
+        const finishToolResult = async () => {
+          await messengerCall(nativeId, randomUUID(), {
+            text: "Invented explicit tool result conclusion",
+            final: true,
+          });
+          text("Tool result received.");
+          complete();
+        };
+        void finishToolResult().catch((error) => {
+          record("probe-idle-tool-final-failed", { message: error.message });
+          complete();
+        });
+        return;
+      }
       later(() => {
         text("Tool result received.");
         complete();
