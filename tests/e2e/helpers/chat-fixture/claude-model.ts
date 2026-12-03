@@ -39,6 +39,7 @@ export async function loopbackModel(
     string,
     string | { text: string; final: true }
   >,
+  responseGate?: { prompt: string; release: Promise<void> },
 ) {
   let requests = 0;
   let rejectedRequests = 0;
@@ -206,6 +207,8 @@ export async function loopbackModel(
         `event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`,
       );
     send("message_start", { message });
+    if (responseGate && text.split("\n").at(-1) === responseGate.prompt)
+      await responseGate.release;
     for (const [index, block] of contentBlocks.entries()) {
       send("content_block_start", {
         index,
