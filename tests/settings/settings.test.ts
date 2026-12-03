@@ -41,9 +41,10 @@ test("settings reject unknown, unsafe and invalid values", () => {
 function fixtureCrypto() {
   const key = randomBytes(32);
   let locked = false;
+  let decryptions = 0;
   const crypto: ClaudeApiCrypto = {
     async isAsyncEncryptionAvailable() {
-      return !locked;
+      return true;
     },
     async encryptStringAsync(value) {
       if (locked) throw new Error("invented Keychain denial");
@@ -56,6 +57,7 @@ function fixtureCrypto() {
       return Buffer.concat([iv, cipher.getAuthTag(), body]);
     },
     async decryptStringAsync(bytes) {
+      decryptions++;
       if (locked)
         throw new Error(
           "safeStorage.decryptStringAsync is temporarily unavailable. Please try again.",
@@ -72,6 +74,7 @@ function fixtureCrypto() {
   };
   return {
     crypto,
+    decryptions: () => decryptions,
     setLocked: (value: boolean) => {
       locked = value;
     },
@@ -131,7 +134,7 @@ test("Claude API route preserves native mode by default and persists only an enc
 test("Claude API route rejects unsafe or incomplete changes and never falls back from a locked saved route", async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cod-claude-auth-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const { crypto, setLocked } = fixtureCrypto();
+  const { crypto, decryptions, setLocked } = fixtureCrypto();
   const settings = new ClaudeApiSettings(directory, crypto);
   const unavailable = new ClaudeApiSettings(directory);
   const endpoint = "https://gateway.example/";
@@ -174,6 +177,7 @@ test("Claude API route rejects unsafe or incomplete changes and never falls back
     settings.environment({ ANTHROPIC_API_KEY: "invented-inherited-key" }),
     /Restart Cod, then allow Keychain access/,
   );
+  assert.equal(decryptions(), 2);
   await assert.rejects(
     settings.command({ action: "save", endpoint, token }),
     /Restart Cod, then allow Keychain access/,
