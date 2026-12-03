@@ -182,6 +182,7 @@ test("Closing workspace results selects a surviving neighbor and supports reopen
 });
 
 test("Overview closes the selected workspace through the existing guard and routes native removal to a saved chat", async () => {
+  await shell.startManagedCodex();
   const target = await shell.create("Workshop rehearsal");
   const busy = await shell.newChat(target, "codex");
   await shell.send(busy.id, "Hold workshop fixture [hold]");

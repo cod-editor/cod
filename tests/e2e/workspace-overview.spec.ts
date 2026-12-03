@@ -1210,6 +1210,7 @@ test("Overview stages browser pixels before native hide, accepts early input and
 });
 
 test("Overview reconciles review, streaming and removal updates without losing input, selected IDs or closure guards", async () => {
+  await app.startManagedCodex();
   const workspace = await app.create("Invented guarded workspace");
   await app.cli(
     "workspace",
@@ -1661,6 +1662,11 @@ test("Overview returns to a real terminal and browsing a dormant page never load
 
 test("Overview search stays responsive with 1000 rows, retained history and attachments during background streaming", async ({}, info) => {
   test.setTimeout(120_000);
+  await app.startManagedCodex({
+    extraTools: 50,
+    streamDelayMs: 500,
+    finalDelayMs: 2000,
+  });
   const first = await app.create("Invented collection000");
   const chat = await app.newChat(first, "codex");
   const second = await app.create("Invented background");
@@ -1759,9 +1765,6 @@ test("Overview search stays responsive with 1000 rows, retained history and atta
   }));
   state.activeWorkspaceId = first;
   writeWorkspaceState(app.data, state);
-  await app.configure({
-    codex: { extraTools: 50, streamDelayMs: 500, finalDelayMs: 2000 },
-  });
   await app.start();
   await app.send(stream.id, "Invented Overview traffic");
   await expect

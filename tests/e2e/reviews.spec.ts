@@ -749,6 +749,7 @@ test("Review AC6 CLI wait times out without publishing, reconnects after restart
 
 for (const provider of ["codex", "kimi"] as Provider[])
   test(`Review native reconciliation ${provider} uses fresh history, never cached submitted text`, async () => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create("Native receipt evidence");
     const chat = await shell.newChat(workspace, provider);
     const review = await open(workspace);
