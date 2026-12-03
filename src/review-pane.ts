@@ -1142,10 +1142,13 @@ export function reviewPane(
         line.type = "button";
         line.tabIndex = index === end ? 0 : -1;
         line.className = "review-line";
+        const gutter = document.createElement("span");
+        gutter.className = "review-git-gutter";
+        gutter.textContent = prefix;
         const source = document.createElement("span");
         source.className = "review-git-text";
         source.textContent = text;
-        line.append(prefix, source);
+        line.append(gutter, source);
         if (highlightSource && range.path && text.length <= 4_000) {
           const language = languageFor(range.path);
           if (language !== "plaintext") {

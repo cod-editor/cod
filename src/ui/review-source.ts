@@ -60,8 +60,7 @@ export function createReviewSource(
 ) {
   const element = document.createElement("div");
   element.className = "review-source-layout";
-  const wrap = isMarkdownDocument(path);
-  element.classList.toggle("review-source-wrap", wrap);
+  element.classList.toggle("review-source-wrap", isMarkdownDocument(path));
   const editor = document.createElement("div");
   editor.className = "review-source-editor";
   editor.setAttribute("role", "textbox");
@@ -124,10 +123,8 @@ export function createReviewSource(
   width.append(gutter, editor);
   element.append(width);
 
-  const resize = wrap
-    ? new ResizeObserver(() => positionGutterAction())
-    : undefined;
-  resize?.observe(editor);
+  const resize = new ResizeObserver(() => positionGutterAction());
+  resize.observe(editor);
 
   function positionGutterAction() {
     action.style.top = `${lines[actionLine - 1].row.offsetTop}px`;
@@ -287,7 +284,7 @@ export function createReviewSource(
     editor,
     dispose() {
       stopShowingCaret();
-      resize?.disconnect();
+      resize.disconnect();
     },
     readSelection,
     firstRange: () => lineRange(1),

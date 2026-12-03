@@ -169,26 +169,25 @@ export function createContentFind(
       node?: Text;
       line?: HTMLElement;
     }[] = [];
-    if (editor) {
-      const text = editor.value.toLocaleLowerCase();
+    const collect = (
+      source: string,
+      target?: { node: Text } | { line: HTMLElement },
+    ) => {
+      const text = source.toLocaleLowerCase();
       for (
         let at = text.indexOf(needle);
         at >= 0;
         at = text.indexOf(needle, at + Math.max(1, needle.length))
       )
-        matches.push({ start: at, end: at + query.length });
+        matches.push({ start: at, end: at + query.length, ...target });
+    };
+    if (editor) {
+      collect(editor.value);
     } else if (reviewSource) {
       for (const line of reviewSource.querySelectorAll<HTMLElement>(
         ".review-source-text",
-      )) {
-        const text = line.textContent!.toLocaleLowerCase();
-        for (
-          let at = text.indexOf(needle);
-          at >= 0;
-          at = text.indexOf(needle, at + Math.max(1, needle.length))
-        )
-          matches.push({ start: at, end: at + query.length, line });
-      }
+      ))
+        collect(line.textContent!, { line });
     } else {
       const content =
         host.querySelector<HTMLElement>(
@@ -204,19 +203,16 @@ export function createContentFind(
             : NodeFilter.FILTER_ACCEPT;
         },
       });
+      const patch = content.querySelector<HTMLElement>(
+        ".repository-diff > pre",
+      );
+      let searchedPatch = false;
       let node: Node | null;
       while ((node = walker.nextNode())) {
-        const text = node.textContent?.toLocaleLowerCase() ?? "";
-        for (
-          let at = text.indexOf(needle);
-          at >= 0;
-          at = text.indexOf(needle, at + Math.max(1, needle.length))
-        )
-          matches.push({
-            start: at,
-            end: at + query.length,
-            node: node as Text,
-          });
+        if (patch?.contains(node)) {
+          if (!searchedPatch) collect(patch.textContent!, { line: patch });
+          searchedPatch = true;
+        } else collect(node.textContent ?? "", { node: node as Text });
       }
     }
     if (request !== revision || opened !== view) return;

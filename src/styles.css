@@ -911,10 +911,18 @@ a {
   min-height: 0;
   overflow: auto;
   margin: 0;
-  white-space: pre;
+  white-space: var(--editor-white-space, pre);
+  overflow-wrap: anywhere;
   font:
     var(--editor-font-size)/1.5 ui-monospace,
     monospace;
+}
+
+[data-editor-wrap] .repository-diff-row {
+  display: inline-grid;
+  grid-template-columns: 1ch minmax(0, 1fr);
+  inline-size: 100%;
+  vertical-align: top;
 }
 
 .project-search button {
@@ -1874,22 +1882,26 @@ browser-action-list::part(action):focus-visible {
   text-align: right;
   user-select: none;
 }
-.review-source-wrap .review-source-width {
+:is([data-editor-wrap] .review-source-layout, .review-source-wrap)
+  .review-source-width {
   width: 100%;
 }
-.review-source-wrap .review-source-editor {
+:is([data-editor-wrap] .review-source-layout, .review-source-wrap)
+  .review-source-editor {
   background: linear-gradient(
     to right,
     var(--panel) var(--review-gutter-width),
     transparent var(--review-gutter-width)
   );
 }
-.review-source-wrap .review-source-line {
+:is([data-editor-wrap] .review-source-layout, .review-source-wrap)
+  .review-source-line {
   padding-left: var(--review-gutter-width);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.review-source-wrap .review-source-line::before {
+:is([data-editor-wrap] .review-source-layout, .review-source-wrap)
+  .review-source-line::before {
   position: absolute;
   top: 0;
 }
@@ -2741,6 +2753,16 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 }
 .review-git-source > .review-line {
   background-image: var(--review-gutters);
+}
+[data-editor-wrap] .review-git-source .review-line {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  white-space: var(--editor-white-space, pre);
+  overflow-wrap: anywhere;
+}
+[data-editor-wrap] .review-git-gutter {
+  white-space: pre;
 }
 .review-git-source > .review-annotation,
 .review-split-column > .review-annotation {
