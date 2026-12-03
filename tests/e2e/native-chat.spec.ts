@@ -7518,6 +7518,10 @@ test("Codex async questions retain structured replies and composer draft across 
   await expect(first()).toBeVisible();
   await draft().fill("Keep this draft intact");
   const staging = first().getByRole("radio", { name: "Staging" });
+  await shell.page.keyboard.press("Shift+Tab");
+  await expect(
+    shell.pane(chat.paneId).getByRole("button", { name: "Calls", exact: true }),
+  ).toBeFocused();
   for (let i = 0; i < 4; i++) await shell.page.keyboard.press("Shift+Tab");
   await expect(staging).toBeFocused();
   await shell.page.keyboard.press("ArrowDown");
