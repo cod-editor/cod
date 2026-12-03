@@ -247,9 +247,13 @@ export function createContentFind(
       const range = document.createRange();
       range.setStart(first.node, first.offset);
       range.setEnd(last.node, last.offset);
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
+      // Review matches can be inside focusable source or diff controls.
+      // Highlight them without moving the DOM selection out of Find.
+      if (view.pane.kind !== "review") {
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
       CSS.highlights.set("cod-find-match", new Highlight(range));
       const target = match.line ?? match.node?.parentElement;
       target?.scrollIntoView({ block: "center", inline: "nearest" });
