@@ -1057,13 +1057,20 @@ function receive(message, external = false) {
     return;
   }
   if (provider === "codex") {
-    if (!external) reply(message, { turn: { id: active.turnId } });
+    const dropToolReply =
+      toolResult && configuration().probeDropIdleToolResultReply;
+    if (!external && !dropToolReply)
+      reply(message, { turn: { id: active.turnId } });
     notify("turn/started", {
       threadId: nativeId,
       turn: { id: active.turnId, status: "inProgress" },
     });
     if (toolResult) {
       recordToolResult();
+      if (dropToolReply) {
+        later(() => process.exit(1), 20);
+        return;
+      }
       later(() => {
         text("Tool result received.");
         complete();
