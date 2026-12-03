@@ -901,6 +901,7 @@ test("Review preflight failure explains a blocked retry and delivers saved feedb
 });
 
 test("Review reconciliation replaces the previous uncertainty warning without replay", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Uncertain feedback receipt");
   const chat = await shell.newChat(workspace, "codex");
   const review = await open(workspace);
@@ -1607,13 +1608,19 @@ test("Markdown Preview and Review render relative images with exact fragment anc
 });
 
 test("Rendered Markdown Review and Preview follow the chat text size", async ({}, info) => {
+  const prompt =
+    "[messenger-media-fixture] The reading pane should match this chat.";
+  const reply = "The reading pane and chat are ready to compare.";
+  await shell.startManagedCodex({
+    messengerMedia: { [prompt]: { text: reply, final: true } },
+  });
   const workspace = await shell.create("Reading size fixture");
   const chat = await shell.newChat(workspace, "codex");
-  await shell.send(chat.id, "The reading pane should match this chat.");
+  await shell.send(chat.id, prompt);
   const chatBody = shell
     .pane(chat.paneId)
     .locator(".chat-message.assistant")
-    .filter({ hasText: "DONE The reading pane should match this chat." });
+    .filter({ hasText: reply });
   await expect(chatBody).toBeVisible();
   const file = path.join(path.dirname(shell.file), "reading-size.md");
   const paragraph = "Everyone can read the same short release note.";
@@ -2527,6 +2534,7 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
 });
 
 test("Whole-file Git review uses frozen contents and sends changed and unchanged anchors together", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Whole-file review");
   const folder = shell.folders[0];
   const canonical = await realpath(folder);
@@ -2955,6 +2963,7 @@ test("Diff review headings keep paths and revision labels compact in a narrow pa
 
 for (const feedback of [false, true])
   test(`Narrow review toolbar keeps ${feedback ? "Send feedback" : "Approve"} visible through keyboard, resizing and restart`, async ({}, info) => {
+    await shell.startManagedCodex();
     const workspace = await shell.create("Invented compact review");
     const origin = await shell.newChat(workspace, "codex");
     const name = (
