@@ -3680,11 +3680,7 @@ export class ConversationApplicationService {
     expectedOwner: string | undefined,
   ): Promise<Map<string, boolean>> {
     const imported = new Map<string, boolean>();
-    if (
-      !this.detachedMessengerEnabled(conversation) ||
-      process.env.COD_TEST_MESSENGER_IMAGES !== "1"
-    )
-      return imported;
+    if (!this.detachedMessengerEnabled(conversation)) return imported;
     const receipts = await readDetachedMediaFinals(
       this.store.directory,
       conversation.id,

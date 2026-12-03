@@ -490,7 +490,7 @@ export class DetachedMessenger {
       state: "pending",
     };
     const references =
-      process.env.COD_TEST_MESSENGER_IMAGES === "1"
+      this.managedMessaging || process.env.COD_TEST_MESSENGER_IMAGES === "1"
         ? messengerImageReferences(input.text)
         : [];
     if (references.length) {

@@ -1774,17 +1774,86 @@ for (const recovery of [
   });
 }
 
+test("Managed detached image is captured on the first live final", async () => {
+  await shell.stop();
+  const owner = new LocalProviderOwner(shell.data);
+  const root = shell.folders[0];
+  const profile = path.join(shell.temporary, "invented-managed-live-image");
+  const source = path.join(root, "first.png");
+  await mkdir(profile);
+  await writeFile(source, messengerChart);
+  shell.environment.CODEX_HOME = profile;
+  delete shell.environment.COD_TEST_DETACHED_MESSENGER;
+  delete shell.environment.COD_TEST_MESSENGER_IMAGES;
+  try {
+    await shell.configure({
+      codex: { managedMessengerTrust: "trusted", detachedMediaSeries: "first" },
+    });
+    await shell.start();
+    await installManagedTestCodex(profile);
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented live detached image");
+    await shell.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      root,
+    );
+    const chat = await shell.newChat(workspace, "codex");
+    const composer = shell.pane(chat.paneId).getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    await composer.fill("[detached-media-series:first]");
+    await composer.press(`${modifier}+Enter`);
+    const image = () =>
+      shell.pane(chat.paneId).locator('img[alt="Invented first chart"]');
+    const width = () =>
+      image().evaluate((node) => (node as HTMLImageElement).naturalWidth);
+    await expect.poll(width).toBe(120);
+    const saved = () =>
+      readWorkspaceState(shell.data).conversations.find(
+        ({ id }) => id === chat.id,
+      );
+    const receipt = saved()?.messengerMessages?.[0];
+    expect(receipt?.images).toHaveLength(1);
+    expect(saved()?.turns?.at(-1)?.messengerCompletion?.state).toBe("covered");
+    await writeFile(source, "Invented changed source");
+    await shell.stop();
+    await shell.start();
+    await expect.poll(width).toBe(120);
+    expect(saved()?.messengerMessages?.map(({ id }) => id)).toEqual([
+      receipt?.id,
+    ]);
+    expect(await shell.prompts()).toHaveLength(1);
+  } finally {
+    await owner.stop();
+  }
+});
+
 for (const secondKind of ["image", "text"]) {
-  test(`Detached media preserves the first failed import when a second ${secondKind} final completes`, async ({}, info) => {
+  test(`Managed detached media preserves the first failed import when a second ${secondKind} final completes`, async ({}, info) => {
     await shell.stop();
     const owner = new LocalProviderOwner(shell.data);
     const root = shell.folders[0];
-    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
-    shell.environment.COD_TEST_MESSENGER_IMAGES = "1";
+    const profile = path.join(shell.temporary, "invented-managed-media-series");
+    await mkdir(profile);
+    shell.environment.CODEX_HOME = profile;
+    delete shell.environment.COD_TEST_DETACHED_MESSENGER;
+    delete shell.environment.COD_TEST_MESSENGER_IMAGES;
     try {
       await writeFile(path.join(root, "first.png"), messengerChart);
       await writeFile(path.join(root, "second.png"), messengerChart);
+      await shell.configure({ codex: { managedMessengerTrust: "trusted" } });
       await shell.start();
+      await installManagedTestCodex(profile);
       await shell.cli(
         "settings",
         "update",
@@ -1815,6 +1884,7 @@ for (const secondKind of ["image", "text"]) {
       const release = (name: string) =>
         shell.configure({
           codex: {
+            managedMessengerTrust: "trusted",
             detachedMediaSeries: name,
             detachedMediaPlainSecond: secondKind === "text",
           },
