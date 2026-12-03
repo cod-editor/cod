@@ -378,3 +378,127 @@ test("owner recovery imports a historical final once and cannot cover a newer tu
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("detached plain posts preserve exact admitted inputs and original turn order", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "cod-detached-plain-"),
+  );
+  const store = new ApplicationStateStore(directory);
+  const at = "2026-01-01T12:00:00.000Z";
+  const first = {
+    conversationId: "chat",
+    workspaceId: "workspace",
+    generation: "owner",
+    nativeId: "native-id",
+    nativeTurnId: "native-first-turn",
+    turnId: "first-turn",
+    inputId: "first-input",
+    callId: "first-call",
+    messageId: "first-post",
+    postedAt: at,
+    text: "Invented first checkpoint",
+  };
+  const second = {
+    ...first,
+    inputId: "accepted-steer",
+    callId: "second-call",
+    messageId: "second-post",
+    text: "Invented second checkpoint",
+  };
+  try {
+    await store.load();
+    const ledger = new MessengerLedger(store);
+    await store.change(() => {
+      store.data.conversations.push({
+        id: "chat",
+        nativeId: "native-id",
+        paneId: "chat",
+        workspaceId: "workspace",
+        provider: "codex",
+        cwd: directory,
+        status: "ready",
+        messages: [
+          {
+            role: "user",
+            id: "first-input",
+            nativeMessageId:
+              "codex/native-id/native-first-turn/exact-user-item",
+            turnId: "first-turn",
+            order: 1,
+            text: "Invented initial input",
+          },
+          {
+            role: "user",
+            id: "codex/native-id/native-first-turn/exact-steer-item",
+            turnId: "first-turn",
+            post: { id: "accepted-steer", order: 2, postedAt: at },
+            order: 2,
+            text: "Invented exact steer",
+          },
+          {
+            role: "user",
+            id: "later-input",
+            turnId: "later-turn",
+            order: 3,
+            text: "Invented later input",
+          },
+        ],
+        turns: [
+          {
+            id: "first-turn",
+            acceptedInputId: "accepted-steer",
+            startedAt: at,
+            finishedAt: at,
+          },
+          { id: "later-turn", acceptedInputId: "later-input", startedAt: at },
+        ],
+        tools: [],
+        pendingPermissions: [],
+      });
+      const chat = store.conversation("chat");
+      for (const invalid of [
+        { generation: "stale-owner" },
+        { workspaceId: "other-workspace" },
+        { nativeId: "other-session" },
+        { turnId: "later-turn" },
+        { inputId: "unaccepted-input" },
+        { inputId: "" },
+        { nativeTurnId: "other-native-turn" },
+        { nativeTurnId: "" },
+      ])
+        assert.equal(
+          ledger.importDetachedPlainPost(chat, "owner", {
+            ...first,
+            ...invalid,
+          }),
+          false,
+        );
+      assert.equal(ledger.importDetachedPlainPost(chat, "owner", first), true);
+      assert.equal(ledger.importDetachedPlainPost(chat, "owner", second), true);
+      assert.equal(ledger.importDetachedPlainPost(chat, "owner", first), true);
+      assert.equal(
+        ledger.importDetachedPlainPost(chat, "owner", {
+          ...first,
+          text: "Invented conflicting text",
+        }),
+        false,
+      );
+      assert.deepEqual(
+        chat.messengerMessages?.map(({ id, final }) => ({ id, final })),
+        [
+          { id: first.messageId, final: false },
+          { id: second.messageId, final: false },
+        ],
+      );
+      const [old, recent] = chat.messengerMessages!;
+      assert.ok(old!.order < 2 && 2 < recent!.order && recent!.order < 3);
+      assert.equal(
+        ledger.hasFinal("chat", "first-turn", "accepted-steer"),
+        false,
+      );
+    });
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

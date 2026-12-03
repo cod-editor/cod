@@ -14,6 +14,7 @@ import type { MessengerMessage } from "../messenger.ts";
 import type { ConversationState } from "../types";
 import type {
   DetachedFinalReceipt,
+  DetachedPlainPost,
   DetachedQuestion,
   DetachedQuestionJournal,
 } from "../providers/detached-messenger";
@@ -197,6 +198,100 @@ export class MessengerLedger {
       ...input,
     });
     turn.messengerCompletion = { inputId: receipt.inputId, state: "covered" };
+    return true;
+  }
+
+  importDetachedPlainPost(
+    conversation: ConversationState,
+    generation: string,
+    post: DetachedPlainPost,
+  ): boolean {
+    const turns = conversation.turns ?? [];
+    const turnIndex = turns.findIndex(({ id }) => id === post.turnId);
+    const turn = turns[turnIndex];
+    if (
+      post.conversationId !== conversation.id ||
+      post.workspaceId !== conversation.workspaceId ||
+      post.generation !== generation ||
+      conversation.provider !== "codex" ||
+      post.nativeId !== conversation.nativeId ||
+      !post.inputId ||
+      !post.nativeTurnId ||
+      !turn
+    )
+      return false;
+    const nativeSessionPrefix = `codex/${post.nativeId}/`;
+    const nativeTurnPrefix = nativeSessionPrefix + post.nativeTurnId + "/";
+    const inputMessage = conversation.messages.find(
+      (message) =>
+        message.role === "user" &&
+        message.turnId === turn.id &&
+        (message.id === post.inputId || message.post?.id === post.inputId),
+    );
+    const nativeInputId =
+      inputMessage?.nativeMessageId ??
+      (inputMessage?.id.startsWith(nativeSessionPrefix)
+        ? inputMessage.id
+        : undefined);
+    if (
+      (nativeInputId && !nativeInputId.startsWith(nativeTurnPrefix)) ||
+      (turn.acceptedInputId !== post.inputId && !nativeInputId)
+    )
+      return false;
+    const input = readMessengerInput({ text: post.text });
+    const messages = (conversation.messengerMessages ??= []);
+    const previous = messages.find(
+      ({ nativeId, callId, turnId }) =>
+        nativeId === post.nativeId &&
+        callId === post.callId &&
+        turnId === turn.id,
+    );
+    if (previous)
+      return (
+        previous.id === post.messageId &&
+        !previous.final &&
+        !previous.question &&
+        previous.text === input.text
+      );
+    const laterTurns = new Set(turns.slice(turnIndex + 1).map(({ id }) => id));
+    let before = Infinity;
+    for (const message of conversation.messages) {
+      if (message.role !== "user" || !message.turnId) continue;
+      if (
+        laterTurns.has(message.turnId) ||
+        (message.turnId === turn.id &&
+          inputMessage &&
+          message.order > inputMessage.order)
+      )
+        before = Math.min(before, message.order);
+    }
+    for (const message of messages)
+      if (
+        message.turnId === turn.id &&
+        (message.postedAt > post.postedAt ||
+          (message.final && message.postedAt === post.postedAt))
+      )
+        before = Math.min(before, message.order);
+    let order = nextConversationOrder(conversation);
+    if (Number.isFinite(before)) {
+      const previousOrder = messages.reduce(
+        (latest, message) =>
+          message.turnId === turn.id && message.order < before
+            ? Math.max(latest, message.order)
+            : latest,
+        before - 1,
+      );
+      order = (previousOrder + before) / 2;
+    }
+    messages.push({
+      ...input,
+      id: post.messageId,
+      nativeId: post.nativeId,
+      callId: post.callId,
+      turnId: turn.id,
+      order,
+      postedAt: post.postedAt,
+    });
     return true;
   }
 

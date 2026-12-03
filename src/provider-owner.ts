@@ -68,6 +68,8 @@ class OwnedChat {
     const sequence = this.sequence + 1;
     if (event.type === "detached-question")
       this.messenger!.checkpointQuestion(event.question, sequence);
+    if (event.type === "detached-plain-post")
+      this.messenger!.checkpointPlainPost(event.post, sequence);
     this.sequence = sequence;
     const frame =
       JSON.stringify({

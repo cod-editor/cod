@@ -27,7 +27,10 @@ import { providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
 import {
   detachedMessengerFixture,
+  readDetachedPlainPosts,
+  removeDetachedPlainPost,
   type DetachedFinalReceipt,
+  type DetachedPlainPost,
 } from "../providers/detached-messenger";
 import {
   readDetachedMedia,
@@ -460,6 +463,10 @@ export class ConversationApplicationService {
     string,
     { owner: string | undefined; result: Promise<boolean> }
   >();
+  private readonly detachedPlainCheckpoints = new WeakMap<
+    ConversationState,
+    Map<string, string>
+  >();
   private readonly detachedMediaCheckpoints = new WeakMap<
     ConversationState,
     Map<string, DetachedFinalReceipt>
@@ -733,18 +740,31 @@ export class ConversationApplicationService {
         return adapter.dispose();
       },
     );
-    if (!leaveRunning) {
-      for (const conversation of this.store.data.conversations)
-        if (
-          !this.hasDetachedMediaCheckpoint(
-            conversation,
-            conversation.detachedOwner?.generation,
-          )
-        )
-          delete conversation.detachedOwner;
-      disposals.push(this.detached?.owner.stop());
-    }
+    if (!leaveRunning) disposals.push(this.detached?.owner.stop());
     await Promise.all(disposals);
+    if (!leaveRunning) {
+      for (const conversation of this.store.data.conversations) {
+        const generation = conversation.detachedOwner?.generation;
+        if (
+          !generation ||
+          this.hasDetachedMediaCheckpoint(conversation, generation)
+        )
+          continue;
+        if (
+          process.env[detachedMessengerFixture] === "1" &&
+          conversation.provider === "codex" &&
+          (
+            await readDetachedPlainPosts(
+              this.store.directory,
+              conversation.id,
+              generation,
+            )
+          ).length
+        )
+          continue;
+        delete conversation.detachedOwner;
+      }
+    }
     for (const conversation of this.store.data.conversations) {
       const controller = this.controllers.get(conversation.id);
       if (controller instanceof ClaudeAdapter)
@@ -3061,6 +3081,17 @@ export class ConversationApplicationService {
         this.claimDetachedInitialInput(conversation, event.receipt);
       return;
     }
+    if (event.type === "detached-plain-post") {
+      const generation = conversation.detachedOwner?.generation;
+      if (generation && process.env[detachedMessengerFixture] === "1")
+        void this.importDetachedPlainPost(
+          conversation,
+          generation,
+          generation,
+          event.post,
+        );
+      return;
+    }
     if (
       event.type === "detached-question" ||
       event.type === "detached-question-delivered"
@@ -3448,6 +3479,80 @@ export class ConversationApplicationService {
     );
     if (receipt && receipt.sequence > owner.sequence)
       this.claimDetachedInitialInput(conversation, receipt);
+  }
+
+  private hasDetachedPlainCheckpoint(
+    conversation: ConversationState,
+    generation: string,
+  ): boolean {
+    const receipts = this.detachedPlainCheckpoints.get(conversation);
+    return !!receipts && [...receipts.values()].includes(generation);
+  }
+
+  private async restoreDetachedPlainPosts(
+    conversation: ConversationState,
+    generation: string,
+    expectedOwner: string | undefined,
+  ) {
+    if (
+      process.env[detachedMessengerFixture] !== "1" ||
+      conversation.provider !== "codex"
+    )
+      return;
+    const posts = await readDetachedPlainPosts(
+      this.store.directory,
+      conversation.id,
+      generation,
+    );
+    for (const post of posts)
+      await this.importDetachedPlainPost(
+        conversation,
+        generation,
+        expectedOwner,
+        post,
+      );
+  }
+
+  private async importDetachedPlainPost(
+    conversation: ConversationState,
+    generation: string,
+    expectedOwner: string | undefined,
+    post: DetachedPlainPost,
+  ): Promise<void> {
+    const current = () =>
+      this.isCurrent(conversation) &&
+      conversation.detachedOwner?.generation === expectedOwner &&
+      post.generation === generation &&
+      post.conversationId === conversation.id &&
+      post.workspaceId === conversation.workspaceId &&
+      post.nativeId === conversation.nativeId;
+    if (this.store.closing || !current()) return;
+    let checkpoints = this.detachedPlainCheckpoints.get(conversation);
+    if (!checkpoints) {
+      checkpoints = new Map();
+      this.detachedPlainCheckpoints.set(conversation, checkpoints);
+    }
+    checkpoints.set(post.messageId, generation);
+    let admitted = false;
+    try {
+      await this.store.change(() => {
+        if (
+          this.store.closing ||
+          !current() ||
+          !this.messenger.ledger.importDetachedPlainPost(
+            conversation,
+            generation,
+            post,
+          )
+        )
+          throw new Error("This detached post no longer matches its input");
+        admitted = true;
+      });
+      await removeDetachedPlainPost(this.store.directory, post);
+      checkpoints.delete(post.messageId);
+    } catch {
+      if (!admitted && !this.store.closing) checkpoints.delete(post.messageId);
+    }
   }
 
   private hasDetachedMediaCheckpoint(
@@ -4201,6 +4306,11 @@ export class ConversationApplicationService {
               },
             );
             this.controllers.set(conversation.id, adapter);
+            await this.restoreDetachedPlainPosts(
+              conversation,
+              cursor.generation,
+              cursor.generation,
+            );
             await this.restoreDetachedMediaFinals(
               conversation,
               cursor.generation,
@@ -4229,6 +4339,11 @@ export class ConversationApplicationService {
             if (error instanceof LocalOwnerUnavailable) {
               this.recoverDetachedInitialInput(conversation);
               delete conversation.detachedOwner;
+              await this.restoreDetachedPlainPosts(
+                conversation,
+                cursor.generation,
+                undefined,
+              );
               if (process.env[detachedMessengerFixture] === "1") {
                 try {
                   const journal = this.detached.owner.readMessengerQuestion(
@@ -4286,7 +4401,13 @@ export class ConversationApplicationService {
                     conversation,
                     cursor.generation,
                   );
-                  if (waitingMedia) conversation.detachedOwner = cursor;
+                  const awaitingPost =
+                    waitingMedia ||
+                    this.hasDetachedPlainCheckpoint(
+                      conversation,
+                      cursor.generation,
+                    );
+                  if (awaitingPost) conversation.detachedOwner = cursor;
                   if (imported) this.store.schedulePersist(true);
                   if (
                     receipt?.turnId === turn?.id &&

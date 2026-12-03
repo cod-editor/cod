@@ -19,7 +19,10 @@ import {
   LocalProviderOwner,
 } from "../../src/providers/local-owner-client";
 import { writeDetachedInputReceipt } from "../../src/providers/detached-input-receipt";
-import { readDetachedFinal } from "../../src/providers/detached-messenger";
+import {
+  readDetachedFinal,
+  readDetachedPlainPosts,
+} from "../../src/providers/detached-messenger";
 import { readDetachedMedia } from "../../src/providers/detached-media";
 import { localOwnerSockets } from "../../src/providers/local-owner-protocol";
 import { createServer } from "node:http";
@@ -814,6 +817,132 @@ test("Messenger stores a native tool question and delivers its answer once acros
   expect(payload).toContain(last.id);
   expect(payload).toContain("A disposable VM");
 });
+
+for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
+  test(`Detached owner preserves plain explicit posts with ${recovery}`, async ({}, info) => {
+    await shell.stop();
+    const owner = new LocalProviderOwner(shell.data);
+    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
+    try {
+      await shell.start();
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Invented detached plain workspace");
+      const chat = await shell.newChat(workspace, "codex");
+      const state = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const events = async (name: string) =>
+        (await shell.records()).filter(
+          ({ event }) => event === `detached-ordinary-post-${name}`,
+        );
+      await shell.send(chat.id, "[detached-ordinary-post]");
+      await expect.poll(() => events("waiting")).toHaveLength(1);
+      const live = recovery === "live desktop";
+      if (!live) await shell.quitWithChoice("Leave Running");
+      await expect.poll(() => state()?.detachedOwner?.generation).toBeTruthy();
+      await expect
+        .poll(() => state()?.turns?.at(-1)?.acceptedInputId)
+        .toBeTruthy();
+      const before = state();
+      const generation = before.detachedOwner!.generation;
+      const journal = () =>
+        readDetachedPlainPosts(shell.data, chat.id, generation);
+      const text = [
+        "Invented first checkpoint from the detached owner.",
+        "Invented second checkpoint from the detached owner.",
+      ];
+      expect(before.messengerMessages).toBeUndefined();
+      await shell.configure({
+        codex: {
+          releaseDetachedOrdinaryPost: true,
+          holdDetachedOrdinaryReplay: live,
+        },
+      });
+      if (live) {
+        await expect.poll(() => events("live")).toHaveLength(1);
+        await expect(
+          shell.pane(chat.paneId).getByText(text[0], { exact: true }),
+        ).toHaveCount(1);
+        await expect.poll(journal).toEqual([]);
+        await shell.configure({ codex: { releaseDetachedOrdinaryPost: true } });
+      }
+      await expect.poll(() => events("accepted")).toHaveLength(2);
+      const accepted = (await events("accepted")) as unknown as Array<{
+        messageId: string;
+        repeatedId: string;
+        conflict: boolean;
+      }>;
+      for (const post of accepted) {
+        expect(post.messageId).toBeTruthy();
+        expect(post.repeatedId).toBe(post.messageId);
+        expect(post.conflict).toBe(true);
+      }
+      const ids = accepted.map(({ messageId }) => messageId);
+      if (!live) {
+        const checkpoints = await journal();
+        expect(checkpoints.map(({ messageId }) => messageId)).toEqual(ids);
+        expect(checkpoints.map(({ text }) => text)).toEqual(text);
+        expect(checkpoints[0].sequence).toBeLessThan(checkpoints[1].sequence);
+        expect(
+          checkpoints.every(
+            ({ workspaceId, nativeId, turnId, inputId }) =>
+              workspaceId === workspace &&
+              nativeId === before.nativeId &&
+              turnId === before.turns?.at(-1)?.id &&
+              inputId === before.turns?.at(-1)?.acceptedInputId,
+          ),
+        ).toBe(true);
+        if (recovery === "owner loss") await owner.stop();
+        await shell.start();
+      }
+      const visible = () =>
+        shell
+          .pane(chat.paneId)
+          .locator(".message-text")
+          .filter({
+            hasText:
+              /Invented (first|second) checkpoint from the detached owner/,
+          });
+      await expect(visible()).toHaveText(text);
+      const saved = () =>
+        state().messengerMessages?.map(({ id, turnId, final, text }) => ({
+          id,
+          turnId,
+          final,
+          text,
+        }));
+      const expected = ids.map((id, index) => ({
+        id,
+        turnId: before.turns?.at(-1)?.id,
+        final: false,
+        text: text[index],
+      }));
+      await expect.poll(saved).toEqual(expected);
+      await expect.poll(journal).toEqual([]);
+      await shell.stop();
+      await shell.start();
+      await expect(visible()).toHaveText(text);
+      expect(saved()).toEqual(expected);
+      expect(await shell.prompts()).toHaveLength(1);
+      await writeFile(
+        info.outputPath("plain-post-proof.json"),
+        JSON.stringify(
+          { generation, ids, prompts: (await shell.prompts()).length },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await owner.stop();
+    }
+  });
+}
 
 for (const recovery of [
   "desktop reopen",

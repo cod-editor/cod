@@ -96,6 +96,10 @@ export type ProviderEvent = {
       detachedFinal?: import("./detached-messenger").DetachedFinalReceipt;
     }
   | {
+      type: "detached-plain-post";
+      post: import("./detached-messenger").DetachedPlainPost;
+    }
+  | {
       type: "detached-question";
       question: import("./detached-messenger").DetachedQuestion;
     }
