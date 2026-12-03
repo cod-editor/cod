@@ -3930,6 +3930,23 @@ export class ConversationApplicationService {
               this.recoverDetachedInitialInput(conversation);
               delete conversation.detachedOwner;
               if (process.env[detachedMessengerFixture] === "1") {
+                try {
+                  const journal = this.detached.owner.readMessengerQuestion(
+                    conversation.id,
+                    cursor.generation,
+                  );
+                  if (
+                    journal &&
+                    this.messenger.ledger.recoverDetachedQuestion(
+                      conversation,
+                      cursor,
+                      journal,
+                    )
+                  )
+                    this.store.schedulePersist(true);
+                } catch {
+                  // Malformed journal content cannot replace a saved answer.
+                }
                 const retired = (conversation.messengerMessages ?? []).filter(
                   (message) =>
                     message.question &&

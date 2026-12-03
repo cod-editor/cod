@@ -363,6 +363,209 @@ test("Retained detached Messenger question keeps the original card and answer ac
   }
 });
 
+for (const mode of ["unanswered", "uncertain", "delivered"] as const) {
+  test(`Detached unseen question journal after owner replacement (${mode})`, async ({}, info) => {
+    await shell.stop();
+    const owner = new LocalProviderOwner(shell.data);
+    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
+    try {
+      await shell.start();
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Invented offline question");
+      const chat = await shell.newChat(workspace, "codex");
+      const state = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const inspect = () =>
+        shell.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const events = async (name: string) =>
+        (await shell.records()).filter(({ event }) => name === event);
+      const card = () =>
+        shell
+          .pane(chat.paneId)
+          .getByRole("form", { name: "What should the fixture keep?" });
+      const answer = {
+        kind: "text" as const,
+        text: "Keep the invented result",
+      };
+      await shell.send(chat.id, "[detached-question-fixture]");
+      await expect
+        .poll(() => events("detached-question-fixture-waiting"))
+        .toHaveLength(1);
+      const first = await inspect();
+      const savedTurn = first.turns!.at(-1)!;
+      await shell.quitWithChoice("Leave Running");
+      const checkpoint = state().detachedOwner!;
+      const journal = () =>
+        owner.readMessengerQuestion(chat.id, checkpoint.generation);
+      expect(state().messengerMessages).toBeUndefined();
+      await shell.configure({
+        codex: {
+          offerDetachedQuestion: true,
+          holdDetachedQuestionConfirmation: mode === "uncertain",
+        },
+      });
+      await expect.poll(() => journal()?.question.messageId).toBeTruthy();
+      const record = journal()!;
+      const original = record.question;
+      expect(record.sequence).toBeGreaterThan(checkpoint.sequence);
+      expect(original).toMatchObject({
+        conversationId: chat.id,
+        nativeId: chat.nativeId,
+        generation: checkpoint.generation,
+        turnId: savedTurn.id,
+        inputId: savedTurn.acceptedInputId,
+      });
+      expect(state().messengerMessages).toBeUndefined();
+      if (mode !== "unanswered") {
+        const [socket] = await localOwnerSockets(shell.data);
+        const submitted = {
+          op: "owner.messenger-answer",
+          id: chat.id,
+          generation: checkpoint.generation,
+          messageId: original.messageId,
+          answer,
+        };
+        await expect(
+          invokeCommand(socket!, {
+            ...submitted,
+            generation: "invented-stale-generation",
+          }),
+        ).rejects.toThrow("no longer available");
+        await expect(
+          invokeCommand(socket!, {
+            ...submitted,
+            messageId: "invented-different-question",
+          }),
+        ).rejects.toThrow("question is unavailable");
+        expect(journal()?.answer).toBeUndefined();
+        expect(await events("detached-question-fixture-answer")).toHaveLength(
+          0,
+        );
+        await invokeCommand(socket!, submitted);
+        if (mode === "uncertain") {
+          await invokeCommand(socket!, submitted);
+          await expect(
+            invokeCommand(socket!, {
+              ...submitted,
+              answer: { kind: "text", text: "Invented conflicting answer" },
+            }),
+          ).rejects.toThrow("already has an answer");
+        }
+        await expect
+          .poll(() => journal()?.answer)
+          .toMatchObject({
+            value: answer,
+            delivery: mode === "delivered" ? "delivered" : "sending",
+          });
+        await expect
+          .poll(() => events("detached-question-fixture-answer"))
+          .toHaveLength(1);
+      }
+      await owner.stop();
+      await expect.poll(() => localOwnerSockets(shell.data)).toEqual([]);
+      await expect(
+        owner.reconnect(
+          chat.id,
+          "codex",
+          chat.nativeId,
+          checkpoint,
+          () => undefined,
+        ),
+      ).rejects.toBeInstanceOf(LocalOwnerUnavailable);
+      await shell.start();
+      await expect(card()).toHaveCount(1);
+      await expect.poll(() => state().messengerMessages?.length).toBe(1);
+      expect((await inspect()).nativeId).toBe(chat.nativeId);
+      expect(state().messengerMessages?.[0]).toMatchObject({
+        id: original.messageId,
+        callId: original.callId,
+        detachedOwnerGeneration: checkpoint.generation,
+        detachedOwnerUnavailable: true,
+      });
+      expect(await shell.prompts()).toHaveLength(1);
+      if (mode === "unanswered") {
+        const field = card().getByRole("textbox", { name: "Your answer" });
+        await field.fill(answer.text);
+        await field.press("Enter");
+        await expect
+          .poll(() => state().messengerMessages?.[0]?.answer?.delivery)
+          .toBe("delivered");
+        expect(await shell.prompts()).toHaveLength(2);
+        expect(
+          JSON.stringify((await shell.prompts()).at(-1)?.message?.params),
+        ).toContain(original.messageId);
+        expect(await events("detached-question-fixture-answer")).toHaveLength(
+          0,
+        );
+      } else {
+        const delivery = mode === "delivered" ? "delivered" : "uncertain";
+        if (mode === "uncertain")
+          await expect(card()).toContainText("Answer delivery unconfirmed.");
+        else
+          await expect(card()).toContainText(
+            "Your answer — Keep the invented result",
+          );
+        await expect(
+          card().getByRole("button", { name: "Send saved answer" }),
+        ).toHaveCount(0);
+        const result = await shell.page.evaluate(
+          (request) =>
+            window.cod.invoke({
+              op: "conversation.messenger-answer",
+              ...request,
+            }),
+          {
+            id: chat.id,
+            messageId: original.messageId,
+            answer,
+          },
+        );
+        expect(result).toMatchObject({ answer: { delivery } });
+        expect(await shell.prompts()).toHaveLength(1);
+        expect(await events("detached-question-fixture-answer")).toHaveLength(
+          1,
+        );
+      }
+      expect(await events("detached-question-fixture-offered")).toHaveLength(1);
+      await shell.stop();
+      await shell.start();
+      await expect(card()).toHaveCount(1);
+      expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
+        original.messageId,
+      ]);
+      expect(await shell.prompts()).toHaveLength(mode === "unanswered" ? 2 : 1);
+      await writeFile(
+        info.outputPath("question-proof.json"),
+        JSON.stringify(
+          {
+            mode,
+            checkpoint,
+            receipt: journal(),
+            imported: state().messengerMessages,
+            nativePrompts: (await shell.prompts()).length,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await owner.stop();
+    }
+  });
+}
+
 for (const delivery of ["recorded", "sending"] as const) {
   test(`Detached Messenger recovers a ${delivery} answer after owner replacement without repeating the original call`, async () => {
     await shell.stop();

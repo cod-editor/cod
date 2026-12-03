@@ -39,21 +39,65 @@ export interface DetachedQuestion extends DetachedInput {
   question: MessengerQuestion;
 }
 
+export interface DetachedQuestionJournal {
+  sequence: number;
+  question: DetachedQuestion;
+  answer?: {
+    value: MessengerAnswer;
+    submittedAt: string;
+    delivery: "sending" | "delivered";
+  };
+}
+
 type QuestionReply = { messageId: string; answer: MessengerAnswer };
 type PendingQuestion = {
   receipt: DetachedQuestion;
   response: Promise<QuestionReply>;
   resolve(reply: QuestionReply): void;
   reject(error: Error): void;
-  answer?: MessengerAnswer;
-  delivered?: true;
 };
 
-function receiptFile(profile: string, id: string, generation: string) {
+function receiptFile(
+  profile: string,
+  id: string,
+  generation: string,
+  question = false,
+) {
   const name = createHash("sha256")
     .update(JSON.stringify([id, generation]))
     .digest("hex");
-  return path.join(profile, "detached-messenger", name);
+  return path.join(
+    profile,
+    "detached-messenger",
+    question ? name + ".question" : name,
+  );
+}
+
+function saveReceipt(file: string, receipt: object): void {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file + ".pending", JSON.stringify(receipt), { mode: 0o600 });
+  renameSync(file + ".pending", file);
+}
+
+export function readDetachedQuestion(
+  profile: string,
+  id: string,
+  generation: string,
+): DetachedQuestionJournal | undefined {
+  try {
+    const journal = JSON.parse(
+      readFileSync(receiptFile(profile, id, generation, true), "utf8"),
+    ) as DetachedQuestionJournal;
+    if (
+      Number.isSafeInteger(journal.sequence) &&
+      journal.sequence > 0 &&
+      journal.question?.conversationId === id &&
+      journal.question.generation === generation
+    )
+      return journal;
+  } catch {
+    // Missing or malformed records cannot establish a receipt.
+  }
 }
 
 export function readDetachedFinal(
@@ -77,6 +121,7 @@ export class DetachedMessenger {
   private calls = new Map<string, string>();
   private receipt?: DetachedFinalReceipt;
   private question?: PendingQuestion;
+  private questionJournal?: DetachedQuestionJournal;
 
   constructor(
     private readonly profile: string,
@@ -242,14 +287,18 @@ export class DetachedMessenger {
       resolve = accept;
       reject = fail;
     });
-    this.question = { receipt, response, resolve, reject };
     this.publish({
       provider: "codex",
       nativeId: receipt.nativeId,
       type: "detached-question",
       question: receipt,
     });
+    this.question = { receipt, response, resolve, reject };
     return response;
+  }
+
+  checkpointQuestion(question: DetachedQuestion, sequence: number): void {
+    this.saveQuestion({ question, sequence });
   }
 
   answer(messageId: string, value: unknown): void {
@@ -264,12 +313,26 @@ export class DetachedMessenger {
         "The originating detached Messenger question is unavailable",
       );
     const answer = readMessengerAnswer(pending.receipt.question, value);
-    if (pending.answer) {
-      if (!isDeepStrictEqual(pending.answer, answer))
+    const journal = this.questionJournal;
+    if (journal?.question.messageId !== messageId)
+      throw new Error(
+        "The originating detached Messenger question is unavailable",
+      );
+    if (journal.answer) {
+      if (!isDeepStrictEqual(journal.answer.value, answer))
         throw new Error("The detached question already has an answer");
       return;
     }
-    pending.answer = answer;
+    // A replacement owner cannot know that a resolved native request reached
+    // inference. Save the fence before resolving it.
+    this.saveQuestion({
+      ...journal,
+      answer: {
+        value: answer,
+        submittedAt: new Date().toISOString(),
+        delivery: "sending",
+      },
+    });
     pending.resolve({ messageId, answer });
   }
 
@@ -282,11 +345,13 @@ export class DetachedMessenger {
 
   private confirmQuestion(value: unknown) {
     const pending = this.question;
+    const journal = this.questionJournal;
     const item = object(value);
     const output = object(item.result).content;
     if (
-      !pending?.answer ||
-      pending.delivered ||
+      !pending ||
+      journal?.question.messageId !== pending.receipt.messageId ||
+      journal.answer?.delivery !== "sending" ||
       item.id !== pending.receipt.callId ||
       item.type !== "mcpToolCall" ||
       item.server !== "cod_messenger" ||
@@ -297,10 +362,13 @@ export class DetachedMessenger {
       return;
     const expected = JSON.stringify({
       messageId: pending.receipt.messageId,
-      answer: pending.answer,
+      answer: journal.answer.value,
     });
     if (!output.some((entry) => object(entry).text === expected)) return;
-    pending.delivered = true;
+    this.saveQuestion({
+      ...journal,
+      answer: { ...journal.answer, delivery: "delivered" },
+    });
     this.publish({
       type: "detached-question-delivered",
       provider: "codex",
@@ -315,9 +383,15 @@ export class DetachedMessenger {
       this.conversationId,
       this.generation,
     );
-    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file + ".pending", JSON.stringify(receipt), { mode: 0o600 });
-    renameSync(file + ".pending", file);
+    saveReceipt(file, receipt);
     this.receipt = receipt;
+  }
+
+  private saveQuestion(journal: DetachedQuestionJournal): void {
+    saveReceipt(
+      receiptFile(this.profile, this.conversationId, this.generation, true),
+      journal,
+    );
+    this.questionJournal = journal;
   }
 }
