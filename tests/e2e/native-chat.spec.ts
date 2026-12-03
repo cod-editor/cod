@@ -91,6 +91,324 @@ async function installManagedTestCodex(profile: string) {
   }, profile);
 }
 
+async function openSavedCodexHistory(workspace: string, text: string) {
+  const nativeId = "codex-fixture-existing-history";
+  const history = shell.recording + ".sessions";
+  await mkdir(history, { recursive: true });
+  await writeFile(
+    path.join(history, nativeId + ".json"),
+    JSON.stringify([
+      {
+        id: "saved-turn",
+        status: "completed",
+        items: [
+          {
+            id: "saved-prompt",
+            type: "userMessage",
+            content: [{ type: "text", text }],
+          },
+          { id: "saved-reply", type: "agentMessage", text: `DONE ${text}` },
+        ],
+      },
+    ]),
+  );
+  return shell.cli<Chat>(
+    "conversation",
+    "resume",
+    "--workspace",
+    workspace,
+    "--provider",
+    "codex",
+    "--cwd",
+    shell.folders[0],
+    "--native-id",
+    nativeId,
+  );
+}
+
+test("Default managed Codex first run recovers the draft after reviewed setup", async ({}, info) => {
+  await shell.stop();
+  const profile = path.join(shell.temporary, "managed-codex-first-run");
+  await mkdir(profile);
+  shell.environment.CODEX_HOME = profile;
+  const draft = "[messenger-media-fixture] Invented first-run draft";
+  const final = "The invented first-run draft is delivered.";
+  const configure = (trust: "untrusted" | "trusted") =>
+    shell.configure({
+      codex: {
+        managedMessengerTrust: trust,
+        messengerExplicitOnly: true,
+        messengerMedia: { [draft]: { text: final, final: true } },
+      },
+    });
+  await configure("untrusted");
+  await shell.start();
+  const workspace = await shell.create("Invented first-run setup");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    shell.folders[0],
+  );
+  const id = (await shell.workspace(workspace)).activePaneId;
+  const pane = () => shell.pane(id);
+  const input = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const selected = async () =>
+    (await shell.cli<AppState>("state")).conversations.find(
+      ({ workspaceId }) => workspaceId === workspace,
+    );
+  await pane().getByRole("button", { name: "Not now", exact: true }).click();
+  await input().fill(draft);
+  await input().press("Enter");
+  await expect(pane()).toContainText(
+    "Review the managed Codex integration to make the messaging Stop hook available.",
+  );
+  await expect(input()).toHaveValue(draft);
+  await expect(
+    pane().getByRole("button", { name: "Set up integration", exact: true }),
+  ).toHaveCount(0);
+  expect(await shell.prompts()).toHaveLength(0);
+  const before = await selected();
+
+  const review = () =>
+    pane().getByRole("button", { name: "Review integration", exact: true });
+  await expect(review()).toBeVisible();
+  await input().press("Shift+Tab");
+  await expect(review()).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("first-run-setup-draft.png"),
+  });
+  await review().press("Enter");
+  const dialog = shell.page.getByRole("dialog", {
+    name: "Install agent integration",
+  });
+  await expect(
+    dialog.getByRole("textbox", { name: "Agent profile directory" }),
+  ).toHaveValue(profile);
+  await dialog
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(dialog).toContainText("messenger-stop-v1");
+  await dialog
+    .getByRole("button", { name: "Install integration", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toHaveText("Integration installed.");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(input()).toHaveValue(draft);
+
+  await shell.stop();
+  await shell.start();
+  await expect(input()).toHaveValue(draft);
+  await input().press("Enter");
+  await expect(pane()).toContainText(
+    "Review and trust the Cod messaging Stop hook in Codex.",
+  );
+  await expect(input()).toHaveValue(draft);
+  expect(await shell.prompts()).toHaveLength(0);
+  await expect(review()).toHaveCount(0);
+  await shell.page.screenshot({
+    path: info.outputPath("first-run-trust-draft.png"),
+  });
+
+  await shell.stop();
+  await configure("trusted");
+  await shell.start();
+  await expect(input()).toHaveValue(draft);
+  expect(await shell.prompts()).toHaveLength(0);
+  await input().press("Enter");
+  await expect(pane().getByText(final, { exact: true })).toBeVisible();
+  await expect(input()).toHaveValue("");
+  await expect.poll(async () => (await selected())?.status).toBe("ready");
+  const saved = await selected();
+  expect(
+    saved?.messages
+      .filter(({ role }) => role === "user")
+      .map(({ text }) => text),
+  ).toEqual([draft]);
+  expect(saved?.messengerMessages?.filter(({ final }) => final)).toHaveLength(
+    1,
+  );
+  if (before) expect(saved?.nativeId).toBe(before.nativeId);
+  expect(await shell.prompts()).toHaveLength(1);
+});
+
+test("An upgraded Codex profile retains its draft and history until exact native Stop trust", async ({}, info) => {
+  await shell.stop();
+  const profile = path.join(shell.temporary, "invented-old-managed-codex");
+  await mkdir(profile);
+  shell.environment.CODEX_HOME = profile;
+  const draft = "[messenger-media-fixture] Invented saved draft across upgrade";
+  const oldPrompt = "An invented message from before the upgrade";
+  const final = "The invented upgraded draft was delivered.";
+  const configure = (trust: "untrusted" | "trusted") =>
+    shell.configure({
+      codex: {
+        managedMessengerTrust: trust,
+        messengerExplicitOnly: true,
+        messengerMedia: { [draft]: { text: final, final: true } },
+      },
+    });
+  await configure("untrusted");
+  await shell.start();
+  await installManagedTestCodex(profile);
+
+  const hooksPath = path.join(profile, "hooks.json");
+  const configPath = path.join(profile, "config.toml");
+  const manifestPath = path.join(profile, "cod-integration/manifest.json");
+  const runnerPath = path.join(profile, "cod-integration/status-hook.mjs");
+  const hook = (command: string) => ({
+    hooks: [{ type: "command", command, timeout: 5 }],
+  });
+  const unrelatedTrust =
+    '[hooks.state."invented-unrelated-hook"]\ntrusted_hash = "invented"\n';
+  const { stopCommand, ...oldReceipt } = JSON.parse(
+    await readFile(manifestPath, "utf8"),
+  );
+  expect(stopCommand).toBe(`${oldReceipt.command} messenger-stop-v1`);
+  const previousRunner = 'process.stdout.write("{}");\n';
+  await writeFile(runnerPath, previousRunner);
+  oldReceipt.hashes["status-hook.mjs"] = createHash("sha256")
+    .update(previousRunner)
+    .digest("hex");
+  await writeFile(manifestPath, JSON.stringify(oldReceipt, null, 2) + "\n");
+  const original = JSON.parse(await readFile(hooksPath, "utf8"));
+  const unrelatedBefore = hook("echo invented-before");
+  const unrelatedAfter = hook("echo invented-after");
+  const oldHooks = {
+    ...original,
+    hooks: {
+      ...original.hooks,
+      PostToolUse: [...original.hooks.PostToolUse, unrelatedAfter],
+      Stop: [unrelatedBefore, hook(oldReceipt.command), unrelatedAfter],
+    },
+  };
+  const oldHooksText = JSON.stringify(oldHooks, null, 2) + "\n";
+  await writeFile(hooksPath, oldHooksText);
+  await writeFile(configPath, unrelatedTrust);
+
+  const workspace = await shell.create("Invented older Codex chat");
+  const chat = await openSavedCodexHistory(workspace, oldPrompt);
+  const pane = () => shell.pane(chat.paneId);
+  const composer = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const state = () =>
+    shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+  const review = () =>
+    pane().getByRole("button", { name: "Review integration", exact: true });
+  await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
+  await expect.poll(async () => (await state()).status).toBe("ready");
+  await composer().fill(draft);
+  await expect
+    .poll(() => readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId))
+    .toContain(draft);
+  expect(await shell.prompts()).toHaveLength(0);
+  await shell.stop();
+
+  await shell.start();
+  await expect(composer()).toHaveValue(draft);
+  await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
+  await composer().press("Enter");
+  await expect(review()).toBeVisible();
+  expect(await shell.prompts()).toHaveLength(0);
+  expect((await state()).nativeId).toBe(chat.nativeId);
+  await composer().press("Shift+Tab");
+  await expect(review()).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("upgraded-profile-review-integration.png"),
+  });
+  await review().press("Enter");
+  const dialog = shell.page.getByRole("dialog", {
+    name: "Install agent integration",
+  });
+  await expect(
+    dialog.getByRole("textbox", { name: "Agent profile directory" }),
+  ).toHaveValue(profile);
+  await dialog.getByRole("button", { name: "Preview changes" }).click();
+  await expect(dialog).toContainText("messenger-stop-v1");
+  expect(await readFile(hooksPath, "utf8")).toBe(oldHooksText);
+  expect(await readFile(runnerPath, "utf8")).toBe(previousRunner);
+  expect(await readFile(configPath, "utf8")).toBe(unrelatedTrust);
+  await dialog
+    .getByRole("button", { name: "Install integration", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toHaveText("Integration installed.");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  expect(JSON.parse(await readFile(hooksPath, "utf8"))).toEqual({
+    ...oldHooks,
+    hooks: {
+      ...oldHooks.hooks,
+      Stop: [unrelatedBefore, hook(stopCommand), unrelatedAfter],
+    },
+  });
+  const installedRunner = await readFile(runnerPath);
+  expect(installedRunner).toEqual(
+    await readFile("plugins/cod/hooks/status-hook.mjs"),
+  );
+  expect(JSON.parse(await readFile(manifestPath, "utf8"))).toEqual({
+    ...oldReceipt,
+    stopCommand,
+    hashes: {
+      ...oldReceipt.hashes,
+      "status-hook.mjs": createHash("sha256")
+        .update(installedRunner)
+        .digest("hex"),
+    },
+  });
+  expect(await readFile(configPath, "utf8")).toBe(unrelatedTrust);
+
+  await shell.stop();
+  await shell.start();
+  await expect(composer()).toHaveValue(draft);
+  await composer().press("Enter");
+  await expect(pane()).toContainText(
+    "Review and trust the Cod messaging Stop hook in Codex.",
+  );
+  await expect(review()).toHaveCount(0);
+  await expect(composer()).toHaveValue(draft);
+  expect((await state()).nativeId).toBe(chat.nativeId);
+  expect(await shell.prompts()).toHaveLength(0);
+  await shell.page.screenshot({
+    path: info.outputPath("upgraded-profile-trust-draft.png"),
+  });
+
+  await shell.stop();
+  await configure("trusted");
+  await shell.start();
+  await expect(composer()).toHaveValue(draft);
+  await composer().press("Enter");
+  await expect(
+    transcript(chat).getByText(final, { exact: true }),
+  ).toBeVisible();
+  await expect(composer()).toHaveValue("");
+  await expect.poll(async () => (await state()).status).toBe("ready");
+  const admitted = await state();
+  expect(admitted.nativeId).toBe(chat.nativeId);
+  expect(admitted.turns?.at(-1)?.messengerCompletion?.state).toBe("covered");
+  expect(admitted.messengerMessages?.filter(({ final }) => final)).toHaveLength(
+    1,
+  );
+
+  await shell.stop();
+  await shell.start();
+  await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
+  await expect(transcript(chat).getByText(final, { exact: true })).toHaveCount(
+    1,
+  );
+  await expect(composer()).toHaveValue("");
+  const restored = await state();
+  expect(restored.nativeId).toBe(chat.nativeId);
+  expect(
+    restored.messages
+      .filter(({ role }) => role === "user")
+      .map(({ text }) => text),
+  ).toEqual([oldPrompt, draft]);
+  expect(await shell.prompts()).toHaveLength(1);
+  expect(await readFile(configPath, "utf8")).toBe(unrelatedTrust);
+});
+
 test("Managed Codex Messenger requires the owned native Stop before admitting a draft", async ({}, info) => {
   await shell.stop();
   const profile = path.join(shell.temporary, "managed-codex-profile");
@@ -111,14 +429,13 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   await configure("untrusted");
   await shell.start();
   const workspace = await shell.create("Invented managed Codex readiness");
-  const chat = await shell.newChat(workspace, "codex");
+  const chat = await openSavedCodexHistory(workspace, oldPrompt);
   const pane = () => shell.pane(chat.paneId);
   const composer = () =>
     pane().getByRole("textbox", { name: "Message", exact: true });
   const state = () =>
     shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
   const submit = () => composer().press(`${modifier}+Enter`);
-  await shell.send(chat.id, oldPrompt);
   await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
   await expect.poll(async () => (await state()).status).toBe("ready");
   await installManagedTestCodex(profile);
@@ -126,7 +443,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   await shell.start();
   await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
   const previous = await shell.prompts();
-  expect(previous).toHaveLength(1);
+  expect(previous).toHaveLength(0);
 
   await composer().fill(draft);
   await submit();
@@ -135,7 +452,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   );
   await expect(composer()).toHaveValue(draft);
   expect((await state()).turns).toHaveLength(1);
-  expect(await shell.prompts()).toHaveLength(1);
+  expect(await shell.prompts()).toHaveLength(0);
   const review = pane().getByRole("button", {
     name: "Review integration",
     exact: true,
@@ -153,7 +470,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
     "Review the managed Codex integration to make the messaging Stop hook available.",
   );
   await expect(composer()).toHaveValue(draft);
-  expect(await shell.prompts()).toHaveLength(1);
+  expect(await shell.prompts()).toHaveLength(0);
   await expect(review).toBeVisible();
   await composer().press("Shift+Tab");
   await expect(review).toBeFocused();
@@ -174,7 +491,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   ).toHaveValue(profile);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(composer()).toHaveValue(draft);
-  expect(await shell.prompts()).toHaveLength(1);
+  expect(await shell.prompts()).toHaveLength(0);
   await writeFile(runner, bytes);
 
   await shell.stop();
@@ -182,7 +499,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   await shell.start();
   await expect(composer()).toHaveValue(draft);
   expect((await state()).nativeId).toBe(chat.nativeId);
-  expect(await shell.prompts()).toHaveLength(1);
+  expect(await shell.prompts()).toHaveLength(0);
   await submit();
   await expect(transcript(chat)).toContainText(final);
   await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
@@ -203,8 +520,8 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
     saved.turns?.at(-1)?.acceptedInputId,
   );
   const prompts = await shell.prompts();
-  expect(prompts).toHaveLength(2);
-  expect(prompts[1].message?.params?.additionalContext).toMatchObject({
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0].message?.params?.additionalContext).toMatchObject({
     "cod-messenger": {
       kind: "application",
       value: expect.stringContaining("user-visible replies"),

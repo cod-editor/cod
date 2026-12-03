@@ -1333,7 +1333,8 @@ export class ConversationApplicationService {
         : undefined;
     const inspectDirectCodex =
       inspectCodex &&
-      ((await inspectCodex()).managed ||
+      (this.runtime === "desktop" ||
+        (await inspectCodex()).managed ||
         conversation.turns?.some(({ messengerOutput }) => messengerOutput))
         ? inspectCodex
         : undefined;
