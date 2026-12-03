@@ -1,11 +1,26 @@
 import { execFileSync, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { createInterface } from "node:readline";
 
-export function messengerStop(sessionId, turnId, active) {
+export function messengerStop(sessionId, turnId, active, installed = false) {
+  const manifest = installed
+    ? JSON.parse(
+        readFileSync(
+          path.join(process.env.CODEX_HOME, "cod-integration/manifest.json"),
+          "utf8",
+        ),
+      )
+    : undefined;
+  const command = manifest?.stopCommand;
+  if (installed && typeof command !== "string")
+    throw new Error("Missing installed fixture Stop command");
   return JSON.parse(
     execFileSync(
-      process.env.COD_NODE_PATH,
-      [process.env.COD_CLI_PATH, "--cod-messenger-stop"],
+      installed ? "/bin/sh" : process.env.COD_NODE_PATH,
+      installed
+        ? ["-c", command]
+        : [process.env.COD_CLI_PATH, "--cod-messenger-stop"],
       {
         timeout: 5000,
         encoding: "utf8",

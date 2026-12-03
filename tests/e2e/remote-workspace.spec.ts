@@ -4972,6 +4972,195 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
     }
   });
 
+test("Installed Linux managed Codex checks native Stop trust before a paired ordinary draft", async () => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  test.setTimeout(75_000);
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  linux.data = path.join(linux.temporary, ".local/state/cod-host");
+  linux.socket = path.join(linux.data, "cod.sock");
+  const shims = await writeWorkspaceHostInstallerShims(linux.temporary);
+  await writeFile(path.join(linux.temporary, "linger"), "yes\n");
+  const profile = path.join(linux.temporary, "invented-managed-host-codex");
+  await mkdir(profile);
+  Object.assign(linux.environment, {
+    HOME: linux.temporary,
+    PATH: shims + path.delimiter + linux.environment.PATH,
+    COD_DATA_DIR: linux.data,
+    COD_SOCKET_PATH: linux.socket,
+    CODEX_HOME: profile,
+  });
+  const image = messengerChart.toString("base64");
+  const title = "Keep the invented hosted chart?";
+  const prompt = "[messenger-media-fixture] Send the hosted managed report";
+  const answer = "Keep the hosted chart.";
+  const final = "The invented chart choice is saved.";
+  const configure = (trust: "untrusted" | "trusted") =>
+    linux.configure({
+      codex: {
+        managedMessengerTrust: trust,
+        messengerExplicitOnly: true,
+        installedMessengerStop: true,
+        messengerMedia: {
+          [prompt]: {
+            text: "Hosted synthetic report. ![Hosted chart](host-chart.png)",
+            question: { kind: "text", prompt: title },
+          },
+        },
+      },
+    });
+  const inspect = (id: string) =>
+    linux.cli<ConversationState>("conversation", "inspect", "--id", id);
+
+  try {
+    execFileSync(process.execPath, ["scripts/install-workspace-host.mjs"], {
+      env: linux.environment,
+      timeout: 15_000,
+      stdio: "pipe",
+    });
+    const workspace = (await linux.state()).activeWorkspaceId!;
+    const folder = linux.folders[0];
+    await writeFile(path.join(folder, "host-chart.png"), messengerChart);
+    await linux.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      folder,
+    );
+    const ordinary = await linux.newChat(workspace, "codex");
+    await linux.send(ordinary.id, "An invented unmanaged host prompt");
+    await expect
+      .poll(async () => (await inspect(ordinary.id)).status)
+      .toBe("ready");
+    expect(
+      (await inspect(ordinary.id)).turns?.at(-1)?.messengerOutput,
+    ).toBeUndefined();
+    expect(await linux.prompts()).toHaveLength(1);
+
+    const integration = ["--provider", "codex", "--profile-path", profile];
+    const preview = await linux.cli<{ previewHash: string }>(
+      "agent-integration",
+      "inspect",
+      ...integration,
+    );
+    await linux.cli(
+      "agent-integration",
+      "install",
+      ...integration,
+      "--expected-preview-hash",
+      preview.previewHash,
+    );
+    const runner = path.join(profile, "cod-integration/status-hook.mjs");
+    const bytes = await readFile(runner);
+    await configure("untrusted");
+    const chat = await linux.newChat(workspace, "codex");
+    const key = path.join(desktop.temporary, "invented-host-messenger-key");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    await writeFile(
+      path.join(linux.data, "desktop-signers"),
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    await desktop.start();
+    await installWorkspaceRelay(desktop);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    const pane = desktop.pane(chat.paneId);
+    const composer = pane.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    const submit = () => composer.press(`${modifier}+Enter`);
+    await composer.fill(prompt);
+    await submit();
+    await expect(pane).toContainText(
+      "Review and trust the Cod messaging Stop hook in Codex.",
+    );
+    await expect(composer).toHaveValue(prompt);
+    expect(await linux.prompts()).toHaveLength(1);
+    expect((await inspect(chat.id)).turns ?? []).toHaveLength(0);
+
+    await writeFile(
+      runner,
+      Buffer.concat([bytes, Buffer.from("\n// Invented changed runner\n")]),
+    );
+    await submit();
+    await expect(pane).toContainText(
+      "Review the managed Codex integration to make the messaging Stop hook available.",
+    );
+    await expect(composer).toHaveValue(prompt);
+    expect(await linux.prompts()).toHaveLength(1);
+    await writeFile(runner, bytes);
+
+    await configure("trusted");
+    await submit();
+    const question = pane.getByRole("form", { name: title });
+    await expect(
+      pane.getByRole("img", { name: "Hosted chart" }),
+    ).toHaveAttribute("src", `data:image/png;base64,${image}`);
+    const field = question.getByRole("textbox", { name: "Your answer" });
+    await field.fill(answer);
+    await field.press("Enter");
+    await expect(question).toContainText(answer);
+    await expect(pane).toContainText(final);
+    await expect(pane).not.toContainText(
+      "Ordinary provider narration after answering",
+    );
+    await expect(composer).toHaveValue("");
+    await expect
+      .poll(async () => (await inspect(chat.id)).status)
+      .toBe("ready");
+    const saved = await inspect(chat.id);
+    expect(saved.nativeId).toBe(chat.nativeId);
+    expect(saved.turns).toHaveLength(1);
+    const turn = saved.turns![0];
+    expect(turn.acceptedInputId).toEqual(expect.any(String));
+    expect(turn.messengerCompletion).toEqual({
+      inputId: turn.acceptedInputId,
+      state: "covered",
+    });
+    expect(saved.messengerMessages).toHaveLength(2);
+    expect(saved.messengerMessages![0].answer?.delivery).toBe("delivered");
+    expect(saved.messengerMessages![1].coveredInputId).toBe(
+      turn.acceptedInputId,
+    );
+    expect(
+      (await linux.records()).filter(
+        ({ event }) => event === "messenger-stop-decision",
+      ),
+    ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
+    expect(await linux.prompts()).toHaveLength(2);
+    expect(await desktop.prompts()).toHaveLength(0);
+  } finally {
+    await desktop.cleanup();
+    const pid = Number(
+      await readFile(path.join(linux.temporary, "pid"), "utf8").catch(() => ""),
+    );
+    if (pid > 1) {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+      await expect
+        .poll(async () => !!(await stat(linux.socket).catch(() => undefined)))
+        .toBe(false);
+    }
+    await linux.cleanup();
+  }
+});
+
 test("Paired host Messenger retains one scoped chart and one exact answer through lost reply and restart", async ({}, info) => {
   test.skip(
     process.platform !== "linux",
