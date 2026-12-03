@@ -2680,9 +2680,9 @@ test("Messenger keeps approved table images after the source moves and the conve
       image: original[0].images![0].id,
     }),
   ).rejects.toThrow("View the image in Cod");
-  await expect(transcript(chat)).toContainText(
-    "Ordinary assistant output still visible",
-  );
+  const nativeNarration = "Ordinary assistant output still visible";
+  expect(text(await shell.inspect(chat.id))).toContain(nativeNarration);
+  await expect(transcript(chat)).not.toContainText(nativeNarration);
   await table().scrollIntoViewIfNeeded();
   await shell.page.screenshot({ path: info.outputPath("messenger-media.png") });
 
@@ -2690,6 +2690,8 @@ test("Messenger keeps approved table images after the source moves and the conve
   await rename(detail, path.join(folder, "moved.png"));
   await shell.start();
   expect((await current()).messengerMessages).toEqual(original);
+  expect(text(await shell.inspect(chat.id))).toContain(nativeNarration);
+  await expect(transcript(chat)).not.toContainText(nativeNarration);
   await imageLoaded("Summary chart");
   await imageLoaded("Detail chart");
   await expect(card()).toContainText(
@@ -5567,7 +5569,12 @@ test("Send after image acknowledgment cannot steer a turn that started during th
   await save.wait();
   await composer.press(`${modifier}+Enter`);
   await shell.send(chat.id, "Concurrent native turn [hold]");
-  await expect(transcript(chat)).toContainText("STREAM Concurrent native turn");
+  await expect
+    .poll(async () => text(await shell.inspect(chat.id)))
+    .toContain("STREAM Concurrent native turn");
+  await expect(transcript(chat)).not.toContainText(
+    "STREAM Concurrent native turn",
+  );
   await save.release();
   await expect(shell.page.locator("#status")).toHaveText(
     "The active turn changed while saving the image. Your message was not sent.",
@@ -6541,7 +6548,7 @@ async function backgroundFixture(
 
 test("The shared work row keeps counters still when Stop disappears", async ({}, info) => {
   const options = { options: true, reasoningOptions: true };
-  await shell.configure({ codex: { ...options, backgroundActivity: true } });
+  await shell.startManagedCodex({ ...options, backgroundActivity: true });
   const workspace = await shell.create("Invented work row");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
@@ -6568,13 +6575,11 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(effort).toBeVisible();
 
   const command = "npm install --prefix invented-directory --ignore-scripts";
-  await shell.configure({
-    codex: {
-      ...options,
-      foregroundCommand: command,
-      extraTools: 1,
-      toolCommands: ["git clone https://example.invalid/invented"],
-    },
+  await shell.configureManagedCodex({
+    ...options,
+    foregroundCommand: command,
+    extraTools: 1,
+    toolCommands: ["git clone https://example.invalid/invented"],
   });
   await shell.send(chat.id, "[hold] Prepare the invented release");
   const work = row.getByRole("status", { name: "Turn activity" });
@@ -6584,9 +6589,10 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(row.locator(".chat-work-clock")).toHaveText(/\d+s/);
   await expect(row).not.toContainText("invented-directory");
   await expect(stop).toBeVisible();
-  await expect(transcript(chat)).toContainText(
+  expect(text(await shell.inspect(chat.id))).toContain(
     "STREAM [hold] Prepare the invented release",
   );
+  await expect(transcript(chat)).not.toContainText("STREAM [hold]");
   await expect(transcript(chat).locator(".turn-progress")).toHaveCount(0);
   await expect(transcript(chat)).not.toContainText("Worked for");
 
@@ -6697,14 +6703,12 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
 
 test("Composer options align in a draft and an existing chat at both interface sizes", async ({}, info) => {
   const longModel = "Fixture model with a deliberately long readable name";
-  await shell.configure({
-    codex: {
-      options: true,
-      reasoningOptions: true,
-      configuredDraftModel: "fixture-model",
-      configuredDraftReasoning: "medium",
-      modelDisplayName: longModel,
-    },
+  await shell.startManagedCodex({
+    options: true,
+    reasoningOptions: true,
+    configuredDraftModel: "fixture-model",
+    configuredDraftReasoning: "medium",
+    modelDisplayName: longModel,
   });
   const workspace = await shell.create("Composer control geometry");
   await shell.command("New chat");
@@ -6824,7 +6828,7 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
     reasoningOptions: true,
     modelDisplayName: "GPT-6.2-Sol",
   };
-  await shell.configure({ codex: { ...codex, backgroundActivity: true } });
+  await shell.startManagedCodex({ ...codex, backgroundActivity: true });
   await shell.cli("settings", "update", "--values", '{"ui.fontSize":13}');
   const workspace = await shell.create("Composer alignment fixture");
   const chat = await shell.newChat(workspace, "codex");
@@ -6868,7 +6872,7 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
   ]);
   await expect(shells).toHaveCount(0);
 
-  await shell.configure({ codex });
+  await shell.configureManagedCodex(codex);
   await shell.send(chat.id, "Show active controls [hold]");
   await expect(stop).toBeVisible();
   await expect(agents).toHaveText("Agents 1");
@@ -7224,13 +7228,13 @@ test("Escape dismisses chat controls before stopping only the focused response",
     reasoningOptions: true,
     modelDisplayName: "Fixture model with a deliberately long readable name",
   };
-  await shell.configure({ codex });
+  await shell.startManagedCodex(codex);
   const workspace = await shell.create("Scoped Escape");
   await shell.cli("settings", "update", "--values", '{"ui.fontSize":13}');
   const other = await shell.newChat(workspace, "codex");
   await shell.send(other.id, "[hold] companion turn");
   await expect.poll(() => status(other.id)).toBe("working");
-  await shell.configure({ codex: { ...codex, backgroundActivity: true } });
+  await shell.configureManagedCodex({ ...codex, backgroundActivity: true });
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
   await shell.cli("conversation", "show", "--id", chat.id);
@@ -7249,7 +7253,7 @@ test("Escape dismisses chat controls before stopping only the focused response",
   });
   await expect(shell.pane(other.paneId)).toBeVisible();
   await expect(pane).toBeVisible();
-  await shell.configure({ codex });
+  await shell.configureManagedCodex(codex);
   await shell.send(chat.id, "[hold] focused turn");
   await expect(transcript(chat)).toContainText("STREAM [hold] focused turn");
   await expect.poll(() => status(other.id)).toBe("working");
@@ -7369,10 +7373,8 @@ test("Codex restores and reactivates only confirmed running children", async ({}
     agentNickname: id,
     status: { type },
   });
-  await shell.configure({
-    codex: {
-      childThreads: [row(child, "idle"), row(foreignChild, "active", true)],
-    },
+  await shell.startManagedCodex({
+    childThreads: [row(child, "idle"), row(foreignChild, "active", true)],
   });
   const workspace = await shell.create("Reused checks");
   const chat = await shell.newChat(workspace, "codex");
@@ -7484,15 +7486,13 @@ test("Codex restores and reactivates only confirmed running children", async ({}
   await expect(agents).toHaveCount(0);
 
   await shell.stop();
-  await shell.configure({
-    codex: {
-      childThreads: [
-        row(child, "active"),
-        row(staleChild, "active"),
-        row(foreignChild, "active", true),
-      ],
-      childChangesBeforeList: [{ threadId: staleChild, status: "idle" }],
-    },
+  await shell.configureManagedCodex({
+    childThreads: [
+      row(child, "active"),
+      row(staleChild, "active"),
+      row(foreignChild, "active", true),
+    ],
+    childChangesBeforeList: [{ threadId: staleChild, status: "idle" }],
   });
   await shell.start();
   await shell.cli("conversation", "show", "--id", chat.id);
@@ -7518,14 +7518,12 @@ test("Codex restores and reactivates only confirmed running children", async ({}
 
 test("Codex preserves live child badges when a restored activity list is full", async ({}, info) => {
   const children = ["invented-child-a", "invented-child-b", "invented-child-c"];
-  await shell.configure({
-    codex: {
-      childThreads: children.map((id) => ({
-        id,
-        agentNickname: id,
-        status: { type: "active" },
-      })),
-    },
+  await shell.startManagedCodex({
+    childThreads: children.map((id) => ({
+      id,
+      agentNickname: id,
+      status: { type: "active" },
+    })),
   });
   const workspace = await shell.create("Invented full agent activity");
   const chat = await shell.newChat(workspace, "codex");
@@ -7646,7 +7644,7 @@ test("Codex preserves live child badges when a restored activity list is full", 
 });
 
 test("Codex running background state becomes unknown on restart", async () => {
-  await shell.configure({ codex: { backgroundActivity: "legacy" } });
+  await shell.startManagedCodex({ backgroundActivity: "legacy" });
   const workspace = await shell.create("Interrupted checks");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Check the fixture");
