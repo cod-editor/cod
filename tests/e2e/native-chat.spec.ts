@@ -1218,9 +1218,7 @@ for (const delivery of ["recorded", "sending"] as const) {
 }
 
 test("Messenger stores a native tool question and delivers its answer once across restart", async ({}, info) => {
-  await shell.stop();
-  shell.environment.COD_TEST_MESSENGER = "1";
-  await shell.start();
+  await shell.startManagedCodex();
   const workspace = await shell.create("Messenger fixture");
   const chat = await shell.newChat(workspace, "codex");
   const current = async () =>
@@ -1241,7 +1239,7 @@ test("Messenger stores a native tool question and delivers its answer once acros
   const first = card("What changed?");
   const answer = first.getByRole("textbox", { name: "Your answer" });
   await expect(button("What changed?")).toBeDisabled();
-  await expect(transcript(chat)).toContainText(
+  await expect(transcript(chat)).not.toContainText(
     "Ordinary assistant output still visible",
   );
   await answer.fill("The fixture uses Linux.");
@@ -1326,10 +1324,13 @@ test("Messenger stores a native tool question and delivers its answer once acros
   await answerStatus(2);
   await expect(multiple).toContainText("Your answer — Linux, A disposable VM");
   await expect(transcript(chat)).not.toContainText("Cod question answer:");
-  await expect(transcript(chat)).toContainText(
+  await ready();
+  expect(text(await shell.inspect(chat.id))).toContain(
     "Recovered messenger answer received",
   );
-  await ready();
+  await expect(transcript(chat)).not.toContainText(
+    "Recovered messenger answer received",
+  );
   expect((await messages()).length).toBe(3);
   await expect(draft()).toHaveValue("Unsent independent draft");
   const continuation = (await shell.prompts()).filter((record) =>
@@ -2583,9 +2584,6 @@ test("Messenger keeps approved table images after the source moves and the conve
     "| Summary chart | ![Overview screenshot](summary.png) |",
     "| Detail chart | ![Detailed screenshot](detail%20view.png) |",
   ].join("\n");
-  await shell.stop();
-  shell.environment.COD_TEST_MESSENGER = "1";
-  shell.environment.COD_TEST_MESSENGER_IMAGES = "1";
   const reportPrompt = "[messenger-media-fixture] Send report";
   const question = { kind: "text", prompt: "Which screenshot should we keep?" };
   const rejected = {
@@ -2599,15 +2597,12 @@ test("Messenger keeps approved table images after the source moves and the conve
       text: "![Wrong type](wrong-type.png)",
     },
   };
-  await shell.configure({
-    codex: {
-      messengerMedia: {
-        ...rejected,
-        [reportPrompt]: { text: report, question },
-      },
+  await shell.startManagedCodex({
+    messengerMedia: {
+      ...rejected,
+      [reportPrompt]: { text: report, question },
     },
   });
-  await shell.start();
   const workspace = await shell.create("Illustrated report fixture");
   await shell.cli(
     "workspace",
@@ -2869,6 +2864,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
 });
 
 test("The plugin closes only its target Review, preserves comments and leaves chat and Git alone", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Invented review close");
   const folder = shell.folders[0];
   const git = (...args: string[]) =>
