@@ -4,7 +4,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 export type ClaudeApiStatus =
-  | { kind: "native" | "unavailable" | "locked" }
+  | { kind: "native" | "unavailable" }
+  | { kind: "locked"; message: string }
   | { kind: "saved"; endpoint: string };
 
 export type ClaudeApiRequest =
@@ -21,6 +22,10 @@ type ClaudeApiRoute = { endpoint: string; token: string };
 type ClaudeApiStorage = "keychain" | "linux-keyring" | "disabled-linux-keyring";
 const maxCiphertextBytes = 64 * 1024;
 const unavailable = "Secure Claude API storage is unavailable on this device.";
+const keychainRecovery =
+  "Unlock your login Keychain if it’s locked, then restart Cod and allow access if macOS asks.";
+const unreadableRoute =
+  "Re-enter your API URL and token in Settings → Claude Code → API authentication.";
 
 function parseRoute(value: unknown): ClaudeApiRoute {
   const route = value as Partial<ClaudeApiRoute> | null;
@@ -75,9 +80,9 @@ export class ClaudeApiSettings {
     return this.version;
   }
 
-  private get lockedMessage(): string {
+  private get storageRecovery(): string {
     return this.storage === "keychain"
-      ? "Allow Cod to access Keychain and try again."
+      ? keychainRecovery
       : "Unlock the system keyring and restart Cod to use saved authentication.";
   }
 
@@ -139,10 +144,10 @@ export class ClaudeApiSettings {
         size < 1 ||
         size > maxCiphertextBytes
       )
-        throw new Error(this.lockedMessage);
+        throw new Error("Invalid Claude API data file.");
       const buffer = Buffer.alloc(size + 1);
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-      if (bytesRead !== size) throw new Error(this.lockedMessage);
+      if (bytesRead !== size) throw new Error("Claude API data size changed.");
       return buffer.subarray(0, bytesRead);
     } finally {
       await file.close();
@@ -151,18 +156,32 @@ export class ClaudeApiSettings {
 
   private async route(): Promise<ClaudeApiRoute | undefined> {
     if (!this.crypto) return;
+    const unreadable =
+      this.storage === "keychain" ? unreadableRoute : this.storageRecovery;
+    const data = await this.ciphertext().catch(() => {
+      throw new Error(unreadable);
+    });
+    if (!data) return;
+    if (!this.protectedCiphertext(data) || !(await this.encryptionAvailable()))
+      throw new Error(this.storageRecovery);
+    const { result } = await this.crypto
+      .decryptStringAsync(data)
+      .catch((error) => {
+        // Electron caches the missing macOS key for this process. A retry in
+        // the same process uses that cached state even after Keychain is unlocked.
+        if (
+          this.storage === "keychain" &&
+          error instanceof Error &&
+          error.message ===
+            "safeStorage.decryptStringAsync is temporarily unavailable. Please try again."
+        )
+          throw new Error(keychainRecovery);
+        throw new Error(unreadable);
+      });
     try {
-      const data = await this.ciphertext();
-      if (!data) return;
-      if (
-        !this.protectedCiphertext(data) ||
-        !(await this.encryptionAvailable())
-      )
-        throw new Error(this.lockedMessage);
-      const { result } = await this.crypto.decryptStringAsync(data);
       return parseRoute(JSON.parse(result));
     } catch {
-      throw new Error(this.lockedMessage);
+      throw new Error(unreadable);
     }
   }
 
@@ -178,8 +197,14 @@ export class ClaudeApiSettings {
             const saved = await this.route();
             if (saved) return { kind: "saved", endpoint: saved.endpoint };
             return await this.emptyStatus();
-          } catch {
-            return { kind: "locked" };
+          } catch (error) {
+            return {
+              kind: "locked",
+              message:
+                error instanceof Error && error.message === unreadableRoute
+                  ? unreadableRoute
+                  : this.storageRecovery,
+            };
           }
         case "save": {
           const route = parseRoute(request);
@@ -189,11 +214,11 @@ export class ClaudeApiSettings {
             this.storage === "keychain" &&
             !(await this.encryptionAvailable())
           )
-            throw new Error(this.lockedMessage);
+            throw new Error(this.storageRecovery);
           const bytes = await this.crypto
             .encryptStringAsync(JSON.stringify(route))
             .catch(() => {
-              throw new Error(this.lockedMessage);
+              throw new Error(this.storageRecovery);
             });
           if (!this.protectedCiphertext(bytes)) throw new Error(unavailable);
           const temporary = `${this.file}.${randomUUID()}.tmp`;

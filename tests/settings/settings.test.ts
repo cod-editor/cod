@@ -41,9 +41,10 @@ test("settings reject unknown, unsafe and invalid values", () => {
 function fixtureCrypto() {
   const key = randomBytes(32);
   let locked = false;
+  let decryptions = 0;
   const crypto: ClaudeApiCrypto = {
     async isAsyncEncryptionAvailable() {
-      return !locked;
+      return true;
     },
     async encryptStringAsync(value) {
       if (locked) throw new Error("invented Keychain denial");
@@ -56,7 +57,11 @@ function fixtureCrypto() {
       return Buffer.concat([iv, cipher.getAuthTag(), body]);
     },
     async decryptStringAsync(bytes) {
-      if (locked) throw new Error("invented Keychain denial");
+      decryptions++;
+      if (locked)
+        throw new Error(
+          "safeStorage.decryptStringAsync is temporarily unavailable. Please try again.",
+        );
       const cipher = createDecipheriv(
         "aes-256-gcm",
         key,
@@ -69,6 +74,7 @@ function fixtureCrypto() {
   };
   return {
     crypto,
+    decryptions: () => decryptions,
     setLocked: (value: boolean) => {
       locked = value;
     },
@@ -128,7 +134,7 @@ test("Claude API route preserves native mode by default and persists only an enc
 test("Claude API route rejects unsafe or incomplete changes and never falls back from a locked saved route", async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cod-claude-auth-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const { crypto, setLocked } = fixtureCrypto();
+  const { crypto, decryptions, setLocked } = fixtureCrypto();
   const settings = new ClaudeApiSettings(directory, crypto);
   const unavailable = new ClaudeApiSettings(directory);
   const endpoint = "https://gateway.example/";
@@ -165,14 +171,17 @@ test("Claude API route rejects unsafe or incomplete changes and never falls back
   setLocked(true);
   assert.deepEqual(await settings.command({ action: "status" }), {
     kind: "locked",
+    message:
+      "Unlock your login Keychain if it’s locked, then restart Cod and allow access if macOS asks.",
   });
   await assert.rejects(
     settings.environment({ ANTHROPIC_API_KEY: "invented-inherited-key" }),
-    /Keychain/,
+    /unlock your login Keychain if it’s locked, then restart Cod/i,
   );
+  assert.equal(decryptions(), 2);
   await assert.rejects(
     settings.command({ action: "save", endpoint, token }),
-    /Keychain/,
+    /unlock your login Keychain if it’s locked, then restart Cod/i,
   );
   assert.deepEqual(await readFile(file), saved);
   setLocked(false);
@@ -186,8 +195,13 @@ test("Claude API route rejects unsafe or incomplete changes and never falls back
   await symlink(other, file);
   assert.deepEqual(await settings.command({ action: "status" }), {
     kind: "locked",
+    message:
+      "Re-enter your API URL and token in Settings → Claude Code → API authentication.",
   });
-  await assert.rejects(settings.environment({}), /Keychain/);
+  await assert.rejects(
+    settings.environment({}),
+    /Re-enter your API URL and token/,
+  );
   await settings.command({ action: "remove" });
   assert.deepEqual(await readFile(other), saved);
 });
@@ -257,6 +271,8 @@ test("Linux Claude API storage rejects fallback, unknown and forced basic keyrin
     );
     assert.deepEqual(await disabled.command({ action: "status" }), {
       kind: "locked",
+      message:
+        "Unlock the system keyring and restart Cod to use saved authentication.",
     });
     await assert.rejects(disabled.environment({}), /keyring/);
     failedAfterProbe = true;
@@ -269,6 +285,8 @@ test("Linux Claude API storage rejects fallback, unknown and forced basic keyrin
   await writeFile(file, Buffer.concat([Buffer.from("v10"), validBody]));
   assert.deepEqual(await auth.command({ action: "status" }), {
     kind: "locked",
+    message:
+      "Unlock the system keyring and restart Cod to use saved authentication.",
   });
   await assert.rejects(
     auth.environment({ ANTHROPIC_API_KEY: "invented-inherited-token" }),
