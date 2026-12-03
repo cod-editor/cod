@@ -864,7 +864,17 @@ function receive(message, external = false) {
       }, 100);
       return;
     }
-    notifyUserItem(active.turn.items[0], active.turnId);
+    if (configuration().holdInitialReceipt) {
+      const current = active;
+      const reveal = () => {
+        if (active !== current) return;
+        if (configuration().holdInitialReceipt) return later(reveal, 20);
+        notifyUserItem(current.turn.items[0], current.turnId);
+      };
+      later(reveal, 20);
+    } else {
+      notifyUserItem(active.turn.items[0], active.turnId);
+    }
   }
   if (provider === "codex" && prompt === "[detached-question-fixture]") {
     const turnId = active.turnId;

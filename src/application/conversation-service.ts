@@ -26,6 +26,7 @@ import { resolveProviderExecutable } from "../provider-executables";
 import { providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
 import { detachedMessengerFixture } from "../providers/detached-messenger";
+import type { DetachedInputReceipt } from "../providers/detached-input-receipt";
 import { defaultSocketPath } from "../paths";
 import { MessengerBroker } from "./messenger-broker";
 import {
@@ -1508,6 +1509,7 @@ export class ConversationApplicationService {
         throw existing.watchError;
       this.controllers.delete(conversation.id);
       existing.detach();
+      this.recoverDetachedInitialInput(conversation);
       delete conversation.detachedOwner;
     } else if (existing) {
       const credentialsChanged =
@@ -2051,6 +2053,10 @@ export class ConversationApplicationService {
       const canIdentifyCodexInput =
         conversation.provider === "codex" &&
         !(adapter instanceof DetachedProviderAdapter);
+      const detachedCodexInput =
+        !questionId &&
+        conversation.provider === "codex" &&
+        adapter instanceof DetachedProviderAdapter;
       // A settled post may affect replay order only when the conversation owner
       // can identify its native input independently of the prompt text.
       const assignPost =
@@ -2117,17 +2123,18 @@ export class ConversationApplicationService {
         adapter instanceof DetachedProviderAdapter &&
         conversation.provider === "codex" &&
         process.env[detachedMessengerFixture] === "1";
+      const detachedSubmission = detachedCodexInput || detachedFinalFixture;
       const identifyCodexPost = !!post && canIdentifyCodexInput;
       const turn = adapter.send(
         text,
         images,
         skills,
         conversation.provider === "claude" ||
-          detachedFinalFixture ||
+          detachedSubmission ||
           identifyCodexPost
           ? {
               id: userMessageId,
-              ...(detachedFinalFixture && { turnId }),
+              ...(detachedSubmission && { turnId }),
               ...(identifyCodexPost && {
                 identifyInput: (nativeTurnId: string, nativeItemId: string) => {
                   if (
@@ -2938,6 +2945,11 @@ export class ConversationApplicationService {
       (item) => item.id === id,
     );
     if (!conversation) return;
+    if (event.type === "detached-initial-input") {
+      if (conversation.detachedOwner?.sequence === event.receipt.sequence)
+        this.claimDetachedInitialInput(conversation, event.receipt);
+      return;
+    }
     if (
       event.type === "detached-question" ||
       event.type === "detached-question-delivered"
@@ -3305,6 +3317,46 @@ export class ConversationApplicationService {
 
   nextOrder(conversation: ConversationState): number {
     return nextConversationOrder(conversation);
+  }
+
+  private recoverDetachedInitialInput(conversation: ConversationState): void {
+    const owner = conversation.detachedOwner;
+    if (!owner || conversation.provider !== "codex") return;
+    const receipt = this.detached?.owner.readInitialInput(
+      conversation.id,
+      owner.generation,
+    );
+    if (receipt && receipt.sequence > owner.sequence)
+      this.claimDetachedInitialInput(conversation, receipt);
+  }
+
+  private claimDetachedInitialInput(
+    conversation: ConversationState,
+    receipt: DetachedInputReceipt,
+  ): void {
+    if (
+      conversation.provider !== "codex" ||
+      conversation.id !== receipt.conversationId ||
+      conversation.nativeId !== receipt.nativeId ||
+      conversation.detachedOwner?.generation !== receipt.generation ||
+      !conversation.turns?.some(({ id }) => id === receipt.turnId)
+    )
+      return;
+    const message = conversation.messages.find(
+      ({ id, turnId, role }) =>
+        role === "user" && id === receipt.inputId && turnId === receipt.turnId,
+    );
+    const nativeMessageId = `codex/${receipt.nativeId}/${receipt.nativeTurnId}/${receipt.nativeItemId}`;
+    if (
+      !message ||
+      message.nativeMessageId ||
+      conversation.messages.some(
+        (item) => item.nativeMessageId === nativeMessageId,
+      )
+    )
+      return;
+    message.nativeMessageId = nativeMessageId;
+    this.store.scheduleConversationCheckpoint(conversation.id);
   }
 
   private createPost(conversation: ConversationState, id: string) {
@@ -3875,6 +3927,7 @@ export class ConversationApplicationService {
             return;
           } catch (error) {
             if (error instanceof LocalOwnerUnavailable) {
+              this.recoverDetachedInitialInput(conversation);
               delete conversation.detachedOwner;
               if (process.env[detachedMessengerFixture] === "1") {
                 const retired = (conversation.messengerMessages ?? []).filter(

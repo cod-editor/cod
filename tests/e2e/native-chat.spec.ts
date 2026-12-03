@@ -18,6 +18,7 @@ import {
   LocalOwnerUnavailable,
   LocalProviderOwner,
 } from "../../src/providers/local-owner-client";
+import { writeDetachedInputReceipt } from "../../src/providers/detached-input-receipt";
 import { readDetachedFinal } from "../../src/providers/detached-messenger";
 import { localOwnerSockets } from "../../src/providers/local-owner-protocol";
 import { createServer } from "node:http";
@@ -1909,6 +1910,212 @@ test("Detached local chat finishes while Cod is closed and restores the same nat
     await owner.stop();
   }
 });
+
+for (const mode of ["retained", "stopped", "foreign receipt"] as const) {
+  test(`Detached Codex claims the exact initial user item after ${mode}`, async ({}, info) => {
+    const owner = new LocalProviderOwner(shell.data);
+    try {
+      const workspace = await shell.create(
+        "Invented detached receipt workspace",
+      );
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const chat = await shell.newChat(workspace, "codex");
+      const inspect = () =>
+        shell.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const saved = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const ready = () =>
+        expect.poll(async () => (await inspect()).status).toBe("ready");
+      const users = (value: ConversationState) =>
+        value.messages.filter(({ role }) => role === "user");
+      const sameText = "[latency-fixture] Invented identical message";
+      const separated = "Invented separator";
+      const nativeInput = (turnId: string) =>
+        `codex/${chat.nativeId}/${turnId}/user-${turnId}`;
+      const transcript = shell
+        .pane(chat.paneId)
+        .getByRole("region", { name: "Conversation transcript", exact: true });
+
+      await shell.configure({ codex: { latencyChunks: 2 } });
+      await shell.send(chat.id, sameText);
+      await ready();
+      await shell.send(chat.id, separated);
+      await ready();
+      await shell.configure({
+        codex: {
+          latencyChunks: 4,
+          pauseLatencyAfter: 1,
+          holdInitialReceipt: true,
+        },
+      });
+      await shell.send(chat.id, sameText);
+      await expect(transcript).toContainText(/inventedstream-1/);
+      await expect.poll(async () => (await inspect()).status).toBe("working");
+      await expect.poll(() => users(saved()).length).toBe(3);
+      const original = users(saved());
+      expect(original.map(({ text }) => text)).toEqual([
+        sameText,
+        separated,
+        sameText,
+      ]);
+      expect(original.map(({ nativeMessageId }) => nativeMessageId)).toEqual([
+        nativeInput("turn-1"),
+        nativeInput("turn-2"),
+        undefined,
+      ]);
+      const starts = await shell.prompts();
+      expect(starts).toHaveLength(3);
+      await shell.quitWithChoice("Leave Running");
+      const checkpoint = saved().detachedOwner!;
+      expect(
+        owner.readInitialInput(chat.id, checkpoint.generation)?.nativeTurnId,
+      ).toBe("turn-2");
+      await shell.configure({
+        codex: { latencyChunks: 4, pauseLatencyAfter: 2 },
+      });
+      await expect
+        .poll(
+          () =>
+            owner.readInitialInput(chat.id, checkpoint.generation)
+              ?.nativeTurnId,
+        )
+        .toBe("turn-3");
+      const receipt = owner.readInitialInput(chat.id, checkpoint.generation)!;
+      expect(receipt).toMatchObject({
+        conversationId: chat.id,
+        inputId: original[2].id,
+        turnId: original[2].turnId,
+        nativeId: chat.nativeId,
+        nativeItemId: "user-turn-3",
+      });
+      expect(receipt.sequence).toBeGreaterThan(checkpoint.sequence);
+      const historyFile = path.join(
+        shell.recording + ".sessions",
+        chat.nativeId + ".json",
+      );
+      const nativeHistory = JSON.parse(
+        await readFile(historyFile, "utf8"),
+      ) as Array<{ id: string; items: Array<{ type: string; id: string }> }>;
+      expect(
+        nativeHistory.map(({ id, items }) => [
+          id,
+          items.find(({ type }) => type === "userMessage")?.id,
+        ]),
+      ).toEqual([
+        ["turn-1", "user-turn-1"],
+        ["turn-2", "user-turn-2"],
+        ["turn-3", "user-turn-3"],
+      ]);
+      if (mode !== "retained") {
+        await owner.stop();
+        await expect.poll(() => localOwnerSockets(shell.data)).toEqual([]);
+        await expect(
+          owner.reconnect(
+            chat.id,
+            "codex",
+            chat.nativeId,
+            checkpoint,
+            () => undefined,
+          ),
+        ).rejects.toBeInstanceOf(LocalOwnerUnavailable);
+      }
+      if (mode === "foreign receipt")
+        writeDetachedInputReceipt(shell.data, {
+          ...receipt,
+          nativeId: "invented-foreign-thread",
+        });
+
+      await shell.start();
+      await expect
+        .poll(async () => (await inspect()).status)
+        .toBe(mode === "retained" ? "working" : "failed");
+      expect(await shell.prompts()).toEqual(starts);
+      const reopened = await inspect();
+      expect(reopened.nativeId).toBe(chat.nativeId);
+      expect(users(reopened).map(({ id }) => id)).toEqual(
+        original.map(({ id }) => id),
+      );
+      expect(
+        users(reopened).map(({ nativeMessageId }) => nativeMessageId),
+      ).toEqual([
+        nativeInput("turn-1"),
+        nativeInput("turn-2"),
+        mode === "foreign receipt" ? undefined : nativeInput("turn-3"),
+      ]);
+      if (mode === "retained") {
+        expect(reopened.detachedOwner?.generation).toBe(checkpoint.generation);
+        const replayed: unknown[] = [];
+        const watcher = await owner.reconnect(
+          chat.id,
+          "codex",
+          chat.nativeId,
+          reopened.detachedOwner!,
+          (event) => {
+            if (event.type === "detached-initial-input")
+              replayed.push(event.receipt);
+          },
+        );
+        watcher.detach();
+        expect(replayed).toEqual([]);
+        await shell.configure({ codex: { latencyChunks: 4 } });
+        await ready();
+      } else {
+        expect(reopened.detachedOwner).toBeUndefined();
+      }
+      if (mode !== "foreign receipt")
+        await expect
+          .poll(
+            () =>
+              users(saved()).find(({ id }) => id === receipt.inputId)
+                ?.nativeMessageId,
+          )
+          .toBe(nativeInput("turn-3"));
+      await shell.configure({ codex: { latencyChunks: 2 } });
+      await shell.send(chat.id, "Invented explicit next submission");
+      await ready();
+      const finished = await inspect();
+      expect(finished.nativeId).toBe(chat.nativeId);
+      expect(await shell.prompts()).toHaveLength(starts.length + 1);
+      const generation = finished.detachedOwner!.generation;
+      const next = owner.readInitialInput(chat.id, generation)!;
+      expect(next.nativeItemId).toBe("user-turn-4");
+      if (mode !== "retained") {
+        expect(generation).not.toBe(checkpoint.generation);
+        await expect(
+          owner.reconnect(
+            chat.id,
+            "codex",
+            chat.nativeId,
+            checkpoint,
+            () => undefined,
+          ),
+        ).rejects.toBeInstanceOf(LocalOwnerUnavailable);
+      } else expect(generation).toBe(checkpoint.generation);
+      if (mode !== "foreign receipt")
+        expect(
+          users(finished).filter(({ text }) => text === sameText),
+        ).toHaveLength(2);
+      await writeFile(
+        info.outputPath("initial-owner-receipt.json"),
+        JSON.stringify({ mode, checkpoint, receipt, next }, null, 2),
+      );
+    } finally {
+      await owner.stop();
+    }
+  });
+}
 
 for (const recovery of ["reachable", "unverified"] as const) {
   test(`Detached chat keeps its native owner when the event connection drops (${recovery})`, async () => {

@@ -3,6 +3,10 @@ import type { Socket } from "node:net";
 import { startCommandSocket } from "./application/command-socket";
 import { object, requiredString } from "./application/request";
 import {
+  writeDetachedInputReceipt,
+  type DetachedInputReceipt,
+} from "./providers/detached-input-receipt";
+import {
   DetachedMessenger,
   detachedMessengerFixture,
 } from "./providers/detached-messenger";
@@ -42,7 +46,11 @@ class OwnedChat {
   private backlog: Array<{ sequence: number; frame: string; bytes: number }> =
     [];
   private messenger?: DetachedMessenger;
-  constructor(readonly adapter: ProviderAdapter) {
+  constructor(
+    readonly adapter: ProviderAdapter,
+    private readonly profile: string,
+    private readonly conversationId: string,
+  ) {
     adapter.subscribe((event) => {
       if (event.type === "diagnostic") return;
       try {
@@ -145,13 +153,22 @@ class OwnedChat {
       if (method === "send") nativeArgs.length = Math.min(nativeArgs.length, 3);
       if (
         method === "send" &&
-        this.messenger &&
+        this.adapter.provider === "codex" &&
         typeof inputId === "string" &&
-        typeof turnId === "string"
+        inputId &&
+        typeof turnId === "string" &&
+        turnId
       )
         nativeArgs[3] = {
           id: inputId,
           accepted: () => this.messenger?.accept({ turnId, inputId }),
+          identifyInput: (nativeTurnId: string, nativeItemId: string) =>
+            this.publishInitialInput(
+              inputId,
+              turnId,
+              nativeTurnId,
+              nativeItemId,
+            ),
         };
       const steer =
         method === "steer" && typeof args[2] === "string" ? args[2] : undefined;
@@ -181,6 +198,38 @@ class OwnedChat {
     this.messenger?.cancelQuestion();
     await this.adapter.dispose();
     for (const listener of this.listeners) listener.end();
+  }
+
+  private publishInitialInput(
+    inputId: string,
+    turnId: string,
+    nativeTurnId: string,
+    nativeItemId: string,
+  ): void {
+    const nativeId = this.adapter.nativeId;
+    if (!nativeId || !nativeTurnId || !nativeItemId) return;
+    const receipt: DetachedInputReceipt = {
+      conversationId: this.conversationId,
+      generation: this.generation,
+      sequence: this.sequence + 1,
+      inputId,
+      turnId,
+      nativeId,
+      nativeTurnId,
+      nativeItemId,
+    };
+    try {
+      writeDetachedInputReceipt(this.profile, receipt);
+    } catch {
+      // The native send is already admitted. Leave its receipt unclaimed.
+      return;
+    }
+    this.publish({
+      type: "detached-initial-input",
+      provider: "codex",
+      nativeId,
+      receipt,
+    });
   }
 
   private write(connection: Socket, value: string) {
@@ -275,7 +324,7 @@ async function main() {
             args: codexMessengerArguments(options.args, config),
             env: { ...options.env, [messengerTokenVariable]: token },
           });
-          chat = new OwnedChat(adapter);
+          chat = new OwnedChat(adapter, profile!, id);
           const messenger = new DetachedMessenger(
             profile!,
             id,
@@ -291,6 +340,8 @@ async function main() {
             request.provider === "codex"
               ? createCodexAdapter(options)
               : createKimiAdapter(options),
+            profile!,
+            id,
           );
         }
         chats.set(id, chat);
