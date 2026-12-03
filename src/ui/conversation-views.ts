@@ -1361,11 +1361,7 @@ export function createConversationViews({
     const { top: viewportTop, bottom: viewportBottom } =
       transcript.getBoundingClientRect();
     const anchor = [...transcript.children].find((row) => {
-      if (
-        !row.matches(
-          ".chat-message,.tool-activity,.turn-activity,.turn-progress",
-        )
-      )
+      if (!row.matches(".chat-message,.tool-activity,.turn-activity"))
         return false;
       const { top, bottom, height } = row.getBoundingClientRect();
       return height > 0 && bottom > viewportTop && top < viewportBottom;
@@ -1532,7 +1528,6 @@ export function createConversationViews({
     conversation: import("../types").ConversationState,
     previous?: HTMLElement,
   ) {
-    const workRowFixture = window.cod.messengerWorkRowFixture;
     const old = previous && renderedMessages.get(previous);
     const oldText = new Map<string, HTMLElement>();
     if (previous && old?.workspace === conversation.workspaceId)
@@ -1788,12 +1783,6 @@ export function createConversationViews({
         const label = document.createElement("summary");
         const info = entry.tool.details as Record<string, unknown> | null;
         tool.dataset.toolPhase = entry.tool.phase;
-        tool.dataset.compactCaption = compactToolCaption(info);
-        if (
-          info?.type === "collabAgentToolCall" ||
-          info?.type === "subAgentActivity"
-        )
-          tool.dataset.collaborationActivity = "true";
         const failed = !!(
           info?.error ||
           info?.isError ||
@@ -1843,7 +1832,7 @@ export function createConversationViews({
         transcript.append(tool);
       }
     }
-    groupTurnActivity(transcript, conversation, workRowFixture);
+    groupTurnActivity(transcript);
     const remoteHost = getState().remoteWorkspace;
     const remote = remoteHost?.ids.includes(conversation.workspaceId);
     const setup = remote ? null : integration.offer(conversation.provider);
@@ -2158,16 +2147,14 @@ export function createConversationViews({
       conversation.backgroundActivities,
       activityKind === "calls" ? undefined : activityKind,
       chooseActivity,
-      workRowFixture,
     );
-    if (activity && !workRowFixture) end.append(activity);
     const responding = canStopResponse(conversation);
     if (responding) {
       const stop = iconButton("stop", "Stop", () => {
         void stopResponse(conversation.id).catch(() => undefined);
       });
       stop.classList.add("embedded");
-      if (workRowFixture) stop.dataset.focusKey = "conversation-stop";
+      stop.dataset.focusKey = "conversation-stop";
       stop.title = shortcutTitle("chat.stop");
       end.append(stop);
     }
@@ -2197,7 +2184,7 @@ export function createConversationViews({
     bindImages(composer, input, conversation.id);
     const conflict = draftConflict(conversation.id, conversation.paneId);
     if (conflict) body.append(conflict);
-    if (workRowFixture && (responding || activity)) {
+    if (responding || activity) {
       const workRow = document.createElement("div");
       workRow.className = "chat-work-row";
       if (responding)

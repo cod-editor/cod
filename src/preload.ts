@@ -15,9 +15,7 @@ const bridge: CodBridge = {
     "COD_TEST_MESSENGER_FINAL",
     "COD_TEST_MESSENGER_IMAGES",
     "COD_TEST_MESSENGER_POSTS",
-    "COD_TEST_MESSENGER_WORK_ROW",
   ].every((name) => process.env[name] === "1"),
-  messengerWorkRowFixture: process.env.COD_TEST_MESSENGER_WORK_ROW === "1",
   messengerPostsFixture: process.env.COD_TEST_MESSENGER_POSTS === "1",
   onReleaseUpdate(callback) {
     ipcRenderer.on("cod:release-update", (_event, notice) => callback(notice));

@@ -1,25 +1,9 @@
 import { icon, uiButton } from "../ui-kit";
 
-function workedDuration(ms: number, outcome?: string): string {
-  const prefix =
-    outcome === "cancelled"
-      ? "Stopped after"
-      : outcome === "failed"
-        ? "Failed after"
-        : "Worked for";
-  if (ms < 1000) return `${prefix} <1s`;
-  const seconds = Math.floor(ms / 1000);
-  return seconds < 60
-    ? `${prefix} ${seconds}s`
-    : `${prefix} ${Math.floor(seconds / 60)}m${seconds % 60 ? ` ${seconds % 60}s` : ""}`;
-}
-
 type Conversation = import("../types").ConversationState;
-type RecordedTurn = NonNullable<Conversation["turns"]>[number];
 
 interface TurnSection {
   key: string;
-  user?: HTMLElement;
   nodes: HTMLElement[];
 }
 
@@ -40,7 +24,6 @@ function turnSections(transcript: HTMLElement) {
         key: sections.length
           ? `${id}:${node.dataset.messageId ?? node.dataset.toolId}`
           : id,
-        user: user ? node : undefined,
         nodes: [],
       };
       sections.push(section);
@@ -50,10 +33,6 @@ function turnSections(transcript: HTMLElement) {
     if (!user) current!.section.nodes.push(node);
   }
   return turns;
-}
-
-function hasAssistantText(node: HTMLElement): boolean {
-  return node.classList.contains("assistant") && !!node.textContent?.trim();
 }
 
 /** Fold activity in consecutive runs so no collapsed block crosses a visible message. */
@@ -77,156 +56,26 @@ function orderedRuns(nodes: HTMLElement[]): HTMLElement[][] {
   return runs;
 }
 
-function activityProgress(
-  transcript: HTMLElement,
-  before: Node | null,
-  conversation: Conversation,
-  recorded: RecordedTurn | undefined,
-  key: string,
-): void {
-  const progress = document.createElement("div");
-  progress.className = "turn-progress";
-  progress.dataset.focusKey = `turn-progress:${key}`;
-  const label = document.createElement("span");
-  label.textContent =
-    conversation.status === "waiting" ? "Waiting for your response" : "Working";
-  label.setAttribute("role", "status");
-  label.setAttribute("aria-label", "Turn activity");
-  if (conversation.status === "working" && recorded?.startedAt)
-    label.dataset.activityStarted = recorded.startedAt;
-  progress.append(label);
-  transcript.insertBefore(progress, before);
-  updateLiveActivity(progress);
-}
-
-function activityDetails(
-  transcript: HTMLElement,
-  before: Node | null,
-  activity: HTMLElement[],
-  key: string,
-  text: string,
-  live: boolean,
-): void {
-  const details = document.createElement("details");
-  details.className = "turn-activity";
-  details.dataset.focusKey = `turn-activity:${key}`;
-  const summary = document.createElement("summary");
-  summary.dataset.focusKey = `turn-summary:${key}`;
-  const label = document.createElement("span");
-  if (live) {
-    label.className = "current-tool";
-    label.textContent = activity.reduce(
-      (caption, tool) =>
-        tool.dataset.collaborationActivity
-          ? caption
-          : (tool.dataset.compactCaption ?? caption),
-      text,
-    );
-    summary.append(label, icon("chevron"));
-    details.classList.add("live-activity");
-  } else {
-    summary.setAttribute("aria-label", text);
-    label.textContent = text;
-    summary.append(icon("chevron"), label);
-  }
-  details.append(summary);
-  transcript.insertBefore(details, before);
-  details.append(...activity);
-}
-
-/** Keep routine activity expandable and keep the native turn chronology around new input. */
-export function groupTurnActivity(
-  transcript: HTMLElement,
-  conversation: Conversation,
-  workRow = false,
-): void {
-  const running = ["working", "waiting"].includes(conversation.status);
-  const turns = turnSections(transcript);
-  if (!turns.size && running)
-    turns.set("initial", [{ key: "initial", nodes: [] }]);
-  const last = [...turns.keys()].at(-1);
-  const recordedTurns = new Map(
-    conversation.turns?.map((turn) => [turn.id, turn]),
-  );
-  for (const [id, sections] of turns) {
-    const recorded = recordedTurns.get(id);
-    const completed =
-      !!recorded?.outcome ||
-      (!recorded && (id !== last || conversation.status === "ready"));
-    const live = !completed && id === last && running;
-    if (!completed && !live) continue;
-    const lastSection = sections.at(-1)!;
-    if (
-      !workRow &&
-      recorded?.outcome === "completed" &&
-      !sections.some(({ nodes }) => nodes.some(hasAssistantText))
-    ) {
-      const warning = document.createElement("div");
-      warning.className = "turn-reply-missing";
-      warning.textContent = "Agent finished without a text reply.";
-      const preceding = lastSection.nodes.at(-1) ?? lastSection.user;
-      transcript.insertBefore(warning, preceding?.nextSibling ?? null);
-    }
-    for (const section of sections) {
-      const { nodes } = section;
-      const sectionLive = live && section === lastSection;
-      const duration = recorded?.durationMs;
-      const caption =
-        !workRow &&
-        completed &&
-        section === lastSection &&
-        duration !== undefined &&
-        Number.isFinite(duration)
-          ? workedDuration(duration, recorded?.outcome)
-          : "Activity";
-      const runs = orderedRuns(nodes);
-      const trailing = runs.at(-1);
-      const liveRun =
-        sectionLive && trailing?.at(-1) === nodes.at(-1) ? trailing : undefined;
-      runs.forEach((run, index) => {
+/** Fold consecutive calls without moving them across a visible message. */
+export function groupTurnActivity(transcript: HTMLElement): void {
+  for (const sections of turnSections(transcript).values())
+    for (const section of sections)
+      orderedRuns(section.nodes).forEach((run, index) => {
         const key =
           index === 0 ? section.key : `${section.key}:${run[0].dataset.toolId}`;
-        if (run === liveRun && !workRow)
-          activityProgress(
-            transcript,
-            run[0],
-            conversation,
-            recorded,
-            section.key,
-          );
-        activityDetails(
-          transcript,
-          run[0],
-          run,
-          key,
-          workRow
-            ? `Calls ${run.length}`
-            : run === trailing
-              ? caption
-              : "Activity",
-          run === liveRun && !workRow,
-        );
+        const details = document.createElement("details");
+        details.className = "turn-activity";
+        details.dataset.focusKey = `turn-activity:${key}`;
+        const summary = document.createElement("summary");
+        summary.dataset.focusKey = `turn-summary:${key}`;
+        const label = document.createElement("span");
+        label.textContent = `Calls ${run.length}`;
+        summary.setAttribute("aria-label", label.textContent);
+        summary.append(icon("chevron"), label);
+        details.append(summary);
+        transcript.insertBefore(details, run[0]);
+        details.append(...run);
       });
-      if (sectionLive && !liveRun && !workRow) {
-        const preceding = nodes.at(-1) ?? section.user;
-        activityProgress(
-          transcript,
-          preceding?.nextSibling ?? null,
-          conversation,
-          recorded,
-          section.key,
-        );
-      }
-      if (runs.length) continue;
-      if (caption !== "Activity" && nodes.length) {
-        const header = document.createElement("div");
-        header.className = "turn-activity";
-        header.dataset.focusKey = `turn-duration:${section.key}`;
-        header.textContent = caption;
-        transcript.insertBefore(header, nodes[0]);
-      }
-    }
-  }
 }
 
 function shellCommand(command: string): string {
@@ -367,23 +216,19 @@ export function toolCaption(info: Record<string, unknown> | null): string {
 // Update only the clock text, without rebuilding the transcript or moving focus.
 export function updateLiveActivity(root: ParentNode = document): void {
   for (const label of root.querySelectorAll<HTMLElement>(
-    "[data-activity-started], [data-work-started], .composer-background[open] [data-background-started], .chat-work-row [data-background-started]",
+    "[data-work-started], .chat-work-row [data-background-started]",
   )) {
     const background = label.dataset.backgroundStarted;
     const start = background
       ? Number(background)
-      : Date.parse(label.dataset.workStarted ?? label.dataset.activityStarted!);
+      : Date.parse(label.dataset.workStarted!);
     if (!Number.isFinite(start)) continue;
     const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
     const elapsed =
       seconds < 60
         ? `${seconds}s`
         : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-    label.textContent = background
-      ? ` · ${elapsed}`
-      : label.dataset.workStarted
-        ? elapsed
-        : `Working · ${elapsed}`;
+    label.textContent = background ? ` · ${elapsed}` : elapsed;
   }
 }
 

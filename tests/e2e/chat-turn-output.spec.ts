@@ -46,7 +46,7 @@ test("Kimi completion retains its last text outside collapsed tools even when cl
   ).toContainText("STREAM Invented progress summary");
 });
 
-test("Kimi empty completion shows an error and old empty completed turns show a missing-reply notice", async () => {
+test("Kimi empty completion shows a provider error without adding a reply to old turns", async () => {
   await shell.configure({ kimi: { emptyReply: true } });
   const workspace = await shell.create("Missing reply");
   const chat = await shell.newChat(workspace, "kimi");
@@ -73,7 +73,7 @@ test("Kimi empty completion shows an error and old empty completed turns show a 
     shell
       .pane(chat.paneId)
       .getByText("Agent finished without a text reply.", { exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
 });
 
 test("Streaming keeps unmarked assistant text visible and reuses its Markdown when the turn completes", async () => {
@@ -182,7 +182,7 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
     exact: true,
   });
   const input = pane.getByRole("textbox", { name: "Message", exact: true });
-  const progress = transcript.getByRole("status", { name: "Turn activity" });
+  const progress = pane.getByRole("status", { name: "Turn activity" });
   const user = "Please confirm the export format.";
   const partial = "I'll check the export format";
   const full = partial + " while the export continues.";
@@ -240,7 +240,6 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
     user,
     "echo before-follow-up-reply",
     partial,
-    "Working",
   ]);
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("");
@@ -334,7 +333,7 @@ test("An accepted in-flight follow-up keeps the next streamed reply between its 
     reopened.getByRole("textbox", { name: "Message", exact: true }),
   ).toHaveValue("Invented unsent draft");
   await expectOrder(
-    [user, partial, "Inspecting the generated sample.", "Worked for", final],
+    [user, partial, "Inspecting the generated sample.", final],
     reopenedTranscript,
   );
   await shell.page.screenshot({

@@ -18,30 +18,22 @@ export function backgroundActivity(
   activities: BackgroundActivity[] | undefined,
   expanded: BackgroundActivity["kind"] | undefined,
   choose: (kind: BackgroundActivity["kind"] | undefined) => void,
-  workRow = false,
 ): HTMLElement | undefined {
   if (!activities?.length) return;
   const host = document.createElement("span");
   host.className = "composer-background";
   const kinds = [
-    ["agent", "Agents", "agent"],
-    ["command", "Shells", "shell"],
-    ["monitor", "Monitors", "monitor"],
+    ["command", "Shells"],
+    ["agent", "Agents"],
+    ["monitor", "Monitors"],
   ] as const;
-  for (const [kind, label, singular] of workRow
-    ? [kinds[1], kinds[0], kinds[2]]
-    : kinds) {
+  for (const [kind, label] of kinds) {
     const items = activities.filter((item) => item.kind === kind);
     const running = items.filter(isRunningActivity);
     if (!running.length) continue;
     const count = running.length;
     const id = `background-${conversationId}-${kind}`;
-    const trigger = uiButton(
-      workRow
-        ? `${label} ${count}`
-        : `${count} ${count === 1 ? singular : label.toLowerCase()}`,
-      "quiet",
-    );
+    const trigger = uiButton(`${label} ${count}`, "quiet");
     trigger.classList.add(
       "composer-background-trigger",
       "embedded",

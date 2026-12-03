@@ -760,14 +760,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   const rejectedPrompt = "[messenger-media-fixture] Invalid chart";
   await writeFile(path.join(shell.folders[0], "chart.png"), messengerChart);
   await shell.stop();
-  for (const suffix of [
-    "",
-    "_EXPLICIT",
-    "_FINAL",
-    "_IMAGES",
-    "_POSTS",
-    "_WORK_ROW",
-  ])
+  for (const suffix of ["", "_EXPLICIT", "_FINAL", "_IMAGES", "_POSTS"])
     shell.environment[`COD_TEST_MESSENGER${suffix}`] = "1";
   await shell.configure({
     codex: {
@@ -1097,7 +1090,7 @@ test("Routine collaboration stays in ordered activity details through completion
 
   await shell.send(chat.id, "[collab-details] Coordinate invented work");
   await expect.poll(() => status(chat.id)).toBe("working");
-  await expect(summary()).toHaveText("Activity");
+  await expect(summary()).toHaveText("Calls 2");
   await expect(calls()).toHaveText(["spawnAgent", "sendInput"]);
   await expect(
     pane().getByRole("button", { name: "Agents, 1 running" }),
@@ -1109,7 +1102,7 @@ test("Routine collaboration stays in ordered activity details through completion
   });
 
   await shell.configure({ codex: { showMixedCollaboration: true } });
-  await expect(summary()).toHaveText("Run echo");
+  await expect(summary()).toHaveText("Calls 4");
   await expect(calls()).toHaveText([
     "spawnAgent",
     "sendInput · failed",
@@ -4298,10 +4291,7 @@ async function backgroundFixture(
   await rename(destination + ".tmp", destination);
 }
 
-test("Messenger work row uses live calls and keeps counters still when Stop disappears", async ({}, info) => {
-  await shell.stop();
-  shell.environment.COD_TEST_MESSENGER_WORK_ROW = "1";
-  await shell.start();
+test("The shared work row keeps counters still when Stop disappears", async ({}, info) => {
   const options = { options: true, reasoningOptions: true };
   await shell.configure({ codex: { ...options, backgroundActivity: true } });
   const workspace = await shell.create("Invented work row");
@@ -4592,16 +4582,17 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
   const row = pane.locator(".composer-actions");
+  const workRow = pane.locator(".chat-work-row");
   const model = row.getByRole("button", { name: "Model", exact: true });
   const effort = row.getByRole("button", {
     name: "Reasoning effort",
     exact: true,
   });
-  const agents = row.getByRole("button", {
+  const agents = workRow.getByRole("button", {
     name: "Agents, 1 running",
     exact: true,
   });
-  const shells = row.getByRole("button", {
+  const shells = workRow.getByRole("button", {
     name: "Shells, 1 running",
     exact: true,
   });
@@ -4632,7 +4623,7 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
   await shell.configure({ codex });
   await shell.send(chat.id, "Show active controls [hold]");
   await expect(stop).toBeVisible();
-  await expect(agents).toHaveText("1 agent");
+  await expect(agents).toHaveText("Agents 1");
   await expect(model).toBeDisabled();
   await expect(effort).toBeDisabled();
   await expect(row).toHaveCSS("font-size", "11px");
@@ -4669,12 +4660,22 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
     const label = (selector: string) => toolbar.querySelector(selector)!;
     const glyph = (selector: string) =>
       paintedCenter(toolbar.querySelector<SVGGraphicsElement>(selector)!);
+    const workRow = toolbar
+      .closest(".chat-body")!
+      .querySelector(".chat-work-row")!;
     return {
       baselines: {
         provider: baseline(label(":scope > span:first-child")),
         model: baseline(label(".composer-choice-model .ui-button-label")),
         effort: baseline(label(".composer-choice-reasoning .ui-button-label")),
-        agents: baseline(label('[data-focus-key="background:agent"]')),
+      },
+      workBaselines: {
+        working: baseline(
+          workRow.querySelector('[aria-label="Turn activity"]')!,
+        ),
+        agents: baseline(
+          workRow.querySelector('[data-focus-key="background:agent"]')!,
+        ),
       },
       centers: {
         model: glyph(".composer-choice-model svg > path"),
@@ -4711,6 +4712,7 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
     await expect(trigger).toBeFocused();
   }
   expect(spread(measured.baselines)).toBeLessThanOrEqual(0.5);
+  expect(spread(measured.workBaselines)).toBeLessThanOrEqual(1);
   expect(spread(measured.centers)).toBeLessThanOrEqual(0.5);
 });
 
@@ -4741,15 +4743,19 @@ test("Codex late background results preserve the parent reply, composer and nati
   );
   await expect(agents).toHaveAccessibleName("Agents, 1 running");
   await expect(shells).toHaveAccessibleName("Shells, 1 running");
-  await expect(agents).toHaveText("1 agent");
-  await expect(shells).toHaveText("1 shell");
+  await expect(agents).toHaveText("Agents 1");
+  await expect(shells).toHaveText("Shells 1");
   await expect(pane.locator(".composer-background svg")).toHaveCount(0);
   await expect(agents).toHaveCSS("color", "rgb(133, 183, 255)");
   const model = pane.getByRole("button", { name: "Model", exact: true });
   await expect(model).toHaveText(modelLabel);
-  const modelBounds = await model.boundingBox();
+  const composerBounds = await pane.locator(".composer").boundingBox();
   const agentsBounds = await agents.boundingBox();
-  expect(Math.abs(modelBounds!.y - agentsBounds!.y)).toBeLessThanOrEqual(1);
+  const shellsBounds = await shells.boundingBox();
+  expect(Math.abs(shellsBounds!.y - agentsBounds!.y)).toBeLessThanOrEqual(1);
+  expect(agentsBounds!.y + agentsBounds!.height).toBeLessThan(
+    composerBounds!.y,
+  );
   await expect(agentList).toBeHidden();
   await agents.focus();
   await agents.press("Enter");
@@ -4868,7 +4874,7 @@ test("Codex late background results preserve the parent reply, composer and nati
       },
     },
   ]);
-  await expect(shells).toHaveText("1 shell");
+  await expect(shells).toHaveText("Shells 1");
   await expect(shells).toHaveAttribute("aria-expanded", "false");
   await expect(agentList).toBeVisible();
   await shells.click();
@@ -5218,7 +5224,7 @@ test("Codex restores and reactivates only confirmed running children", async ({}
     change(foreignChild, "active"),
     wait,
   ]);
-  await expect(agents).toHaveText("1 agent");
+  await expect(agents).toHaveText("Agents 1");
   await expect(input).toHaveValue("Keep this invented draft");
   expect(await scopedRequests()).toHaveLength(2);
   await agents.click();
@@ -5245,7 +5251,7 @@ test("Codex restores and reactivates only confirmed running children", async ({}
   const reopenedAgents = shell
     .pane(chat.paneId)
     .locator('[data-focus-key="background:agent"]');
-  await expect(reopenedAgents).toHaveText("1 agent");
+  await expect(reopenedAgents).toHaveText("Agents 1");
   const scope = (await scopedRequests()).at(-1)?.message?.params;
   expect(scope).toMatchObject({ parentThreadId: chat.nativeId });
   expect(scope).not.toHaveProperty("sourceKinds");
@@ -5423,7 +5429,7 @@ test("Codex running background state becomes unknown on restart", async () => {
   ).toHaveCount(0);
   await expect(
     shell.pane(chat.paneId).getByRole("button", { name: "Shells, 2 running" }),
-  ).toHaveText("2 shells");
+  ).toHaveText("Shells 2");
   await shell.stop();
   await shell.start();
   await shell.cli("conversation", "show", "--id", chat.id);
@@ -6057,7 +6063,6 @@ test("Short composer input with 25 MB state writes only small draft data", async
 test("Messenger Enter shows a durable timestamped post before native intake", async ({}, info) => {
   await shell.stop();
   shell.environment.COD_TEST_MESSENGER_POSTS = "1";
-  shell.environment.COD_TEST_MESSENGER_WORK_ROW = "1";
   await shell.start();
   const useTwentyFourHourLocale = async () => {
     const cdp = await shell.page.context().newCDPSession(shell.page);
@@ -7513,6 +7518,10 @@ test("Codex async questions retain structured replies and composer draft across 
   await expect(first()).toBeVisible();
   await draft().fill("Keep this draft intact");
   const staging = first().getByRole("radio", { name: "Staging" });
+  await shell.page.keyboard.press("Shift+Tab");
+  await expect(
+    shell.pane(chat.paneId).getByRole("button", { name: "Calls", exact: true }),
+  ).toBeFocused();
   for (let i = 0; i < 4; i++) await shell.page.keyboard.press("Shift+Tab");
   await expect(staging).toBeFocused();
   await shell.page.keyboard.press("ArrowDown");
