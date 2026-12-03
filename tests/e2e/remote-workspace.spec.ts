@@ -4757,7 +4757,7 @@ test("Paired desktop answers the installed host native Codex question once acros
 });
 
 for (const receipt of ["found", "absent", "inconclusive"] as const)
-  test(`Paired Linux owner reconciles a ${receipt} Codex receipt without replay after reconnect and Stop`, async () => {
+  test(`Paired Linux owner reads back a Codex follow-up after reconnect and Stop when ${receipt}`, async () => {
     test.skip(
       process.platform !== "linux",
       "The workspace host requires Linux",
@@ -4773,8 +4773,6 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
         HOME: linux.temporary,
         CODEX_HOME: path.join(linux.temporary, "invented-codex-owner"),
         COD_SOCKET_PATH: linux.socket,
-        COD_TEST_MESSENGER_POSTS: "1",
-        COD_TEST_MESSENGER_RECEIPT_READBACK: "1",
       });
       await linux.configure({
         codex: {
@@ -4869,8 +4867,11 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
         .poll(async () => (await current()).queuedMessages?.[0]?.status)
         .toBe("sending");
       const pending = (await current()).queuedMessages?.[0];
-      expect(pending?.steering?.nativeTurnId).toBeTruthy();
-      expect(pending?.post?.id).toBe(pending?.id);
+      expect(pending?.steering).toMatchObject({
+        nativeTurnId: expect.any(String),
+        draftVersion: expect.any(String),
+        receiptOwner: { workspaceId: workspace, nativeId: chat.nativeId },
+      });
       expect(await requests("turn/steer")).toMatchObject([
         {
           expectedTurnId: pending?.steering?.nativeTurnId,
@@ -4881,6 +4882,8 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
       await expect(composer()).toHaveValue("");
       await expect(status()).toHaveCount(0);
       expect((await current()).queuedMessages?.[0]?.status).toBe("sending");
+      const successor = "Separately submitted paused Linux prompt";
+      if (receipt === "found") await linux.send(chat.id, successor);
       const next = "Keep the independent paired draft";
       await composer().fill(next);
       await expect
@@ -4908,19 +4911,25 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
       ).toHaveCount(0);
       await expect(composer()).toHaveValue(next);
       if (receipt === "found") {
-        await expect
-          .poll(async () => (await current()).queuedMessages ?? [])
-          .toHaveLength(0);
+        await expect.poll(current).toMatchObject({
+          queuePaused: true,
+          queuedMessages: [{ text: successor, status: "queued" }],
+        });
         const bubble = pane()
           .locator(".chat-message.user")
           .filter({ hasText: followup });
         await expect(bubble).toHaveCount(1);
-        await expect(bubble).toHaveAttribute("data-message-id", pending!.id);
-        expect(
-          (await current()).messages.filter(
-            ({ post }) => post?.id === pending?.id,
-          ),
-        ).toHaveLength(1);
+        const admitted = (await current()).messages.filter(
+          ({ role, text }) => role === "user" && text === followup,
+        );
+        expect(admitted).toHaveLength(1);
+        expect(admitted[0]!.id).toContain(
+          `codex/${chat.nativeId}/${pending!.steering!.nativeTurnId}/`,
+        );
+        await expect(bubble).toHaveAttribute(
+          "data-message-id",
+          admitted[0]!.id,
+        );
       } else {
         await expect.poll(current).toMatchObject({
           queuePaused: true,
@@ -4928,13 +4937,13 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
             {
               id: pending?.id,
               status: receipt === "absent" ? "queued" : "uncertain",
-              post: pending?.post,
+              text: followup,
             },
           ],
         });
         expect(
           (await current()).messages.some(
-            ({ post }) => post?.id === pending?.id,
+            ({ role, text }) => role === "user" && text === followup,
           ),
         ).toBe(false);
       }

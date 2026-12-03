@@ -220,6 +220,7 @@ export interface QueuedMessage {
     nativeTurnId: string;
     localTurnId: string;
     draftVersion?: string;
+    receiptOwner?: { workspaceId: string; nativeId: string };
     ownerStopped?: boolean;
   };
 }

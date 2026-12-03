@@ -2295,6 +2295,15 @@ export class ConversationApplicationService {
               this.store.workspace(conversation.workspaceId).chatDrafts?.[
                 conversation.paneId
               ]?.version),
+          ...(submittedDraftVersion !== undefined &&
+            !questionId &&
+            !(adapter instanceof DetachedProviderAdapter) &&
+            adapter.nativeId === conversation.nativeId && {
+              receiptOwner: {
+                workspaceId: conversation.workspaceId,
+                nativeId: conversation.nativeId,
+              },
+            }),
         };
 
         if (showPendingPost)
@@ -2668,13 +2677,25 @@ export class ConversationApplicationService {
     adapter = this.controllers.get(conversation.id),
   ): void {
     if (
-      process.env.COD_TEST_MESSENGER_RECEIPT_READBACK !== "1" ||
       conversation.provider !== "codex" ||
       !adapter ||
-      adapter instanceof DetachedProviderAdapter
+      adapter instanceof DetachedProviderAdapter ||
+      !conversation.queuedMessages?.some((item) => item.steering?.receiptOwner)
     )
       return;
     setTimeout(() => {
+      void this.readCodexReceipts(conversation, adapter);
+    }, 0);
+  }
+
+  private async readCodexReceipts(
+    conversation: ConversationState,
+    adapter: ProviderAdapter,
+  ): Promise<void> {
+    const checked =
+      this.codexReceiptReads.get(adapter) ?? new WeakSet<QueuedMessage>();
+    this.codexReceiptReads.set(adapter, checked);
+    for (const message of conversation.queuedMessages ?? []) {
       if (
         !this.isCurrent(conversation) ||
         this.controllers.get(conversation.id) !== adapter ||
@@ -2686,24 +2707,33 @@ export class ConversationApplicationService {
         conversation.transfer
       )
         return;
-      const message = conversation.queuedMessages?.find(
-        (item) =>
-          item.post?.id === item.id &&
-          item.steering &&
-          item.status === "uncertain",
-      );
-      if (!message) return;
-      const checked =
-        this.codexReceiptReads.get(adapter) ?? new WeakSet<QueuedMessage>();
-      if (checked.has(message)) return;
+      const owner = message.steering?.receiptOwner;
+      if (
+        message.status !== "uncertain" ||
+        message.steering?.draftVersion === undefined ||
+        owner?.nativeId !== conversation.nativeId ||
+        owner.workspaceId !== conversation.workspaceId ||
+        checked.has(message) ||
+        !conversation.queuedMessages?.includes(message)
+      )
+        continue;
       checked.add(message);
-      this.codexReceiptReads.set(adapter, checked);
-      void this.readCodexSteeredMessage(conversation, message, adapter).catch(
-        () => {
-          // An incomplete native receipt leaves the existing submission uncertain.
-        },
-      );
-    }, 0);
+      try {
+        const result = await this.readCodexSteeredMessage(
+          conversation,
+          message,
+          adapter,
+        );
+        if (
+          result.found &&
+          !conversation.queuePaused &&
+          conversation.queuedMessages?.length
+        )
+          this.scheduleQueue(conversation.id);
+      } catch {
+        // An incomplete native receipt leaves the existing submission uncertain.
+      }
+    }
   }
 
   private async readCodexSteeredMessage(
@@ -2724,17 +2754,22 @@ export class ConversationApplicationService {
       !conversation.transfer;
     if (!steering || !isOwner()) return { status: "uncertain" };
     const { nativeTurnId } = steering;
-    const itemId = await adapter.findSteeredItem(nativeTurnId, message.id);
+    const clientId = message.id;
+    const itemId = await adapter.findSteeredItem(nativeTurnId, clientId);
     return this.store.change(() => {
       if (!isOwner()) return { status: "uncertain" };
       if (!conversation.queuedMessages?.includes(message))
         return { status: "delivered" };
-      if (message.steering !== steering || message.status !== "uncertain")
+      if (
+        message.id !== clientId ||
+        message.steering !== steering ||
+        message.status !== "uncertain"
+      )
         return { status: "uncertain" };
       if (itemId) {
         this.recordSteeredItem(conversation, message, itemId);
         this.clearSteeredDraft(conversation, message);
-        return { status: "delivered" };
+        return { status: "delivered", found: true };
       }
       if (adapter.activeTurnIdentity() === nativeTurnId)
         throw new Error(
@@ -2774,7 +2809,7 @@ export class ConversationApplicationService {
       adapter,
     );
     if (result.status === "delivered") this.scheduleQueue(conversation.id);
-    return result;
+    return { status: result.status };
   }
 
   private waitForClaudeFollowup(conversation: ConversationState): void {
