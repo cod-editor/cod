@@ -18,6 +18,7 @@
 
 ## Skills
 
+- [cod-designer](.agents/skills/cod-designer/SKILL.md) for user interviews, interaction design and prototype review.
 - [teamlead](.agents/skills/teamlead/SKILL.md) for issue ownership, delivery coordination and on-request retrospectives.
 - [cod-implement](.agents/skills/cod-implement/SKILL.md) for scoped repairs and delivery cleanup.
 - [cod-verify](.agents/skills/cod-verify/SKILL.md) for test runners and UI acceptance.
