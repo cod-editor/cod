@@ -50,6 +50,7 @@ class OwnedChat {
     [];
   private messenger?: DetachedMessenger;
   private preparedMessengerSession?: string;
+  private sendingManagedTurn = false;
   constructor(
     readonly adapter: ProviderAdapter,
     private readonly profile: string,
@@ -166,16 +167,6 @@ class OwnedChat {
         method === "resume"
       )
         this.preparedMessengerSession = undefined;
-      if (method === "send" && this.managedMessaging) {
-        const session = this.preparedMessengerSession;
-        this.preparedMessengerSession = undefined;
-        if (
-          !session ||
-          session !== this.adapter.nativeId ||
-          this.adapter.messengerToolStatus !== "ready"
-        )
-          throw new Error("Review managed Codex messaging before sending");
-      }
       if (method === "cancel") this.messenger?.cancelStop();
       // JSON encodes omitted optional arguments as null inside an array.
       const nativeArgs = args.map((argument) =>
@@ -184,6 +175,24 @@ class OwnedChat {
       const submission = object(args[3]);
       const inputId = submission.id;
       const turnId = submission.turnId;
+      if (method === "send" && this.managedMessaging) {
+        const session = this.preparedMessengerSession;
+        this.preparedMessengerSession = undefined;
+        if (
+          this.sendingManagedTurn ||
+          !session ||
+          session !== this.adapter.nativeId ||
+          this.adapter.messengerToolStatus !== "ready"
+        )
+          throw new Error("Review managed Codex messaging before sending");
+        if (
+          typeof inputId !== "string" ||
+          !inputId ||
+          typeof turnId !== "string" ||
+          !turnId
+        )
+          throw new Error("Managed Codex messaging requires an input identity");
+      }
       if (method === "send") nativeArgs.length = Math.min(nativeArgs.length, 3);
       if (
         method === "send" &&
@@ -207,6 +216,11 @@ class OwnedChat {
       const steer =
         method === "steer" && typeof args[2] === "string" ? args[2] : undefined;
       if (steer) this.messenger?.expectSteer(steer);
+      const managedSend = method === "send" && this.managedMessaging;
+      if (managedSend) {
+        this.sendingManagedTurn = true;
+        this.messenger?.beginManagedTurn();
+      }
       let value;
       try {
         value = await action.apply(this.adapter, nativeArgs);
@@ -219,6 +233,8 @@ class OwnedChat {
       } catch (error) {
         if (steer) this.messenger?.discardSteer(steer);
         throw error;
+      } finally {
+        if (managedSend) this.sendingManagedTurn = false;
       }
       if (steer && value !== "accepted" && value !== "uncertain")
         this.messenger?.discardSteer(steer);

@@ -611,7 +611,16 @@ export class ConversationApplicationService {
     });
     this.store.notify();
     try {
-      const outcome = await adapter.send(text);
+      const detachedSubmission =
+        adapter instanceof DetachedProviderAdapter &&
+        conversation.provider === "codex";
+      const outcome = detachedSubmission
+        ? await adapter.send(text, undefined, undefined, {
+            id: messageId,
+            turnId,
+            accepted: () => undefined,
+          })
+        : await adapter.send(text);
       if (this.store.closing) return;
       if (this.turnClocks.get(conversation.id)?.id === turnId)
         this.finishTurn(conversation, outcome.status);
@@ -4542,8 +4551,8 @@ export class ConversationApplicationService {
                     this.finishTurn(conversation, "completed");
                     this.activeTurns.delete(conversation.id);
                     this.externalTurns.delete(conversation.id);
-                    conversation.status = waitingMedia ? "failed" : "ready";
-                    if (waitingMedia)
+                    conversation.status = awaitingPost ? "failed" : "ready";
+                    if (awaitingPost)
                       conversation.error = detachedMediaRecoveryError;
                     else if (
                       receipt?.media ||
@@ -4562,15 +4571,19 @@ export class ConversationApplicationService {
                   cursor.generation,
                 );
                 if (
-                  !conversation.detachedOwner &&
                   stop &&
                   this.claimDetachedStop(conversation, cursor.generation, stop)
                 ) {
                   this.finishTurn(conversation, "completed", stop.completedAt);
                   this.activeTurns.delete(conversation.id);
                   this.externalTurns.delete(conversation.id);
-                  conversation.status = "ready";
-                  delete conversation.error;
+                  conversation.status = conversation.detachedOwner
+                    ? "failed"
+                    : "ready";
+                  if (conversation.detachedOwner)
+                    conversation.error = detachedMediaRecoveryError;
+                  else if (conversation.error === detachedMediaRecoveryError)
+                    delete conversation.error;
                   this.store.schedulePersist(true);
                   return;
                 }

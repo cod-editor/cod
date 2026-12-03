@@ -256,11 +256,14 @@ export class DetachedMessenger {
     private readonly managedMessaging = false,
   ) {}
 
+  beginManagedTurn(): void {
+    this.stopCancelled = false;
+    this.stopInput = undefined;
+  }
+
   accept(input: DetachedInput) {
     this.cancelQuestion();
     this.input = input;
-    this.stopCancelled = false;
-    this.stopInput = undefined;
     this.steers.clear();
     this.calls.clear();
     this.plainPosts.clear();

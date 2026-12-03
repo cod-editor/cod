@@ -759,7 +759,10 @@ function receive(message, external = false) {
     return;
   }
   if (["turn/interrupt", "session/cancel"].includes(message.method)) {
-    if (configuration().detachedStopMode === "cancel" && active) {
+    if (
+      ["cancel", "early-cancel"].includes(configuration().detachedStopMode) &&
+      active
+    ) {
       const decision = runExactDetachedStop(nativeId, active.turnId, false);
       record("detached-stop-cancelled-race", { decision });
     }
@@ -986,6 +989,26 @@ function receive(message, external = false) {
     complete();
     return;
   }
+  if (
+    provider === "codex" &&
+    prompt === "[detached-managed-stop]" &&
+    configuration().detachedStopMode === "early-cancel"
+  ) {
+    const current = active;
+    const acknowledge = () => {
+      if (active !== current) return;
+      if (!configuration().releaseDetachedStop) return later(acknowledge, 20);
+      reply(message, { turn: { id: current.turnId } });
+      notify("turn/started", {
+        threadId: nativeId,
+        turn: { id: current.turnId, status: "inProgress" },
+      });
+      notifyUserItem(current.turn.items[0], current.turnId);
+    };
+    record("detached-managed-stop-before-ack");
+    later(acknowledge, 20);
+    return;
+  }
   if (provider === "codex") {
     if (!external) reply(message, { turn: { id: active.turnId } });
     notify("turn/started", {
@@ -1177,7 +1200,11 @@ function receive(message, external = false) {
     });
     return;
   }
-  if (provider === "codex" && prompt === "[detached-managed-stop]") {
+  if (
+    provider === "codex" &&
+    (prompt === "[detached-managed-stop]" ||
+      prompt.includes("Invented managed detached review feedback marker"))
+  ) {
     const turnId = active.turnId;
     const run = async () => {
       record("detached-managed-stop-waiting");
@@ -1185,8 +1212,9 @@ function receive(message, external = false) {
         await new Promise((resolve) => later(resolve, 20));
       if (active?.turnId !== turnId) return;
       if (
-        configuration().detachedStopMode === "covered" ||
-        configuration().detachedStopMode === "unattested"
+        ["covered", "unattested", "omitted-with-post"].includes(
+          configuration().detachedStopMode,
+        )
       ) {
         const post = {
           id: "invented-detached-stop-plain",
