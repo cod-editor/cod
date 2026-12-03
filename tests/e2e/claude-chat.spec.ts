@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import type { AppState } from "../../src/types";
 import { modifier, WorkspaceApp } from "./helpers/workspace-app";
+import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
 import { ChatApp, messengerChart } from "./helpers/chat-fixture/harness";
 import {
   firstPrompt,
@@ -28,7 +29,7 @@ const execute = promisify(execFile);
 const pixel =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
 
-async function prepareExplicitClaude(app: WorkspaceApp, endpoint: string) {
+async function prepareOrdinaryClaude(app: WorkspaceApp, endpoint: string) {
   await app.prepare();
   const executable = path.resolve(
     "node_modules",
@@ -45,26 +46,19 @@ async function prepareExplicitClaude(app: WorkspaceApp, endpoint: string) {
     "CLAUDE_CODE_USE_FOUNDRY",
     "ANTHROPIC_API_KEY",
     "COD_CLAUDE_ARGS",
+    "COD_TEST_MESSENGER",
+    "COD_TEST_MESSENGER_FINAL",
+    "COD_TEST_MESSENGER_IMAGES",
+    "COD_TEST_MESSENGER_POSTS",
   ])
     delete app.environment[name];
   Object.assign(app.environment, {
-    COD_TEST_MESSENGER: "1",
-    COD_TEST_MESSENGER_FINAL: "1",
-    COD_TEST_MESSENGER_EXPLICIT: "1",
-    COD_TEST_MESSENGER_IMAGES: "1",
-    COD_TEST_MESSENGER_POSTS: "1",
     COD_CLAUDE_EXECUTABLE: executable,
     CLAUDE_CONFIG_DIR: path.join(app.temporary, "explicit-claude"),
     ANTHROPIC_AUTH_TOKEN: "invented-explicit-token",
     ANTHROPIC_BASE_URL: endpoint,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   });
-}
-
-async function prepareOrdinaryClaude(app: WorkspaceApp, endpoint: string) {
-  await prepareExplicitClaude(app, endpoint);
-  for (const suffix of ["", "_FINAL", "_EXPLICIT", "_IMAGES", "_POSTS"])
-    delete app.environment[`COD_TEST_MESSENGER${suffix}`];
 }
 
 test("Ordinary desktop Claude uses Messenger and the native completion hook", async ({}, info) => {
@@ -298,6 +292,8 @@ for (const scenario of [
     const first = "Check the invented release summary";
     const followup = "Add the sample installation notes";
     const afterRestart = "Confirm which sample version was used";
+    const later = "Add an invented note while sending is paused";
+    const laterFinal = "The additional note is included.";
     const firstFinal = "The sample release summary is checked.";
     const followupFinal = "The sample installation notes are included.";
     const restartFinal = "The sample version is 1.2.3.";
@@ -316,6 +312,7 @@ for (const scenario of [
         [first, { text: firstFinal, final: true }],
         [followup, { text: followupFinal, final: true }],
         [afterRestart, { text: restartFinal, final: true }],
+        [later, { text: laterFinal, final: true }],
       ]),
       needsApproval ? undefined : { prompt: first, release: held },
     );
@@ -430,9 +427,84 @@ for (const scenario of [
         expect(model.turns.some(({ text }) => text.includes(followup))).toBe(
           false,
         );
-        await pane()
-          .getByRole("button", { name: "Continue queue", exact: true })
-          .click();
+        await send(later);
+        const laterBubble = () =>
+          transcript().locator(".chat-message.user").filter({ hasText: later });
+        await expect(laterBubble()).toHaveCount(1);
+        const parked = (await current()).queuedMessages!;
+        expect(parked.map(({ text }) => text)).toEqual([followup, later]);
+        const laterPost = parked[1].post!;
+        expect(parked[1]).toMatchObject({
+          id: laterPost.id,
+          status: "queued",
+          presentPost: true,
+        });
+        expect(laterPost.order).toBeGreaterThan(post.order);
+        const expectLaterPost = async () => {
+          await expect(laterBubble()).toHaveCount(1);
+          await expect(laterBubble()).toHaveAttribute(
+            "data-message-id",
+            laterPost.id,
+          );
+          await expect(laterBubble().locator("time")).toHaveAttribute(
+            "datetime",
+            laterPost.postedAt,
+          );
+          await expect(pane().locator(".message-queue")).toHaveCount(0);
+        };
+        await expectLaterPost();
+        await composer().fill(afterRestart);
+        await expect.poll(draft).toBe(afterRestart);
+        await app.stop();
+        await app.start();
+        await app.cli("conversation", "show", "--id", chat.id);
+        await expectLaterPost();
+        await expect(composer()).toHaveValue(afterRestart);
+        expect((await current()).queuedMessages).toEqual(parked);
+        expect(
+          model.turns.some(
+            ({ text }) => text.includes(followup) || text.includes(later),
+          ),
+        ).toBe(false);
+        const resume = pane().getByRole("button", {
+          name: "Resume sending",
+          exact: true,
+        });
+        await expect(resume).toHaveCount(1);
+        await expect(pane().locator(".message-queue")).toHaveCount(0);
+        await expect(
+          bubble().getByRole("button", {
+            name: "Cancel message",
+            exact: true,
+          }),
+        ).toBeVisible();
+        await app.page.screenshot({
+          path: info.outputPath("claude-paused-post.png"),
+        });
+        await app.app!.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(780, 650),
+        );
+        await resume.focus();
+        await expect(resume).toBeFocused();
+        await app.page.screenshot({
+          path: info.outputPath("claude-paused-post-narrow.png"),
+        });
+        await resume.press("Enter");
+        await expect(composer()).toBeFocused();
+        await expect(
+          transcript().getByText(laterFinal, { exact: true }),
+        ).toBeVisible();
+        await expectLaterPost();
+        expect(
+          (await current()).messages.find(
+            ({ post: saved }) => saved?.id === laterPost.id,
+          )?.post,
+        ).toEqual(laterPost);
+        expect(
+          model.turns
+            .map(({ text }) => text.split("\n").at(-1))
+            .filter((text) => text === followup || text === later),
+        ).toEqual([followup, later]);
       } else if (needsApproval) {
         await deny().click();
       } else {
@@ -1081,7 +1153,8 @@ for (const scenario of ["combined", "later", "failed"]) {
         expect(
           (await current())?.messages.filter(({ role }) => role === "user"),
         ).toHaveLength(1);
-        await expect(button("Continue queue")).toBeVisible();
+        await expect(button("Resume sending")).toHaveCount(1);
+        await expect(app.page.locator(".message-queue")).toHaveCount(0);
         expect(
           (await current())?.queuedMessages?.find(({ id }) => id === post.id)
             ?.post,
@@ -1092,7 +1165,14 @@ for (const scenario of ["combined", "later", "failed"]) {
           followup,
         ]);
         await expect(composer()).toHaveValue(draft);
-        await button("Cancel queued message").click();
+        const cancel = bubble().getByRole("button", {
+          name: "Cancel message",
+          exact: true,
+        });
+        await expect(cancel).toHaveCount(1);
+        await cancel.focus();
+        await cancel.press("Enter");
+        await expect(composer()).toBeFocused();
         await expect(bubble()).toHaveCount(0);
         await composer().press(`${modifier}+Enter`);
         await expect.poll(async () => (await current())?.status).toBe("ready");
@@ -1397,13 +1477,13 @@ test("Claude failure closes approvals without restoring an active turn", async (
     await app.stop();
     await app.start();
     await expect(composer()).toHaveValue(draft);
-    await expect(button("Continue queue")).toBeVisible();
+    await expect(button("Resume sending")).toBeVisible();
     expect(await received()).toEqual([first]);
-    await button("Continue queue").click();
+    await button("Resume sending").click();
     await expect.poll(received).toEqual([first, queued]);
     await expect.poll(async () => (await current())?.status).toBe("ready");
     await expect(composer()).toHaveValue(draft);
-    await expect(button("Continue queue")).toHaveCount(0);
+    await expect(button("Resume sending")).toHaveCount(0);
     expect(await current()).toMatchObject({
       id: chat.id,
       nativeId: chat.nativeId,
@@ -1414,17 +1494,54 @@ test("Claude failure closes approvals without restoring an active turn", async (
     await expect(button("Stop")).toHaveCount(0);
     const blocked = "An invented follow-up held for approval";
     await send(blocked);
-    await expect(
-      app.page.getByText("Queued · Waiting for approval"),
-    ).toBeVisible();
+    const bubble = () =>
+      app.page
+        .locator(".transcript .chat-message.user")
+        .filter({ hasText: blocked });
+    await expect(bubble()).toHaveCount(1);
+    const pending = (await current())?.queuedMessages?.find(
+      ({ text }) => text === blocked,
+    );
+    expect(pending).toMatchObject({ status: "queued", presentPost: true });
+    const post = pending!.post!;
+    expect(post.id).toBe(pending!.id);
+    expect(Date.parse(post.postedAt)).toBeGreaterThan(0);
+    const expectPost = async () => {
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+      await expect(app.page.locator(".message-queue")).toHaveCount(0);
+    };
+    await expectPost();
     await app.page.screenshot({
       path: info.outputPath("claude-follow-up-approval.png"),
     });
     expect(await received()).toEqual([first, queued]);
+    const backgroundDraft =
+      "Keep a separate draft during the background approval";
+    await composer().fill(backgroundDraft);
+    await expect
+      .poll(() => readWorkspaceChatDraftBody(app.data, workspace, chat.paneId))
+      .toContain(backgroundDraft);
     await button("Deny").click();
     await expect(button("Deny")).toHaveCount(0);
     await expect.poll(received).toEqual([first, queued, blocked]);
     await expect.poll(async () => (await current())?.status).toBe("ready");
+    await expectPost();
+    expect(
+      (await current())?.messages.find(
+        ({ post: saved }) => saved?.id === post.id,
+      )?.post,
+    ).toEqual(post);
+    await app.stop();
+    await app.start();
+    await expectPost();
+    await expect(composer()).toHaveValue(backgroundDraft);
+    expect((await current())?.nativeId).toBe(chat.nativeId);
+    expect(await received()).toEqual([first, queued, blocked]);
 
     await send(first);
     await expect.poll(received).toEqual([first, queued, blocked, first]);

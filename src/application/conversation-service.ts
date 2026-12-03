@@ -2183,16 +2183,42 @@ export class ConversationApplicationService {
           throw new Error("Message queue is full");
 
         const controller = this.controllers.get(conversation.id);
+        const foreground = this.currentTurn(conversation) !== undefined;
+        const ownerStatus = this.messengerToolStatus(conversation);
+        const readyOwner = ownerStatus === "ready";
+        const unassessedNativeOwner =
+          controller instanceof NativeAdapter &&
+          controller.nativeId === conversation.nativeId &&
+          ownerStatus === undefined;
+        const activeManagedPost =
+          readyOwner &&
+          (conversation.provider === "claude"
+            ? foreground || conversation.pendingPermissions.length > 0
+            : foreground &&
+              controller instanceof NativeAdapter &&
+              controller.unsupportedSteeringTurnIdentity() !== undefined);
+        // Reopening a paused direct session may load Codex options before
+        // checking Messenger readiness. Keep its saved posts visible while the
+        // existing dispatch path checks the owner again before sending.
+        const pausedManagedPost =
+          conversation.queuePaused &&
+          (conversation.provider === "codex" ||
+            conversation.provider === "claude") &&
+          !conversation.handoffTerminalId &&
+          !conversation.transfer &&
+          !conversation.detachedOwner &&
+          !(controller instanceof DetachedProviderAdapter) &&
+          (!controller || readyOwner || unassessedNativeOwner) &&
+          conversation.turns?.some(({ messengerOutput }) => messengerOutput) &&
+          conversation.queuedMessages?.some(
+            ({ id, pageId, post, presentPost }) =>
+              !pageId && presentPost && post?.id === id,
+          );
         const presentManagedPost =
           trustedUi &&
           !questionId &&
           this.runtime !== undefined &&
-          this.currentTurn(conversation) !== undefined &&
-          controller?.messengerToolStatus === "ready" &&
-          (conversation.provider === "claude" ||
-            (controller instanceof NativeAdapter &&
-              controller.nativeId === conversation.nativeId &&
-              controller.unsupportedSteeringTurnIdentity() !== undefined));
+          (activeManagedPost || pausedManagedPost);
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
