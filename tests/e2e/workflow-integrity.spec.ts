@@ -25,18 +25,18 @@ async function pasteFixtureImage(app: ChatApp) {
 test("Fresh Codex drafts show configured model and effort before the first send", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
-  await app.configure({
-    codex: {
+  const draft = "[messenger-media-fixture] Check the configured defaults";
+  const reply = "The configured defaults were applied.";
+  try {
+    await app.startManagedCodex({
       options: true,
       multipleModels: true,
       reasoningOptions: true,
       alternateReasoning: true,
       configuredDraftModel: "fixture-alternate",
       configuredDraftReasoning: "xhigh",
-    },
-  });
-  try {
-    await app.start();
+      messengerMedia: { [draft]: { text: reply, final: true } },
+    });
     const workspace = await app.create("Configured draft defaults");
     await app.command("New chat");
     const draftWorkspace = (await app.cli<AppState>("state")).workspaces.find(
@@ -67,7 +67,7 @@ test("Fresh Codex drafts show configured model and effort before the first send"
     expect(await providerSessions()).toHaveLength(0);
     expect(await app.prompts()).toHaveLength(0);
 
-    await input.fill("Check the configured defaults");
+    await input.fill(draft);
     await input.press("Home");
     await input.press("ArrowRight");
     await app.cli(
@@ -88,7 +88,7 @@ test("Fresh Codex drafts show configured model and effort before the first send"
     await app.cli("pane", "focus", "--workspace", workspace, "--id", paneId);
     await expect(model).toHaveText("Alternate fixture");
     await expect(effort).toHaveText("Extra high");
-    await expect(input).toHaveValue("Check the configured defaults");
+    await expect(input).toHaveValue(draft);
     expect(await reads()).toEqual(requests);
     expect(
       (await app.cli<AppState>("state")).workspaces.find(
@@ -148,9 +148,7 @@ test("Fresh Codex drafts show configured model and effort before the first send"
       });
     }
     await input.press(`${modifier}+Enter`);
-    await expect(
-      app.page.getByText("DONE Check the configured defaults", { exact: true }),
-    ).toBeVisible();
+    await expect(app.page.getByText(reply, { exact: true })).toBeVisible();
     expect(await providerSessions()).toHaveLength(1);
     const params = (await app.prompts()).at(-1)?.message?.params;
     expect(params?.model).toBeUndefined();
@@ -163,11 +161,16 @@ test("Fresh Codex drafts show configured model and effort before the first send"
 test("An unsent Codex draft selects model and effort for its first actual turn", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
+  const draft = "[messenger-media-fixture] Summarize the invented report";
+  const reply = "The invented report summary is ready.";
   const catalog = {
     options: true,
     multipleModels: true,
     reasoningOptions: true,
     alternateReasoning: true,
+    messengerMedia: {
+      [`${draft}[Image 1][Image 1]`]: { text: reply, final: true },
+    },
   };
   const menu = () => app.page.getByRole("dialog", { name: "Actions" });
   const pick = (name: string) =>
@@ -189,7 +192,7 @@ test("An unsent Codex draft selects model and effort for its first actual turn",
     (await app.records()).filter((item) => item.message?.method === method);
 
   try {
-    await app.start();
+    await app.startManagedCodex();
     const workspace = await app.create("Draft model verification");
     const saved = () => app.cli<AppState>("state");
     const draftSelections = async () =>
@@ -210,7 +213,7 @@ test("An unsent Codex draft selects model and effort for its first actual turn",
       path: info.outputPath("draft-model-unopened.png"),
     });
 
-    await first.input.fill("Summarize the invented report");
+    await first.input.fill(draft);
     await pasteFixtureImage(app);
     await expect(first.images).toHaveCount(1);
     const text = await first.input.inputValue();
@@ -232,7 +235,7 @@ test("An unsent Codex draft selects model and effort for its first actual turn",
     expect(await requests("thread/start")).toHaveLength(0);
     expect(await app.prompts()).toHaveLength(0);
 
-    await app.configure({ codex: catalog });
+    await app.configureManagedCodex(catalog);
     await first.model.press("Enter");
     await expect(pick("Fixture model")).toBeVisible();
     await expect(pick("Use provider default")).toBeFocused();
@@ -336,9 +339,7 @@ test("An unsent Codex draft selects model and effort for its first actual turn",
       ]),
     });
     expect(await requests("thread/start")).toHaveLength(1);
-    await expect(
-      app.page.getByText(/DONE Summarize the invented report/),
-    ).toBeVisible();
+    await expect(app.page.getByText(reply, { exact: true })).toBeVisible();
     await app.page.screenshot({
       path: info.outputPath("existing-chat-model-reference.png"),
     });
@@ -377,10 +378,9 @@ test("An agent moves its existing conversation during a turn without losing the 
     moveName: "Report implementation",
     moveNow: false,
   };
-  await app.configure({ codex: config });
   const state = () => app.cli<AppState>("state");
   try {
-    await app.start();
+    await app.startManagedCodex(config);
     const initial = await state();
     expect(initial.workspaces).toHaveLength(1);
     expect(initial.conversations).toHaveLength(0);
@@ -448,7 +448,7 @@ test("An agent moves its existing conversation during a turn without losing the 
           (await state()).workspaces.find((w) => w.id === source)?.activePaneId,
       )
       .toBe(firstView);
-    await app.configure({ codex: { ...config, moveNow: true } });
+    await app.configureManagedCodex({ ...config, moveNow: true });
     await expect
       .poll(async () =>
         (await app.records()).some((r) => r.event === "conversation-moved"),
@@ -541,7 +541,14 @@ test("An agent moves its existing conversation during a turn without losing the 
       nativeId,
       workspaceId: moved.target,
     });
-    await expect(app.pane(firstView)).toContainText("Turn continued.");
+    expect(
+      (await app.inspect(conversation.id)).messages
+        .map(({ text }) => text)
+        .join("\n"),
+    ).toContain("Turn continued.");
+    await expect(app.pane(firstView)).toContainText(
+      "The next request stays with this session.",
+    );
     await expect(
       app
         .pane(prepared.review.paneId)
@@ -581,11 +588,9 @@ test("Native session commands inspect without inference and invoke only the sele
   await app.prepare();
   const skillPath = app.folders[0] + "/first/SKILL.md",
     duplicateSkillPath = app.folders[0] + "/second/SKILL.md";
-  await app.configure({
-    codex: { nativeInspection: true, skillPath, duplicateSkillPath },
-  });
+  const inspection = { nativeInspection: true, skillPath, duplicateSkillPath };
   try {
-    await app.start();
+    await app.startManagedCodex(inspection);
     const composer = () => app.page.locator(".composer textarea");
     await composer().fill("/status");
     await composer().press(`${modifier}+Enter`);
@@ -666,7 +671,7 @@ test("Native session commands inspect without inference and invoke only the sele
     await expect(agents).not.toContainText("MUST_NOT_RENDER_FOREIGN");
     await agents.getByRole("button", { name: "Done", exact: true }).click();
     expect(await app.prompts()).toHaveLength(0);
-    await app.configure({ codex: { nativeInspection: false } });
+    await app.configureManagedCodex({ nativeInspection: false });
     const unavailable = await openSection("skills");
     await expect(unavailable).toContainText("inspection unavailable");
     await app.page.screenshot({
@@ -677,9 +682,7 @@ test("Native session commands inspect without inference and invoke only the sele
       "Retain this draft while I inspect the provider.[Image 1]",
     );
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
-    await app.configure({
-      codex: { nativeInspection: true, skillPath, duplicateSkillPath },
-    });
+    await app.configureManagedCodex(inspection);
     const skills = await openSection("skills");
     await expect(skills).toContainText(duplicateSkillPath);
     await app.page.screenshot({
@@ -698,6 +701,7 @@ test("Native session commands inspect without inference and invoke only the sele
     await app.start();
     await expect(composer()).toHaveValue(/Retain this draft/);
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
+    const beforeSend = (await app.records()).length;
     await composer().press(`${modifier}+Enter`);
     await expect.poll(async () => (await app.prompts()).length).toBe(1);
     await expect
@@ -719,17 +723,25 @@ test("Native session commands inspect without inference and invoke only the sele
         )
         .map(({ pid }) => pid),
     );
-    const configRequests = records.filter(({ message }) =>
-      message?.method?.startsWith("config/"),
-    );
+    const configRequests = (trace: typeof records) =>
+      trace.filter(({ message }) => message?.method?.startsWith("config/"));
     expect(
-      configRequests.every(({ message }) => message?.method === "config/read"),
+      configRequests(records).every(
+        ({ message }) => message?.method === "config/read",
+      ),
     ).toBe(true);
-    expect(
-      configRequests
+    const sessionConfigReads = (trace: typeof records) =>
+      configRequests(trace)
         .filter(({ pid }) => sessionProcesses.has(pid))
-        .map(({ message }) => message?.method),
-    ).toEqual(["config/read"]);
+        .map(({ message }) => message?.method);
+    expect(sessionConfigReads(records.slice(0, beforeSend))).toEqual([
+      "config/read",
+    ]);
+    const admission = records.slice(beforeSend);
+    expect(sessionConfigReads(admission)).toEqual(["config/read"]);
+    expect(admission.map(({ message }) => message?.method)).toEqual(
+      expect.arrayContaining(["mcpServerStatus/list", "hooks/list"]),
+    );
   } finally {
     await app.cleanup();
   }
@@ -840,24 +852,25 @@ test("Fresh workspace opens an empty right pane without duplicating its existing
   }
 });
 
-test("Agent messages stay visible between collapsed tool groups while working and after completion", async ({}, info) => {
+test("Explicit agent messages stay visible between collapsed tool groups while working and after completion", async ({}, info) => {
   const app = new ChatApp();
   const instruction = "Choose Keep Open to continue.";
+  const nativeInstruction = "Read the provider-only scope note.";
+  const reply = "The invented files are ready to review.";
   await app.prepare();
-  await app.configure({
-    codex: {
+  try {
+    await app.startManagedCodex({
       extraTools: 3,
-      commentaryBetweenTools: instruction,
+      commentaryBetweenTools: nativeInstruction,
+      messengerBetweenTools: instruction,
+      messengerActivityFinal: reply,
       interactiveQuestion: true,
       finalDelayMs: 4000,
       options: true,
       reasoningOptions: true,
       narrative:
         "I checked how report exports are assembled. The API already applies account permissions before selecting rows, so the export should reuse that query rather than create a second filtering path.\n\nThe remaining decision is the size limit. I suggest keeping the first version synchronous for small reports and returning a useful error when the result is too large. The existing browser page can keep its filters while the request runs.\n\nI will add coverage for an empty report, quoted CSV values and a request from an account that cannot access the report. After that I will inspect the diff before asking you to review the document.",
-    },
-  });
-  try {
-    await app.start();
+    });
     const composer = app.page.locator(".composer textarea");
     await composer.fill("Search and inspect the invented files.");
     await composer.press(`${modifier}+Enter`);
@@ -924,11 +937,7 @@ test("Agent messages stay visible between collapsed tool groups while working an
     const conversationId = liveState.conversations[0].id;
     await expect(working).toHaveCount(0);
     await expect(current.locator(":scope > summary")).toHaveText("Calls 3");
-    await expect(
-      transcript.getByText("DONE Search and inspect the invented files.", {
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(transcript.getByText(reply, { exact: true })).toBeVisible();
     await expect(current).not.toHaveAttribute("open", "");
     await expect(progressText).toBeVisible();
     const question = app.page.getByText(
@@ -942,14 +951,21 @@ test("Agent messages stay visible between collapsed tool groups while working an
     await app.page.screenshot({
       path: info.outputPath("populated-collapsed-turn.png"),
     });
-    await expect(
-      transcript.locator(":scope > .assistant").first(),
-    ).toContainText("I checked how report exports are assembled");
-    await expect(
-      app.page.getByText("STREAM Search and inspect the invented files.", {
-        exact: true,
-      }),
-    ).toBeVisible();
+    const nativeText = (await app.inspect(conversationId)).messages
+      .map(({ text }) => text)
+      .join("\n");
+    expect(nativeText).toContain("I checked how report exports are assembled");
+    expect(nativeText).toContain(
+      "STREAM Search and inspect the invented files.",
+    );
+    expect(nativeText).toContain(nativeInstruction);
+    await expect(transcript).not.toContainText(
+      "I checked how report exports are assembled",
+    );
+    await expect(transcript).not.toContainText(
+      "STREAM Search and inspect the invented files.",
+    );
+    await expect(transcript).not.toContainText(nativeInstruction);
     const reasoning = app.page.getByRole("button", {
       name: "Reasoning effort",
       exact: true,
@@ -979,7 +995,8 @@ test("Agent messages stay visible between collapsed tool groups while working an
     await app.page.screenshot({
       path: info.outputPath("completed-expanded-commentary-tools.png"),
     });
-    await app.configure({ codex: {} });
+    const approval = "The next command is approved.";
+    await app.configureManagedCodex({ messengerApprovalFinal: approval });
     await composer.fill("Ask before the next command. [approve]");
     await composer.press(`${modifier}+Enter`);
     await expect(
@@ -1001,9 +1018,7 @@ test("Agent messages stay visible between collapsed tool groups while working an
     // An actual waiting interval must not become agent working time.
     await new Promise((resolve) => setTimeout(resolve, 250));
     await app.page.getByRole("button", { name: /Allow once/ }).click();
-    await expect(
-      app.page.getByText(/ALLOWED Ask before the next command/),
-    ).toBeVisible();
+    await expect(transcript.getByText(approval, { exact: true })).toBeVisible();
     await expect
       .poll(async () => (await app.inspect(conversationId)).status)
       .toBe("ready");
@@ -1015,7 +1030,7 @@ test("Agent messages stay visible between collapsed tool groups while working an
     expect(
       approvalTurn.elapsedMs! - approvalTurn.durationMs!,
     ).toBeGreaterThanOrEqual(150);
-    await app.configure({ codex: { extraTools: 1, failExtraTool: true } });
+    await app.configureManagedCodex({ extraTools: 1, failExtraTool: true });
     await composer.fill("Show a recoverable tool failure.");
     await composer.press(`${modifier}+Enter`);
     const failure = app.page
@@ -1111,11 +1126,7 @@ test("Agent messages stay visible between collapsed tool groups while working an
       .first();
     await expect(reopenedTools).toBeAttached();
     await expect(reopenedTools).not.toHaveAttribute("open", "");
-    await expect(
-      reopened.getByText("DONE Search and inspect the invented files.", {
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(reopened.getByText(reply, { exact: true })).toBeVisible();
     await reopenedInstruction.scrollIntoViewIfNeeded();
     await app.page.screenshot({
       path: info.outputPath("reopened-in-turn-activity.png"),
@@ -1308,7 +1319,11 @@ test("Imported native history does not invent duration and final-only live repli
     ]),
   );
   try {
-    await app.start();
+    const draft = "[messenger-media-fixture] A brief final-only answer";
+    const reply = "Here is the brief final-only answer.";
+    await app.startManagedCodex({
+      messengerMedia: { [draft]: { text: reply, final: true } },
+    });
     const workspace = await app.create("Imported history");
     const chat = await app.cli<{ id: string; paneId: string }>(
       "conversation",
@@ -1349,11 +1364,8 @@ test("Imported native history does not invent duration and final-only live repli
     await app.page.screenshot({
       path: info.outputPath("imported-history-unknown-duration.png"),
     });
-    await app.configure({ codex: { finalOnly: true } });
-    await app.send(chat.id, "A brief final-only answer");
-    await expect(
-      pane.getByText("DONE A brief final-only answer", { exact: true }),
-    ).toBeVisible();
+    await app.send(chat.id, draft);
+    await expect(pane.getByText(reply, { exact: true })).toBeVisible();
     await expect
       .poll(async () => (await app.inspect(chat.id)).status)
       .toBe("ready");
