@@ -46,6 +46,7 @@ type SessionRequest = {
   args?: string[];
   workspace: string;
   commandSocket: string;
+  managedMessaging?: "eligible" | "required";
 };
 type Method = Required<Pick<ProviderAdapter, Exclude<OwnerMethod, "send">>> & {
   send(
@@ -494,6 +495,14 @@ export class DetachedProviderAdapter implements ProviderAdapter {
   }
   get watchError() {
     return this.watchFailure;
+  }
+  get messengerToolStatus() {
+    return this.state.messengerToolStatus;
+  }
+  ensureMessengerReady(): Promise<void> {
+    return this.provider === "codex"
+      ? this.call("ensureMessengerReady")
+      : Promise.resolve();
   }
   get nativeId() {
     return this.state.nativeId;
