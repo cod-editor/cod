@@ -4,12 +4,19 @@ Use this file for user-facing release notes. Before tagging a release, rename **
 
 ## Unreleased
 
-This release makes it easier to follow reviews and work with Markdown, and keeps background agent activity from interrupting the workspace you are using.
+This release brings a new chat experience to Codex and Claude Code, improves reviews and Markdown, and keeps background agent activity from interrupting the workspace you are using.
 
 ### Features
 
+#### Chat
+
+- In supported Codex and Claude Code chats, messages appear with timestamps as soon as you send them, even while the agent is working. Agents can send Markdown, images, and questions you can answer in the chat. The row above the composer shows current work and background activity. ([#223](https://github.com/cod-editor/cod/issues/223))
+
+  **Codex setup.** Review the Cod integration and approve its Stop hook in Codex. For a Linux workspace, use the reviewed setup on the host. ([#681](https://github.com/cod-editor/cod/pull/681), [#677](https://github.com/cod-editor/cod/pull/677))
+
 #### Editor and Review
 
+- **Editor → Wrap long lines** now applies to the file editor, repository diffs, and Review, including Inline and Split. Wrapping fits the pane without changing the file, line numbers, or comment anchors. ([#682](https://github.com/cod-editor/cod/pull/682))
 - Copy or cut the current line when there is no selection. ([#587](https://github.com/cod-editor/cod/pull/587))
 - Markdown Preview and Review display images referenced relative to the document. ([#584](https://github.com/cod-editor/cod/pull/584))
 - Review comments sit next to the line they refer to, and feedback delivery status appears by the review controls. ([#592](https://github.com/cod-editor/cod/pull/592))
