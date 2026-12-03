@@ -588,15 +588,64 @@ export class ConversationApplicationService {
     await adapter.ensureMessengerReady?.();
     this.assertCurrent(conversation);
   }
+  private assertReservedDispatch(
+    conversation: ConversationState,
+    adapter: ProviderAdapter,
+  ): void {
+    this.assertCurrent(conversation);
+    if (this.store.closing) throw new Error("Cod is shutting down");
+    if (this.controllers.get(conversation.id) !== adapter)
+      throw new Error("Conversation controller changed before sending");
+  }
+
+  private checkpointDetachedInput(
+    conversation: ConversationState,
+    adapter: ProviderAdapter,
+    turnId: string,
+    messageId: string,
+  ): Promise<void> {
+    // The owner reads registered roots from SQLite and requires this exact
+    // unfinished input. Save it before the native call can request an image.
+    return this.store.serialize(async () => {
+      try {
+        this.assertReservedDispatch(conversation, adapter);
+        this.store.scheduleConversationCheckpoint(conversation.id);
+        await this.store.persist("conversation");
+        this.assertReservedDispatch(conversation, adapter);
+      } catch (error) {
+        // Shutdown and other mutations must see rollback before they save.
+        this.discardUnsentInput(conversation, turnId, messageId);
+        throw error;
+      }
+    });
+  }
+
+  private discardUnsentInput(
+    conversation: ConversationState,
+    turnId: string,
+    messageId: string,
+  ): void {
+    conversation.messages = conversation.messages.filter(
+      ({ id }) => id !== messageId,
+    );
+    conversation.turns = conversation.turns?.filter(({ id }) => id !== turnId);
+    if (this.turnClocks.get(conversation.id)?.id === turnId)
+      this.turnClocks.delete(conversation.id);
+    this.store.scheduleConversationCheckpoint(conversation.id);
+  }
+
   async sendReserved(
     conversation: ConversationState,
     text: string,
     messageId: string,
-  ): Promise<void> {
-    this.assertCurrent(conversation);
-    if (this.store.closing) throw new Error("Cod is shutting down");
+    authorizeDispatch: () => Promise<boolean>,
+  ): Promise<boolean> {
     const adapter = this.controllers.get(conversation.id);
     if (!adapter) throw new Error("Conversation controller unavailable");
+    this.assertReservedDispatch(conversation, adapter);
+    const detachedSubmission =
+      adapter instanceof DetachedProviderAdapter &&
+      conversation.provider === "codex";
     const turnId = this.beginTurn(
       conversation,
       messageId,
@@ -609,11 +658,19 @@ export class ConversationApplicationService {
       text,
       order: this.nextOrder(conversation),
     });
-    this.store.notify();
+    let started = false;
     try {
-      const detachedSubmission =
-        adapter instanceof DetachedProviderAdapter &&
-        conversation.provider === "codex";
+      if (detachedSubmission && adapter.messengerToolStatus === "ready")
+        await this.checkpointDetachedInput(
+          conversation,
+          adapter,
+          turnId,
+          messageId,
+        );
+      if (!(await authorizeDispatch())) return false;
+      this.assertReservedDispatch(conversation, adapter);
+      this.store.notify();
+      started = true;
       const outcome = detachedSubmission
         ? await adapter.send(text, undefined, undefined, {
             id: messageId,
@@ -621,17 +678,22 @@ export class ConversationApplicationService {
             accepted: () => undefined,
           })
         : await adapter.send(text);
-      if (this.store.closing) return;
-      if (this.turnClocks.get(conversation.id)?.id === turnId)
+      if (
+        !this.store.closing &&
+        this.turnClocks.get(conversation.id)?.id === turnId
+      )
         this.finishTurn(conversation, outcome.status);
+      return true;
     } catch (error) {
       if (
+        started &&
         !this.store.closing &&
         this.turnClocks.get(conversation.id)?.id === turnId
       )
         this.finishTurn(conversation, "failed");
       throw error;
     } finally {
+      if (!started) this.discardUnsentInput(conversation, turnId, messageId);
       this.store.schedulePersist(true);
     }
   }
@@ -2164,8 +2226,7 @@ export class ConversationApplicationService {
       const canIdentifyCodexInput =
         conversation.provider === "codex" &&
         !(adapter instanceof DetachedProviderAdapter);
-      const detachedCodexInput =
-        !questionId &&
+      const detachedCodexOwner =
         conversation.provider === "codex" &&
         adapter instanceof DetachedProviderAdapter;
       // A settled post may affect replay order only when the conversation owner
@@ -2200,6 +2261,15 @@ export class ConversationApplicationService {
         order: post?.order ?? this.nextOrder(conversation),
       };
       conversation.messages.push(userMessage);
+      const managedDetached =
+        detachedCodexOwner && adapter.messengerToolStatus === "ready";
+      if (managedDetached)
+        await this.checkpointDetachedInput(
+          conversation,
+          adapter,
+          turnId,
+          userMessage.id,
+        );
       conversation.error = undefined;
       conversation.acknowledgedCompletionRevision =
         conversation.completionRevision ?? 0;
@@ -2221,7 +2291,7 @@ export class ConversationApplicationService {
         };
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
-      } else if (showPendingPost || (fromQueue && post)) {
+      } else if (!managedDetached && (showPendingPost || (fromQueue && post))) {
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
       } else {
@@ -2234,11 +2304,9 @@ export class ConversationApplicationService {
             confirm = resolve;
           })
         : undefined;
-      const detachedFinalFixture =
-        adapter instanceof DetachedProviderAdapter &&
-        conversation.provider === "codex" &&
-        this.detachedMessengerEnabled(conversation, turnId);
-      const detachedSubmission = detachedCodexInput || detachedFinalFixture;
+      const detachedSubmission =
+        detachedCodexOwner &&
+        (!questionId || this.detachedMessengerEnabled(conversation, turnId));
       const identifyCodexPost = !!post && canIdentifyCodexInput;
       const turn = adapter.send(
         text,
@@ -3680,11 +3748,7 @@ export class ConversationApplicationService {
     expectedOwner: string | undefined,
   ): Promise<Map<string, boolean>> {
     const imported = new Map<string, boolean>();
-    if (
-      !this.detachedMessengerEnabled(conversation) ||
-      process.env.COD_TEST_MESSENGER_IMAGES !== "1"
-    )
-      return imported;
+    if (!this.detachedMessengerEnabled(conversation)) return imported;
     const receipts = await readDetachedMediaFinals(
       this.store.directory,
       conversation.id,
