@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -15,6 +15,14 @@ import {
 import path from "node:path";
 import os from "node:os";
 import { applyEdits, modify } from "jsonc-parser";
+import {
+  hash,
+  managedStopCommand,
+  read,
+  runnerCommand,
+  safeAncestors,
+  type Manifest,
+} from "./agent-plugin-receipt.ts";
 
 export type IntegrationProvider = "codex" | "claude" | "kimi";
 export interface IntegrationOptions {
@@ -67,50 +75,10 @@ const events = [
   "PostToolUse",
   "Stop",
 ];
-const hash = (contents: string | Buffer) =>
-  createHash("sha256").update(contents).digest("hex");
-const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
-const runnerCommand = (
-  provider: IntegrationProvider,
-  nodePath: string,
-  runnerPath: string,
-) =>
-  `ELECTRON_RUN_AS_NODE=1 ${quote(nodePath)} ${quote(runnerPath)} ${quote(provider)}`;
-const managedStopCommand = (command: string) => `${command} messenger-stop-v1`;
 const begin = "# BEGIN Cod managed hooks";
 const end = "# END Cod managed hooks";
 const maxLinkedSettingsBytes = 4 * 1024 * 1024;
 const activeInstalls = new Set<string>();
-async function read(file: string): Promise<string | null> {
-  try {
-    if ((await lstat(file)).isSymbolicLink())
-      throw new Error(`Refusing symlink: ${file}`);
-    return await readFile(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
-async function safeAncestors(file: string) {
-  let current = path.resolve(file);
-  while (current !== path.dirname(current)) {
-    try {
-      if ((await lstat(current)).isSymbolicLink())
-        throw new Error(`Refusing symlink: ${current}`);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    current = path.dirname(current);
-  }
-}
-type Manifest = {
-  hashes: Record<string, string>;
-  command: string;
-  stopCommand?: string;
-  block?: string;
-  linkedCommands?: string[];
-};
-
 function stamp(info: BigIntStats): string {
   return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
 }
@@ -274,53 +242,6 @@ function editLinkedHooks(
       "Updated linked Claude settings exceed the 4 MiB review limit",
     );
   return result;
-}
-
-export async function inspectManagedCodexMessaging(
-  options: Pick<IntegrationOptions, "profilePath" | "bundleRoot" | "nodePath">,
-): Promise<{
-  managed: boolean;
-  stop?: { sourcePath: string; command: string };
-}> {
-  if (!path.isAbsolute(options.profilePath)) return { managed: false };
-  const profile = path.resolve(options.profilePath);
-  const directory = path.join(profile, "cod-integration");
-  const runnerPath = path.join(directory, "status-hook.mjs");
-  const root = options.bundleRoot ?? path.resolve(__dirname, "..");
-  const command = runnerCommand(
-    "codex",
-    options.nodePath ?? process.execPath,
-    runnerPath,
-  );
-  const stop = managedStopCommand(command);
-  let managed = false;
-  try {
-    await safeAncestors(directory);
-    const manifest: Manifest | null = JSON.parse(
-      (await read(path.join(directory, "manifest.json"))) ?? "null",
-    );
-    managed =
-      typeof manifest?.stopCommand === "string" &&
-      manifest.stopCommand.endsWith(" messenger-stop-v1");
-    if (!managed) return { managed };
-    const [installedRunner, bundledRunner] = await Promise.all([
-      read(runnerPath),
-      readFile(path.join(root, "plugins/cod/hooks/status-hook.mjs"), "utf8"),
-    ]);
-    if (
-      installedRunner === bundledRunner &&
-      manifest?.command === command &&
-      manifest.stopCommand === stop &&
-      manifest.hashes?.["status-hook.mjs"] === hash(bundledRunner)
-    )
-      return {
-        managed,
-        stop: { sourcePath: path.join(profile, "hooks.json"), command: stop },
-      };
-  } catch {
-    // Managed files that are missing, malformed, or substituted are not usable.
-  }
-  return { managed };
 }
 
 export async function inspectIntegration(

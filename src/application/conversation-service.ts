@@ -16,7 +16,7 @@ import { parseProviderCommand } from "../provider-commands";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
-import { inspectManagedCodexMessaging } from "../agent-plugin";
+import { inspectManagedCodexMessaging } from "../agent-plugin-receipt";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NativeAdapter } from "../providers/adapter";
 import { ClaudeAdapter } from "../providers/claude-adapter";
