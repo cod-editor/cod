@@ -2183,16 +2183,20 @@ export class ConversationApplicationService {
           throw new Error("Message queue is full");
 
         const controller = this.controllers.get(conversation.id);
+        const foreground = this.currentTurn(conversation) !== undefined;
         const presentManagedPost =
           trustedUi &&
           !questionId &&
           this.runtime !== undefined &&
-          this.currentTurn(conversation) !== undefined &&
           controller?.messengerToolStatus === "ready" &&
-          (conversation.provider === "claude" ||
-            (controller instanceof NativeAdapter &&
+          (conversation.provider === "claude"
+            ? foreground ||
+              (controller.nativeId === conversation.nativeId &&
+                conversation.pendingPermissions.length > 0)
+            : foreground &&
+              controller instanceof NativeAdapter &&
               controller.nativeId === conversation.nativeId &&
-              controller.unsupportedSteeringTurnIdentity() !== undefined));
+              controller.unsupportedSteeringTurnIdentity() !== undefined);
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,

@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import type { AppState } from "../../src/types";
 import { modifier, WorkspaceApp } from "./helpers/workspace-app";
+import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
 import { ChatApp, messengerChart } from "./helpers/chat-fixture/harness";
 import {
   firstPrompt,
@@ -1437,17 +1438,54 @@ test("Claude failure closes approvals without restoring an active turn", async (
     await expect(button("Stop")).toHaveCount(0);
     const blocked = "An invented follow-up held for approval";
     await send(blocked);
-    await expect(
-      app.page.getByText("Queued · Waiting for approval"),
-    ).toBeVisible();
+    const bubble = () =>
+      app.page
+        .locator(".transcript .chat-message.user")
+        .filter({ hasText: blocked });
+    await expect(bubble()).toHaveCount(1);
+    const pending = (await current())?.queuedMessages?.find(
+      ({ text }) => text === blocked,
+    );
+    expect(pending).toMatchObject({ status: "queued", presentPost: true });
+    const post = pending!.post!;
+    expect(post.id).toBe(pending!.id);
+    expect(Date.parse(post.postedAt)).toBeGreaterThan(0);
+    const expectPost = async () => {
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+      await expect(app.page.locator(".message-queue")).toHaveCount(0);
+    };
+    await expectPost();
     await app.page.screenshot({
       path: info.outputPath("claude-follow-up-approval.png"),
     });
     expect(await received()).toEqual([first, queued]);
+    const backgroundDraft =
+      "Keep a separate draft during the background approval";
+    await composer().fill(backgroundDraft);
+    await expect
+      .poll(() => readWorkspaceChatDraftBody(app.data, workspace, chat.paneId))
+      .toContain(backgroundDraft);
     await button("Deny").click();
     await expect(button("Deny")).toHaveCount(0);
     await expect.poll(received).toEqual([first, queued, blocked]);
     await expect.poll(async () => (await current())?.status).toBe("ready");
+    await expectPost();
+    expect(
+      (await current())?.messages.find(
+        ({ post: saved }) => saved?.id === post.id,
+      )?.post,
+    ).toEqual(post);
+    await app.stop();
+    await app.start();
+    await expectPost();
+    await expect(composer()).toHaveValue(backgroundDraft);
+    expect((await current())?.nativeId).toBe(chat.nativeId);
+    expect(await received()).toEqual([first, queued, blocked]);
 
     await send(first);
     await expect.poll(received).toEqual([first, queued, blocked, first]);
