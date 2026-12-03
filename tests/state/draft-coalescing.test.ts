@@ -158,3 +158,74 @@ test("draft write failure rejects all pending callers and retains the original d
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test(
+  "layout drains an open draft batch in order without waiting for its timer",
+  { timeout: 5000 },
+  async (t) => {
+    const { root, store, edit } = await fixture();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const first = edit("obsolete");
+      const latest = edit("before-layout");
+      const layout = store.changeLayout(() => {
+        const workspace = store.data.workspaces[0];
+        assert.equal(workspace.chatDrafts!.p.text, "before-layout");
+        workspace.name = "Navigated";
+      });
+      assert.deepEqual(await Promise.all([first, latest]), [
+        "before-layout",
+        "before-layout",
+      ]);
+      await layout;
+      const saved = readWorkspaceState(root).workspaces[0]!;
+      assert.equal(saved.name, "Navigated");
+      assert.equal(saved.chatDrafts!.p.text, "before-layout");
+
+      using db = openWorkspaceState(root);
+      db.exec(`
+      CREATE TRIGGER fail_layout BEFORE UPDATE ON records
+      WHEN NEW.kind = 'workspace'
+      BEGIN SELECT RAISE(ABORT, 'Invented layout failure'); END;
+    `);
+      const draft = edit("before-failed-layout");
+      const failed = store.changeLayout(() => {
+        const workspace = store.data.workspaces[0];
+        assert.equal(workspace.chatDrafts!.p.text, "before-failed-layout");
+        workspace.name = "Must roll back";
+      });
+      await Promise.all([
+        draft,
+        assert.rejects(failed, /Invented layout failure/),
+      ]);
+      assert.equal(store.data.workspaces[0].name, "Navigated");
+      assert.equal(
+        store.data.workspaces[0].chatDrafts!.p.text,
+        "before-failed-layout",
+      );
+      const afterFailure = readWorkspaceState(root).workspaces[0]!;
+      assert.equal(afterFailure.name, "Navigated");
+      assert.equal(afterFailure.chatDrafts!.p.text, "before-failed-layout");
+      db.exec("DROP TRIGGER fail_layout");
+
+      const beforeClose = edit("before-ordinary-mutation");
+      const ordinary = store.change(() => {
+        assert.equal(
+          store.data.workspaces[0].chatDrafts!.p.text,
+          "before-ordinary-mutation",
+        );
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(
+        store.data.workspaces[0].chatDrafts!.p.text,
+        "before-failed-layout",
+      );
+      t.mock.timers.tick(150);
+      await Promise.all([beforeClose, ordinary]);
+    } finally {
+      t.mock.timers.reset();
+      await store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
