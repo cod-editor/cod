@@ -734,6 +734,7 @@ test("Registered local form binds its real isolated view to one origin conversat
 });
 
 async function openResponseForm() {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Artifact response boundaries");
   const chat = await shell.newChat(workspace, "codex");
   const file = path.join(shell.folders[0], "response-form.html");
@@ -853,6 +854,12 @@ for (const recovery of ["app restart", "workspace reopen"] as const) {
     const submission = (await inspect()).agentPage.submission!;
     expect(submission.status).toBe("queued");
     expect(await shell.prompts()).toHaveLength(1);
+    const draft = "Keep the independent chat draft";
+    await shell.page.evaluate(
+      (request) =>
+        window.cod.invoke({ op: "conversation.composer", ...request }),
+      { workspace, paneId: chat.paneId, text: draft },
+    );
     if (recovery === "app restart") {
       await shell.quitWithChoice("Stop");
       await shell.start();
@@ -876,6 +883,7 @@ for (const recovery of ["app restart", "workspace reopen"] as const) {
     await expect(
       shell.pane(opened.paneId).getByLabel("Agent page status"),
     ).toHaveText("Response queued. Continue the queue in the chat.");
+    expect((await inspect()).agentPage.submission).toEqual(submission);
     expect(await shell.prompts()).toHaveLength(1);
 
     await shell.cli(
@@ -887,6 +895,11 @@ for (const recovery of ["app restart", "workspace reopen"] as const) {
       chat.paneId,
     );
     const pane = shell.pane(chat.paneId);
+    const composer = pane.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    await expect(composer).toHaveValue(draft);
     await expect(pane.getByLabel("Queued messages")).toContainText(
       "Response to response-form.html",
     );
@@ -894,6 +907,7 @@ for (const recovery of ["app restart", "workspace reopen"] as const) {
     await expect
       .poll(async () => (await inspect()).agentPage.submission)
       .toMatchObject({ id: submission.id, status: "completed" });
+    await expect(composer).toHaveValue(draft);
     const prompts = await shell.prompts();
     expect(prompts).toHaveLength(2);
     expect(prompts[1].nativeId).toBe(chat.nativeId);
@@ -903,25 +917,30 @@ for (const recovery of ["app restart", "workspace reopen"] as const) {
   });
 }
 test("An admitted artifact response with uncertain delivery never replays across restart", async () => {
-  const { inspect, locate } = await openResponseForm();
+  const { chat, inspect, locate } = await openResponseForm();
   let page = await locate();
   await sendResponse(page, "[crash] admitted response");
   await expect
     .poll(async () => (await inspect()).agentPage.submission?.status)
     .toBe("uncertain");
   await expect(page.getByLabel("Comment")).not.toBeEditable();
-  expect(await shell.prompts()).toHaveLength(1);
+  const submitted = (await inspect()).agentPage.submission;
+  expect(submitted?.id).toBeTruthy();
+  const original = await shell.prompts();
+  expect(original).toHaveLength(1);
+  expect(original[0]?.nativeId).toBe(chat.nativeId);
   await shell.stop();
   await shell.start();
   page = await locate();
-  expect((await inspect()).agentPage.submission?.status).toBe("uncertain");
+  expect((await inspect()).agentPage.submission).toEqual(submitted);
+  expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
   await expect(page.getByLabel("Comment")).not.toBeEditable();
   expect(
     await page.evaluate(() =>
       (window as any).codPage.submit({ comment: "duplicate" }),
     ),
   ).toMatchObject({ ok: false });
-  expect(await shell.prompts()).toHaveLength(1);
+  expect(await shell.prompts()).toEqual(original);
 });
 
 test("Registered report links and CLI navigation preserve the origin and isolate linked documents", async () => {
