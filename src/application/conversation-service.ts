@@ -106,6 +106,10 @@ export class ConversationApplicationService {
   private claudePermissionChanges = new Set<string>();
   private externalTurns = new Set<string>();
   private steering = new Set<string>();
+  private readonly codexReceiptReads = new WeakMap<
+    ProviderAdapter,
+    WeakSet<QueuedMessage>
+  >();
   private pendingToolResults = new Map<string, number>();
   private drainingQueues = new Set<string>();
   private scheduleQueue(id: string): void {
@@ -1414,6 +1418,7 @@ export class ConversationApplicationService {
           this.assertCurrent(conversation);
         }
       }
+      this.scheduleCodexReceiptReadback(conversation, adapter);
       return adapter;
     });
     this.controllerInitializations.set(conversation.id, loading);
@@ -2354,6 +2359,7 @@ export class ConversationApplicationService {
       return { id: conversation.id, status, messageId: message.id };
     } finally {
       this.steering.delete(conversation.id);
+      this.scheduleCodexReceiptReadback(conversation, adapter);
       this.scheduleQueue(conversation.id);
     }
   }
@@ -2657,6 +2663,98 @@ export class ConversationApplicationService {
     return result;
   }
 
+  private scheduleCodexReceiptReadback(
+    conversation: ConversationState,
+    adapter = this.controllers.get(conversation.id),
+  ): void {
+    if (
+      process.env.COD_TEST_MESSENGER_RECEIPT_READBACK !== "1" ||
+      conversation.provider !== "codex" ||
+      !adapter ||
+      adapter instanceof DetachedProviderAdapter
+    )
+      return;
+    setTimeout(() => {
+      if (
+        !this.isCurrent(conversation) ||
+        this.controllers.get(conversation.id) !== adapter ||
+        adapter.nativeId !== conversation.nativeId ||
+        adapter.activeTurnIdentity() ||
+        this.steering.has(conversation.id) ||
+        conversation.pendingPermissions.length ||
+        conversation.handoffTerminalId ||
+        conversation.transfer
+      )
+        return;
+      const message = conversation.queuedMessages?.find(
+        (item) =>
+          item.post?.id === item.id &&
+          item.steering &&
+          item.status === "uncertain",
+      );
+      if (!message) return;
+      const checked =
+        this.codexReceiptReads.get(adapter) ?? new WeakSet<QueuedMessage>();
+      if (checked.has(message)) return;
+      checked.add(message);
+      this.codexReceiptReads.set(adapter, checked);
+      void this.readCodexSteeredMessage(conversation, message, adapter).catch(
+        () => {
+          // An incomplete native receipt leaves the existing submission uncertain.
+        },
+      );
+    }, 0);
+  }
+
+  private async readCodexSteeredMessage(
+    conversation: ConversationState,
+    message: QueuedMessage,
+    adapter: ProviderAdapter,
+  ) {
+    const steering = message.steering;
+    const nativeId = conversation.nativeId;
+    const workspaceId = conversation.workspaceId;
+    const isOwner = () =>
+      this.isCurrent(conversation) &&
+      this.controllers.get(conversation.id) === adapter &&
+      conversation.nativeId === nativeId &&
+      adapter.nativeId === nativeId &&
+      conversation.workspaceId === workspaceId &&
+      !conversation.handoffTerminalId &&
+      !conversation.transfer;
+    if (!steering || !isOwner()) return { status: "uncertain" };
+    const { nativeTurnId } = steering;
+    const itemId = await adapter.findSteeredItem(nativeTurnId, message.id);
+    return this.store.change(() => {
+      if (!isOwner()) return { status: "uncertain" };
+      if (!conversation.queuedMessages?.includes(message))
+        return { status: "delivered" };
+      if (message.steering !== steering || message.status !== "uncertain")
+        return { status: "uncertain" };
+      if (itemId) {
+        this.recordSteeredItem(conversation, message, itemId);
+        this.clearSteeredDraft(conversation, message);
+        return { status: "delivered" };
+      }
+      if (adapter.activeTurnIdentity() === nativeTurnId)
+        throw new Error(
+          "The turn may still accept the follow-up. Check again after it ends.",
+        );
+      this.clearSteeredDraft(conversation, message);
+      if (questionAnswers(message.text).length) {
+        conversation.queuedMessages = conversation.queuedMessages.filter(
+          (item) => item !== message,
+        );
+        this.confirmQuestionAnswers(conversation, message.text);
+        return { status: "not-delivered" };
+      }
+      delete message.steering;
+      message.status = "queued";
+      conversation.queuePaused = true;
+      return { status: "queued" };
+    });
+  }
+
   private async checkSteeredMessage(request: OperationRequest) {
     const conversation = this.store.conversation(requiredString(request, "id"));
     const id = requiredString(request, "messageId");
@@ -2669,42 +2767,12 @@ export class ConversationApplicationService {
       throw new Error("There is no uncertain follow-up to check");
     if (conversation.provider === "claude")
       return this.reconcileClaudeFollowup(conversation, message);
-    const { nativeTurnId } = message.steering;
     const adapter = await this.ensureController(conversation);
-    const itemId = await adapter.findSteeredItem(nativeTurnId, id);
-    const result = await this.store.change(() => {
-      this.assertCurrent(conversation);
-      const current = conversation.queuedMessages?.find(
-        (item) => item.id === id,
-      );
-      if (!current || itemId) {
-        if (current?.steering && itemId) {
-          this.recordSteeredItem(conversation, current, itemId);
-          this.clearSteeredDraft(conversation, current);
-        }
-        return { status: "delivered" };
-      }
-      if (!current.steering) return { status: "queued" };
-      if (
-        this.controllers.get(conversation.id) !== adapter ||
-        adapter.activeTurnIdentity() === nativeTurnId
-      )
-        throw new Error(
-          "The turn may still accept the follow-up. Check again after it ends.",
-        );
-      this.clearSteeredDraft(conversation, current);
-      if (questionAnswers(current.text).length) {
-        conversation.queuedMessages = conversation.queuedMessages!.filter(
-          (message) => message.id !== current.id,
-        );
-        this.confirmQuestionAnswers(conversation, current.text);
-        return { status: "not-delivered" };
-      }
-      delete current.steering;
-      current.status = "queued";
-      conversation.queuePaused = true;
-      return { status: "queued" };
-    });
+    const result = await this.readCodexSteeredMessage(
+      conversation,
+      message,
+      adapter,
+    );
     if (result.status === "delivered") this.scheduleQueue(conversation.id);
     return result;
   }
@@ -3120,6 +3188,7 @@ export class ConversationApplicationService {
           this.waitForClaudeFollowup(conversation);
         else this.markSteerUncertain(conversation);
         this.finishTurn(conversation, event.outcome.status, at);
+        this.scheduleCodexReceiptReadback(conversation);
         if (event.outcome.status === "cancelled")
           conversation.queuePaused = true;
         this.scheduleQueue(id);

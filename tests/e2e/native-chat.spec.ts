@@ -5783,6 +5783,133 @@ test("Codex steering preserves a rejected draft and reconciles an uncertain rece
   expect(await shell.prompts()).toHaveLength(1);
 });
 
+for (const outcome of [
+  "found after restart",
+  "found after normal completion",
+  "absent after Stop",
+  "inconclusive after Stop",
+] as const)
+  test(`Codex reads an exact owner follow-up receipt automatically when ${outcome}`, async () => {
+    await shell.stop();
+    shell.environment.COD_TEST_MESSENGER_POSTS = "1";
+    shell.environment.COD_TEST_MESSENGER_RECEIPT_READBACK = "1";
+    await shell.start();
+    const reconnect = outcome === "found after restart";
+    const completes = outcome === "found after normal completion";
+    const found = reconnect || completes;
+    await shell.configure({
+      codex: {
+        steering: found ? "silent" : "absent",
+        inconclusiveSteerReceipt: outcome === "inconclusive after Stop",
+      },
+    });
+    const workspace = await shell.create("Invented exact owner receipt");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const current = () => inspectQueuedChat(chat.id);
+    await shell.send(
+      chat.id,
+      completes
+        ? "Complete the invented turn [approve]"
+        : "Hold the invented native turn [hold]",
+    );
+    await expect
+      .poll(() => status(chat.id))
+      .toBe(completes ? "waiting" : "working");
+    const post = "Invented follow-up to reconcile by client ID";
+    await composer().fill(post);
+    await composer().press("Enter");
+    await expect(composer()).toHaveValue("");
+    await expect
+      .poll(async () => (await current()).queuedMessages?.[0]?.status)
+      .toBe("sending");
+    const original = (await current()).queuedMessages?.[0];
+    expect(original?.post?.id).toBe(original?.id);
+    expect(original?.steering?.nativeTurnId).toBeTruthy();
+    const requests = async (method: string) =>
+      (await shell.records())
+        .filter(
+          ({ message }) =>
+            message?.method === method &&
+            message.params?.threadId === chat.nativeId,
+        )
+        .map(({ message }) => message?.params);
+    await expect
+      .poll(() => requests("turn/steer"))
+      .toMatchObject([
+        {
+          expectedTurnId: original?.steering?.nativeTurnId,
+          clientUserMessageId: original?.id,
+        },
+      ]);
+    await composer().fill("Keep the independent next draft");
+    if (reconnect) {
+      await shell.stop();
+      await shell.start();
+      await shell.cli("conversation", "show", "--id", chat.id);
+      await shell.cli(
+        "conversation",
+        "native-inspect",
+        "--id",
+        chat.id,
+        "--section",
+        "status",
+      );
+    } else if (completes) {
+      await pane().getByRole("button", { name: "Allow once" }).click();
+      await expect.poll(() => status(chat.id)).toBe("ready");
+    } else {
+      await pane().getByRole("button", { name: "Stop", exact: true }).click();
+      await expect
+        .poll(() => requests("turn/interrupt"))
+        .toMatchObject([{ turnId: original?.steering?.nativeTurnId }]);
+    }
+    await expect
+      .poll(() => requests("thread/items/list"))
+      .toContainEqual(
+        expect.objectContaining({
+          threadId: chat.nativeId,
+          turnId: original?.steering?.nativeTurnId,
+        }),
+      );
+    await expect(composer()).toHaveValue("Keep the independent next draft");
+    if (found) {
+      await expect
+        .poll(async () => (await current()).queuedMessages ?? [])
+        .toHaveLength(0);
+      const restored = await current();
+      expect(restored.nativeId).toBe(chat.nativeId);
+      expect(
+        restored.messages.filter(
+          ({ post: admitted }) => admitted?.id === original?.id,
+        ),
+      ).toHaveLength(1);
+    } else if (outcome === "absent after Stop") {
+      await expect.poll(current).toMatchObject({
+        queuePaused: true,
+        queuedMessages: [
+          { id: original?.id, status: "queued", post: original?.post },
+        ],
+      });
+      expect((await current()).queuedMessages?.[0]?.steering).toBeUndefined();
+    } else {
+      await expect.poll(current).toMatchObject({
+        queuePaused: true,
+        queuedMessages: [
+          {
+            id: original?.id,
+            status: "uncertain",
+            steering: original?.steering,
+          },
+        ],
+      });
+    }
+    expect(await requests("turn/steer")).toHaveLength(1);
+    expect(await requests("turn/start")).toHaveLength(1);
+  });
+
 test("A follow-up absent from the finished native turn returns to a paused queue", async () => {
   const workspace = await shell.create("Undelivered follow-up fixture");
   const chat = await shell.newChat(workspace, "codex");
