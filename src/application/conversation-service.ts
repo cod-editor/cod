@@ -2185,7 +2185,7 @@ export class ConversationApplicationService {
         const presentManagedClaudePost =
           trustedUi &&
           !questionId &&
-          this.runtime === "desktop" &&
+          this.runtime !== undefined &&
           conversation.provider === "claude" &&
           this.currentTurn(conversation) !== undefined &&
           this.controllers.get(conversation.id)?.messengerToolStatus ===
@@ -2544,7 +2544,7 @@ export class ConversationApplicationService {
           this.assertCurrent(conversation);
           const owner = message.steering?.receiptOwner;
           const managedPost =
-            this.runtime === "desktop" &&
+            this.runtime !== undefined &&
             adapter.messengerToolStatus === "ready" &&
             message.presentPost === false &&
             message.post?.id === message.id &&
