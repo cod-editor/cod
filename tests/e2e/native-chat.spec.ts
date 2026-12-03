@@ -8878,6 +8878,7 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   const state = () => inspectQueuedChat(chat.id);
   const first = "Prepare release notes [approve]";
   const followup = "Include the keyboard controls\nShow the summary first";
+  const approvalReply = "The check finished after permission was granted.";
   await input().fill(first);
   await input().press("Enter");
   await expect.poll(() => status(chat.id)).toBe("waiting");
@@ -8903,6 +8904,7 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
     options: true,
     reasoningOptions: true,
     steering: "unsupported",
+    messengerApprovalFinal: approvalReply,
   });
   await input().press("Enter");
   const bubble = () => userPost("Include the keyboard controls");
@@ -8934,6 +8936,7 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   ).toBeLessThanOrEqual(1);
 
   await pane().getByRole("button", { name: "Allow once" }).click();
+  await expectHiddenNativeReply(chat, `ALLOWED ${first}`);
   await expectHiddenNativeReply(chat, "DONE Include the keyboard controls");
   await expect.poll(() => status(chat.id)).toBe("ready");
   const received = (await state()).messages.filter(
@@ -8945,7 +8948,7 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   await expect(bubble()).toHaveCount(1);
   await expect(time()).toHaveAttribute("datetime", original!.postedAt);
   const checkOrder = async () => {
-    const laterReply = transcript(chat).getByText(`ALLOWED ${first}`, {
+    const laterReply = transcript(chat).getByText(approvalReply, {
       exact: true,
     });
     expect((await bubble().boundingBox())!.y).toBeLessThan(
@@ -8971,9 +8974,7 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
     path: info.outputPath("messenger-post-narrow.png"),
   });
   await input().press("Enter");
-  await expect(transcript(chat)).toContainText(
-    "DONE Invented independent draft",
-  );
+  await expectHiddenNativeReply(chat, "DONE Invented independent draft");
   await expect.poll(() => status(chat.id)).toBe("ready");
   const restored = await state();
   expect(restored.nativeId).toBe(chat.nativeId);

@@ -264,8 +264,7 @@ function complete(cancelled = false) {
   }
 }
 
-function finishActivityFixture() {
-  const text = configuration().messengerActivityFinal;
+function finishWithExplicitPost(text) {
   if (!text || provider !== "codex") {
     complete();
     return;
@@ -324,7 +323,7 @@ function receive(message, external = false) {
           ? message.result?.decision === "accept"
           : message.result?.outcome?.optionId === "allow-once";
       text(`${allowed ? "ALLOWED" : "DENIED"} ${active.prompt}`);
-      complete();
+      finishWithExplicitPost(allowed && configuration().messengerApprovalFinal);
     }
     return;
   }
@@ -1711,7 +1710,7 @@ function receive(message, external = false) {
       notify("item/started", { threadId: nativeId, turnId, item: rootCommand });
     }
     text("Tests are running in the background.");
-    finishActivityFixture();
+    finishWithExplicitPost(configuration().messengerActivityFinal);
     return;
   }
   if (provider === "codex" && prompt.startsWith("[collab-details]")) {
@@ -1758,7 +1757,7 @@ function receive(message, external = false) {
         if (!configuration().finishCollaboration) later(finish, 30);
         else {
           text("Invented final reply");
-          finishActivityFixture();
+          finishWithExplicitPost(configuration().messengerActivityFinal);
         }
       };
       later(finish, 30);
