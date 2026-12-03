@@ -2490,18 +2490,24 @@ export function createConversationViews({
           paneId
         ]
       : undefined;
+    const draftChanged =
+      currentVersion !== submittedVersion &&
+      !(
+        draft?.version === currentVersion &&
+        draft.clearedFromVersion === submittedVersion
+      );
+    const draftSaving = dirtyComposers.has(id);
     if (
-      dirtyComposers.has(id) ||
-      (currentVersion !== submittedVersion &&
-        !(
-          draft?.version === currentVersion &&
-          draft.clearedFromVersion === submittedVersion
-        ))
+      composerConflicts.has(id) ||
+      (provider === "claude" && (draftChanged || draftSaving)) ||
+      (draftChanged &&
+        draft?.version === currentVersion &&
+        draft.writer !== writer)
     ) {
       invalidate();
       return;
     }
-    if (composerDrafts.get(id) === text) {
+    if (!draftChanged && !draftSaving && composerDrafts.get(id) === text) {
       composerDrafts.delete(id);
       skillDrafts.delete(id);
     }
