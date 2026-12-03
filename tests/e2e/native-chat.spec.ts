@@ -75,22 +75,6 @@ const status = (id: string) => shell.inspect(id).then((chat) => chat.status);
 const text = (chat: Pick<Chat, "messages">) =>
   chat.messages.map((message) => message.text).join("\n");
 
-async function installManagedTestCodex(profile: string) {
-  await shell.page.evaluate(async (profilePath) => {
-    const preview = (await window.cod.invoke({
-      op: "agent-integration.inspect",
-      provider: "codex",
-      profilePath,
-    })) as { previewHash: string };
-    await window.cod.invoke({
-      op: "agent-integration.install",
-      provider: "codex",
-      profilePath,
-      expectedPreviewHash: preview.previewHash,
-    });
-  }, profile);
-}
-
 async function openSavedCodexHistory(workspace: string, text: string) {
   const nativeId = "codex-fixture-existing-history";
   const history = shell.recording + ".sessions";
@@ -253,7 +237,7 @@ test("An upgraded Codex profile retains its draft and history until exact native
     });
   await configure("untrusted");
   await shell.start();
-  await installManagedTestCodex(profile);
+  await shell.installManagedCodex(profile);
 
   const hooksPath = path.join(profile, "hooks.json");
   const configPath = path.join(profile, "config.toml");
@@ -438,7 +422,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   const submit = () => composer().press(`${modifier}+Enter`);
   await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
   await expect.poll(async () => (await state()).status).toBe("ready");
-  await installManagedTestCodex(profile);
+  await shell.installManagedCodex(profile);
   await shell.stop();
   await shell.start();
   await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
@@ -574,7 +558,7 @@ for (const managed of [false, true]) {
       shell.environment.COD_TEST_MESSENGER_FINAL = "1";
     }
     await shell.start();
-    if (managed) await installManagedTestCodex(profile);
+    if (managed) await shell.installManagedCodex(profile);
     const workspace = await shell.create("Codex final coverage");
     const chat = await shell.newChat(workspace, "codex");
     const current = async () =>
@@ -799,7 +783,7 @@ for (const managed of [false, true]) {
       shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
     }
     await shell.start();
-    if (managed) await installManagedTestCodex(profile);
+    if (managed) await shell.installManagedCodex(profile);
     try {
       await shell.cli(
         "settings",
@@ -1385,7 +1369,7 @@ for (const mode of [
     try {
       await configure(mode === "covered" ? "untrusted" : "trusted");
       await shell.start();
-      await installManagedTestCodex(profile);
+      await shell.installManagedCodex(profile);
       await shell.cli(
         "settings",
         "update",
@@ -1587,7 +1571,7 @@ test("Managed detached Review feedback binds explicit output to its reserved inp
   const owner = new LocalProviderOwner(shell.data);
   try {
     await shell.start();
-    await installManagedTestCodex(profile);
+    await shell.installManagedCodex(profile);
     const configure = (trust: "untrusted" | "trusted") =>
       shell.configure({
         codex: {
@@ -5692,7 +5676,7 @@ for (const detached of [false, true]) {
       shell.environment.CODEX_HOME = profile;
       await configure();
       await shell.start();
-      await installManagedTestCodex(profile);
+      await shell.installManagedCodex(profile);
     }
     const owner = new LocalProviderOwner(shell.data);
     try {

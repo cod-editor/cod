@@ -20,22 +20,6 @@ test.afterEach(async () => {
   await app.cleanup();
 });
 
-async function installManagedTestCodex() {
-  await app.page.evaluate(async (profilePath) => {
-    const preview = (await window.cod.invoke({
-      op: "agent-integration.inspect",
-      provider: "codex",
-      profilePath,
-    })) as { previewHash: string };
-    await window.cod.invoke({
-      op: "agent-integration.install",
-      provider: "codex",
-      profilePath,
-      expectedPreviewHash: preview.previewHash,
-    });
-  }, profile);
-}
-
 async function setupChat() {
   const workspace = await app.create("Invented direct Codex route");
   const chat = await app.newChat(workspace, "codex");
@@ -81,7 +65,7 @@ test("Default route probe: admitted idle tool result uses its owned managed turn
       probeManagedIdleToolFinal: true,
     },
   });
-  await installManagedTestCodex();
+  await app.installManagedCodex(profile);
   const { chat, draft, pane, composer, inspect } = await setupChat();
   await expect(sendResult(chat)).resolves.toMatchObject({
     status: "accepted",
@@ -143,7 +127,7 @@ test("Default route probe: lost idle tool result acknowledgement is not replayed
       probeDropIdleToolResultReply: true,
     },
   });
-  await installManagedTestCodex();
+  await app.installManagedCodex(profile);
   const { chat, draft, composer, inspect } = await setupChat();
   await expect(sendResult(chat)).rejects.toThrow(
     "Tool result delivery was not confirmed",
@@ -175,7 +159,7 @@ test("Default route probe: lost idle tool result acknowledgement is not replayed
 
 test("Default route probe: tool result joins admitted managed turn while human input waits", async () => {
   await app.configure({ codex: { managedMessengerTrust: "trusted" } });
-  await installManagedTestCodex();
+  await app.installManagedCodex(profile);
   const { chat, draft, composer, inspect } = await setupChat();
   await app.send(chat.id, "Invented held turn [approve]");
   await expect.poll(async () => (await inspect()).status).toBe("waiting");
@@ -242,7 +226,7 @@ test("Default route probe: unready Review retains the frozen feedback until expl
   const queued = await submission();
   expect(queued?.delivery.status).toBe("queued");
   expect(await app.prompts()).toHaveLength(0);
-  await installManagedTestCodex();
+  await app.installManagedCodex(profile);
   await app.stop();
   await app.configure({ codex: { managedMessengerTrust: "trusted" } });
   await app.start();
@@ -308,7 +292,7 @@ test("Default route probe: unready registered response persists and retries once
     comment: "Invented response before setup",
   });
   expect(await app.prompts()).toHaveLength(0);
-  await installManagedTestCodex();
+  await app.installManagedCodex(profile);
   await app.stop();
   await app.configure({ codex: { managedMessengerTrust: "trusted" } });
   await app.start();

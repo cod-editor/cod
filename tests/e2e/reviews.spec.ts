@@ -530,6 +530,7 @@ test("Review AC3 refreshed rounds preserve outdated private anchors and compare 
 
 for (const provider of ["codex", "kimi"] as Provider[])
   test(`Review AC4 ${provider} origin-bound submission publishes frozen feedback once with stable identity`, async ({}, info) => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} review destination`);
     const selected = await shell.newChat(workspace, provider);
     const decoy = await shell.newChat(workspace, provider);

@@ -442,10 +442,10 @@ test("A delayed snapshot cannot roll back a single composer's acknowledged draft
 
 for (const queued of [false, true])
   test(`A single composer keeps its next message when ${queued ? "queueing" : "sending"} with delayed state delivery`, async () => {
+    await shell.startManagedCodex(queued ? { steering: "unsupported" } : {});
     const workspace = await shell.create("Send autosave ordering");
     const chat = await shell.newChat(workspace, "codex");
     if (queued) {
-      await shell.configure({ codex: { steering: "unsupported" } });
       await shell.send(chat.id, "[hold] Invented active request");
       await expect
         .poll(async () => (await shell.inspect(chat.id)).status)
