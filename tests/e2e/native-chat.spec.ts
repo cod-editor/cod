@@ -1193,8 +1193,10 @@ for (const mode of [
             (await inspect()).turns?.at(-1)?.messengerCompletion?.state,
           ).toBe("covered");
         } else if (mode === "omitted" || mode === "omitted-with-post") {
+          // Opening the visible composer can resume its native controller to
+          // read options after the completed turn has already been restored.
+          await expect.poll(async () => (await inspect()).status).toBe("ready");
           const restored = await inspect();
-          expect(restored.status).toBe("ready");
           expect(restored.error).toBeUndefined();
           expect(restored.turns?.at(-1)?.messengerCompletion?.state).toBe(
             "missing",
