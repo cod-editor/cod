@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { ChatApp } from "./helpers/chat-fixture/harness";
 import { WorkspaceApp } from "./helpers/workspace-app";
 
 function fixturePdf() {
@@ -241,20 +242,12 @@ test("PDF pages render over HTTP and local Unicode paths, reload and restart", a
 });
 
 test("PDF chat references and file tree use the same native document viewer", async ({}, info) => {
-  const app = new WorkspaceApp();
+  const app = new ChatApp();
   try {
     await app.prepare();
     const file = path.join(app.folders[0], "report.pdf");
     await writeFile(file, fixturePdf());
-    const recording = path.join(app.temporary, "pdf-provider.jsonl");
-    await writeFile(recording, "");
-    app.environment.COD_CODEX_EXECUTABLE = process.execPath;
-    app.environment.COD_CODEX_ARGS = JSON.stringify([
-      path.join(app.root, "tests/e2e/helpers/chat-fixture/provider.mjs"),
-      "codex",
-      recording,
-    ]);
-    await app.start();
+    await app.startManagedCodex();
     const workspace = await app.create("PDF fixtures");
     await app.cli(
       "workspace",
