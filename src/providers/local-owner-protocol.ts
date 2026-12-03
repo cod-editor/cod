@@ -21,6 +21,7 @@ export const ownerMethods = [
   "getDraftOptions",
   "setOption",
   "resolveSkills",
+  "ensureMessengerReady",
   "send",
   "steer",
   "findSteeredItem",
@@ -39,6 +40,7 @@ export interface LocalOwnerCursor {
 export interface LocalOwnerState {
   nativeId: string | null;
   activeTurnId?: string;
+  messengerToolStatus?: ProviderAdapter["messengerToolStatus"];
   selection?: ReturnType<ProviderAdapter["getSelection"]>;
   capabilities: ProviderAdapter["capabilities"];
 }

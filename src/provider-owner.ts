@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import path from "node:path";
+import { inspectManagedCodexMessaging } from "./agent-plugin-receipt";
 import type { Socket } from "node:net";
 import { startCommandSocket } from "./application/command-socket";
 import { object, requiredString } from "./application/request";
@@ -46,17 +49,26 @@ class OwnedChat {
   private backlog: Array<{ sequence: number; frame: string; bytes: number }> =
     [];
   private messenger?: DetachedMessenger;
+  private preparedMessengerSession?: string;
+  private sendingManagedTurn = false;
   constructor(
     readonly adapter: ProviderAdapter,
     private readonly profile: string,
     private readonly conversationId: string,
+    private readonly managedMessaging = false,
   ) {
     adapter.subscribe((event) => {
       if (event.type === "diagnostic") return;
       try {
+        let detachedStop;
+        try {
+          detachedStop = this.messenger?.completeStop(event);
+        } catch {
+          // A failed Stop checkpoint cannot prevent native completion.
+        }
         const detachedFinal = this.messenger?.observe(event);
-        if (detachedFinal && event.type === "completed")
-          event = { ...event, detachedFinal };
+        if (event.type === "completed" && (detachedFinal || detachedStop))
+          event = { ...event, detachedFinal, detachedStop };
       } catch {
         // A failed fixture checkpoint leaves its pending receipt unresolved.
       }
@@ -110,6 +122,7 @@ class OwnedChat {
     return {
       nativeId: this.adapter.nativeId,
       activeTurnId: this.adapter.activeTurnIdentity(),
+      messengerToolStatus: this.adapter.messengerToolStatus,
       selection,
       capabilities: this.adapter.capabilities,
     };
@@ -148,6 +161,13 @@ class OwnedChat {
     try {
       if (!action)
         throw new Error("This provider does not support the operation");
+      if (
+        method === "ensureMessengerReady" ||
+        method === "create" ||
+        method === "resume"
+      )
+        this.preparedMessengerSession = undefined;
+      if (method === "cancel") this.messenger?.cancelStop();
       // JSON encodes omitted optional arguments as null inside an array.
       const nativeArgs = args.map((argument) =>
         argument === null ? undefined : argument,
@@ -155,6 +175,24 @@ class OwnedChat {
       const submission = object(args[3]);
       const inputId = submission.id;
       const turnId = submission.turnId;
+      if (method === "send" && this.managedMessaging) {
+        const session = this.preparedMessengerSession;
+        this.preparedMessengerSession = undefined;
+        if (
+          this.sendingManagedTurn ||
+          !session ||
+          session !== this.adapter.nativeId ||
+          this.adapter.messengerToolStatus !== "ready"
+        )
+          throw new Error("Review managed Codex messaging before sending");
+        if (
+          typeof inputId !== "string" ||
+          !inputId ||
+          typeof turnId !== "string" ||
+          !turnId
+        )
+          throw new Error("Managed Codex messaging requires an input identity");
+      }
       if (method === "send") nativeArgs.length = Math.min(nativeArgs.length, 3);
       if (
         method === "send" &&
@@ -178,12 +216,25 @@ class OwnedChat {
       const steer =
         method === "steer" && typeof args[2] === "string" ? args[2] : undefined;
       if (steer) this.messenger?.expectSteer(steer);
+      const managedSend = method === "send" && this.managedMessaging;
+      if (managedSend) {
+        this.sendingManagedTurn = true;
+        this.messenger?.beginManagedTurn();
+      }
       let value;
       try {
         value = await action.apply(this.adapter, nativeArgs);
+        if (
+          method === "ensureMessengerReady" &&
+          this.managedMessaging &&
+          this.adapter.messengerToolStatus === "ready"
+        )
+          this.preparedMessengerSession = this.adapter.nativeId ?? undefined;
       } catch (error) {
         if (steer) this.messenger?.discardSteer(steer);
         throw error;
+      } finally {
+        if (managedSend) this.sendingManagedTurn = false;
       }
       if (steer && value !== "accepted" && value !== "uncertain")
         this.messenger?.discardSteer(steer);
@@ -200,6 +251,8 @@ class OwnedChat {
   }
 
   async dispose() {
+    this.preparedMessengerSession = undefined;
+    this.messenger?.cancelStop();
     this.messenger?.cancelQuestion();
     await this.adapter.dispose();
     for (const listener of this.listeners) listener.end();
@@ -278,6 +331,12 @@ async function main() {
       if (stopping) throw new Error("The detached chat owner is stopping");
       if (request.op === "owner.ping")
         return { protocol: ownerProtocol, build };
+      if (request.op === "conversation.messenger-stop") {
+        const messenger = [...messengers.values()].find(
+          ({ token }) => token === request.token,
+        );
+        return messenger?.stop(request.source) ?? {};
+      }
       if (request.op === "conversation.messenger-call") {
         const messenger = [...messengers.values()].find(
           ({ token }) => token === request.token,
@@ -314,22 +373,47 @@ async function main() {
           },
         };
         let chat: OwnedChat;
+        const profilePath = path.resolve(
+          environment.CODEX_HOME || path.join(homedir(), ".codex"),
+        );
+        const inspectStop = () =>
+          inspectManagedCodexMessaging({
+            profilePath,
+            nodePath: options.env.COD_NODE_PATH,
+          });
+        const managedMessaging =
+          request.provider === "codex" &&
+          (request.managedMessaging === "required" ||
+            (request.managedMessaging === "eligible" &&
+              (await inspectStop()).managed));
         if (
           request.provider === "codex" &&
-          environment[detachedMessengerFixture] === "1"
+          (managedMessaging || environment[detachedMessengerFixture] === "1")
         ) {
+          const token = randomUUID();
           const config = {
             command: options.env.COD_NODE_PATH,
             args: [options.env.COD_CLI_PATH, messengerMcpArgument],
-            env: { ELECTRON_RUN_AS_NODE: "1", COD_SOCKET_PATH: socket },
+            env: {
+              ELECTRON_RUN_AS_NODE: "1",
+              COD_SOCKET_PATH: socket,
+              [messengerTokenVariable]: token,
+            },
           };
-          const token = randomUUID();
           const adapter = createCodexAdapter({
             ...options,
             args: codexMessengerArguments(options.args, config),
-            env: { ...options.env, [messengerTokenVariable]: token },
+            ...(managedMessaging && {
+              messengerMcp: config,
+              readCodexStop: async () => (await inspectStop()).stop,
+            }),
+            env: {
+              ...options.env,
+              [messengerTokenVariable]: token,
+              ...(managedMessaging && { COD_MESSENGER_STOP_SOCKET: socket }),
+            },
           });
-          chat = new OwnedChat(adapter, profile!, id);
+          chat = new OwnedChat(adapter, profile!, id, managedMessaging);
           const messenger = new DetachedMessenger(
             profile!,
             id,
@@ -338,6 +422,7 @@ async function main() {
             token,
             options.env.COD_WORKSPACE_ID,
             (event) => chat.publish(event),
+            managedMessaging,
           );
           chat.attachMessenger(messenger);
           messengers.set(id, messenger);

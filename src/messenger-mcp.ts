@@ -26,7 +26,7 @@ export async function runMessengerStop(): Promise<void> {
     !event.subagent_id &&
     !event.is_subagent
       ? await invokeCommand(
-          defaultSocketPath(),
+          process.env.COD_MESSENGER_STOP_SOCKET ?? defaultSocketPath(),
           {
             op: "conversation.messenger-stop",
             token,

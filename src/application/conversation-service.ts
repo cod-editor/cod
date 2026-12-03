@@ -30,9 +30,11 @@ import type { ClaudeApiSettings } from "./claude-api-settings";
 import {
   detachedMessengerFixture,
   readDetachedPlainPosts,
+  readDetachedStop,
   removeDetachedPlainPost,
   type DetachedFinalReceipt,
   type DetachedPlainPost,
+  type DetachedStopReceipt,
 } from "../providers/detached-messenger";
 import {
   readDetachedMedia,
@@ -609,7 +611,16 @@ export class ConversationApplicationService {
     });
     this.store.notify();
     try {
-      const outcome = await adapter.send(text);
+      const detachedSubmission =
+        adapter instanceof DetachedProviderAdapter &&
+        conversation.provider === "codex";
+      const outcome = detachedSubmission
+        ? await adapter.send(text, undefined, undefined, {
+            id: messageId,
+            turnId,
+            accepted: () => undefined,
+          })
+        : await adapter.send(text);
       if (this.store.closing) return;
       if (this.turnClocks.get(conversation.id)?.id === turnId)
         this.finishTurn(conversation, outcome.status);
@@ -753,7 +764,7 @@ export class ConversationApplicationService {
         )
           continue;
         if (
-          process.env[detachedMessengerFixture] === "1" &&
+          this.detachedMessengerEnabled(conversation) &&
           conversation.provider === "codex" &&
           (
             await readDetachedPlainPosts(
@@ -1209,6 +1220,14 @@ export class ConversationApplicationService {
             executable: resolved.executable,
             args: resolved.args,
             commandSocket: defaultSocketPath(),
+            ...(this.desktop &&
+              conversation.provider === "codex" && {
+                managedMessaging: conversation.turns?.some(
+                  ({ messengerOutput }) => messengerOutput,
+                )
+                  ? "required"
+                  : "eligible",
+              }),
           },
           (event, cursor, at) => {
             if (this.store.closing) return;
@@ -2218,7 +2237,7 @@ export class ConversationApplicationService {
       const detachedFinalFixture =
         adapter instanceof DetachedProviderAdapter &&
         conversation.provider === "codex" &&
-        process.env[detachedMessengerFixture] === "1";
+        this.detachedMessengerEnabled(conversation, turnId);
       const detachedSubmission = detachedCodexInput || detachedFinalFixture;
       const identifyCodexPost = !!post && canIdentifyCodexInput;
       const turn = adapter.send(
@@ -2652,7 +2671,7 @@ export class ConversationApplicationService {
     );
     if (
       message?.detachedOwnerGeneration &&
-      process.env[detachedMessengerFixture] !== "1"
+      !this.detachedMessengerEnabled(conversation, message.turnId)
     )
       throw new Error("The originating detached agent is unavailable");
     if (message?.detachedOwnerGeneration && !message.detachedOwnerUnavailable) {
@@ -3097,7 +3116,10 @@ export class ConversationApplicationService {
     }
     if (event.type === "detached-plain-post") {
       const generation = conversation.detachedOwner?.generation;
-      if (generation && process.env[detachedMessengerFixture] === "1")
+      if (
+        generation &&
+        this.detachedMessengerEnabled(conversation, event.post.turnId)
+      )
         void this.importDetachedPlainPost(
           conversation,
           generation,
@@ -3111,7 +3133,17 @@ export class ConversationApplicationService {
       event.type === "detached-question-delivered"
     ) {
       const owner = conversation.detachedOwner;
-      if (owner && process.env[detachedMessengerFixture] === "1") {
+      const turnId =
+        event.type === "detached-question"
+          ? event.question.turnId
+          : conversation.messengerMessages?.find(
+              ({ id }) => id === event.messageId,
+            )?.turnId;
+      if (
+        owner &&
+        turnId &&
+        this.detachedMessengerEnabled(conversation, turnId)
+      ) {
         try {
           const changed =
             event.type === "detached-question"
@@ -3372,7 +3404,10 @@ export class ConversationApplicationService {
           event.detachedFinal &&
           event.outcome.status === "completed" &&
           conversation.detachedOwner &&
-          process.env[detachedMessengerFixture] === "1"
+          this.detachedMessengerEnabled(
+            conversation,
+            event.detachedFinal.turnId,
+          )
         ) {
           if (event.detachedFinal.media) {
             void this.importDetachedMediaFinal(
@@ -3393,6 +3428,16 @@ export class ConversationApplicationService {
             }
           }
         }
+        if (
+          event.detachedStop &&
+          event.outcome.status === "completed" &&
+          conversation.detachedOwner
+        )
+          this.claimDetachedStop(
+            conversation,
+            conversation.detachedOwner.generation,
+            event.detachedStop,
+          );
         if (
           conversation.provider === "claude" &&
           event.outcome.status === "completed"
@@ -3495,6 +3540,45 @@ export class ConversationApplicationService {
       this.claimDetachedInitialInput(conversation, receipt);
   }
 
+  private detachedMessengerEnabled(
+    conversation: ConversationState,
+    turnId?: string,
+  ): boolean {
+    return (
+      process.env[detachedMessengerFixture] === "1" ||
+      (conversation.provider === "codex" &&
+        Boolean(
+          conversation.turns?.some(
+            (turn) =>
+              turn.messengerOutput &&
+              (turnId === undefined || turn.id === turnId),
+          ),
+        ))
+    );
+  }
+
+  private claimDetachedStop(
+    conversation: ConversationState,
+    generation: string,
+    receipt: DetachedStopReceipt,
+  ): boolean {
+    const turn = conversation.turns?.at(-1);
+    if (
+      conversation.provider !== "codex" ||
+      !turn?.messengerOutput ||
+      turn.id !== receipt.turnId ||
+      turn.acceptedInputId !== receipt.inputId ||
+      (turn.finishedAt && turn.outcome !== "completed") ||
+      receipt.conversationId !== conversation.id ||
+      receipt.generation !== generation ||
+      receipt.nativeId !== conversation.nativeId ||
+      turn.messengerCompletion?.state === "covered"
+    )
+      return false;
+    turn.messengerCompletion = { inputId: receipt.inputId, state: "missing" };
+    return true;
+  }
+
   private hasDetachedPlainCheckpoint(
     conversation: ConversationState,
     generation: string,
@@ -3509,7 +3593,7 @@ export class ConversationApplicationService {
     expectedOwner: string | undefined,
   ) {
     if (
-      process.env[detachedMessengerFixture] !== "1" ||
+      !this.detachedMessengerEnabled(conversation) ||
       conversation.provider !== "codex"
     )
       return;
@@ -3540,7 +3624,12 @@ export class ConversationApplicationService {
       post.conversationId === conversation.id &&
       post.workspaceId === conversation.workspaceId &&
       post.nativeId === conversation.nativeId;
-    if (this.store.closing || !current()) return;
+    if (
+      this.store.closing ||
+      !current() ||
+      !this.detachedMessengerEnabled(conversation, post.turnId)
+    )
+      return;
     let checkpoints = this.detachedPlainCheckpoints.get(conversation);
     if (!checkpoints) {
       checkpoints = new Map();
@@ -3592,7 +3681,7 @@ export class ConversationApplicationService {
   ): Promise<Map<string, boolean>> {
     const imported = new Map<string, boolean>();
     if (
-      process.env[detachedMessengerFixture] !== "1" ||
+      !this.detachedMessengerEnabled(conversation) ||
       process.env.COD_TEST_MESSENGER_IMAGES !== "1"
     )
       return imported;
@@ -3633,6 +3722,7 @@ export class ConversationApplicationService {
     if (
       !media ||
       !current() ||
+      !this.detachedMessengerEnabled(conversation, receipt.turnId) ||
       receipt.state !== "completed" ||
       turn?.acceptedInputId !== receipt.inputId ||
       (turn.finishedAt && turn.outcome !== "completed")
@@ -4330,6 +4420,23 @@ export class ConversationApplicationService {
               cursor.generation,
               cursor.generation,
             );
+            if (!adapter.activeTurnIdentity()) {
+              const stop = readDetachedStop(
+                this.store.directory,
+                conversation.id,
+                cursor.generation,
+              );
+              if (
+                stop &&
+                this.claimDetachedStop(conversation, cursor.generation, stop)
+              ) {
+                this.finishTurn(conversation, "completed", stop.completedAt);
+                this.activeTurns.delete(conversation.id);
+                this.externalTurns.delete(conversation.id);
+                conversation.status = "ready";
+                this.store.schedulePersist(true);
+              }
+            }
             if (
               adapter.activeTurnIdentity() &&
               (!this.activeTurns.has(conversation.id) ||
@@ -4358,7 +4465,7 @@ export class ConversationApplicationService {
                 cursor.generation,
                 undefined,
               );
-              if (process.env[detachedMessengerFixture] === "1") {
+              if (this.detachedMessengerEnabled(conversation)) {
                 try {
                   const journal = this.detached.owner.readMessengerQuestion(
                     conversation.id,
@@ -4366,6 +4473,10 @@ export class ConversationApplicationService {
                   );
                   if (
                     journal &&
+                    this.detachedMessengerEnabled(
+                      conversation,
+                      journal.question.turnId,
+                    ) &&
                     this.messenger.ledger.recoverDetachedQuestion(
                       conversation,
                       cursor,
@@ -4398,6 +4509,10 @@ export class ConversationApplicationService {
                   );
                   const imported =
                     receipt &&
+                    this.detachedMessengerEnabled(
+                      conversation,
+                      receipt.turnId,
+                    ) &&
                     (receipt.media
                       ? (mediaImports.get(receipt.messageId) ??
                         (await this.importDetachedMediaFinal(
@@ -4436,8 +4551,8 @@ export class ConversationApplicationService {
                     this.finishTurn(conversation, "completed");
                     this.activeTurns.delete(conversation.id);
                     this.externalTurns.delete(conversation.id);
-                    conversation.status = waitingMedia ? "failed" : "ready";
-                    if (waitingMedia)
+                    conversation.status = awaitingPost ? "failed" : "ready";
+                    if (awaitingPost)
                       conversation.error = detachedMediaRecoveryError;
                     else if (
                       receipt?.media ||
@@ -4449,6 +4564,28 @@ export class ConversationApplicationService {
                   }
                 } catch {
                   // Let the existing owner-loss path report an unresolved turn.
+                }
+                const stop = readDetachedStop(
+                  this.store.directory,
+                  conversation.id,
+                  cursor.generation,
+                );
+                if (
+                  stop &&
+                  this.claimDetachedStop(conversation, cursor.generation, stop)
+                ) {
+                  this.finishTurn(conversation, "completed", stop.completedAt);
+                  this.activeTurns.delete(conversation.id);
+                  this.externalTurns.delete(conversation.id);
+                  conversation.status = conversation.detachedOwner
+                    ? "failed"
+                    : "ready";
+                  if (conversation.detachedOwner)
+                    conversation.error = detachedMediaRecoveryError;
+                  else if (conversation.error === detachedMediaRecoveryError)
+                    delete conversation.error;
+                  this.store.schedulePersist(true);
+                  return;
                 }
               }
             }

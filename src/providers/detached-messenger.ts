@@ -36,6 +36,14 @@ export interface DetachedFinalReceipt extends DetachedInput {
   media?: DetachedMedia;
 }
 
+export interface DetachedStopReceipt extends DetachedInput {
+  conversationId: string;
+  generation: string;
+  nativeId: string;
+  nativeTurnId: string;
+  completedAt: number;
+}
+
 export interface DetachedPlainPost extends Omit<
   DetachedFinalReceipt,
   "state" | "media"
@@ -135,6 +143,32 @@ export function readDetachedFinal(
   }
 }
 
+export function readDetachedStop(
+  profile: string,
+  id: string,
+  generation: string,
+): DetachedStopReceipt | undefined {
+  try {
+    const receipt = JSON.parse(
+      readFileSync(receiptFile(profile, id, generation) + ".stop", "utf8"),
+    ) as DetachedStopReceipt;
+    if (
+      receipt?.conversationId === id &&
+      receipt.generation === generation &&
+      [
+        receipt.turnId,
+        receipt.inputId,
+        receipt.nativeId,
+        receipt.nativeTurnId,
+      ].every((field) => typeof field === "string" && field.length > 0) &&
+      Number.isFinite(receipt.completedAt)
+    )
+      return receipt;
+  } catch {
+    // Missing or malformed records do not establish native completion.
+  }
+}
+
 function plainPostDirectory(profile: string, id: string, generation: string) {
   return receiptFile(profile, id, generation) + ".posts";
 }
@@ -203,6 +237,8 @@ export async function removeDetachedPlainPost(
 export class DetachedMessenger {
   private input?: DetachedInput;
   private steers = new Set<string>();
+  private stopCancelled = false;
+  private stopInput?: DetachedInput & { nativeTurnId: string };
   private calls = new Map<string, string>();
   private plainPosts = new Map<string, DetachedPlainPost>();
   private receipt?: DetachedFinalReceipt;
@@ -217,7 +253,13 @@ export class DetachedMessenger {
     readonly token: string,
     private readonly workspaceId: string,
     private readonly publish: (event: ProviderEvent) => void,
+    private readonly managedMessaging = false,
   ) {}
+
+  beginManagedTurn(): void {
+    this.stopCancelled = false;
+    this.stopInput = undefined;
+  }
 
   accept(input: DetachedInput) {
     this.cancelQuestion();
@@ -280,7 +322,72 @@ export class DetachedMessenger {
     }
   }
 
+  cancelStop(): void {
+    this.stopCancelled = true;
+  }
+
+  stop(value: unknown): import("../messenger").MessengerStopOutput {
+    const source = object(value);
+    const nativeTurnId = this.adapter.activeTurnIdentity();
+    const input = this.input;
+    if (
+      !this.managedMessaging ||
+      this.adapter.messengerToolStatus !== "ready" ||
+      !input ||
+      !nativeTurnId ||
+      this.stopCancelled ||
+      this.steers.size ||
+      source.session_id !== this.adapter.nativeId ||
+      source.turn_id !== nativeTurnId ||
+      typeof source.stop_hook_active !== "boolean"
+    )
+      return {};
+    if (
+      this.receipt?.inputId === input.inputId &&
+      this.receipt.nativeTurnId === nativeTurnId
+    )
+      return {};
+    const repeated = this.stopInput?.inputId === input.inputId;
+    this.stopInput = { ...input, nativeTurnId };
+    if (source.stop_hook_active || repeated) return {};
+    return {
+      decision: "block",
+      reason:
+        "Send the conclusion for the latest user message with send_message(final=true).",
+    };
+  }
+
+  completeStop(event: ProviderEvent): DetachedStopReceipt | undefined {
+    const stop = this.stopInput;
+    const nativeId = this.adapter.nativeId;
+    if (
+      event.type !== "completed" ||
+      event.outcome.status !== "completed" ||
+      !stop ||
+      !nativeId ||
+      this.stopCancelled ||
+      this.steers.size ||
+      stop.inputId !== this.input?.inputId ||
+      this.receipt?.inputId === stop.inputId
+    )
+      return undefined;
+    const receipt: DetachedStopReceipt = {
+      ...stop,
+      conversationId: this.conversationId,
+      generation: this.generation,
+      nativeId,
+      completedAt: Date.now(),
+    };
+    saveReceipt(
+      receiptFile(this.profile, this.conversationId, this.generation) + ".stop",
+      receipt,
+    );
+    return receipt;
+  }
+
   async submit(sourceValue: unknown, value: unknown) {
+    if (this.managedMessaging && this.adapter.messengerToolStatus !== "ready")
+      throw new Error("Cod messaging tool is unavailable");
     const source = object(sourceValue);
     const input = readMessengerInput(value);
     const nativeId = this.adapter.nativeId;

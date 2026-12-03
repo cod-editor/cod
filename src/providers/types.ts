@@ -94,6 +94,7 @@ export type ProviderEvent = {
       type: "completed";
       outcome: TurnOutcome;
       detachedFinal?: import("./detached-messenger").DetachedFinalReceipt;
+      detachedStop?: import("./detached-messenger").DetachedStopReceipt;
     }
   | {
       type: "detached-plain-post";

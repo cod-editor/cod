@@ -2,6 +2,7 @@
 import { inspectionResponse, moveConversation } from "./actions.mjs";
 import { messengerCall, messengerStop } from "./messenger.mjs";
 import { createInterface } from "node:readline";
+import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -13,6 +14,25 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+
+function runExactDetachedStop(session, turnId, activeFlag, environment = {}) {
+  const runner = path.join(
+    process.env.CODEX_HOME,
+    "cod-integration/status-hook.mjs",
+  );
+  return JSON.parse(
+    execFileSync(process.execPath, [runner, "codex", "messenger-stop-v1"], {
+      encoding: "utf8",
+      env: { ...process.env, ...environment },
+      input: JSON.stringify({
+        hook_event_name: "Stop",
+        session_id: session,
+        turn_id: turnId,
+        stop_hook_active: activeFlag,
+      }),
+    }),
+  );
+}
 
 const [provider, recording] = process.argv.slice(2);
 if (!["codex", "kimi"].includes(provider) || !recording)
@@ -739,6 +759,13 @@ function receive(message, external = false) {
     return;
   }
   if (["turn/interrupt", "session/cancel"].includes(message.method)) {
+    if (
+      ["cancel", "early-cancel"].includes(configuration().detachedStopMode) &&
+      active
+    ) {
+      const decision = runExactDetachedStop(nativeId, active.turnId, false);
+      record("detached-stop-cancelled-race", { decision });
+    }
     if (message.id !== undefined) reply(message, {});
     complete(true);
     return;
@@ -962,6 +989,26 @@ function receive(message, external = false) {
     complete();
     return;
   }
+  if (
+    provider === "codex" &&
+    prompt === "[detached-managed-stop]" &&
+    configuration().detachedStopMode === "early-cancel"
+  ) {
+    const current = active;
+    const acknowledge = () => {
+      if (active !== current) return;
+      if (!configuration().releaseDetachedStop) return later(acknowledge, 20);
+      reply(message, { turn: { id: current.turnId } });
+      notify("turn/started", {
+        threadId: nativeId,
+        turn: { id: current.turnId, status: "inProgress" },
+      });
+      notifyUserItem(current.turn.items[0], current.turnId);
+    };
+    record("detached-managed-stop-before-ack");
+    later(acknowledge, 20);
+    return;
+  }
   if (provider === "codex") {
     if (!external) reply(message, { turn: { id: active.turnId } });
     notify("turn/started", {
@@ -1149,6 +1196,89 @@ function receive(message, external = false) {
     };
     void finish().catch((error) => {
       record("detached-media-series-failed", { name, message: error.message });
+      complete();
+    });
+    return;
+  }
+  if (
+    provider === "codex" &&
+    (prompt === "[detached-managed-stop]" ||
+      prompt.includes("Invented managed detached review feedback marker"))
+  ) {
+    const turnId = active.turnId;
+    const run = async () => {
+      record("detached-managed-stop-waiting");
+      while (!configuration().releaseDetachedStop && active?.turnId === turnId)
+        await new Promise((resolve) => later(resolve, 20));
+      if (active?.turnId !== turnId) return;
+      if (
+        ["covered", "unattested", "omitted-with-post"].includes(
+          configuration().detachedStopMode,
+        )
+      ) {
+        const post = {
+          id: "invented-detached-stop-plain",
+          type: "mcpToolCall",
+          server: "cod_messenger",
+          tool: "send_message",
+        };
+        notify("item/started", { threadId: nativeId, turnId, item: post });
+        await messengerCall(nativeId, post.id, {
+          text: "Invented detached managed progress",
+        });
+      }
+      const wrongSession = runExactDetachedStop(
+        "invented-other-inactive-session",
+        turnId,
+        false,
+      );
+      const wrongTurn = runExactDetachedStop(
+        nativeId,
+        "invented-other-native-turn",
+        false,
+      );
+      const wrongToken = runExactDetachedStop(nativeId, turnId, false, {
+        COD_MESSENGER_OWNER: "invented-other-owner-token",
+      });
+      const noOwnerRoute = runExactDetachedStop(nativeId, turnId, false, {
+        COD_MESSENGER_STOP_SOCKET: "",
+      });
+      const first = runExactDetachedStop(nativeId, turnId, false);
+      if (
+        ["covered", "unattested"].includes(configuration().detachedStopMode) &&
+        first.decision === "block"
+      ) {
+        const id = "invented-detached-stop-final";
+        notify("item/started", {
+          threadId: nativeId,
+          turnId,
+          item: {
+            id,
+            type: "mcpToolCall",
+            server: "cod_messenger",
+            tool: "send_message",
+          },
+        });
+        await messengerCall(nativeId, id, {
+          text: "Invented final after detached Stop",
+          final: true,
+        });
+      }
+      const second = runExactDetachedStop(nativeId, turnId, true);
+      const third = runExactDetachedStop(nativeId, turnId, false);
+      record("detached-managed-stop-decisions", {
+        wrongSession,
+        wrongTurn,
+        wrongToken,
+        noOwnerRoute,
+        first,
+        second,
+        third,
+      });
+      complete();
+    };
+    void run().catch((error) => {
+      record("detached-managed-stop-failed", { message: error.message });
       complete();
     });
     return;

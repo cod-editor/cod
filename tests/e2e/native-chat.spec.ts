@@ -440,103 +440,129 @@ for (const replaceOwner of [false, true]) {
   });
 }
 
-test("Retained detached Messenger question keeps the original card and answer across desktop reopen", async ({}, info) => {
-  await shell.stop();
-  shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
-  await shell.start();
-  try {
-    await shell.cli(
-      "settings",
-      "update",
-      "--values",
-      '{"chat.detachedSessions":true}',
-    );
-    const workspace = await shell.create("Invented detached question");
-    const chat = await shell.newChat(workspace, "codex");
-    const state = () =>
-      readWorkspaceState(shell.data).conversations.find(
-        ({ id }) => id === chat.id,
-      )!;
-    const events = (name: string) =>
-      shell
-        .records()
-        .then((items) => items.filter(({ event }) => event === name));
-    await shell.send(chat.id, "[detached-question-fixture]");
-    await expect
-      .poll(() => events("detached-question-fixture-waiting"))
-      .toHaveLength(1);
-    await expect.poll(() => state()?.detachedOwner?.generation).toBeTruthy();
-    const generation = state().detachedOwner!.generation;
-    const draft = () =>
-      shell
-        .pane(chat.paneId)
-        .getByRole("textbox", { name: "Message", exact: true });
-    await draft().fill("Invented unsent separate draft");
-    await shell.quitWithChoice("Leave Running");
-    await shell.configure({ codex: { offerDetachedQuestion: true } });
-    await expect
-      .poll(() => events("detached-question-fixture-offered"))
-      .toHaveLength(1);
-    expect(state().messengerMessages).toBeUndefined();
-
-    const card = () =>
-      transcript(chat).getByRole("form", {
-        name: "What should the fixture keep?",
-      });
-    await shell.start();
-    await expect(card()).toBeVisible();
-    await expect.poll(() => state().messengerMessages?.length).toBe(1);
-    const original = state().messengerMessages![0];
-    const turnId = state().turns?.at(-1)?.id;
-    expect(state().detachedOwner?.generation).toBe(generation);
-    expect(original.detachedOwnerGeneration).toBe(generation);
-    expect(state().nativeId).toBe(chat.nativeId);
-
-    await shell.quitWithChoice("Leave Running");
-    await shell.start();
-    await expect(card()).toHaveCount(1);
-    expect(state().messengerMessages).toEqual([original]);
-    await expect(draft()).toHaveValue("Invented unsent separate draft");
-    const answer = card().getByRole("textbox", { name: "Your answer" });
-    await answer.fill("Keep the isolated result");
-    await shell.page.screenshot({
-      path: info.outputPath("retained-detached-question.png"),
-    });
-    await answer.press("Enter");
-    await expect
-      .poll(() => state().messengerMessages?.[0]?.answer?.delivery)
-      .toBe("delivered");
-    await expect(card()).toContainText(
-      "Your answer — Keep the isolated result",
-    );
-    await expect(transcript(chat)).toContainText(
-      "Ordinary detached question output still visible",
-    );
-    expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
-      original.id,
-    ]);
-    expect(state().turns?.at(-1)?.id).toBe(turnId);
-    expect(await events("detached-question-fixture-answer")).toMatchObject([
-      {
-        messageId: original.id,
-        answer: { kind: "text", text: "Keep the isolated result" },
-      },
-    ]);
-    expect(await events("detached-question-fixture-failed")).toHaveLength(0);
-    expect(await shell.prompts()).toHaveLength(1);
-    await expect.poll(() => status(chat.id)).toBe("ready");
-
+for (const managed of [false, true]) {
+  const name = managed ? "Managed detached" : "Retained detached";
+  test(`${name} Messenger question keeps the original card and answer across desktop reopen`, async ({}, info) => {
     await shell.stop();
-    await shell.start();
-    await expect(card()).toHaveCount(1);
-    await expect(card()).toContainText(
-      "Your answer — Keep the isolated result",
+    const profile = path.join(
+      shell.temporary,
+      "invented-question-managed-profile",
     );
-    expect(await events("detached-question-fixture-answer")).toHaveLength(1);
-  } finally {
-    await new LocalProviderOwner(shell.data).stop();
-  }
-});
+    if (managed) {
+      await mkdir(profile);
+      shell.environment.CODEX_HOME = profile;
+      await shell.configure({ codex: { managedMessengerTrust: "trusted" } });
+    } else {
+      shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
+    }
+    await shell.start();
+    if (managed) await installManagedTestCodex(profile);
+    try {
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Invented detached question");
+      const chat = await shell.newChat(workspace, "codex");
+      const state = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const events = (name: string) =>
+        shell
+          .records()
+          .then((items) => items.filter(({ event }) => event === name));
+      await shell.send(chat.id, "[detached-question-fixture]");
+      await expect
+        .poll(() => events("detached-question-fixture-waiting"))
+        .toHaveLength(1);
+      await expect.poll(() => state()?.detachedOwner?.generation).toBeTruthy();
+      const generation = state().detachedOwner!.generation;
+      const draft = () =>
+        shell
+          .pane(chat.paneId)
+          .getByRole("textbox", { name: "Message", exact: true });
+      await draft().fill("Invented unsent separate draft");
+      await shell.quitWithChoice("Leave Running");
+      await shell.configure({
+        codex: {
+          offerDetachedQuestion: true,
+          ...(managed && { managedMessengerTrust: "trusted" }),
+        },
+      });
+      await expect
+        .poll(() => events("detached-question-fixture-offered"))
+        .toHaveLength(1);
+      expect(state().messengerMessages).toBeUndefined();
+
+      const card = () =>
+        transcript(chat).getByRole("form", {
+          name: "What should the fixture keep?",
+        });
+      await shell.start();
+      await expect(card()).toBeVisible();
+      await expect.poll(() => state().messengerMessages?.length).toBe(1);
+      const original = state().messengerMessages![0];
+      const turnId = state().turns?.at(-1)?.id;
+      expect(state().detachedOwner?.generation).toBe(generation);
+      expect(original.detachedOwnerGeneration).toBe(generation);
+      expect(state().nativeId).toBe(chat.nativeId);
+
+      await shell.quitWithChoice("Leave Running");
+      await shell.start();
+      await expect(card()).toHaveCount(1);
+      expect(state().messengerMessages).toEqual([original]);
+      await expect(draft()).toHaveValue("Invented unsent separate draft");
+      const answer = card().getByRole("textbox", { name: "Your answer" });
+      await answer.fill("Keep the isolated result");
+      await shell.page.screenshot({
+        path: info.outputPath("retained-detached-question.png"),
+      });
+      await answer.press("Enter");
+      await expect
+        .poll(() => state().messengerMessages?.[0]?.answer?.delivery)
+        .toBe("delivered");
+      await expect(card()).toContainText(
+        "Your answer — Keep the isolated result",
+      );
+      if (managed) {
+        await expect(transcript(chat)).not.toContainText(
+          "Ordinary detached question output still visible",
+        );
+        expect(state().turns?.at(-1)?.messengerOutput).toBe(true);
+      } else {
+        await expect(transcript(chat)).toContainText(
+          "Ordinary detached question output still visible",
+        );
+      }
+      expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
+        original.id,
+      ]);
+      expect(state().turns?.at(-1)?.id).toBe(turnId);
+      expect(await events("detached-question-fixture-answer")).toMatchObject([
+        {
+          messageId: original.id,
+          answer: { kind: "text", text: "Keep the isolated result" },
+        },
+      ]);
+      expect(await events("detached-question-fixture-failed")).toHaveLength(0);
+      expect(await shell.prompts()).toHaveLength(1);
+      await expect.poll(() => status(chat.id)).toBe("ready");
+
+      await shell.stop();
+      await shell.start();
+      await expect(card()).toHaveCount(1);
+      await expect(card()).toContainText(
+        "Your answer — Keep the isolated result",
+      );
+      expect(await events("detached-question-fixture-answer")).toHaveLength(1);
+    } finally {
+      await new LocalProviderOwner(shell.data).stop();
+    }
+  });
+}
 
 for (const mode of ["unanswered", "uncertain", "delivered"] as const) {
   test(`Detached unseen question journal after owner replacement (${mode})`, async ({}, info) => {
@@ -986,6 +1012,356 @@ test("Messenger stores a native tool question and delivers its answer once acros
   const payload = JSON.stringify(continuation[0]);
   expect(payload).toContain(last.id);
   expect(payload).toContain("A disposable VM");
+});
+
+for (const mode of [
+  "covered",
+  "omitted",
+  "omitted-with-post",
+  "cancel",
+  "early-cancel",
+  "unattested",
+]) {
+  test(`Managed detached Codex Stop preserves ${mode} owner state`, async ({}, info) => {
+    await shell.stop();
+    const profile = path.join(
+      shell.temporary,
+      "invented-detached-managed-profile",
+    );
+    await mkdir(profile);
+    shell.environment.CODEX_HOME = profile;
+    const owner = new LocalProviderOwner(shell.data);
+    const configure = (trust: "untrusted" | "trusted", release = false) =>
+      shell.configure({
+        codex: {
+          managedMessengerTrust: trust,
+          detachedStopMode: mode,
+          releaseDetachedStop: release,
+        },
+      });
+    try {
+      await configure(mode === "covered" ? "untrusted" : "trusted");
+      await shell.start();
+      await installManagedTestCodex(profile);
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Invented detached managed Stop");
+      const chat = await shell.newChat(workspace, "codex");
+      const inspect = () =>
+        shell.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const events = async (name: string) =>
+        (await shell.records()).filter(({ event }) => event === name);
+      const pane = () => shell.pane(chat.paneId);
+      const composer = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      await composer().fill("[detached-managed-stop]");
+      await composer().press(`${modifier}+Enter`);
+      if (mode === "covered") {
+        await expect(pane()).toContainText(
+          "Review and trust the Cod messaging Stop hook in Codex.",
+        );
+        await expect(composer()).toHaveValue("[detached-managed-stop]");
+        expect(await shell.prompts()).toHaveLength(0);
+        await configure("trusted");
+        await composer().press(`${modifier}+Enter`);
+      }
+      await expect
+        .poll(() =>
+          events(
+            mode === "early-cancel"
+              ? "detached-managed-stop-before-ack"
+              : "detached-managed-stop-waiting",
+          ),
+        )
+        .toHaveLength(1);
+      await expect
+        .poll(async () => (await inspect()).turns?.at(-1)?.messengerOutput)
+        .toBe(true);
+      const previous = await inspect();
+      expect(previous.detachedOwner?.generation).toBeTruthy();
+      if (mode === "cancel" || mode === "early-cancel") {
+        await shell.cli("conversation", "interrupt", "--id", chat.id);
+        if (mode === "early-cancel") await configure("trusted", true);
+        await expect
+          .poll(() => events("detached-stop-cancelled-race"))
+          .toHaveLength(1);
+        const cancelled = (
+          await events("detached-stop-cancelled-race")
+        )[0] as unknown as { decision: unknown };
+        expect(cancelled.decision).toEqual({});
+        await expect
+          .poll(async () => (await inspect()).turns?.at(-1)?.outcome)
+          .toBe("cancelled");
+        expect(
+          (await inspect()).turns?.at(-1)?.messengerCompletion,
+        ).toBeUndefined();
+        const [socket] = await localOwnerSockets(shell.data);
+        expect(
+          await invokeCommand(socket, {
+            op: "owner.call",
+            id: chat.id,
+            generation: previous.detachedOwner?.generation,
+            method: "send",
+            args: ["Invented unprepared input"],
+          }),
+        ).toMatchObject({
+          ok: false,
+          message: expect.stringContaining("before sending"),
+        });
+      } else {
+        await shell.quitWithChoice("Leave Running");
+        if (mode === "unattested") {
+          const saved = readWorkspaceState(shell.data);
+          delete saved.conversations
+            .find(({ id }) => id === chat.id)!
+            .turns!.at(-1)!.messengerOutput;
+          writeWorkspaceState(shell.data, saved);
+        }
+        await configure("trusted", true);
+        await expect
+          .poll(async () =>
+            (await events("detached-managed-stop-decisions")).map(
+              ({ event, provider, pid, ...data }) => data,
+            ),
+          )
+          .toEqual([
+            {
+              wrongSession: {},
+              wrongTurn: {},
+              wrongToken: {},
+              noOwnerRoute: {},
+              first: {
+                decision: "block",
+                reason: expect.stringContaining("send_message(final=true)"),
+              },
+              second: {},
+              third: {},
+            },
+          ]);
+        expect(await events("detached-managed-stop-failed")).toHaveLength(0);
+        await owner.stop();
+        if (mode === "omitted-with-post") {
+          {
+            using db = openWorkspaceState(shell.data);
+            db.exec(`CREATE TRIGGER reject_test_post BEFORE UPDATE ON records
+              WHEN NEW.kind = 'conversation'
+                AND instr(NEW.body, 'Invented detached managed progress') > 0
+              BEGIN SELECT RAISE(ABORT, 'Invented post commit rejection'); END;`);
+          }
+          await shell.start();
+          const failed = await inspect();
+          expect(failed.status).toBe("failed");
+          expect(failed.error).toContain(
+            "Cod could not save the detached response",
+          );
+          expect(failed.detachedOwner?.generation).toBe(
+            previous.detachedOwner?.generation,
+          );
+          expect(failed.turns?.at(-1)?.outcome).toBe("completed");
+          expect(failed.turns?.at(-1)?.messengerCompletion?.state).toBe(
+            "missing",
+          );
+          expect(failed.messengerMessages ?? []).toHaveLength(0);
+          await shell.stop();
+          {
+            using db = openWorkspaceState(shell.data);
+            db.exec("DROP TRIGGER reject_test_post");
+          }
+        }
+        await shell.start();
+        if (mode === "covered") {
+          await expect(
+            pane().getByText("Invented detached managed progress", {
+              exact: true,
+            }),
+          ).toHaveCount(1);
+          await expect(
+            pane().getByText("Invented final after detached Stop", {
+              exact: true,
+            }),
+          ).toHaveCount(1);
+          expect(
+            (await inspect()).turns?.at(-1)?.messengerCompletion?.state,
+          ).toBe("covered");
+        } else if (mode === "omitted" || mode === "omitted-with-post") {
+          // Opening the visible composer can resume its native controller to
+          // read options after the completed turn has already been restored.
+          await expect.poll(async () => (await inspect()).status).toBe("ready");
+          const restored = await inspect();
+          expect(restored.error).toBeUndefined();
+          expect(restored.turns?.at(-1)?.messengerCompletion?.state).toBe(
+            "missing",
+          );
+          if (mode === "omitted-with-post")
+            expect(restored.messengerMessages?.map(({ text }) => text)).toEqual(
+              ["Invented detached managed progress"],
+            );
+        } else {
+          expect((await inspect()).messengerMessages ?? []).toHaveLength(0);
+          expect(
+            (await inspect()).turns?.at(-1)?.messengerCompletion,
+          ).toBeUndefined();
+        }
+      }
+      expect(await shell.prompts()).toHaveLength(1);
+      expect((await inspect()).nativeId).toBe(chat.nativeId);
+      await writeFile(
+        info.outputPath("managed-detached-stop.json"),
+        JSON.stringify(
+          {
+            mode,
+            priorOwner: previous.detachedOwner?.generation,
+            result: (await inspect()).turns?.at(-1)?.messengerCompletion?.state,
+            prompts: (await shell.prompts()).length,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await owner.stop();
+    }
+  });
+}
+
+test("Managed detached Review feedback binds explicit output to its reserved input", async () => {
+  await shell.stop();
+  const profile = path.join(
+    shell.temporary,
+    "invented-managed-detached-review-profile",
+  );
+  await mkdir(profile);
+  shell.environment.CODEX_HOME = profile;
+  const owner = new LocalProviderOwner(shell.data);
+  try {
+    await shell.start();
+    await installManagedTestCodex(profile);
+    const configure = (trust: "untrusted" | "trusted") =>
+      shell.configure({
+        codex: {
+          managedMessengerTrust: trust,
+          detachedStopMode: "covered",
+          releaseDetachedStop: true,
+        },
+      });
+    await configure("untrusted");
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented managed detached review");
+    await shell.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      shell.folders[0],
+    );
+    const chat = await shell.newChat(workspace, "codex");
+    const draft = "Invented unsent draft beside Review";
+    const composer = () =>
+      shell.pane(chat.paneId).getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+    await composer().fill(draft);
+    const savedDraft = () =>
+      readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId);
+    await expect.poll(savedDraft).toContain(draft);
+    const review = await shell.cli<ReviewSummary & { paneId: string }>(
+      "review",
+      "open-document",
+      "--workspace",
+      workspace,
+      "--path",
+      shell.file,
+      "--conversation",
+      chat.id,
+    );
+    await shell.page.evaluate((request) => window.cod.invoke(request), {
+      op: "review.comment-add",
+      id: review.id,
+      roundId: review.currentRoundId,
+      expectedVersion: review.version,
+      body: "Invented managed detached review feedback marker",
+      range: { startLine: 1, endLine: 1 },
+    });
+    await shell
+      .pane(review.paneId)
+      .getByRole("button", { name: "Send feedback", exact: true })
+      .click();
+    const inspect = () =>
+      shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const submission = async () =>
+      (await shell.cli<ReviewSummary>("review", "inspect", "--id", review.id))
+        .rounds[0].submission;
+    await expect
+      .poll(async () => (await inspect()).error)
+      .toContain("Feedback remains queued: Review and trust");
+    const queued = await submission();
+    expect(queued?.delivery.status).toBe("queued");
+    expect(await shell.prompts()).toHaveLength(0);
+    expect((await inspect()).turns ?? []).toHaveLength(0);
+    await shell.stop();
+    expect(savedDraft()).toContain(draft);
+    await configure("trusted");
+    await shell.start();
+    expect((await submission())?.id).toBe(queued?.id);
+    expect((await submission())?.delivery.status).toBe("queued");
+    expect(await shell.prompts()).toHaveLength(0);
+    await shell.cli("conversation", "show", "--id", chat.id);
+    await expect(composer()).toHaveValue(draft);
+    await shell.cli("review", "show", "--id", review.id);
+    await shell
+      .pane(review.paneId)
+      .getByRole("button", { name: "Deliver queued feedback", exact: true })
+      .click();
+    await expect
+      .poll(async () => (await submission())?.delivery.status)
+      .toBe("acknowledged");
+    expect((await submission())?.id).toBe(queued?.id);
+    const result = await inspect();
+    const turn = result.turns?.at(-1);
+    expect(turn?.acceptedInputId).toBe((await submission())?.id);
+    expect(turn?.messengerCompletion?.state).toBe("covered");
+    expect(
+      result.messengerMessages?.map(({ coveredInputId, turnId, text }) => ({
+        coveredInputId,
+        turnId,
+        text,
+      })),
+    ).toEqual([
+      {
+        coveredInputId: undefined,
+        turnId: turn?.id,
+        text: "Invented detached managed progress",
+      },
+      {
+        coveredInputId: turn?.acceptedInputId,
+        turnId: turn?.id,
+        text: "Invented final after detached Stop",
+      },
+    ]);
+    expect(await shell.prompts()).toHaveLength(1);
+    expect(result.turns).toHaveLength(1);
+    expect(result.error).toBeUndefined();
+    await shell.cli("conversation", "show", "--id", chat.id);
+    await expect(composer()).toHaveValue(draft);
+  } finally {
+    await owner.stop();
+  }
 });
 
 for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
