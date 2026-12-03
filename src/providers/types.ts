@@ -105,6 +105,7 @@ export type ProviderEvent = {
   | { type: "diagnostic"; message: string }
 );
 export interface AdapterOptions {
+  directClaudeMessenger?: boolean;
   messengerMcp?: import("../messenger").MessengerMcpConfig;
   messengerStop?: (
     input: import("../messenger").MessengerStopInput,
@@ -181,6 +182,7 @@ export interface ProviderAdapter {
   readonly provider: ProviderId;
   readonly nativeId: string | null;
   readonly capabilities: ProviderCapabilities;
+  readonly messengerToolStatus?: "ready" | "unavailable";
   subscribe(listener: (event: ProviderEvent) => void): () => void;
   create(): Promise<Conversation>;
   resume(nativeId: string): Promise<Conversation>;

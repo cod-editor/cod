@@ -144,7 +144,7 @@ export class ApplicationOperations {
         : undefined,
       claudeApi,
       this.browserHost ? () => this.settings.claudePermissions : undefined,
-      this.browserHost && process.env.COD_TEST_MESSENGER_IMAGES === "1"
+      this.browserHost
         ? (workspace, path) =>
             this.files.readImage({
               op: "file.image",
@@ -153,6 +153,7 @@ export class ApplicationOperations {
               workspaceOnly: true,
             })
         : undefined,
+      !!this.browserHost,
     );
     this.reviews = new ReviewApplicationService(this.store, this.conversations);
     this.workspaces = new WorkspaceApplicationService(
@@ -382,6 +383,10 @@ export class ApplicationOperations {
     for (const conversation of state.conversations) {
       const mode = this.conversations.claudePermissionMode(conversation.id);
       if (mode) conversation.claudePermissionMode = mode;
+      const messengerToolStatus =
+        this.conversations.messengerToolStatus(conversation);
+      if (messengerToolStatus)
+        conversation.messengerToolStatus = messengerToolStatus;
     }
     return this.withQuickTerminals(state);
   }

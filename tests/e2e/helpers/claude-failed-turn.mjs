@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { claudeControlResponse } from "./claude-control.mjs";
 
 const cwd = process.cwd();
 const nativeId = process.argv
@@ -62,7 +63,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       response: {
         subtype: "success",
         request_id: frame.request_id,
-        response: { commands: [], agents: [], models: [], account: {} },
+        response: claudeControlResponse(frame.request.subtype),
       },
     });
   }

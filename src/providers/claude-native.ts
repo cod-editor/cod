@@ -10,6 +10,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 
 import {
+  messengerGuidance,
   messengerServerName,
   messengerToolName,
   type MessengerMcpConfig,
@@ -113,6 +114,7 @@ type ClaudeSessionOptions = {
   allowBypass?: boolean;
   canUseTool?: Options["canUseTool"];
   messengerMcp?: MessengerMcpConfig;
+  directClaudeMessenger?: boolean;
   messengerStop?: import("./types").AdapterOptions["messengerStop"];
 };
 
@@ -204,6 +206,7 @@ export async function openClaudeSession(
   query: Query;
   ready: Promise<unknown>;
   appliedSettings(): Promise<AppliedClaudeSettings>;
+  messengerStatus(): ReturnType<Query["mcpServerStatus"]>;
   dispose(): Promise<void>;
 }> {
   requireClaudeId(options.nativeId);
@@ -229,8 +232,40 @@ export async function openClaudeSession(
       // Pass only the user model while keeping project settings and hooks isolated.
       ...(model && { settings: { model } }),
       strictMcpConfig: true,
+      ...(options.directClaudeMessenger && {
+        systemPrompt: {
+          type: "preset" as const,
+          preset: "claude_code" as const,
+          append: messengerGuidance,
+          snapshot: false,
+        },
+      }),
       ...(options.messengerStop && {
         hooks: {
+          ...(options.directClaudeMessenger && {
+            PreToolUse: [
+              {
+                matcher: `mcp__${messengerServerName}__${messengerToolName}`,
+                hooks: [
+                  async (event) => {
+                    if (
+                      event.hook_event_name !== "PreToolUse" ||
+                      !event.agent_id
+                    )
+                      return {};
+                    return {
+                      hookSpecificOutput: {
+                        hookEventName: "PreToolUse",
+                        permissionDecision: "deny",
+                        permissionDecisionReason:
+                          "Only the main Claude session can message the user.",
+                      },
+                    };
+                  },
+                ],
+              },
+            ],
+          }),
           Stop: [
             {
               hooks: [
@@ -301,6 +336,12 @@ export async function openClaudeSession(
     query: session,
     ready,
     appliedSettings: () => appliedClaudeSettings(session),
+    messengerStatus: () =>
+      within(
+        session.mcpServerStatus(),
+        2_000,
+        "Claude did not report MCP status",
+      ),
     dispose,
   };
 }

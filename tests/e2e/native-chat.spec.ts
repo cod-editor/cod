@@ -36,6 +36,7 @@ import { createConnection } from "node:net";
 import { invokeCommand } from "../../src/command-client";
 import {
   ChatApp,
+  messengerChart,
   type Chat,
   type Provider,
 } from "./helpers/chat-fixture/harness";
@@ -813,11 +814,6 @@ test("Messenger stores a native tool question and delivers its answer once acros
   expect(payload).toContain(last.id);
   expect(payload).toContain("A disposable VM");
 });
-
-const messengerChart = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
-  "base64",
-);
 
 for (const recovery of [
   "desktop reopen",

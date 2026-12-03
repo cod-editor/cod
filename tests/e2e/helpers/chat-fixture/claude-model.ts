@@ -40,6 +40,7 @@ export async function loopbackModel(
     string | { text: string; final: true }
   >,
   responseGate?: { prompt: string; release: Promise<void> },
+  requestLimit = 12,
 ) {
   let requests = 0;
   let rejectedRequests = 0;
@@ -76,7 +77,7 @@ export async function loopbackModel(
         401,
       );
     }
-    if (++requests > 12) return reply({}, 429);
+    if (++requests > requestLimit) return reply({}, 429);
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));

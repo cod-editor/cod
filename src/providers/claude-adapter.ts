@@ -19,6 +19,7 @@ import { ProviderOptionError } from "./option-error.ts";
 import { claudeModelName } from "./claude-model-label.ts";
 import { emptyHistory, stageClaudeHistory } from "../conversation-history.ts";
 import { claudePromptText, trailingImageMarker } from "../message-label.ts";
+import { messengerServerName, messengerToolName } from "../messenger.ts";
 import type {
   AdapterOptions,
   BackgroundActivity,
@@ -200,6 +201,7 @@ function userInput(
 }
 
 export class ClaudeAdapter implements ProviderAdapter {
+  messengerToolStatus?: "ready" | "unavailable";
   readonly provider = "claude" as const;
   readonly capabilities: ProviderCapabilities = {
     nativeResume: true,
@@ -355,6 +357,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         resume: Boolean(history),
         allowBypass: this.options.claudeBypassAllowed,
         canUseTool: this.canUseTool,
+        directClaudeMessenger: this.options.directClaudeMessenger,
         messengerMcp: this.options.messengerMcp,
         messengerStop: this.options.messengerStop,
       },
@@ -369,6 +372,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       throw new Error("Could not open the native Claude Code session");
     }
     await this.restoreSelection();
+    await this.refreshMessengerToolStatus();
     if (this.closed) {
       await this.native.dispose();
       throw new Error("Claude Code controller was closed");
@@ -582,6 +586,48 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.emit({ type: "completed", outcome });
     this.emit({ type: "state", state: "ready" });
     active.resolve(outcome);
+  }
+
+  private async refreshMessengerToolStatus(): Promise<void> {
+    if (!this.options.directClaudeMessenger) return;
+    const registrations = await this.native
+      ?.messengerStatus()
+      .catch(() => undefined);
+    const servers = Array.isArray(registrations)
+      ? registrations.filter((server) => server?.name === messengerServerName)
+      : [];
+    const server = servers.length === 1 ? servers[0] : undefined;
+    const expected = this.options.messengerMcp;
+    const config = server?.config;
+    const owned =
+      !!expected &&
+      server?.source === "dynamic" &&
+      !!config &&
+      typeof config === "object" &&
+      "command" in config &&
+      config.command === expected.command &&
+      Array.isArray(config.args) &&
+      config.args.length === expected.args.length &&
+      config.args.every((arg, index) => arg === expected.args[index]);
+    this.messengerToolStatus =
+      owned &&
+      server?.status === "connected" &&
+      Array.isArray(server.tools) &&
+      server.tools.some(
+        (tool) =>
+          tool?.name === messengerToolName ||
+          tool?.name === `mcp__${messengerServerName}__${messengerToolName}`,
+      )
+        ? "ready"
+        : "unavailable";
+  }
+
+  async ensureMessengerReady(): Promise<void> {
+    await this.refreshMessengerToolStatus();
+    if (this.messengerToolStatus === "unavailable")
+      throw new Error(
+        "Claude Code could not connect to Cod messaging. Your message was not sent. Retry when the connection is available.",
+      );
   }
 
   private rememberBackgroundTool(id: string, name: string): void {

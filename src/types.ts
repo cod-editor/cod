@@ -160,6 +160,7 @@ export interface FileDraft {
 export interface ConversationTurn {
   id: string;
   acceptedInputId?: string;
+  messengerOutput?: true;
   messengerCompletion?: {
     inputId: string;
     state: "covered" | "reminded" | "missing" | "unconfirmed";
@@ -228,6 +229,8 @@ export interface QueuedMessage {
 }
 
 export interface ConversationState {
+  /** Current direct owner availability in the desktop snapshot. */
+  messengerToolStatus?: "ready" | "unavailable";
   /** Effective Claude mode projected into the desktop snapshot only. */
   claudePermissionMode?: import("./providers/types").ClaudePermissionMode;
   initialSelection?: import("./providers/types").ProviderOptions["current"];

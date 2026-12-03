@@ -66,6 +66,8 @@ export type MessengerInput = Pick<
 >;
 
 export const messengerServerName = "cod_messenger";
+export const messengerGuidance =
+  "If the Cod send_message tool is available, use it for user-visible replies and questions. Send the final reply with final=true.";
 export const messengerMcpArgument = "--cod-messenger-mcp";
 export const messengerStopArgument = "--cod-messenger-stop";
 export const messengerTokenVariable = "COD_MESSENGER_OWNER";
