@@ -1,5 +1,5 @@
 import { codexQuestions, questionAnswers } from "../codex-questions.ts";
-import { messengerServerName } from "../messenger.ts";
+import { messengerGuidance, messengerServerName } from "../messenger.ts";
 import { codexHistoryTurns } from "../conversation-history.ts";
 import {
   codexHistoryPage,
@@ -69,6 +69,7 @@ interface ActiveTurn {
 }
 
 export class NativeAdapter implements ProviderAdapter {
+  messengerToolStatus?: "ready" | "unavailable";
   readonly provider: ProviderId;
   readonly capabilities: ProviderCapabilities;
   private options: AdapterOptions;
@@ -666,6 +667,45 @@ export class NativeAdapter implements ProviderAdapter {
     return codexMessengerReadiness(config, inventory, hooks, cwd, mcp, stop);
   }
 
+  async ensureMessengerReady(): Promise<void> {
+    if (!this.options.readCodexStop) return;
+    const stop = await this.options.readCodexStop();
+    const readiness = stop
+      ? await this.checkCodexMessengerReadiness(stop)
+      : "stop-unavailable";
+    if (readiness === "ready") {
+      this.messengerToolStatus = "ready";
+      return;
+    }
+    this.messengerToolStatus = "unavailable";
+    if (readiness === "stop-untrusted")
+      throw new Error(
+        "Review and trust the Cod messaging Stop hook in Codex. Your message was not sent.",
+      );
+    if (readiness === "stop-unavailable")
+      throw new Error(
+        "Review the managed Codex integration to make the messaging Stop hook available. Your message was not sent.",
+      );
+    throw new Error(
+      "Codex could not connect to Cod messaging. Your message was not sent. Retry when the connection is available.",
+    );
+  }
+
+  private codexGuidanceContext() {
+    if (!this.options.readCodexStop) return {};
+    return {
+      additionalContext:
+        this.messengerToolStatus === "ready"
+          ? {
+              "cod-messenger": {
+                kind: "application",
+                value: messengerGuidance,
+              },
+            }
+          : {},
+    };
+  }
+
   async steer(
     { text, images = [], skills = [] }: SteeringInput,
     expectedTurnId: string,
@@ -689,6 +729,7 @@ export class NativeAdapter implements ProviderAdapter {
             expectedTurnId,
             clientUserMessageId: clientId,
             input: this.codexInput(text, images, resolvedSkills),
+            ...this.codexGuidanceContext(),
           },
           undefined,
           "reconcile",
@@ -850,6 +891,7 @@ export class NativeAdapter implements ProviderAdapter {
             await this.rpc!.request("turn/start", {
               threadId: this.id,
               input: this.codexInput(text, images, resolvedSkills),
+              ...this.codexGuidanceContext(),
               ...this.selection.overrides(),
             }),
           );

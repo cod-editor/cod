@@ -15,6 +15,8 @@ import { jsonPayload, type BoundSubmission } from "../agent-pages/form-payload";
 import { parseProviderCommand } from "../provider-commands";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import os from "node:os";
+import { readManagedCodexStop } from "../agent-plugin";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NativeAdapter } from "../providers/adapter";
 import { ClaudeAdapter } from "../providers/claude-adapter";
@@ -581,7 +583,7 @@ export class ConversationApplicationService {
   }
   async ensureReady(conversation: ConversationState): Promise<void> {
     const adapter = await this.ensureController(conversation);
-    if (adapter instanceof ClaudeAdapter) await adapter.ensureMessengerReady();
+    await adapter.ensureMessengerReady?.();
     this.assertCurrent(conversation);
   }
   async sendReserved(
@@ -1231,10 +1233,16 @@ export class ConversationApplicationService {
     const provider = conversation.provider;
     const directClaudeMessenger =
       this.desktop && !onEvent && provider === "claude";
+    const directCodexMessenger =
+      this.desktop &&
+      !onEvent &&
+      provider === "codex" &&
+      process.env.COD_TEST_MANAGED_CODEX_MESSENGER === "1";
+    const directMessenger = directClaudeMessenger || directCodexMessenger;
     const checkMessengerCompletion =
-      directClaudeMessenger || process.env.COD_TEST_MESSENGER_FINAL === "1";
+      directMessenger || process.env.COD_TEST_MESSENGER_FINAL === "1";
     const messengerMcp =
-      directClaudeMessenger ||
+      directMessenger ||
       (!onEvent &&
         process.env.COD_TEST_MESSENGER === "1" &&
         provider !== "kimi")
@@ -1247,11 +1255,8 @@ export class ConversationApplicationService {
                 !adapter.nativeId
               )
                 throw new Error("The agent session is no longer active");
-              if (
-                directClaudeMessenger &&
-                adapter.messengerToolStatus !== "ready"
-              )
-                throw new Error("Claude messaging tool is unavailable");
+              if (directMessenger && adapter.messengerToolStatus !== "ready")
+                throw new Error("Cod messaging tool is unavailable");
               const turn = conversation.turns?.at(-1);
               const finalCoverage =
                 turn?.acceptedInputId &&
@@ -1281,6 +1286,14 @@ export class ConversationApplicationService {
           : resolved.args,
       messengerMcp,
       directClaudeMessenger,
+      ...(directCodexMessenger && {
+        readCodexStop: () =>
+          readManagedCodexStop({
+            profilePath: path.resolve(
+              process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+            ),
+          }),
+      }),
       ...(messengerMcp &&
         provider === "claude" &&
         checkMessengerCompletion && {
@@ -2118,8 +2131,7 @@ export class ConversationApplicationService {
         await this.ensureController(conversation),
         trustedUi && !fromQueue && !questionId,
       );
-      if (adapter instanceof ClaudeAdapter)
-        await adapter.ensureMessengerReady();
+      await adapter.ensureMessengerReady?.();
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
       if (fromQueue && conversation.pendingPermissions.length)
