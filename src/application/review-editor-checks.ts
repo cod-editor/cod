@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { ReviewService } from "../reviews/index.ts";
 
-type Receipt = Awaited<ReturnType<ReviewService["completeApprovedRound"]>>;
+type Receipt = { reviewId: string; closed: true };
 type Commit = (editorFenceHeld: () => boolean) => Promise<Receipt>;
 type Requests = (request: { challenge: string; reviewId: string }) => void;
 

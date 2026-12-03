@@ -68,15 +68,7 @@ test("desktop accepts one editor response and waits for the completion transacti
       assert.equal(held(), true);
       await mutation;
       assert.equal(held(), true);
-      return {
-        status: "completed",
-        reason: "approved-in-chat",
-        reviewId: id,
-        snapshotId: "example-snapshot",
-        roundId: "example-round",
-        questionId: "example-question",
-        approvedAt: "2026-01-01T10:00:00.000Z",
-      };
+      return { reviewId: id, closed: true };
     },
   );
   assert.equal(fence.isActive(id), true);

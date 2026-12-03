@@ -57,7 +57,6 @@ import { BrowserApplicationService } from "./application/browser-service";
 import { startCommandSocket } from "./application/command-socket";
 import { ReviewEditorChecks } from "./application/review-editor-checks";
 import { requiredString } from "./application/request";
-import { reviewApprovalQuestionEnabled } from "./reviews/chat-intent";
 import {
   workspacePreparation,
   type PreparedWorkspace,
@@ -677,10 +676,7 @@ async function connectWorkspaceFromCommand(
   };
 }
 
-async function displayCommand(
-  request: OperationRequest,
-  fromDesktop = false,
-): Promise<unknown> {
+async function displayCommand(request: OperationRequest): Promise<unknown> {
   const link = remoteWorkspace;
   if (request.op === "state") return displayState();
   if (request.op === "workspace.prepare")
@@ -852,10 +848,6 @@ async function displayCommand(
     !requestBelongsToHost(operations.snapshot(true), request)
   )
     throw new Error("Select a tab or workspace for this operation");
-  if (fromDesktop && request.op === "conversation.send")
-    return operations.sendDesktopConversation(request);
-  if (fromDesktop && request.op === "review.rendered")
-    return operations.recordRenderedReview(request);
   const selectsLocalWorkspace = [
     "workspace.focus",
     "workspace.create",
@@ -1088,12 +1080,7 @@ async function start(): Promise<void> {
     initialized = true;
     displayedWorkspace = operations.activeWorkspaceId;
     commandServer = await startCommandSocket(defaultSocketPath(), (request) => {
-      if (request?.op === "review.finish") {
-        if (
-          request.questionId !== undefined &&
-          !reviewApprovalQuestionEnabled()
-        )
-          throw new Error("Review approval questions are unavailable");
+      if (request?.op === "review.close") {
         const shell = mainWindow?.webContents;
         if (!shell || shell.isDestroyed())
           throw new Error(
@@ -1103,8 +1090,7 @@ async function start(): Promise<void> {
         return reviewEditorChecks.request(
           id,
           (question) => shell.send("cod:review-completion", question),
-          (editorFenceHeld) =>
-            operations.completeReviewFromChat(request, editorFenceHeld),
+          (editorFenceHeld) => operations.closeReview(id, editorFenceHeld),
         );
       }
       if (request?.op === "workspace.prepare")
@@ -1537,16 +1523,12 @@ async function start(): Promise<void> {
         requireShellRenderer(event);
         return operations.dispatch(request, true);
       }
-      if (
-        request.op === "conversation.send" ||
-        request.op === "review.rendered"
-      )
-        requireShellRenderer(event);
+      if (request.op === "conversation.send") requireShellRenderer(event);
       const tracked = request.op === "pane.close";
       const started = Date.now();
       if (tracked) runtimeJournal?.record("close-tab-request");
       try {
-        const result = await displayCommand(request, true);
+        const result = await displayCommand(request);
         if (tracked)
           runtimeJournal?.record("close-tab-result", {
             elapsedMs: Date.now() - started,

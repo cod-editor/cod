@@ -29,7 +29,6 @@ import { menu } from "./ui/controls";
 import type { AppState, ReviewSummary } from "./types";
 import type { Invoke } from "./ui/contracts";
 import type { ReviewService } from "./reviews/index";
-import { latestUserMessageId } from "./reviews/chat-intent";
 import type { ReviewedGitFile } from "./reviews/git-source";
 import { FileTree, type ReviewFilesSource } from "./ui/files";
 type Detail = Awaited<ReturnType<ReviewService["detail"]>>;
@@ -147,7 +146,6 @@ export function reviewPane(
   let remoteConnected: boolean | undefined;
   let textRange: Range | undefined;
   let presentationToken: string | undefined;
-  let recordedPresentation = "";
   let presentCurrent = false;
   let documentView: ReturnType<typeof reviewDocument> | undefined;
   let documentSnapshot = "";
@@ -1678,39 +1676,6 @@ export function reviewPane(
     }
     sourceViewport().scrollTop = scrollTop;
     sourceViewport().scrollLeft = scrollLeft;
-    recordRenderedReview();
-  }
-  function recordRenderedReview() {
-    const round = detail?.rounds.find(({ id }) => id === selectedRound);
-    const origin = state.conversations.find(
-      ({ id }) => id === detail?.originConversationId,
-    );
-    if (
-      detail?.target.kind !== "diff" ||
-      state.remoteWorkspace?.ids.includes(detail.workspaceId) ||
-      origin?.provider !== "codex" ||
-      !round ||
-      !gitFile?.complete ||
-      !buttons.length
-    )
-      return;
-    const anchor = latestUserMessageId(origin.messages);
-    const key = `${round.id}/${round.snapshotId}/${presentationToken ?? ""}/${anchor ?? ""}`;
-    if (key === recordedPresentation) return;
-    requestAnimationFrame(() => {
-      if (
-        key === recordedPresentation ||
-        !host.getClientRects().length ||
-        selectedRound !== round.id
-      )
-        return;
-      recordedPresentation = key;
-      void invoke(
-        "review.rendered",
-        { id, paneId, round: round.id, snapshot: round.snapshotId },
-        { reportError: false },
-      ).catch(() => {});
-    });
   }
   async function reload() {
     const generation = ++loading;
@@ -1814,7 +1779,6 @@ export function reviewPane(
         draw();
       }
     }
-    recordRenderedReview();
   }
   function showError(error: unknown) {
     shownError = true;

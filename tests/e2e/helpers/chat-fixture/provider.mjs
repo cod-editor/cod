@@ -1011,15 +1011,7 @@ function receive(message, external = false) {
   const messengerMedia = prompt.startsWith("[messenger-media-fixture]")
     ? configuration().messengerMedia?.[prompt]
     : undefined;
-  const reviewApproval =
-    prompt === "Can we finish reviewing these settings?" &&
-    process.env.COD_TEST_REVIEW_TARGET
-      ? JSON.parse(readFileSync(process.env.COD_TEST_REVIEW_TARGET, "utf8"))
-      : undefined;
-  if (
-    provider === "codex" &&
-    (messengerQuestion || reviewApproval || messengerMedia)
-  ) {
+  if (provider === "codex" && (messengerQuestion || messengerMedia)) {
     const turnId = active.turnId;
     const [, format, title] = messengerQuestion ?? [];
     const question =
@@ -1040,12 +1032,10 @@ function receive(message, external = false) {
       server: "cod_messenger",
       tool: "send_message",
       status: "inProgress",
-      arguments: reviewApproval
-        ? { reviewApproval }
-        : (messengerMedia ?? {
-            text: "Describe the selected platform.",
-            question,
-          }),
+      arguments: messengerMedia ?? {
+        text: "Describe the selected platform.",
+        question,
+      },
     };
     text("Ordinary assistant output still visible");
     active.turn.items.push(tool);

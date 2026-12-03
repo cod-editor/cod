@@ -27,11 +27,6 @@ import { providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
 import { detachedMessengerFixture } from "../providers/detached-messenger";
 import { defaultSocketPath } from "../paths";
-import {
-  reviewApprovalQuestionVariable,
-  type ReviewChatAdmission,
-  type ReviewChatIntent,
-} from "../reviews/chat-intent";
 import { MessengerBroker } from "./messenger-broker";
 import {
   codexMessengerArguments,
@@ -42,7 +37,6 @@ import {
   messengerToolName,
   nextConversationOrder,
   type MessengerMcpConfig,
-  type ReviewApprovalTarget,
 } from "../messenger";
 
 import {
@@ -460,21 +454,11 @@ export class ConversationApplicationService {
     },
     private readonly claudeApi?: ClaudeApiSettings,
     private readonly claudePermissionPreference?: () => ClaudePermissionChoice,
-    private readonly prepareReviewApproval?: ConstructorParameters<
-      typeof MessengerBroker
-    >[1],
     readMessengerWorkspaceImage?: ConstructorParameters<
       typeof MessengerBroker
-    >[2],
+    >[1],
   ) {
-    this.messenger = new MessengerBroker(
-      store,
-      prepareReviewApproval,
-      readMessengerWorkspaceImage,
-    );
-  }
-  requireReviewApproval(target: ReviewApprovalTarget, questionId: string) {
-    return this.messenger.ledger.requireReviewApproval(target, questionId);
+    this.messenger = new MessengerBroker(store, readMessengerWorkspaceImage);
   }
   selection(
     id: string,
@@ -1281,9 +1265,6 @@ export class ConversationApplicationService {
           session,
           checkCompletion,
         ),
-        ...(this.prepareReviewApproval && {
-          [reviewApprovalQuestionVariable]: "1",
-        }),
       },
     };
   }
@@ -1875,7 +1856,6 @@ export class ConversationApplicationService {
     trustedUi = false,
     questionId?: string,
     answerReceipt?: (received: boolean) => void,
-    reviewInstruction?: ReviewChatIntent,
   ): Promise<{ id: string; status: string; messageId?: string }> {
     const conversation = this.store.conversation(requiredString(request, "id"));
     this.assertStableClaudePermissions(conversation.id);
@@ -2011,7 +1991,7 @@ export class ConversationApplicationService {
         this.assertStableClaudePermissions(conversation.id);
         if ((conversation.queuedMessages?.length ?? 0) >= 100)
           throw new Error("Message queue is full");
-        delete conversation.reviewInstruction;
+
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
@@ -2067,14 +2047,6 @@ export class ConversationApplicationService {
         : showPost
           ? this.createPost(conversation, userMessageId)
           : undefined;
-      const admission: ReviewChatAdmission | undefined =
-        reviewInstruction &&
-        conversation.nativeId === reviewInstruction.nativeId &&
-        !(adapter instanceof DetachedProviderAdapter)
-          ? { ...reviewInstruction, instructionId: userMessageId }
-          : undefined;
-      if (admission) conversation.reviewInstruction = admission;
-      else delete conversation.reviewInstruction;
       const turnId = this.beginTurn(conversation, userMessageId);
       conversation.messages.push({
         id:
@@ -2109,14 +2081,6 @@ export class ConversationApplicationService {
         };
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
-      } else if (admission) {
-        try {
-          await this.store.serialize(() => this.store.persist());
-        } catch {
-          delete conversation.reviewInstruction;
-          this.store.schedulePersist();
-        }
-        this.assertCurrent(conversation);
       } else if (post) {
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
@@ -2138,16 +2102,12 @@ export class ConversationApplicationService {
         text,
         images,
         skills,
-        conversation.provider === "claude" || admission || detachedFinalFixture
+        conversation.provider === "claude" || detachedFinalFixture
           ? {
               id: userMessageId,
               ...(detachedFinalFixture && { turnId }),
               accepted: () => {
                 nativeAccepted = true;
-                if (admission && conversation.reviewInstruction === admission) {
-                  admission.delivered = true;
-                  this.store.schedulePersist(true);
-                }
                 confirm?.();
                 this.scheduleQueue(conversation.id);
               },
@@ -2157,12 +2117,7 @@ export class ConversationApplicationService {
       void turn.then(
         (outcome) => {
           if (this.store.closing) return;
-          if (
-            admission &&
-            conversation.reviewInstruction === admission &&
-            outcome.status !== "completed"
-          )
-            delete conversation.reviewInstruction;
+
           answerReceipt?.(
             conversation.provider === "claude"
               ? nativeAccepted
@@ -2194,8 +2149,7 @@ export class ConversationApplicationService {
         },
         (error) => {
           if (this.store.closing) return;
-          if (admission && conversation.reviewInstruction === admission)
-            delete conversation.reviewInstruction;
+
           answerReceipt?.(nativeAccepted);
           if (this.turnClocks.get(conversation.id)?.id !== turnId) return;
           this.finishTurn(conversation, "failed");
@@ -2310,7 +2264,7 @@ export class ConversationApplicationService {
                 conversation.paneId
               ]?.version,
         };
-        delete conversation.reviewInstruction;
+
         if (showPost) message.post = this.createPost(conversation, message.id);
         queue.push(message);
       });
@@ -2934,7 +2888,6 @@ export class ConversationApplicationService {
     }
     switch (event.type) {
       case "turn-started":
-        delete conversation.reviewInstruction;
         this.beginTurn(conversation);
         this.activeTurns.add(id);
         this.externalTurns.add(id);
