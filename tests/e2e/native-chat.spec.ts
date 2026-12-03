@@ -20,6 +20,7 @@ import {
 } from "../../src/providers/local-owner-client";
 import { writeDetachedInputReceipt } from "../../src/providers/detached-input-receipt";
 import { readDetachedFinal } from "../../src/providers/detached-messenger";
+import { readDetachedMedia } from "../../src/providers/detached-media";
 import { localOwnerSockets } from "../../src/providers/local-owner-protocol";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -817,6 +818,425 @@ const messengerChart = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
   "base64",
 );
+
+for (const recovery of [
+  "desktop reopen",
+  "owner loss",
+  "a failed image commit",
+  "a failed image commit after owner loss",
+]) {
+  test(`Detached immutable image uses current registered roots and restores after ${recovery}`, async ({}, info) => {
+    const failCommit = recovery.startsWith("a failed image commit");
+    const loseOwner = recovery.endsWith("owner loss");
+    await shell.stop();
+    const owner = new LocalProviderOwner(shell.data);
+    const scope = shell.folders[0];
+    const relocated = shell.folders[1];
+    const source = path.join(relocated, "detached-chart.png");
+    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
+    shell.environment.COD_TEST_MESSENGER_IMAGES = "1";
+    try {
+      await writeFile(source, messengerChart);
+      const oldImage = path.join(scope, "removed-chart.png");
+      await writeFile(oldImage, messengerChart);
+      await symlink(oldImage, path.join(relocated, "outside-chart.png"));
+      await shell.start();
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Invented detached chart workspace");
+      await shell.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        scope,
+      );
+      const chat = await shell.newChat(workspace, "codex");
+      const state = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const inspect = () =>
+        shell.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const events = async (event: string) =>
+        (await shell.records()).filter((row) => row.event === event);
+      const pane = () => shell.pane(chat.paneId);
+      await shell.send(chat.id, "[detached-final-fixture]");
+      await expect
+        .poll(() => events("detached-final-fixture-waiting"))
+        .toHaveLength(1);
+      const initial = (await inspect()).turns!.at(-1)!.acceptedInputId;
+      const composer = pane().getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      await composer.fill("Invented latest image request");
+      await composer.press("Enter");
+      await expect
+        .poll(async () => (await inspect()).turns!.at(-1)!.acceptedInputId)
+        .not.toBe(initial);
+      const generation = (await inspect()).detachedOwner!.generation;
+      const retainedSocket = await localOwnerSockets(shell.data);
+      await shell.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        relocated,
+      );
+      await shell.cli(
+        "workspace",
+        "remove-folder",
+        "--id",
+        workspace,
+        "--path",
+        scope,
+      );
+      expect(
+        readWorkspaceState(shell.data).workspaces.find(
+          ({ id }) => id === workspace,
+        )?.folders,
+      ).toEqual([relocated]);
+      expect((await inspect()).detachedOwner?.generation).toBe(generation);
+      expect(await localOwnerSockets(shell.data)).toEqual(retainedSocket);
+      await shell.quitWithChoice("Leave Running");
+      expect(state().detachedOwner!.generation).toBe(generation);
+      expect(state().messengerMessages).toBeUndefined();
+      const savedScope = readWorkspaceState(shell.data);
+      const staleScope = structuredClone(savedScope);
+      staleScope.conversations.find(
+        ({ id }) => id === chat.id,
+      )!.detachedOwner!.generation = "invented-replaced-generation";
+      writeWorkspaceState(shell.data, staleScope);
+      await shell.configure({
+        codex: {
+          detachedFinalImage: true,
+          detachedRemovedImage: true,
+          detachedStaleScope: true,
+          releaseDetachedFinal: true,
+        },
+      });
+      await expect
+        .poll(() => events("detached-final-fixture-stale-scope-denied"))
+        .toMatchObject([
+          { message: "The detached image workspace scope is unavailable" },
+        ]);
+      expect(
+        readDetachedFinal(shell.data, chat.id, generation),
+      ).toBeUndefined();
+      writeWorkspaceState(shell.data, savedScope);
+      await shell.configure({
+        codex: {
+          detachedFinalImage: true,
+          detachedRemovedImage: true,
+          releaseDetachedFinal: true,
+        },
+      });
+      await expect
+        .poll(() => readDetachedFinal(shell.data, chat.id, generation)?.state)
+        .toBe("completed");
+      const receipt = readDetachedFinal(shell.data, chat.id, generation)!;
+      expect(receipt.media?.workspaceId).toBe(workspace);
+      const [imageHandle] = receipt.media!.images;
+      expect(imageHandle.reference).toBe("detached-chart.png");
+      expect(await readDetachedMedia(shell.data, receipt)).toMatchObject([
+        {
+          kind: "messenger-image",
+          body: {
+            mimeType: "image/png",
+            data: messengerChart.toString("base64"),
+          },
+        },
+      ]);
+      expect(await events("detached-final-fixture-media-denied")).toMatchObject(
+        [
+          {
+            message:
+              "Image reference must resolve to one file inside workspace folders",
+          },
+        ],
+      );
+      expect(
+        await events("detached-final-fixture-removed-denied"),
+      ).toMatchObject([
+        {
+          message:
+            "Image reference must resolve to one file inside workspace folders",
+        },
+      ]);
+      expect(
+        await events("detached-final-fixture-media-unexpected"),
+      ).toHaveLength(0);
+      expect(await events("detached-final-fixture-accepted")).toHaveLength(1);
+      expect(state().messengerMessages).toBeUndefined();
+      await writeFile(source, "Invented replacement contents");
+      if (loseOwner) {
+        await owner.stop();
+        await expect.poll(() => localOwnerSockets(shell.data)).toEqual([]);
+      }
+      if (failCommit) {
+        {
+          using db = openWorkspaceState(shell.data);
+          db.exec(`CREATE TRIGGER reject_test_image BEFORE INSERT ON records
+            WHEN NEW.kind = 'messenger-image' BEGIN
+              SELECT RAISE(ABORT, 'Invented image commit rejection');
+            END;`);
+        }
+        await shell.start();
+        const failed = await inspect();
+        expect(failed.turns?.at(-1)?.outcome).toBe("completed");
+        expect(failed.turns?.at(-1)?.messengerCompletion).toBeUndefined();
+        expect(failed.messengerMessages ?? []).toHaveLength(0);
+        await expect(
+          pane().locator('img[alt="Invented offline chart"]'),
+        ).toHaveCount(0);
+        expect(await readDetachedMedia(shell.data, receipt)).toHaveLength(1);
+        await shell.stop();
+        expect(state().turns?.at(-1)?.messengerCompletion).toBeUndefined();
+        expect(state().messengerMessages ?? []).toHaveLength(0);
+        expect(state().detachedOwner?.generation).toBe(generation);
+        {
+          using db = openWorkspaceState(shell.data);
+          db.exec("DROP TRIGGER reject_test_image");
+        }
+      }
+      await shell.start();
+      await expect.poll(() => state().messengerMessages?.length).toBe(1);
+      const entry = state().messengerMessages![0];
+      expect(entry).toMatchObject({
+        id: receipt.messageId,
+        images: [imageHandle],
+      });
+      const image = () => pane().locator('img[alt="Invented offline chart"]');
+      await expect(image()).toHaveCount(1);
+      await expect
+        .poll(() =>
+          image().evaluate((node) => (node as HTMLImageElement).naturalWidth),
+        )
+        .toBe(120);
+      const read = (id: string, messageId: string) =>
+        shell.page.evaluate(
+          (request) =>
+            window.cod.invoke({
+              op: "conversation.messenger-image",
+              ...request,
+            }),
+          { id: chat.id, message: messageId, image: id },
+        );
+      expect(await read(imageHandle.id, entry.id)).toMatchObject({
+        mimeType: "image/png",
+        data: messengerChart.toString("base64"),
+      });
+      await expect(
+        read(imageHandle.id, "invented-wrong-message"),
+      ).rejects.toThrow("unavailable");
+      expect(await shell.prompts()).toHaveLength(1);
+      await shell.stop();
+      await expect(readDetachedMedia(shell.data, receipt)).rejects.toThrow();
+      await shell.start();
+      await expect(image()).toHaveCount(1);
+      await expect
+        .poll(() =>
+          image().evaluate((node) => (node as HTMLImageElement).naturalWidth),
+        )
+        .toBe(120);
+      expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
+        entry.id,
+      ]);
+      expect(await shell.prompts()).toHaveLength(1);
+      await writeFile(
+        info.outputPath("media-proof.json"),
+        JSON.stringify(
+          {
+            generation,
+            messageId: entry.id,
+            imageId: imageHandle.id,
+            nativeId: chat.nativeId,
+            bytes: messengerChart.length,
+            nativePrompts: (await shell.prompts()).length,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await owner.stop();
+    }
+  });
+}
+
+for (const secondKind of ["image", "text"]) {
+  test(`Detached media preserves the first failed import when a second ${secondKind} final completes`, async ({}, info) => {
+    await shell.stop();
+    const owner = new LocalProviderOwner(shell.data);
+    const root = shell.folders[0];
+    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
+    shell.environment.COD_TEST_MESSENGER_IMAGES = "1";
+    try {
+      await writeFile(path.join(root, "first.png"), messengerChart);
+      await writeFile(path.join(root, "second.png"), messengerChart);
+      await shell.start();
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Invented detached media series");
+      await shell.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        root,
+      );
+      const chat = await shell.newChat(workspace, "codex");
+      const state = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const inspect = () =>
+        shell.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const release = (name: string) =>
+        shell.configure({
+          codex: {
+            detachedMediaSeries: name,
+            detachedMediaPlainSecond: secondKind === "text",
+          },
+        });
+      const replies = async () =>
+        (await shell.records()).filter(
+          ({ event }) => event === "detached-media-series-final",
+        );
+      await shell.send(chat.id, "[detached-media-series:first]");
+      const generation = (await inspect()).detachedOwner!.generation;
+      const socket = await localOwnerSockets(shell.data);
+      await shell.quitWithChoice("Leave Running");
+      await release("first");
+      await expect
+        .poll(() => readDetachedFinal(shell.data, chat.id, generation)?.state)
+        .toBe("completed");
+      const first = readDetachedFinal(shell.data, chat.id, generation)!;
+      {
+        using db = openWorkspaceState(shell.data);
+        db.exec(`CREATE TRIGGER reject_test_image BEFORE INSERT ON records
+        WHEN NEW.kind = 'messenger-image' AND json_extract(NEW.body, '$.name') = 'first.png' BEGIN
+          SELECT RAISE(ABORT, 'Invented first image commit rejection');
+        END;`);
+      }
+      await shell.start();
+      expect((await inspect()).messengerMessages ?? []).toHaveLength(0);
+      expect(
+        (await inspect()).turns?.at(-1)?.messengerCompletion,
+      ).toBeUndefined();
+      expect(await localOwnerSockets(shell.data)).toEqual(socket);
+      expect(await readDetachedMedia(shell.data, first)).toHaveLength(1);
+      const composer = shell
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+      await composer.fill("[detached-media-series:second]");
+      await composer.press("Enter");
+      await expect.poll(() => state().turns?.length).toBe(2);
+      expect(state().detachedOwner?.generation).toBe(generation);
+      await release("second");
+      await expect.poll(replies).toHaveLength(2);
+      const second = readDetachedFinal(shell.data, chat.id, generation)!;
+      const savedSecond = () =>
+        state().messengerMessages?.find(({ id }) => id === second.messageId);
+      await expect.poll(() => savedSecond()?.id).toBe(second.messageId);
+      expect(savedSecond()?.images ?? []).toHaveLength(
+        secondKind === "image" ? 1 : 0,
+      );
+      expect(await localOwnerSockets(shell.data)).toEqual(socket);
+      expect(await readDetachedMedia(shell.data, first)).toHaveLength(1);
+      await shell.stop();
+      await shell.start();
+      expect((await inspect()).error).toBe(
+        "Cod could not save the detached response. Reopen Cod to recover it.",
+      );
+      expect(await readDetachedMedia(shell.data, first)).toHaveLength(1);
+      await shell.stop();
+      {
+        using db = openWorkspaceState(shell.data);
+        db.exec("DROP TRIGGER reject_test_image");
+      }
+      await shell.start();
+      const committed = () =>
+        state()
+          .messengerMessages?.map(({ id }) => id)
+          .sort();
+      await writeFile(
+        info.outputPath("media-series.json"),
+        JSON.stringify({
+          sameGeneration: generation,
+          committed: committed(),
+          expected: [first.messageId, second.messageId].sort(),
+          timeline: state().messengerMessages?.map(({ id, turnId, order }) => ({
+            id,
+            turnId,
+            order,
+          })),
+          userTurns: state()
+            .messages.filter(({ role }) => role === "user")
+            .map(({ turnId, order }) => ({ turnId, order })),
+          firstSidecarStillPresent: await readDetachedMedia(
+            shell.data,
+            first,
+          ).then(
+            () => true,
+            () => false,
+          ),
+          prompts: (await shell.prompts()).length,
+        }),
+      );
+      await expect
+        .poll(committed)
+        .toEqual([first.messageId, second.messageId].sort());
+      const charts = () =>
+        shell
+          .pane(chat.paneId)
+          .locator(
+            'img[alt="Invented first chart"], img[alt="Invented second chart"]',
+          );
+      const chartState = () =>
+        charts().evaluateAll((images) =>
+          images.map((image) => ({
+            name: (image as HTMLImageElement).alt,
+            width: (image as HTMLImageElement).naturalWidth,
+          })),
+        );
+      expect((await inspect()).error).toBeUndefined();
+      const expectedCharts = [{ name: "Invented first chart", width: 120 }];
+      if (secondKind === "image")
+        expectedCharts.push({ name: "Invented second chart", width: 120 });
+      await expect.poll(chartState).toEqual(expectedCharts);
+      await shell.stop();
+      await expect(readDetachedMedia(shell.data, first)).rejects.toThrow();
+      await shell.start();
+      await expect.poll(chartState).toEqual(expectedCharts);
+      expect(await shell.prompts()).toHaveLength(2);
+    } finally {
+      await owner.stop();
+    }
+  });
+}
 
 test("Messenger keeps approved table images after the source moves and the conversation restarts", async ({}, info) => {
   const folder = shell.folders[0];

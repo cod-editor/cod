@@ -25,7 +25,15 @@ import {
 import { resolveProviderExecutable } from "../provider-executables";
 import { providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
-import { detachedMessengerFixture } from "../providers/detached-messenger";
+import {
+  detachedMessengerFixture,
+  type DetachedFinalReceipt,
+} from "../providers/detached-messenger";
+import {
+  readDetachedMedia,
+  readDetachedMediaFinals,
+  removeDetachedMedia,
+} from "../providers/detached-media";
 import type { DetachedInputReceipt } from "../providers/detached-input-receipt";
 import { defaultSocketPath } from "../paths";
 import { MessengerBroker } from "./messenger-broker";
@@ -94,6 +102,8 @@ export interface ConversationViewPort {
   ): void;
 }
 const queuedApprovalPending = new Error("A Claude Code approval is pending");
+const detachedMediaRecoveryError =
+  "Cod could not save the detached response. Reopen Cod to recover it.";
 
 export class ConversationApplicationService {
   private controllers = new Map<string, ProviderAdapter>();
@@ -446,6 +456,14 @@ export class ConversationApplicationService {
   private readonly replays = new Set<ProviderAdapter>();
   private readonly claudeRevisions = new WeakMap<ProviderAdapter, number>();
   private readonly messenger: MessengerBroker;
+  private readonly detachedMediaImports = new Map<
+    string,
+    { owner: string | undefined; result: Promise<boolean> }
+  >();
+  private readonly detachedMediaCheckpoints = new WeakMap<
+    ConversationState,
+    Map<string, DetachedFinalReceipt>
+  >();
   constructor(
     private readonly store: ApplicationStateStore,
     private readonly terminals: Pick<
@@ -709,7 +727,13 @@ export class ConversationApplicationService {
     );
     if (!leaveRunning) {
       for (const conversation of this.store.data.conversations)
-        delete conversation.detachedOwner;
+        if (
+          !this.hasDetachedMediaCheckpoint(
+            conversation,
+            conversation.detachedOwner?.generation,
+          )
+        )
+          delete conversation.detachedOwner;
       disposals.push(this.detached?.owner.stop());
     }
     await Promise.all(disposals);
@@ -3269,14 +3293,23 @@ export class ConversationApplicationService {
           conversation.detachedOwner &&
           process.env[detachedMessengerFixture] === "1"
         ) {
-          try {
-            this.messenger.ledger.importDetachedFinal(
+          if (event.detachedFinal.media) {
+            void this.importDetachedMediaFinal(
               conversation,
               conversation.detachedOwner.generation,
               event.detachedFinal,
+              conversation.detachedOwner.generation,
             );
-          } catch {
-            // A malformed fixture receipt cannot interrupt provider completion.
+          } else {
+            try {
+              this.messenger.ledger.importDetachedFinal(
+                conversation,
+                conversation.detachedOwner.generation,
+                event.detachedFinal,
+              );
+            } catch {
+              // A malformed fixture receipt cannot interrupt provider completion.
+            }
           }
         }
         if (
@@ -3379,6 +3412,181 @@ export class ConversationApplicationService {
     );
     if (receipt && receipt.sequence > owner.sequence)
       this.claimDetachedInitialInput(conversation, receipt);
+  }
+
+  private hasDetachedMediaCheckpoint(
+    conversation: ConversationState,
+    generation: string | undefined,
+    messageId?: string,
+  ): boolean {
+    const receipts = this.detachedMediaCheckpoints.get(conversation);
+    return (
+      !!receipts &&
+      [...receipts.values()].some(
+        (receipt) =>
+          receipt.generation === generation &&
+          (messageId === undefined || receipt.messageId === messageId),
+      )
+    );
+  }
+
+  private async restoreDetachedMediaFinals(
+    conversation: ConversationState,
+    generation: string,
+    expectedOwner: string | undefined,
+  ): Promise<Map<string, boolean>> {
+    const imported = new Map<string, boolean>();
+    if (
+      process.env[detachedMessengerFixture] !== "1" ||
+      process.env.COD_TEST_MESSENGER_IMAGES !== "1"
+    )
+      return imported;
+    const receipts = await readDetachedMediaFinals(
+      this.store.directory,
+      conversation.id,
+      generation,
+    );
+    for (const receipt of receipts)
+      imported.set(
+        receipt.messageId,
+        await this.importDetachedMediaFinal(
+          conversation,
+          generation,
+          receipt,
+          expectedOwner,
+        ),
+      );
+    return imported;
+  }
+
+  private async importDetachedMediaFinal(
+    conversation: ConversationState,
+    generation: string,
+    receipt: DetachedFinalReceipt,
+    expectedOwner: string | undefined,
+  ): Promise<boolean> {
+    const media = receipt.media;
+    const current = () =>
+      !this.store.closing &&
+      this.isCurrent(conversation) &&
+      conversation.detachedOwner?.generation === expectedOwner &&
+      conversation.id === receipt.conversationId &&
+      conversation.nativeId === receipt.nativeId &&
+      conversation.workspaceId === media?.workspaceId &&
+      receipt.generation === generation;
+    const turn = conversation.turns?.find(({ id }) => id === receipt.turnId);
+    if (
+      !media ||
+      !current() ||
+      receipt.state !== "completed" ||
+      turn?.acceptedInputId !== receipt.inputId ||
+      (turn.finishedAt && turn.outcome !== "completed")
+    )
+      return false;
+    const key = JSON.stringify([
+      conversation.id,
+      generation,
+      receipt.messageId,
+    ]);
+    const pending = this.detachedMediaImports.get(key);
+    if (pending) {
+      const imported = await pending.result;
+      if (imported || pending.owner === expectedOwner)
+        return imported && current();
+      return this.importDetachedMediaFinal(
+        conversation,
+        generation,
+        receipt,
+        expectedOwner,
+      );
+    }
+    let receipts = this.detachedMediaCheckpoints.get(conversation);
+    if (!receipts) {
+      receipts = new Map();
+      this.detachedMediaCheckpoints.set(conversation, receipts);
+    }
+    receipts.set(key, receipt);
+    const result = this.commitDetachedMediaFinal(
+      conversation,
+      generation,
+      receipt,
+      media,
+      current,
+    )
+      .then((status) => {
+        if (status !== "retry") receipts.delete(key);
+        return status === "saved";
+      })
+      .finally(() => this.detachedMediaImports.delete(key));
+    this.detachedMediaImports.set(key, { owner: expectedOwner, result });
+    return result;
+  }
+
+  private async commitDetachedMediaFinal(
+    conversation: ConversationState,
+    generation: string,
+    receipt: DetachedFinalReceipt,
+    media: NonNullable<DetachedFinalReceipt["media"]>,
+    current: () => boolean,
+  ): Promise<"saved" | "unavailable" | "retry"> {
+    const saved = () =>
+      conversation.messengerMessages?.find(
+        ({ id, nativeId, callId, coveredInputId }) =>
+          id === receipt.messageId &&
+          nativeId === receipt.nativeId &&
+          callId === receipt.callId &&
+          coveredInputId === receipt.inputId,
+      );
+    if (JSON.stringify(saved()?.images) === JSON.stringify(media.images)) {
+      await removeDetachedMedia(this.store.directory, receipt);
+      return "saved";
+    }
+    const rows = await readDetachedMedia(this.store.directory, receipt).catch(
+      () => undefined,
+    );
+    if (!rows) return "unavailable";
+    if (!current()) return this.store.closing ? "retry" : "unavailable";
+    let admitted = false;
+    let rollbackCoverage: (() => void) | undefined;
+    try {
+      await this.store.change(
+        () => {
+          const turn = conversation.turns?.find(
+            ({ id }) => id === receipt.turnId,
+          );
+          const previousCoverage = turn?.messengerCompletion;
+          if (
+            !current() ||
+            !this.messenger.ledger.importDetachedFinal(
+              conversation,
+              generation,
+              receipt,
+            )
+          )
+            throw new Error(
+              "The detached media receipt no longer matches this conversation",
+            );
+          saved()!.images = media.images;
+          admitted = true;
+          const coverage = turn?.messengerCompletion;
+          if (turn && coverage !== previousCoverage) {
+            // Store rollback preserves live turns, including native events that
+            // arrived during persistence. Only restore this attempted marker.
+            rollbackCoverage = () => {
+              if (turn.messengerCompletion !== coverage) return;
+              if (previousCoverage) turn.messengerCompletion = previousCoverage;
+              else delete turn.messengerCompletion;
+            };
+          }
+        },
+        { messengerImages: rows },
+      );
+      await removeDetachedMedia(this.store.directory, receipt);
+      return "saved";
+    } catch {
+      rollbackCoverage?.();
+      return admitted || this.store.closing ? "retry" : "unavailable";
+    }
   }
 
   private claimDetachedInitialInput(
@@ -3957,6 +4165,11 @@ export class ConversationApplicationService {
               },
             );
             this.controllers.set(conversation.id, adapter);
+            await this.restoreDetachedMediaFinals(
+              conversation,
+              cursor.generation,
+              cursor.generation,
+            );
             if (
               adapter.activeTurnIdentity() &&
               (!this.activeTurns.has(conversation.id) ||
@@ -4009,26 +4222,59 @@ export class ConversationApplicationService {
                   message.detachedOwnerUnavailable = true;
                 if (retired.length) this.store.schedulePersist(true);
                 try {
+                  const mediaImports = await this.restoreDetachedMediaFinals(
+                    conversation,
+                    cursor.generation,
+                    undefined,
+                  );
                   const receipt = this.detached.owner.readMessengerFinal(
                     conversation.id,
                     cursor.generation,
                   );
-                  if (
+                  const imported =
                     receipt &&
-                    this.messenger.ledger.importDetachedFinal(
-                      conversation,
-                      cursor.generation,
-                      receipt,
-                    )
+                    (receipt.media
+                      ? (mediaImports.get(receipt.messageId) ??
+                        (await this.importDetachedMediaFinal(
+                          conversation,
+                          cursor.generation,
+                          receipt,
+                          undefined,
+                        )))
+                      : this.messenger.ledger.importDetachedFinal(
+                          conversation,
+                          cursor.generation,
+                          receipt,
+                        ));
+                  const waitingMedia = this.hasDetachedMediaCheckpoint(
+                    conversation,
+                    cursor.generation,
+                  );
+                  if (waitingMedia) conversation.detachedOwner = cursor;
+                  if (imported) this.store.schedulePersist(true);
+                  if (
+                    receipt?.turnId === turn?.id &&
+                    (imported ||
+                      (receipt?.media &&
+                        this.hasDetachedMediaCheckpoint(
+                          conversation,
+                          cursor.generation,
+                          receipt.messageId,
+                        )))
                   ) {
+                    this.finishTurn(conversation, "completed");
+                    this.activeTurns.delete(conversation.id);
+                    this.externalTurns.delete(conversation.id);
+                    conversation.status = waitingMedia ? "failed" : "ready";
+                    if (waitingMedia)
+                      conversation.error = detachedMediaRecoveryError;
+                    else if (
+                      receipt?.media ||
+                      conversation.error === detachedMediaRecoveryError
+                    )
+                      delete conversation.error;
                     this.store.schedulePersist(true);
-                    if (receipt.turnId === turn?.id) {
-                      this.finishTurn(conversation, "completed");
-                      this.activeTurns.delete(conversation.id);
-                      this.externalTurns.delete(conversation.id);
-                      conversation.status = "ready";
-                      return;
-                    }
+                    return;
                   }
                 } catch {
                   // Let the existing owner-loss path report an unresolved turn.

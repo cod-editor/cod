@@ -937,6 +937,48 @@ function receive(message, external = false) {
     void ask().catch(fail);
     return;
   }
+  const mediaSeries = /^\[detached-media-series:(first|second)\]$/.exec(prompt);
+  if (provider === "codex" && mediaSeries) {
+    const [, name] = mediaSeries;
+    const turnId = active.turnId;
+    const id = `invented-media-series-${name}-${turnId}`;
+    const finish = async () => {
+      while (
+        configuration().detachedMediaSeries !== name &&
+        active?.turnId === turnId
+      )
+        await new Promise((resolve) => later(resolve, 20));
+      if (active?.turnId !== turnId) return;
+      notify("item/started", {
+        threadId: nativeId,
+        turnId,
+        item: {
+          id,
+          type: "mcpToolCall",
+          server: "cod_messenger",
+          tool: "send_message",
+        },
+      });
+      const final = await messengerCall(nativeId, id, {
+        text:
+          name === "second" && configuration().detachedMediaPlainSecond
+            ? "Invented text-only second final"
+            : `Invented chart ${name}\n\n![Invented ${name} chart](${name}.png)`,
+        final: true,
+      });
+      record("detached-media-series-final", {
+        name,
+        messageId: final.structuredContent.messageId,
+        turnId,
+      });
+      complete();
+    };
+    void finish().catch((error) => {
+      record("detached-media-series-failed", { name, message: error.message });
+      complete();
+    });
+    return;
+  }
   if (provider === "codex" && prompt === "[detached-final-fixture]") {
     const turnId = active.turnId;
     const startCall = (id) =>
@@ -960,8 +1002,11 @@ function receive(message, external = false) {
         return;
       }
       const fresh = "detached-fixture-current";
+      const fixtureImage = configuration().detachedFinalImage;
       const result = {
-        text: "Invented detached final for the latest input",
+        text: fixtureImage
+          ? "Invented detached final for the latest input\n\n![Invented offline chart](detached-chart.png)"
+          : "Invented detached final for the latest input",
         final: true,
       };
       const rejection = async (threadId, id, environment) => {
@@ -981,6 +1026,44 @@ function receive(message, external = false) {
       const ownerRejected = await rejection(nativeId, fresh, {
         COD_MESSENGER_OWNER: "invented-wrong-native-owner",
       });
+      if (configuration().detachedStaleScope) {
+        try {
+          await messengerCall(nativeId, fresh, result);
+          record("detached-final-fixture-media-unexpected");
+        } catch (error) {
+          record("detached-final-fixture-stale-scope-denied", {
+            message: error.message,
+          });
+        }
+        while (configuration().detachedStaleScope && active?.turnId === turnId)
+          await new Promise((resolve) => later(resolve, 20));
+      }
+      if (fixtureImage) {
+        try {
+          await messengerCall(nativeId, fresh, {
+            text: "![Invented outside chart](outside-chart.png)",
+            final: true,
+          });
+          record("detached-final-fixture-media-unexpected");
+        } catch (error) {
+          record("detached-final-fixture-media-denied", {
+            message: error.message,
+          });
+        }
+      }
+      if (configuration().detachedRemovedImage) {
+        try {
+          await messengerCall(nativeId, fresh, {
+            text: "![Invented removed chart](removed-chart.png)",
+            final: true,
+          });
+          record("detached-final-fixture-media-unexpected");
+        } catch (error) {
+          record("detached-final-fixture-removed-denied", {
+            message: error.message,
+          });
+        }
+      }
       const final = await messengerCall(nativeId, fresh, result);
       const duplicate = await messengerCall(nativeId, fresh, result);
       record("detached-final-fixture-accepted", {
