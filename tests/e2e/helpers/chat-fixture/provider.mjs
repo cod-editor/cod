@@ -1797,7 +1797,7 @@ function receive(message, external = false) {
     later(() => process.exit(23), 200);
     return;
   }
-  later(() => {
+  later(async () => {
     text("FOREIGN_OUTPUT", true);
     if (configuration().narrative)
       text(configuration().narrative, false, "commentary");
@@ -1827,9 +1827,20 @@ function receive(message, external = false) {
         },
       });
     if (provider === "codex") {
-      const { commentaryBetweenTools } = configuration();
+      const { commentaryBetweenTools, messengerBetweenTools } = configuration();
       if (commentaryBetweenTools)
         text(commentaryBetweenTools, false, "commentary");
+      if (messengerBetweenTools) {
+        const turnId = active.turnId;
+        try {
+          await messengerCall(nativeId, randomUUID(), {
+            text: messengerBetweenTools,
+          });
+        } catch (error) {
+          record("messenger-test-error", { message: error.message });
+        }
+        if (active?.turnId !== turnId) return;
+      }
       for (let index = 0; index < (configuration().extraTools ?? 0); index++) {
         const extra = {
           id: `fixture-extra-${active.turnId}-${index}`,
@@ -1897,7 +1908,7 @@ function receive(message, external = false) {
             true,
           );
         if (!configuration().noFinalReply) text(`DONE ${prompt}`);
-        complete();
+        finishWithExplicitPost(configuration().messengerActivityFinal);
       }, configuration().finalDelayMs ?? 500);
   }, configuration().streamDelayMs ?? 200);
 }
