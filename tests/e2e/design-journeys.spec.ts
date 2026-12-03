@@ -159,6 +159,7 @@ test("Background workspace creation preserves chat, keyboard focus and unsent dr
 });
 
 test("Closing views preserves conversation ownership and file drafts; busy workspace closure is rejected atomically", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Lifecycle task");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "[hold] keep ownership through view changes");
@@ -362,6 +363,7 @@ for (const provider of ["codex", "kimi"] as const) {
   });
 
   test(`${provider} image-only first message: native clipboard preview, restart and provider delivery`, async ({}, info) => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} image task`);
     await shell.cli(
       "workspace",
@@ -547,6 +549,7 @@ test("Agent integration installation previews explicit temporary profile before 
 });
 
 test("Long conversation remains readable beside a multi-repository file tree and document", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Export reports");
   for (const folder of shell.folders)
     await shell.cli(
@@ -681,6 +684,7 @@ test("First conversation initialization failure restores the same draft beside o
 });
 
 test("Workspace status icons match their chats and prioritize actual failures", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Attention fixture");
   const ready = await shell.newChat(workspace, "codex");
   await shell.cli(

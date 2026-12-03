@@ -371,6 +371,7 @@ test("A new Codex turn shows Working through an older completed marker", async (
 });
 
 test("Acknowledgment and native lifecycle preserve explicit plugin review status", async () => {
+  await shell.startManagedCodex({ options: true });
   const workspace = await shell.create("Explicit review attention");
   const chat = await shell.newChat(workspace, "codex");
   const row = () =>

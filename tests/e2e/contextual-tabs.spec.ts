@@ -644,13 +644,13 @@ test("Contextual terminal starts a fresh shell in the live directory after cd", 
 
 for (const provider of ["codex", "kimi"] as const) {
   test(`Contextual ${provider} chat inherits selection without interrupting or copying the source`, async () => {
-    await app.configure({
-      [provider]: {
-        options: true,
-        multipleModels: true,
-        reasoningOptions: true,
-      },
-    });
+    const fixtureOptions = {
+      options: true,
+      multipleModels: true,
+      reasoningOptions: true,
+    };
+    if (provider === "codex") await app.startManagedCodex(fixtureOptions);
+    else await app.configure({ kimi: fixtureOptions });
     const source = await app.newChat(workspace, provider);
     await app.cli(
       "conversation",
