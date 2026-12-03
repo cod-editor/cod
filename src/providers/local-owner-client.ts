@@ -18,6 +18,7 @@ import {
   type OwnerMethod,
 } from "./local-owner-protocol";
 import { readDetachedFinal } from "./detached-messenger";
+import { readDetachedInputReceipt } from "./detached-input-receipt";
 import { ProviderOptionError } from "./option-error";
 import type {
   DraftOptionChange,
@@ -46,7 +47,14 @@ type SessionRequest = {
   workspace: string;
   commandSocket: string;
 };
-type Method = Required<Pick<ProviderAdapter, OwnerMethod>>;
+type Method = Required<Pick<ProviderAdapter, Exclude<OwnerMethod, "send">>> & {
+  send(
+    text: string,
+    images?: ImageAttachment[],
+    skills?: Array<{ name: string; path: string }>,
+    submission?: { id: string; turnId: string },
+  ): ReturnType<ProviderAdapter["send"]>;
+};
 
 function absent(error: unknown): boolean {
   return (
@@ -198,6 +206,10 @@ export class LocalProviderOwner {
 
   readMessengerFinal(id: string, generation: string) {
     return readDetachedFinal(this.profile, id, generation);
+  }
+
+  readInitialInput(id: string, generation: string) {
+    return readDetachedInputReceipt(this.profile, id, generation);
   }
 
   async release(id: string, cursor: LocalOwnerCursor): Promise<void> {
@@ -364,6 +376,17 @@ export class DetachedProviderAdapter implements ProviderAdapter {
             through !== undefined &&
             frame.sequence === this.cursor.sequence + 1
           ) {
+            if (frame.event.type === "detached-initial-input") {
+              const { receipt } = frame.event;
+              if (
+                receipt.conversationId !== this.id ||
+                receipt.generation !== this.cursor.generation ||
+                receipt.sequence !== frame.sequence ||
+                receipt.nativeId !== frame.event.nativeId ||
+                receipt.nativeId !== this.state.nativeId
+              )
+                return connection.destroy();
+            }
             this.cursor.sequence = frame.sequence;
             // The ready frame already describes the owner's state through
             // this replay cursor. Only newer events may update that state.
@@ -528,7 +551,10 @@ export class DetachedProviderAdapter implements ProviderAdapter {
     submission?: Parameters<ProviderAdapter["send"]>[3],
   ) {
     return submission?.turnId
-      ? this.call("send", text, images, skills, submission)
+      ? this.call("send", text, images, skills, {
+          id: submission.id,
+          turnId: submission.turnId,
+        })
       : this.call("send", text, images, skills);
   }
   steer(input: SteeringInput, turnId: string, clientId: string) {

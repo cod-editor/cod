@@ -56,6 +56,10 @@ export type ProviderEvent = {
   | { type: "turn-started"; nativeTurnId: string }
   | { type: "follow-up-accepted"; itemId: string; nativeTurnId: string }
   | {
+      type: "detached-initial-input";
+      receipt: import("./detached-input-receipt").DetachedInputReceipt;
+    }
+  | {
       type: "text";
       text: string;
       role: "assistant" | "user";
