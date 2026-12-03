@@ -1,7 +1,15 @@
 import { build } from "esbuild";
-import { copyFile, mkdir, rm, writeFile, rename } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+  rename,
+} from "node:fs/promises";
 import path from "node:path";
 import {
+  agentIntegrationAssets,
   buildInfoName,
   newBuild,
   outputHashes,
@@ -80,6 +88,16 @@ await Promise.all([
           ...shared,
           entryPoints: ["src/workspace-host.ts"],
           define: {
+            __COD_HOST_INTEGRATION_ASSETS__: JSON.stringify(
+              Object.fromEntries(
+                await Promise.all(
+                  agentIntegrationAssets.map(async (asset) => [
+                    asset,
+                    await readFile(path.join(root, asset), "utf8"),
+                  ]),
+                ),
+              ),
+            ),
             "import.meta.dirname": "__dirname",
             "import.meta.filename": "__filename",
           },

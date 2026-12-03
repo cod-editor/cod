@@ -2,6 +2,23 @@ import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 
+type IntegrationAsset =
+  "plugins/cod/hooks/status-hook.mjs" | "plugins/cod/skills/cod/SKILL.md";
+declare const __COD_HOST_INTEGRATION_ASSETS__:
+  Record<IntegrationAsset, string> | undefined;
+
+export function readIntegrationAsset(
+  asset: IntegrationAsset,
+  bundleRoot?: string,
+): Promise<string> {
+  if (!bundleRoot && typeof __COD_HOST_INTEGRATION_ASSETS__ !== "undefined")
+    return Promise.resolve(__COD_HOST_INTEGRATION_ASSETS__[asset]);
+  return readFile(
+    path.join(bundleRoot ?? path.resolve(__dirname, ".."), asset),
+    "utf8",
+  );
+}
+
 export const hash = (contents: string | Buffer) =>
   createHash("sha256").update(contents).digest("hex");
 const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
@@ -55,7 +72,6 @@ export async function inspectManagedCodexMessaging(options: {
   const profile = path.resolve(options.profilePath);
   const directory = path.join(profile, "cod-integration");
   const runnerPath = path.join(directory, "status-hook.mjs");
-  const root = options.bundleRoot ?? path.resolve(__dirname, "..");
   const command = runnerCommand(
     "codex",
     options.nodePath ?? process.execPath,
@@ -74,7 +90,10 @@ export async function inspectManagedCodexMessaging(options: {
     if (!managed) return { managed };
     const [installedRunner, bundledRunner] = await Promise.all([
       read(runnerPath),
-      readFile(path.join(root, "plugins/cod/hooks/status-hook.mjs"), "utf8"),
+      readIntegrationAsset(
+        "plugins/cod/hooks/status-hook.mjs",
+        options.bundleRoot,
+      ),
     ]);
     if (
       installedRunner === bundledRunner &&

@@ -7,6 +7,10 @@ import path from "node:path";
 
 const execute = promisify(execFile);
 export const buildInfoName = "build-info.json";
+export const agentIntegrationAssets = [
+  "plugins/cod/hooks/status-hook.mjs",
+  "plugins/cod/skills/cod/SKILL.md",
+];
 export const buildOutputs = [
   "main.cjs",
   "preload.cjs",
@@ -112,6 +116,7 @@ export async function sourceHash(root) {
           "tsconfig.json",
           "scripts/build.mjs",
           "scripts/build-info.mjs",
+          ...agentIntegrationAssets,
         ],
         32 * 1024 * 1024,
       ),
