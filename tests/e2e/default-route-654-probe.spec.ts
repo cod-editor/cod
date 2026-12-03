@@ -230,7 +230,13 @@ test("Default route probe: unready registered response persists and retries once
   const pageState = () =>
     app.cli<{
       url: string;
-      agentPage: { submission?: { id: string; status: string } };
+      agentPage: {
+        submission?: {
+          id: string;
+          status: string;
+          payload: { comment: string };
+        };
+      };
     }>("browser", "inspect", "--id", opened.id);
   const { url } = await pageState();
   const page = () =>
@@ -245,6 +251,9 @@ test("Default route probe: unready registered response persists and retries once
     .toContain("Message remains queued:");
   const queued = (await pageState()).agentPage.submission;
   expect(queued?.status).toBe("queued");
+  expect(queued?.payload).toEqual({
+    comment: "Invented response before setup",
+  });
   expect(await app.prompts()).toHaveLength(0);
   await installManagedTestCodex();
   await app.stop();
@@ -260,6 +269,7 @@ test("Default route probe: unready registered response persists and retries once
     .toEqual({
       id: queued?.id,
       status: "completed",
+      payload: queued?.payload,
     });
   expect(JSON.stringify((await app.prompts())[0]?.message)).toContain(
     "Invented response before setup",
