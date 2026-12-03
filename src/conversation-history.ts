@@ -16,6 +16,7 @@ export interface StagedHistory {
   turnId?: string;
   turnCount?: number;
   imageDigests?: Map<string, string[]>;
+  codexUserIdentities?: Map<string, { turnId: string; clientId: string }>;
 }
 
 export function emptyHistory(): StagedHistory {
@@ -61,6 +62,12 @@ export function stageCodexSnapshot(
       const order = staged.order++;
       const historyTurnId = `codex/${nativeId}/${turnId}`;
       if (item.type === "userMessage") {
+        const clientId = text(item.clientId);
+        if (clientId && text(turn.id) && text(item.id))
+          (staged.codexUserIdentities ??= new Map()).set(id, {
+            turnId,
+            clientId,
+          });
         const content = Array.isArray(item.content) ? item.content : [];
         const images = content
           .map(object)

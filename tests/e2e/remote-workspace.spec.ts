@@ -4882,6 +4882,15 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
       await expect(composer()).toHaveValue("");
       await expect(status()).toHaveCount(0);
       expect((await current()).queuedMessages?.[0]?.status).toBe("sending");
+      const bubble = pane()
+        .locator(".chat-message.user")
+        .filter({ hasText: followup });
+      await expect(bubble).toHaveCount(1);
+      await expect(bubble).toHaveAttribute("data-message-id", pending!.id);
+      await expect(bubble.locator("time")).toHaveAttribute(
+        "datetime",
+        pending!.post!.postedAt,
+      );
       const successor = "Separately submitted paused Linux prompt";
       if (receipt === "found") await linux.send(chat.id, successor);
       const next = "Keep the independent paired draft";
@@ -4915,10 +4924,6 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
           queuePaused: true,
           queuedMessages: [{ text: successor, status: "queued" }],
         });
-        const bubble = pane()
-          .locator(".chat-message.user")
-          .filter({ hasText: followup });
-        await expect(bubble).toHaveCount(1);
         const admitted = (await current()).messages.filter(
           ({ role, text }) => role === "user" && text === followup,
         );
@@ -4926,10 +4931,7 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
         expect(admitted[0]!.id).toContain(
           `codex/${chat.nativeId}/${pending!.steering!.nativeTurnId}/`,
         );
-        await expect(bubble).toHaveAttribute(
-          "data-message-id",
-          admitted[0]!.id,
-        );
+        expect(admitted[0]!.post).toEqual(pending!.post);
       } else {
         await expect.poll(current).toMatchObject({
           queuePaused: true,
@@ -4947,6 +4949,12 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
           ),
         ).toBe(false);
       }
+      await expect(bubble).toHaveCount(1);
+      await expect(bubble).toHaveAttribute("data-message-id", pending!.id);
+      await expect(bubble.locator("time")).toHaveAttribute(
+        "datetime",
+        pending!.post!.postedAt,
+      );
       expect(await requests("turn/steer")).toHaveLength(1);
       expect(await requests("turn/start")).toHaveLength(1);
     } finally {
@@ -4973,7 +4981,6 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       HOME: linux.temporary,
       CODEX_HOME: path.join(linux.temporary, "invented-codex-profile"),
       COD_SOCKET_PATH: linux.socket,
-      COD_TEST_MESSENGER_POSTS: "1",
     });
     const startHost = async () => {
       const child = spawn(

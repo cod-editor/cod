@@ -60,6 +60,7 @@ import type {
   AppState,
   ConversationState,
   PaneState,
+  QueuedMessage,
   WorkspaceState,
 } from "../types";
 import type { Invoke, WhenRendered } from "./contracts";
@@ -1222,6 +1223,14 @@ export function createConversationViews({
       !getState().remoteWorkspace?.ids.includes(conversation.workspaceId)
     );
   }
+  function presentsPendingPost(message: QueuedMessage): boolean {
+    return (
+      !!message.post &&
+      (message.presentPost === undefined
+        ? window.cod.messengerPostsFixture
+        : message.presentPost || message.status === "uncertain")
+    );
+  }
   function visibleMessagesFor(conversation: ConversationState) {
     const nativeMessages = explicitMessengerFixture(conversation)
       ? conversation.messages.filter(
@@ -1231,16 +1240,15 @@ export function createConversationViews({
             message.questions?.length,
         )
       : conversation.messages;
-    const showPosts = window.cod.messengerPostsFixture;
-    const messages = showPosts ? nativeMessages.slice() : nativeMessages;
-    if (showPosts) {
+    const pendingPosts = (conversation.queuedMessages ?? []).filter(
+      presentsPendingPost,
+    );
+    const messages = pendingPosts.length
+      ? nativeMessages.slice()
+      : nativeMessages;
+    if (pendingPosts.length) {
       const admitted = new Set(messages.map(({ post }) => post?.id));
-      for (const {
-        post,
-        text,
-        images,
-        steering,
-      } of conversation.queuedMessages ?? [])
+      for (const { post, text, images, steering } of pendingPosts)
         if (post && !admitted.has(post.id))
           messages.push({
             id: post.id,
@@ -1916,7 +1924,10 @@ export function createConversationViews({
     const claudeQueue = conversation.provider === "claude";
     const waiting = queueMessages.filter(
       (m) =>
-        (!window.cod.messengerPostsFixture || !m.post) &&
+        !(m.presentPost === false && m.status === "sending") &&
+        (!presentsPendingPost(m) ||
+          (m.presentPost !== undefined &&
+            (m.status === "uncertain" || conversation.queuePaused))) &&
         (claudeQueue || m.status !== "sending" || m.steering),
     );
     if (waiting.length) {
@@ -1963,14 +1974,16 @@ export function createConversationViews({
           continue;
         }
         if (message.steering || message.status === "sending") {
-          const preview = document.createElement("div");
-          preview.className = "queued-message-text";
-          const answers = questionAnswers(message.text);
-          preview.textContent = answers.length
-            ? answers.map(({ answer }) => answer).join("\n")
-            : message.text || "Image attachment";
-          row.append(preview);
-          if (message.images?.length) row.append(imageStrip(message.images));
+          if (!presentsPendingPost(message)) {
+            const preview = document.createElement("div");
+            preview.className = "queued-message-text";
+            const answers = questionAnswers(message.text);
+            preview.textContent = answers.length
+              ? answers.map(({ answer }) => answer).join("\n")
+              : message.text || "Image attachment";
+            row.append(preview);
+            if (message.images?.length) row.append(imageStrip(message.images));
+          }
           const status = document.createElement("div");
           status.setAttribute("role", "status");
           status.textContent = !message.steering
@@ -2062,11 +2075,13 @@ export function createConversationViews({
           cancel.onkeydown = cancelOnEscape;
           row.append(field, actionRow(cancel, save));
         } else {
-          const preview = document.createElement("div");
-          preview.className = "queued-message-text";
-          preview.textContent = message.text || "Image attachment";
-          row.append(preview);
-          if (message.images?.length) row.append(imageStrip(message.images));
+          if (!presentsPendingPost(message)) {
+            const preview = document.createElement("div");
+            preview.className = "queued-message-text";
+            preview.textContent = message.text || "Image attachment";
+            row.append(preview);
+            if (message.images?.length) row.append(imageStrip(message.images));
+          }
           const actions = actionRow();
           if (message.status === "queued") {
             const edit = paneButton("Edit", async () => {

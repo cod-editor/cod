@@ -215,6 +215,8 @@ export interface QueuedMessage {
   skills?: Array<{ name: string; path: string }>;
   status: "queued" | "sending" | "uncertain";
   post?: MessengerPost;
+  /** False while a versioned steer is awaiting the admission response. */
+  presentPost?: boolean;
   resumeAfterReconnect?: { workspaceId: string; nativeId: string };
   steering?: {
     nativeTurnId: string;
