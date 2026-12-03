@@ -314,6 +314,7 @@ test("Reopening a closed terminal requires explicit fresh-shell intent and never
 
 for (const provider of ["codex", "kimi"] as const) {
   test(`${provider} native CLI handoff has one controller and explicit reclaim without inference`, async () => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} handoff task`);
     const chat = await shell.newChat(workspace, provider);
     await shell.send(chat.id, "handoff baseline");

@@ -154,6 +154,7 @@ test("Chat tab icons match Overview and keyboard acknowledgement clears the comp
 
 for (const provider of ["codex", "kimi"] as const) {
   test(`${provider} ready attention acknowledges through UI and CLI, survives restart and returns only for a new completion`, async ({}, info) => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} completion attention`);
     const chat = await shell.newChat(workspace, provider);
     const row = () =>
@@ -293,6 +294,7 @@ for (const provider of ["codex", "kimi"] as const) {
 }
 
 test("A new Codex turn shows Working through an older completed marker", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Export status fixture");
   const chat = await shell.newChat(workspace, "codex");
   const overview = await shell.overview();
@@ -325,7 +327,12 @@ test("A new Codex turn shows Working through an older completed marker", async (
   await statuses("ready", /Completed: The first export completed/);
 
   await shell.configure({
-    codex: { options: true, steeringReply: true, finishSteeringReply: true },
+    codex: {
+      managedMessengerTrust: "trusted",
+      options: true,
+      steeringReply: true,
+      finishSteeringReply: true,
+    },
   });
   await shell.send(chat.id, "[hold] Verify the next export");
   await expect

@@ -1013,13 +1013,13 @@ test("Contextual New tab remaps live and through restart without changing the ty
 
 for (const provider of ["codex", "kimi"] as const) {
   test(`Inherited ${provider} selection survives idle native startup before the first prompt`, async () => {
-    await app.configure({
-      [provider]: {
-        options: true,
-        multipleModels: true,
-        reasoningOptions: true,
-      },
-    });
+    const options = {
+      options: true,
+      multipleModels: true,
+      reasoningOptions: true,
+    };
+    if (provider === "codex") await app.startManagedCodex(options);
+    else await app.configure({ [provider]: options });
     const source = await app.newChat(workspace, provider);
     await app.cli(
       "conversation",
