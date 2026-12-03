@@ -50,9 +50,7 @@ export function claudeApiSettingsEntry(): HTMLElement {
       next.kind === "saved"
         ? "Saved for local Claude Code chats."
         : next.kind === "locked"
-          ? keyboardPlatform === "darwin"
-            ? "Allow Keychain access to unlock saved authentication."
-            : "Unlock the system keyring and restart Cod to use saved authentication."
+          ? next.message
           : next.kind === "unavailable"
             ? keyboardPlatform === "darwin"
               ? "Secure storage is unavailable on this device."
