@@ -462,7 +462,9 @@ test("detached plain posts preserve exact admitted inputs and original turn orde
         { nativeId: "other-session" },
         { turnId: "later-turn" },
         { inputId: "unaccepted-input" },
+        { inputId: "" },
         { nativeTurnId: "other-native-turn" },
+        { nativeTurnId: "" },
       ])
         assert.equal(
           ledger.importDetachedPlainPost(chat, "owner", {

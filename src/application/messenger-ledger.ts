@@ -215,6 +215,8 @@ export class MessengerLedger {
       post.generation !== generation ||
       conversation.provider !== "codex" ||
       post.nativeId !== conversation.nativeId ||
+      !post.inputId ||
+      !post.nativeTurnId ||
       !turn
     )
       return false;

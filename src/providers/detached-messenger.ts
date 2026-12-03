@@ -170,6 +170,17 @@ export async function readDetachedPlainPosts(
       if (
         post?.conversationId === id &&
         post.generation === generation &&
+        [
+          post.workspaceId,
+          post.nativeId,
+          post.nativeTurnId,
+          post.turnId,
+          post.inputId,
+          post.callId,
+          post.messageId,
+          post.postedAt,
+          post.text,
+        ].every((field) => typeof field === "string" && field.length > 0) &&
         Number.isSafeInteger(post.sequence) &&
         post.sequence > 0 &&
         file === plainPostFile(profile, post)
