@@ -1314,6 +1314,87 @@ test("Review unfinished comment editor survives immediate restart without publis
   ).toContainText("Unfinished private observation");
 });
 
+test("Review Find retains keyboard focus while typing and navigating matches", async ({}, info) => {
+  const workspace = await shell.create("Review Find fixture");
+  const folder = shell.folders[0];
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: folder, stdio: "pipe" });
+  git("add", "--all");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "-m",
+    "Invented baseline",
+  );
+  await writeFile(
+    shell.file,
+    "Needle-token first\nSaved context\nNeedle-token second\n",
+  );
+  const document = await open(workspace);
+  const find = shell.page.getByRole("textbox", {
+    name: "Find in current content",
+    exact: true,
+  });
+  const results = shell.page.getByRole("status", { name: "Find results" });
+  async function findFrom(origin: Locator, mode: string) {
+    await origin.focus();
+    await shell.page.keyboard.press(`${modifier}+F`);
+    await expect(find).toBeFocused();
+    await shell.page.keyboard.type("N");
+    await expect(find).toBeFocused();
+    await shell.page.keyboard.type("eedle-token");
+    await expect(find).toHaveValue("Needle-token");
+    await expect(results).toHaveText("1 of 2");
+    await shell.page.keyboard.press("Enter");
+    await expect(results).toHaveText("2 of 2");
+    await shell.page.keyboard.press("Shift+Enter");
+    await expect(results).toHaveText("1 of 2");
+    await expect(find).toBeFocused();
+    expect(
+      await shell.page.evaluate(() =>
+        Array.from(CSS.highlights.get("cod-find-match") ?? [], (range) =>
+          range.toString(),
+        ),
+      ),
+    ).toEqual(["Needle-token"]);
+    await shell.page.screenshot({
+      path: info.outputPath(`review-find-${mode}.png`),
+    });
+    await shell.page.keyboard.press("Escape");
+    await expect(find).toHaveCount(0);
+    await expect(origin).toBeFocused();
+  }
+  await findFrom(source(document), "document");
+
+  const review = await shell.cli<Opened>(
+    "review",
+    "open-diff",
+    "--workspace",
+    workspace,
+    "--repo-root",
+    folder,
+  );
+  const host = pane(review);
+  const firstLine = host.getByRole("button", { name: /New line 1 .*spec\.md/ });
+  await expect(firstLine).toBeVisible();
+  await findFrom(firstLine, "inline");
+  await (
+    await openReviewActions(host)
+  )
+    .getByRole("button", {
+      name: "Split",
+      exact: true,
+    })
+    .click();
+  await expect(
+    host.locator('[data-review-side="new"] .review-line').first(),
+  ).toBeVisible();
+  await findFrom(firstLine, "split");
+});
+
 test("Markdown review eye switches source and Mermaid preview and preserves exact fragment comments", async ({}, info) => {
   const workspace = await shell.create("Markdown review");
   const file = path.join(path.dirname(shell.file), "review.md");
