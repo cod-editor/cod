@@ -32,7 +32,11 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ChatApp, type Chat } from "./helpers/chat-fixture/harness";
+import {
+  ChatApp,
+  messengerChart,
+  type Chat,
+} from "./helpers/chat-fixture/harness";
 import { modifier } from "./helpers/workspace-app";
 import type { AppState, ConversationState } from "../../src/types";
 import { questionAnswers } from "../../src/codex-questions";
@@ -4967,6 +4971,267 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
       }
     }
   });
+
+test("Paired host Messenger retains one scoped chart and one exact answer through lost reply and restart", async ({}, info) => {
+  test.skip(
+    process.platform !== "linux",
+    "The production workspace host runs on Linux",
+  );
+  test.setTimeout(75_000);
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  linux.socket = path.join(linux.data, "cod.sock");
+  Object.assign(linux.environment, {
+    COD_SOCKET_PATH: linux.socket,
+    COD_TEST_MESSENGER: "1",
+  });
+  const replyFile = path.join(desktop.temporary, "drop-messenger-answer");
+  let host: ChildProcess | undefined;
+  let exited: Promise<unknown> | undefined;
+  const start = async () => {
+    host = spawn(process.execPath, ["dist/workspace-host.cjs", linux.data], {
+      env: linux.environment,
+      stdio: "ignore",
+    });
+    exited = once(host, "exit");
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+  };
+  const stop = async () => {
+    if (host?.exitCode === null) host.kill("SIGTERM");
+    await exited;
+  };
+  const invoke = (request: Parameters<typeof window.cod.invoke>[0]) =>
+    desktop.page.evaluate((operation) => window.cod.invoke(operation), request);
+  const inspect = (id: string) =>
+    linux.cli<ConversationState>("conversation", "inspect", "--id", id);
+
+  try {
+    await start();
+    const workspace = (await linux.state()).activeWorkspaceId!;
+    const folder = linux.folders[0];
+    const chart = path.join(folder, "paired-chart.png");
+    await writeFile(chart, messengerChart);
+    const imageBytes = messengerChart.toString("base64");
+    await linux.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      folder,
+    );
+    const sibling = await linux.newChat(workspace, "codex");
+    const chat = await linux.newChat(workspace, "codex");
+    const prompt = "[messenger-media-fixture] Send the paired report";
+    const title = "Keep the invented report?";
+    await linux.configure({
+      codex: {
+        messengerMedia: {
+          [prompt]: {
+            text: "Invented paired report. ![Paired chart](paired-chart.png)",
+            question: { kind: "text", prompt: title },
+          },
+        },
+      },
+    });
+    await linux.send(chat.id, prompt);
+    await expect
+      .poll(async () => (await inspect(chat.id)).messengerMessages?.length)
+      .toBe(1);
+    const admitted = await inspect(chat.id);
+    const acceptedInputId = admitted.turns?.at(-1)?.acceptedInputId;
+    expect(acceptedInputId).toEqual(expect.any(String));
+    const record = admitted.messengerMessages![0];
+    expect(record.nativeId).toBe(chat.nativeId);
+    expect(record.question?.prompt).toBe(title);
+    const unpairedWatch = await readUnpairedWatch(linux.socket);
+    expect(
+      unpairedWatch.conversations.find(({ id }) => id === chat.id)
+        ?.messengerMessages?.[0],
+    ).toEqual(record);
+    expect(JSON.stringify(unpairedWatch)).not.toContain(imageBytes);
+
+    await desktop.start();
+    await installWorkspaceRelay(desktop, replyFile);
+    await connectWorkspace(desktop, linux.socket);
+    const pane = desktop.pane(chat.paneId);
+    const form = pane.getByRole("form", { name: title });
+    const answerText = "Keep the invented result.";
+    const answer = {
+      op: "conversation.messenger-answer",
+      id: chat.id,
+      messageId: record.id,
+      answer: { kind: "text", text: answerText },
+    };
+    await expect(
+      form.getByRole("button", { name: "Send answer" }),
+    ).toBeDisabled();
+    await expect(form.getByRole("status")).toHaveText(
+      "Pair this desktop to answer this question.",
+    );
+    await expect(invoke(answer)).rejects.toThrow(/Pair this desktop/);
+    expect(
+      (await inspect(chat.id)).messengerMessages![0].answer,
+    ).toBeUndefined();
+
+    const images = record.images ?? [];
+    expect(images.map(({ reference }) => reference)).toEqual([
+      "paired-chart.png",
+    ]);
+    const image = {
+      op: "conversation.messenger-image",
+      id: chat.id,
+      message: record.id,
+      image: images[0]!.id,
+    };
+    await expect(invoke(image)).rejects.toThrow(/Pair this desktop/);
+    await expect(pane.getByRole("img", { name: "Paired chart" })).toHaveCount(
+      0,
+    );
+
+    await desktop.page.screenshot({
+      path: info.outputPath("paired-messenger-unpaired.png"),
+    });
+    const key = path.join(desktop.temporary, "invented-messenger-key");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    const signers = path.join(linux.data, "desktop-signers");
+    await writeFile(
+      signers,
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect(invoke({ ...answer, id: sibling.id })).rejects.toThrow(
+      /Message not found/,
+    );
+    await expect(
+      invoke({ ...answer, messageId: "invented-stale" }),
+    ).rejects.toThrow(/Message not found/);
+    await expect(invoke({ ...image, id: sibling.id })).rejects.toThrow(
+      /image is unavailable/,
+    );
+    await expect(invoke({ ...image, image: "invented-stale" })).rejects.toThrow(
+      /image is unavailable/,
+    );
+    expect((await inspect(sibling.id)).messengerMessages).toBeUndefined();
+    expect(await invoke(image)).toMatchObject({
+      mimeType: "image/png",
+      data: imageBytes,
+    });
+    const thumbnail = pane.getByRole("img", { name: "Paired chart" });
+    await expect(thumbnail).toHaveAttribute(
+      "src",
+      `data:image/png;base64,${imageBytes}`,
+    );
+
+    const draft = pane.getByRole("textbox", { name: "Message", exact: true });
+    await draft.fill("Keep the unrelated Linux composer draft.");
+    const input = form.getByRole("textbox", { name: "Your answer" });
+    await input.fill(answerText);
+    await expect(input).toBeFocused();
+    await expect(
+      form.getByRole("button", { name: "Send answer" }),
+    ).toBeVisible();
+    await desktop.page.screenshot({
+      path: info.outputPath("paired-messenger-question.png"),
+    });
+    await writeFile(replyFile, "conversation.messenger-answer");
+    await input.press("Enter");
+    await expect
+      .poll(
+        async () =>
+          ((await invoke({ op: "state" })) as AppState).remoteWorkspace
+            ?.connected,
+      )
+      .toBe(false);
+    await expect
+      .poll(
+        async () =>
+          (await inspect(chat.id)).messengerMessages![0].answer?.delivery,
+      )
+      .toBe("delivered");
+    await desktop.command("Reconnect to Linux workspace");
+    await expect(form).toContainText(`Your answer — ${answerText}`);
+    await expect(draft).toHaveValue("Keep the unrelated Linux composer draft.");
+    expect(await invoke(answer)).toMatchObject({
+      id: record.id,
+      answer: { value: answer.answer, delivery: "delivered" },
+    });
+    await expect(
+      invoke({ ...answer, answer: { kind: "text", text: "Different answer" } }),
+    ).rejects.toThrow(/An answer was already saved/);
+
+    await unlink(chart);
+    await expect
+      .poll(
+        async () =>
+          (await linux.cli<AppState>("state")).workspaces.find(
+            ({ id }) => id === workspace,
+          )?.chatDrafts?.[chat.paneId]?.text,
+      )
+      .toBe("Keep the unrelated Linux composer draft.");
+    await desktop.stop();
+    await stop();
+    await start();
+    expect(JSON.stringify(await readUnpairedWatch(linux.socket))).not.toContain(
+      imageBytes,
+    );
+    await desktop.start();
+    await installWorkspaceRelay(desktop, replyFile);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    const reopened = desktop.pane(chat.paneId);
+    await expect(reopened.getByRole("form", { name: title })).toContainText(
+      `Your answer — ${answerText}`,
+    );
+    await expect(
+      reopened.getByRole("img", { name: "Paired chart" }),
+    ).toHaveAttribute("src", `data:image/png;base64,${imageBytes}`);
+    await expect(
+      reopened.getByRole("textbox", { name: "Message", exact: true }),
+    ).toHaveValue("Keep the unrelated Linux composer draft.");
+    const recovered = await inspect(chat.id);
+    expect(recovered.nativeId).toBe(chat.nativeId);
+    expect(recovered.turns?.map((turn) => turn.acceptedInputId)).toEqual([
+      acceptedInputId,
+    ]);
+    expect(recovered.messengerMessages).toEqual([
+      {
+        ...record,
+        answer: expect.objectContaining({
+          value: answer.answer,
+          delivery: "delivered",
+        }),
+      },
+    ]);
+    expect(await linux.prompts()).toHaveLength(1);
+    expect(await desktop.prompts()).toHaveLength(0);
+    await desktop.page.screenshot({
+      path: info.outputPath("paired-messenger-recovered.png"),
+    });
+
+    await unlink(signers);
+    await expect(invoke(image)).rejects.toThrow(/access was revoked/);
+    await expect(
+      reopened.getByRole("img", { name: "Paired chart" }),
+    ).toHaveCount(0);
+  } finally {
+    await desktop.cleanup();
+    await stop();
+    await linux.cleanup();
+  }
+});
 
 test("Linux post receipt belongs to the host through a lost paired send reply", async () => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");

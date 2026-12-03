@@ -1528,6 +1528,7 @@ export function createConversationViews({
   type MessageContent = {
     source: string;
     label: string | undefined;
+    messengerImagesAvailable?: boolean;
   };
 
   const renderedMessages = new WeakMap<
@@ -1652,14 +1653,26 @@ export function createConversationViews({
           const text = document.createElement("div");
           text.className = "message-text";
           const existing = oldText.get(message.id);
-          contents.set(message.id, { source: message.text, label: undefined });
+          const messengerImagesAvailable = message.images?.length
+            ? !questionUnavailable
+            : undefined;
+          const previousContent = old?.contents.get(message.id);
+          contents.set(message.id, {
+            source: message.text,
+            label: undefined,
+            messengerImagesAvailable,
+          });
           if (
             existing &&
-            old?.contents.get(message.id)?.source === message.text
+            previousContent?.source === message.text &&
+            previousContent.messengerImagesAvailable ===
+              messengerImagesAvailable
           ) {
             text.textContent = existing.textContent;
             retained.set(text, existing);
           } else {
+            // The async image lookup owns the freshly rendered slots.
+            if (existing) retained.set(text, text);
             appendChatReferences(
               text,
               message.text,
@@ -1667,7 +1680,7 @@ export function createConversationViews({
               message.id,
               conversation.id,
               true,
-              message.images,
+              messengerImagesAvailable === false ? [] : message.images,
             );
           }
           row.append(text);
@@ -1676,7 +1689,7 @@ export function createConversationViews({
           const enabled =
             !conversation.handoffTerminalId &&
             !conversation.transfer &&
-            !hosting?.ids.includes(conversation.workspaceId);
+            !questionUnavailable;
           row.append(
             renderMessengerQuestion(
               conversation.id,
@@ -1687,6 +1700,7 @@ export function createConversationViews({
                   conversation.status,
                 ) &&
                 !conversation.queuedMessages?.length,
+              questionUnavailable,
             ),
           );
         }

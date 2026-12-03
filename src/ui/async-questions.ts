@@ -270,6 +270,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       message: MessengerMessage,
       enabled: boolean,
       canRetry: boolean,
+      unavailable?: string,
     ) {
       return render(
         JSON.stringify([conversationId, message.id]),
@@ -281,7 +282,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
             { id: conversationId, messageId: message.id, answer },
             { reportError: false },
           ),
-        { answer: message.answer, canRetry },
+        { answer: message.answer, canRetry, unavailable },
       );
     },
   };
