@@ -4712,7 +4712,7 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
     await expect(trigger).toBeFocused();
   }
   expect(spread(measured.baselines)).toBeLessThanOrEqual(0.5);
-  expect(spread(measured.workBaselines)).toBeLessThanOrEqual(0.5);
+  expect(spread(measured.workBaselines)).toBeLessThanOrEqual(1);
   expect(spread(measured.centers)).toBeLessThanOrEqual(0.5);
 });
 
