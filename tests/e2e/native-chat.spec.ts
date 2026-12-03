@@ -1813,6 +1813,13 @@ test("Managed detached image is captured on the first live final", async () => {
     });
     await composer.fill("[detached-media-series:first]");
     await composer.press(`${modifier}+Enter`);
+    await expect
+      .poll(async () =>
+        (await shell.records())
+          .filter(({ event }) => event?.startsWith("detached-media-series-"))
+          .map(({ event, message }) => ({ event, message })),
+      )
+      .toEqual([{ event: "detached-media-series-final", message: undefined }]);
     const image = () =>
       shell.pane(chat.paneId).locator('img[alt="Invented first chart"]');
     const width = () =>
