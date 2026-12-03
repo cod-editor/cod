@@ -141,6 +141,15 @@ export function diffPane(
   form.append(base, head, button);
   const patch = document.createElement("pre");
   patch.textContent = "Loading diff";
+  patch.addEventListener("copy", (event) => {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed || !event.clipboardData)
+      return;
+    const range = selection.getRangeAt(0);
+    if (!patch.contains(range.commonAncestorContainer)) return;
+    event.clipboardData.setData("text/plain", range.toString());
+    event.preventDefault();
+  });
   let generation = 0;
   const load = (compare: boolean) => {
     const requestGeneration = ++generation;
@@ -158,9 +167,11 @@ export function diffPane(
     )
       .then((result) => {
         if (requestGeneration !== generation) return;
-        patch.textContent = result.patch || "No tracked changes";
-        if (result.truncated)
-          patch.append("\nDiff truncated at configured limits.");
+        renderPatch(
+          patch,
+          (result.patch || "No tracked changes") +
+            (result.truncated ? "\nDiff truncated at configured limits." : ""),
+        );
       })
       .catch((error) => {
         if (requestGeneration !== generation) return;
@@ -174,4 +185,25 @@ export function diffPane(
   region.append(title, mode, form, patch);
   load(pane.base !== undefined);
   return region;
+}
+
+function renderPatch(patch: HTMLElement, text: string) {
+  const content = document.createDocumentFragment();
+  let start = 0;
+  for (const match of text.matchAll(/^[ +-][^\n]*/gm)) {
+    const index = match.index!;
+    const line = match[0];
+    content.append(text.slice(start, index));
+    const row = document.createElement("span");
+    row.className = "repository-diff-row";
+    const mark = document.createElement("span");
+    mark.textContent = line[0];
+    const source = document.createElement("span");
+    source.textContent = line.slice(1);
+    row.append(mark, source);
+    content.append(row);
+    start = index + line.length;
+  }
+  content.append(text.slice(start));
+  patch.replaceChildren(content);
 }
