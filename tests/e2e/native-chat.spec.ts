@@ -562,14 +562,30 @@ test("Messenger stores a native tool question and delivers its answer once acros
   const multipleOther = multiple.getByRole("textbox", { name: "Other answer" });
   const send = button("Where should we verify?");
   await multipleOther.fill("A disposable VM");
-  await send.scrollIntoViewIfNeeded();
+  await expect(multipleOther).toBeFocused();
+  await shell.page.keyboard.press("Tab");
+  await expect(send).toBeFocused();
+  await expect(send).toBeEnabled();
+  const viewport = (await transcript(chat).boundingBox())!;
+  await shell.page.mouse.move(
+    viewport.x + viewport.width / 2,
+    viewport.y + viewport.height - 20,
+  );
+  await shell.page.mouse.wheel(0, 120);
   await expect(send).toBeInViewport({ ratio: 1 });
+  await shell.page.keyboard.press("Shift+Tab");
+  await expect(multipleOther).toBeFocused();
+
+  const revealForCapture = async () => {
+    await send.evaluate((button) => button.scrollIntoView({ block: "center" }));
+    await expect(send).toBeInViewport({ ratio: 1 });
+  };
+  await revealForCapture();
   await shell.page.screenshot({
     path: info.outputPath("messenger-question-and-receipt.png"),
   });
   await shell.page.setViewportSize({ width: 640, height: 800 });
-  await send.scrollIntoViewIfNeeded();
-  await expect(send).toBeInViewport({ ratio: 1 });
+  await revealForCapture();
   await expect(multipleOther).toBeFocused();
   await shell.page.screenshot({
     path: info.outputPath("messenger-multiple-other-narrow.png"),
