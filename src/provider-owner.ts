@@ -49,6 +49,7 @@ class OwnedChat {
   private backlog: Array<{ sequence: number; frame: string; bytes: number }> =
     [];
   private messenger?: DetachedMessenger;
+  private preparedMessengerSession?: string;
   constructor(
     readonly adapter: ProviderAdapter,
     private readonly profile: string,
@@ -160,11 +161,21 @@ class OwnedChat {
       if (!action)
         throw new Error("This provider does not support the operation");
       if (
-        method === "send" &&
-        this.managedMessaging &&
-        this.adapter.messengerToolStatus !== "ready"
+        method === "ensureMessengerReady" ||
+        method === "create" ||
+        method === "resume"
       )
-        throw new Error("Review managed Codex messaging before sending");
+        this.preparedMessengerSession = undefined;
+      if (method === "send" && this.managedMessaging) {
+        const session = this.preparedMessengerSession;
+        this.preparedMessengerSession = undefined;
+        if (
+          !session ||
+          session !== this.adapter.nativeId ||
+          this.adapter.messengerToolStatus !== "ready"
+        )
+          throw new Error("Review managed Codex messaging before sending");
+      }
       if (method === "cancel") this.messenger?.cancelStop();
       // JSON encodes omitted optional arguments as null inside an array.
       const nativeArgs = args.map((argument) =>
@@ -199,6 +210,12 @@ class OwnedChat {
       let value;
       try {
         value = await action.apply(this.adapter, nativeArgs);
+        if (
+          method === "ensureMessengerReady" &&
+          this.managedMessaging &&
+          this.adapter.messengerToolStatus === "ready"
+        )
+          this.preparedMessengerSession = this.adapter.nativeId ?? undefined;
       } catch (error) {
         if (steer) this.messenger?.discardSteer(steer);
         throw error;
@@ -218,6 +235,8 @@ class OwnedChat {
   }
 
   async dispose() {
+    this.preparedMessengerSession = undefined;
+    this.messenger?.cancelStop();
     this.messenger?.cancelQuestion();
     await this.adapter.dispose();
     for (const listener of this.listeners) listener.end();

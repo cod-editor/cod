@@ -3555,6 +3555,7 @@ export class ConversationApplicationService {
   ): boolean {
     const turn = conversation.turns?.at(-1);
     if (
+      conversation.provider !== "codex" ||
       !turn?.messengerOutput ||
       turn.id !== receipt.turnId ||
       turn.acceptedInputId !== receipt.inputId ||

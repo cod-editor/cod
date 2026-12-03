@@ -1090,6 +1090,19 @@ for (const mode of ["covered", "omitted", "cancel", "unattested"]) {
         expect(
           (await inspect()).turns?.at(-1)?.messengerCompletion,
         ).toBeUndefined();
+        const [socket] = await localOwnerSockets(shell.data);
+        expect(
+          await invokeCommand(socket, {
+            op: "owner.call",
+            id: chat.id,
+            generation: previous.detachedOwner?.generation,
+            method: "send",
+            args: ["Invented unprepared input"],
+          }),
+        ).toMatchObject({
+          ok: false,
+          message: expect.stringContaining("before sending"),
+        });
       } else {
         await shell.quitWithChoice("Leave Running");
         if (mode === "unattested") {
