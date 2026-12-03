@@ -88,6 +88,14 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
       path.join(app.folders[0], "chart.png"),
       Buffer.from(pixel, "base64"),
     );
+    const nativeId = randomUUID();
+    const old = await execute(
+      app.environment.COD_CLAUDE_EXECUTABLE!,
+      ["--print", "--session-id", nativeId, followUp],
+      { cwd: app.folders[0], env: app.environment, timeout: 10_000 },
+    );
+    expect(old.stdout).toContain(followUpReply);
+    const oldRequests = model.requests;
     await app.start();
     const workspace = await app.create("Claude final coverage");
     await app.cli(
@@ -100,14 +108,18 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
     );
     const chat = await app.cli<{ id: string; paneId: string }>(
       "conversation",
-      "create",
+      "resume",
       "--workspace",
       workspace,
       "--provider",
       "claude",
+      "--native-id",
+      nativeId,
       "--cwd",
       app.folders[0],
     );
+    expect(model.requests).toBe(oldRequests);
+    await expect(app.pane(chat.paneId)).toContainText(followUpReply);
     await app.send(chat.id, "Invented initial reply without an explicit final");
     const current = async () =>
       (await app.cli<AppState>("state")).conversations.find(
@@ -174,6 +186,7 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
       "An explicit final from the native continuation",
     );
     await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
+    await expect(app.pane(chat.paneId)).toContainText(followUpReply);
   } finally {
     await app.cleanup();
     await model.close();
@@ -492,6 +505,12 @@ test("Claude permission Settings apply on the first safe local send", async ({},
   const model = await loopbackModel(
     "Bearer invented-permissions-token",
     markers,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    // Each of the five deliberately unanswered Stop reminders adds a request.
+    24,
   );
   try {
     await app.prepare();
@@ -1229,7 +1248,16 @@ test("Claude Code picker and chat reopen the same native conversation without se
   );
   test.setTimeout(60_000);
   const app = new WorkspaceApp();
-  const model = await loopbackModel();
+  const model = await loopbackModel(
+    undefined,
+    new Map(),
+    undefined,
+    undefined,
+    new Map([
+      [firstPrompt, { text: imageReply, final: true }],
+      [followUp, { text: followUpReply, final: true }],
+    ]),
+  );
   try {
     await app.prepare();
     const executable = path.resolve(
@@ -1554,7 +1582,20 @@ test("Claude reads the user profile model before the first message across worksp
   );
   test.setTimeout(90_000);
   const app = new WorkspaceApp();
-  const gateway = await loopbackModel("Bearer invented-profile-token");
+  const firstRequest = "Invented first configured request";
+  const overrideRequest = "Invented first explicit override request";
+  const gateway = await loopbackModel(
+    "Bearer invented-profile-token",
+    new Map(),
+    undefined,
+    undefined,
+    new Map(
+      [firstRequest, overrideRequest].map((prompt) => [
+        prompt,
+        { text: imageReply, final: true } as const,
+      ]),
+    ),
+  );
   const configuredModel = "claude-sonnet-5";
   try {
     await app.prepare();
@@ -1688,7 +1729,7 @@ test("Claude reads the user profile model before the first message across worksp
         typeof model === "string" ? model : expect.stringMatching(model),
       );
     };
-    await send(second, "Invented first configured request", configuredModel);
+    await send(second, firstRequest, configuredModel);
     await app.cli("workspace", "focus", "--id", first);
     await expect(selector("Model")).toHaveText("Sonnet 5");
     await selector("Model").click();
@@ -1698,11 +1739,7 @@ test("Claude reads the user profile model before the first message across worksp
       .first();
     await opus.click();
     await expect(selector("Model")).toHaveText(/^Opus \d+\.\d+$/);
-    await send(
-      first,
-      "Invented first explicit override request",
-      /^claude-opus-/,
-    );
+    await send(first, overrideRequest, /^claude-opus-/);
     await expect(access(hookMarker)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     try {
@@ -1720,7 +1757,16 @@ test("Claude composer picks native model and effort without sending, then restor
   );
   test.setTimeout(90_000);
   const app = new WorkspaceApp();
-  const model = await loopbackModel("Bearer invented-option-token");
+  const model = await loopbackModel(
+    "Bearer invented-option-token",
+    new Map(),
+    undefined,
+    undefined,
+    new Map([
+      [firstPrompt, { text: imageReply, final: true }],
+      [followUp, { text: followUpReply, final: true }],
+    ]),
+  );
   const sonnetModel = "claude-sonnet-5";
   const sonnetLabel = "Sonnet 5";
   const versionedName = /^(Opus|Sonnet|Haiku|Fable|Mythos) \d+(?:\.\d+)?$/;
@@ -1946,7 +1992,19 @@ test("Claude API authentication survives a desktop restart without exposing the 
   test.setTimeout(90_000);
   const app = new WorkspaceApp();
   const token = "invented-cod-bearer";
-  const model = await loopbackModel("Bearer " + token);
+  const authenticationPrompt = "An invented authentication test";
+  const recoveryDraft = "Continue from the invented saved draft";
+  const model = await loopbackModel(
+    "Bearer " + token,
+    new Map(),
+    undefined,
+    undefined,
+    new Map([
+      [authenticationPrompt, { text: imageReply, final: true }],
+      [followUp, { text: followUpReply, final: true }],
+      [recoveryDraft, { text: "The invented draft arrived.", final: true }],
+    ]),
+  );
   try {
     await app.prepare();
     const executable = path.resolve(
@@ -2056,7 +2114,7 @@ test("Claude API authentication survives a desktop restart without exposing the 
         name: "Conversation transcript",
         exact: true,
       });
-    await composer().fill("An invented authentication test");
+    await composer().fill(authenticationPrompt);
     await composer().press(`${modifier}+Enter`);
     await expect(transcript()).toContainText(imageReply);
     const current = async () =>
@@ -2117,7 +2175,6 @@ test("Claude API authentication survives a desktop restart without exposing the 
       await settings()
         .getByRole("button", { name: "Close", exact: true })
         .click();
-      const recoveryDraft = "Continue from the invented saved draft";
       const callsBeforeRetry = model.requests;
       await composer().fill(recoveryDraft);
       await composer().press(`${modifier}+Enter`);
@@ -2137,7 +2194,12 @@ test("Claude API authentication survives a desktop restart without exposing the 
       await expect(composer()).toHaveValue(recoveryDraft);
       expect(model.requests).toBe(callsBeforeRetry);
       await composer().press(`${modifier}+Enter`);
-      await expect.poll(() => model.requests).toBe(callsBeforeRetry + 1);
+      await expect(transcript()).toContainText("The invented draft arrived.");
+      expect(
+        model.turns
+          .slice(callsBeforeRetry)
+          .filter(({ text }) => text.split("\n").at(-1) === recoveryDraft),
+      ).toHaveLength(1);
       await expect(composer()).toHaveValue("");
       await expect.poll(async () => (await current())?.status).toBe("ready");
       const recovered = (await current())!;
@@ -2208,23 +2270,29 @@ test("Claude composer shows foreground and background subagent activity exactly 
   const foreground = hold();
   const background = hold();
   const trigger = "Start the invented parallel agents";
-  const model = await loopbackModel("Bearer invented-agent-token", new Map(), {
-    trigger,
-    children: [
-      {
-        description: "Invented foreground",
-        prompt: "Return FOREGROUND-RESULT",
-        run_in_background: false,
-        release: foreground.promise,
-      },
-      {
-        description: "Invented background",
-        prompt: "Return BACKGROUND-RESULT",
-        run_in_background: true,
-        release: background.promise,
-      },
-    ],
-  });
+  const model = await loopbackModel(
+    "Bearer invented-agent-token",
+    new Map(),
+    {
+      trigger,
+      children: [
+        {
+          description: "Invented foreground",
+          prompt: "Return FOREGROUND-RESULT",
+          run_in_background: false,
+          release: foreground.promise,
+        },
+        {
+          description: "Invented background",
+          prompt: "Return BACKGROUND-RESULT",
+          run_in_background: true,
+          release: background.promise,
+        },
+      ],
+    },
+    undefined,
+    new Map([[followUp, { text: followUpReply, final: true }]]),
+  );
   try {
     await app.prepare();
     const executable = path.resolve(
@@ -2531,6 +2599,7 @@ test("Claude composer tracks native background tasks across task completion and 
           : []),
       ],
     },
+    new Map([[followUp, { text: followUpReply, final: true }]]),
   );
   try {
     await app.prepare();
