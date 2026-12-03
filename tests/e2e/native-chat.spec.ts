@@ -2726,19 +2726,14 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   const final = "The invented chart choice is saved.";
   const rejectedPrompt = "[messenger-media-fixture] Invalid chart";
   await writeFile(path.join(shell.folders[0], "chart.png"), messengerChart);
-  await shell.stop();
-  for (const suffix of ["", "_EXPLICIT", "_FINAL", "_IMAGES", "_POSTS"])
-    shell.environment[`COD_TEST_MESSENGER${suffix}`] = "1";
-  await shell.configure({
-    codex: {
-      messengerExplicitOnly: true,
-      messengerMedia: {
-        [prompt]: { text: visibleReport, question },
-        [rejectedPrompt]: { text: "![Invalid chart](not-present.png)" },
-      },
+  await shell.startManagedCodex({
+    messengerExplicitOnly: true,
+    installedMessengerStop: true,
+    messengerMedia: {
+      [prompt]: { text: visibleReport, question },
+      [rejectedPrompt]: { text: "![Invalid chart](not-present.png)" },
     },
   });
-  await shell.start();
   const workspace = await shell.create("Invented dashboard");
   await shell.cli(
     "workspace",
@@ -2860,14 +2855,17 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   ).toContainText("Provider failed:");
 
   await shell.stop();
-  delete shell.environment.COD_TEST_MESSENGER_FINAL;
   await shell.start();
-  await expect(transcript(chat)).toContainText(narration);
-  await expect(transcript(chat)).toContainText(afterAnswer);
+  await expect(transcript(chat)).not.toContainText(narration);
+  await expect(transcript(chat)).not.toContainText(afterAnswer);
+  const recovered = await current();
+  expect(recovered.messages.map(({ text }) => text)).toEqual(
+    expect.arrayContaining([narration, afterAnswer]),
+  );
   await expect(transcript(chat)).toContainText(final);
   await expect(card()).toContainText("Your answer — Keep the overview");
-  await expect(reportTool()).toHaveCount(2);
-  expect((await current()).nativeId).toBe(chat.nativeId);
+  await expect(reportTool()).toContainText(/mcp tool call · failed/i);
+  expect(recovered.nativeId).toBe(chat.nativeId);
 });
 
 test("The plugin closes only its target Review, preserves comments and leaves chat and Git alone", async () => {
