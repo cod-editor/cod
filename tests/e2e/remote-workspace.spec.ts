@@ -4881,6 +4881,9 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
     ).toBe(hostPost!.id);
     await desktop.command("Reconnect to Linux workspace");
     await expect(composer()).toHaveValue("");
+    await expect(status()).not.toContainText(
+      "The Linux host did not confirm this message.",
+    );
     await expect(bubble(late)).toHaveCount(1);
     await expect(bubble(late)).toHaveAttribute("data-message-id", hostPost!.id);
     await expect(bubble(late).locator("time")).toHaveAttribute(
@@ -4891,6 +4894,9 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
 
     await linux.cli("conversation", "interrupt", "--id", chat.id);
     await ready();
+    await expect(
+      pane().getByRole("status", { name: "Turn activity" }),
+    ).toHaveCount(0);
     const pairedIdle = "Invented paired idle send";
     await enter(pairedIdle);
     await expect(bubble(pairedIdle)).toHaveCount(1);
