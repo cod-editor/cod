@@ -453,6 +453,10 @@ export class ConversationApplicationService {
   private readonly replays = new Set<ProviderAdapter>();
   private readonly claudeRevisions = new WeakMap<ProviderAdapter, number>();
   private readonly messenger: MessengerBroker;
+  private readonly detachedMediaImports = new Map<
+    string,
+    { owner: string | undefined; result: Promise<boolean> }
+  >();
   constructor(
     private readonly store: ApplicationStateStore,
     private readonly terminals: Pick<
@@ -3413,6 +3417,41 @@ export class ConversationApplicationService {
       conversation.workspaceId === media?.workspaceId &&
       receipt.generation === generation;
     if (!media || !current()) return false;
+    const key = JSON.stringify([
+      conversation.id,
+      generation,
+      receipt.messageId,
+    ]);
+    const pending = this.detachedMediaImports.get(key);
+    if (pending) {
+      const imported = await pending.result;
+      if (imported || pending.owner === expectedOwner)
+        return imported && current();
+      return this.importDetachedMediaFinal(
+        conversation,
+        generation,
+        receipt,
+        expectedOwner,
+      );
+    }
+    const result = this.commitDetachedMediaFinal(
+      conversation,
+      generation,
+      receipt,
+      media,
+      current,
+    ).finally(() => this.detachedMediaImports.delete(key));
+    this.detachedMediaImports.set(key, { owner: expectedOwner, result });
+    return result;
+  }
+
+  private async commitDetachedMediaFinal(
+    conversation: ConversationState,
+    generation: string,
+    receipt: DetachedFinalReceipt,
+    media: NonNullable<DetachedFinalReceipt["media"]>,
+    current: () => boolean,
+  ): Promise<boolean> {
     const saved = () =>
       conversation.messengerMessages?.find(
         ({ id, nativeId, callId, coveredInputId }) =>
@@ -3421,14 +3460,18 @@ export class ConversationApplicationService {
           callId === receipt.callId &&
           coveredInputId === receipt.inputId,
       );
-    const alreadyImported = () =>
-      JSON.stringify(saved()?.images) === JSON.stringify(media.images);
-    if (alreadyImported()) return true;
+    if (JSON.stringify(saved()?.images) === JSON.stringify(media.images))
+      return true;
+    let rollbackCoverage: (() => void) | undefined;
     try {
       const rows = await readDetachedMedia(this.store.directory, receipt);
       if (!current()) return false;
       await this.store.change(
         () => {
+          const turn = conversation.turns?.find(
+            ({ id }) => id === receipt.turnId,
+          );
+          const previousCoverage = turn?.messengerCompletion;
           if (
             !current() ||
             !this.messenger.ledger.importDetachedFinal(
@@ -3441,13 +3484,24 @@ export class ConversationApplicationService {
               "The detached media receipt no longer matches this conversation",
             );
           saved()!.images = media.images;
+          const coverage = turn?.messengerCompletion;
+          if (turn && coverage !== previousCoverage) {
+            // Store rollback preserves live turns, including native events that
+            // arrived during persistence. Only restore this attempted marker.
+            rollbackCoverage = () => {
+              if (turn.messengerCompletion !== coverage) return;
+              if (previousCoverage) turn.messengerCompletion = previousCoverage;
+              else delete turn.messengerCompletion;
+            };
+          }
         },
         { messengerImages: rows },
       );
       await removeDetachedMedia(this.store.directory, receipt);
       return true;
     } catch {
-      return current() && alreadyImported();
+      rollbackCoverage?.();
+      return false;
     }
   }
 

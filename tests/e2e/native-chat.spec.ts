@@ -819,8 +819,12 @@ const messengerChart = Buffer.from(
   "base64",
 );
 
-for (const retainedOwner of [true, false]) {
-  test(`Detached immutable image uses current registered roots and restores after ${retainedOwner ? "desktop reopen" : "owner loss"}`, async ({}, info) => {
+for (const recovery of [
+  "desktop reopen",
+  "owner loss",
+  "a failed image commit",
+]) {
+  test(`Detached immutable image uses current registered roots and restores after ${recovery}`, async ({}, info) => {
     await shell.stop();
     const owner = new LocalProviderOwner(shell.data);
     const scope = shell.folders[0];
@@ -974,9 +978,34 @@ for (const retainedOwner of [true, false]) {
       expect(await events("detached-final-fixture-accepted")).toHaveLength(1);
       expect(state().messengerMessages).toBeUndefined();
       await writeFile(source, "Invented replacement contents");
-      if (!retainedOwner) {
+      if (recovery === "owner loss") {
         await owner.stop();
         await expect.poll(() => localOwnerSockets(shell.data)).toEqual([]);
+      }
+      if (recovery === "a failed image commit") {
+        {
+          using db = openWorkspaceState(shell.data);
+          db.exec(`CREATE TRIGGER reject_test_image BEFORE INSERT ON records
+            WHEN NEW.kind = 'messenger-image' BEGIN
+              SELECT RAISE(ABORT, 'Invented image commit rejection');
+            END;`);
+        }
+        await shell.start();
+        const failed = await inspect();
+        expect(failed.turns?.at(-1)?.outcome).toBe("completed");
+        expect(failed.turns?.at(-1)?.messengerCompletion).toBeUndefined();
+        expect(failed.messengerMessages ?? []).toHaveLength(0);
+        await expect(
+          pane().locator('img[alt="Invented offline chart"]'),
+        ).toHaveCount(0);
+        expect(await readDetachedMedia(shell.data, receipt)).toHaveLength(1);
+        await shell.stop();
+        expect(state().turns?.at(-1)?.messengerCompletion).toBeUndefined();
+        expect(state().messengerMessages ?? []).toHaveLength(0);
+        {
+          using db = openWorkspaceState(shell.data);
+          db.exec("DROP TRIGGER reject_test_image");
+        }
       }
       await shell.start();
       await expect.poll(() => state().messengerMessages?.length).toBe(1);
