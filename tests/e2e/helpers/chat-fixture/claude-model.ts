@@ -91,8 +91,6 @@ export async function loopbackModel(
     const content = blocks(users.at(-1));
     const text = content.map((block) => block.text ?? "").join("");
     turns.push({ text, model: body.model, effort: body.output_config?.effort });
-    if (responseGate && text.split("\n").at(-1) === responseGate.prompt)
-      await responseGate.release;
     const earlierImage = users
       .slice(0, -1)
       .some((message: Parameters<typeof blocks>[0]) =>
@@ -209,6 +207,8 @@ export async function loopbackModel(
         `event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`,
       );
     send("message_start", { message });
+    if (responseGate && text.split("\n").at(-1) === responseGate.prompt)
+      await responseGate.release;
     for (const [index, block] of contentBlocks.entries()) {
       send("content_block_start", {
         index,
