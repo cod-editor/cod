@@ -267,6 +267,37 @@ record("started");
 createInterface({ input: process.stdin }).on("line", (line) =>
   receive(JSON.parse(line)),
 );
+async function publishDetachedMediaFinal(name, turnId) {
+  const id = `invented-media-series-${name}-${turnId}`;
+  try {
+    notify("item/started", {
+      threadId: nativeId,
+      turnId,
+      item: {
+        id,
+        type: "mcpToolCall",
+        server: "cod_messenger",
+        tool: "send_message",
+      },
+    });
+    const final = await messengerCall(nativeId, id, {
+      text:
+        name === "second" && configuration().detachedMediaPlainSecond
+          ? "Invented text-only second final"
+          : `Invented chart ${name}\n\n![Invented ${name} chart](${name}.png)`,
+      final: true,
+    });
+    record("detached-media-series-final", {
+      name,
+      messageId: final.structuredContent.messageId,
+      turnId,
+    });
+  } catch (error) {
+    record("detached-media-series-failed", { name, message: error.message });
+  }
+  complete();
+}
+
 function receive(message, external = false) {
   record("received", { nativeId, message });
   if (!message.method) {
@@ -875,6 +906,22 @@ function receive(message, external = false) {
     }
     reply(message, { turnId: turn.id });
     if (mode !== "silent" && mode !== "absent") {
+      if (configuration().detachedSteerImage) {
+        const finishSteer = async () => {
+          record("detached-steer-image-ready");
+          while (
+            configuration().holdDetachedSteerImage &&
+            active?.turnId === turn.id
+          )
+            await new Promise((resolve) => later(resolve, 20));
+          if (active?.turnId !== turn.id) return;
+          notifyUserItem(item, turn.id);
+          record("detached-steer-image-requesting");
+          await publishDetachedMediaFinal("first", turn.id);
+        };
+        void finishSteer();
+        return;
+      }
       notifyUserItem(item, turn.id);
       if (configuration().steeringReply) {
         const turnId = turn.id;
@@ -1162,42 +1209,16 @@ function receive(message, external = false) {
   if (provider === "codex" && mediaSeries) {
     const [, name] = mediaSeries;
     const turnId = active.turnId;
-    const id = `invented-media-series-${name}-${turnId}`;
     const finish = async () => {
       while (
         configuration().detachedMediaSeries !== name &&
         active?.turnId === turnId
       )
         await new Promise((resolve) => later(resolve, 20));
-      if (active?.turnId !== turnId) return;
-      notify("item/started", {
-        threadId: nativeId,
-        turnId,
-        item: {
-          id,
-          type: "mcpToolCall",
-          server: "cod_messenger",
-          tool: "send_message",
-        },
-      });
-      const final = await messengerCall(nativeId, id, {
-        text:
-          name === "second" && configuration().detachedMediaPlainSecond
-            ? "Invented text-only second final"
-            : `Invented chart ${name}\n\n![Invented ${name} chart](${name}.png)`,
-        final: true,
-      });
-      record("detached-media-series-final", {
-        name,
-        messageId: final.structuredContent.messageId,
-        turnId,
-      });
-      complete();
+      if (active?.turnId === turnId)
+        await publishDetachedMediaFinal(name, turnId);
     };
-    void finish().catch((error) => {
-      record("detached-media-series-failed", { name, message: error.message });
-      complete();
-    });
+    void finish();
     return;
   }
   if (

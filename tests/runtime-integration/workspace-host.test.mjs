@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -7,6 +8,7 @@ import {
   mkdtemp,
   mkdir,
   readFile,
+  readdir,
   readlink,
   rm,
   stat,
@@ -83,6 +85,8 @@ test(
       );
       const revision = path.join(home, ".local/lib/cod-workspace-host/current");
       const firstRelease = await readlink(revision);
+      const build = JSON.parse(await readFile("dist/build-info.json", "utf8"));
+      assert.equal(firstRelease, path.join("versions", build.build.sourceHash));
       const sdk = JSON.parse(
         await readFile(
           path.join(
@@ -124,6 +128,37 @@ test(
       const reopened = await cli("terminal", "inspect", "--id", terminal.id);
       assert.equal(reopened.pid, shellPid);
       assert.equal(reopened.status, "running");
+      const codexProfile = path.join(home, "invented-codex");
+      await mkdir(codexProfile);
+      const preview = await cli(
+        "agent-integration",
+        "inspect",
+        "--provider",
+        "codex",
+        "--profile-path",
+        codexProfile,
+      );
+      const changed = new Map(
+        preview.changes.map(({ path: file, after }) => [
+          path.basename(file),
+          after,
+        ]),
+      );
+      const manifest = JSON.parse(changed.get("manifest.json"));
+      for (const [file, source] of [
+        ["status-hook.mjs", "plugins/cod/hooks/status-hook.mjs"],
+        ["SKILL.md", "plugins/cod/skills/cod/SKILL.md"],
+      ]) {
+        const bytes = await readFile(source, "utf8");
+        assert.equal(changed.get(file), bytes);
+        assert.equal(
+          manifest.hashes[file],
+          createHash("sha256").update(bytes).digest("hex"),
+        );
+      }
+      assert.match(manifest.stopCommand, / messenger-stop-v1$/);
+      assert.match(changed.get("hooks.json"), / messenger-stop-v1/);
+      assert.deepEqual(await readdir(codexProfile), []);
       assert.deepEqual((await readFile(commands, "utf8")).trim().split("\n"), [
         "--user show --property=Version --value",
         "--user show --property=Version --value",

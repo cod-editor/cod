@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  agentIntegrationAssets,
   buildOutputs,
   outputHashes,
   sourceHash,
@@ -50,6 +51,13 @@ async function fixture() {
     "README.md",
   ])
     await writeFile(path.join(repo, name), "invented initial input");
+  for (const asset of agentIntegrationAssets) {
+    await mkdir(path.join(repo, path.dirname(asset)), { recursive: true });
+    await writeFile(
+      path.join(repo, asset),
+      "invented initial integration input",
+    );
+  }
   await writeFile(path.join(repo, ".gitignore"), "dist/\n");
   const commit = async () => {
     await git("add", ".");
@@ -132,6 +140,23 @@ function payload(tip, head = tip) {
     },
   };
 }
+test("Build identity includes the shipped integration asset bytes", async () => {
+  const { repo, close } = await fixture();
+  try {
+    const original = await sourceHash(repo);
+    for (const asset of agentIntegrationAssets) {
+      const file = path.join(repo, asset);
+      const bytes = await readFile(file);
+      await writeFile(file, "invented updated integration input");
+      assert.notEqual(await sourceHash(repo), original);
+      await writeFile(file, bytes);
+      assert.equal(await sourceHash(repo), original);
+    }
+  } finally {
+    await close();
+  }
+});
+
 test("offline status separates source/build/runtime and leaves Git, outputs and private paths untouched", async () => {
   const f = await fixture();
   try {
