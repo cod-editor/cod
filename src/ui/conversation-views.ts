@@ -1671,6 +1671,8 @@ export function createConversationViews({
             text.textContent = existing.textContent;
             retained.set(text, existing);
           } else {
+            // The async image lookup owns the freshly rendered slots.
+            if (existing) retained.set(text, text);
             appendChatReferences(
               text,
               message.text,

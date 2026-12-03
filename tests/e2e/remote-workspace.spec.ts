@@ -5118,6 +5118,10 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
       /image is unavailable/,
     );
     expect((await inspect(sibling.id)).messengerMessages).toBeUndefined();
+    expect(await invoke(image)).toMatchObject({
+      mimeType: "image/png",
+      data: imageBytes,
+    });
     const thumbnail = pane.getByRole("img", { name: "Paired chart" });
     await expect(thumbnail).toHaveAttribute(
       "src",
@@ -5155,6 +5159,14 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     ).rejects.toThrow(/An answer was already saved/);
 
     await unlink(chart);
+    await expect
+      .poll(
+        async () =>
+          (await linux.cli<AppState>("state")).workspaces.find(
+            ({ id }) => id === workspace,
+          )?.chatDrafts?.[chat.paneId]?.text,
+      )
+      .toBe("Keep the unrelated Linux composer draft.");
     await desktop.stop();
     await stop();
     await start();
@@ -5164,12 +5176,16 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     await desktop.start();
     await installWorkspaceRelay(desktop, replyFile);
     await connectWorkspace(desktop, linux.socket, key + ".pub");
-    await expect(form).toContainText(`Your answer — ${answerText}`);
-    await expect(thumbnail).toHaveAttribute(
-      "src",
-      `data:image/png;base64,${imageBytes}`,
+    const reopened = desktop.pane(chat.paneId);
+    await expect(reopened.getByRole("form", { name: title })).toContainText(
+      `Your answer — ${answerText}`,
     );
-    await expect(draft).toHaveValue("Keep the unrelated Linux composer draft.");
+    await expect(
+      reopened.getByRole("img", { name: "Paired chart" }),
+    ).toHaveAttribute("src", `data:image/png;base64,${imageBytes}`);
+    await expect(
+      reopened.getByRole("textbox", { name: "Message", exact: true }),
+    ).toHaveValue("Keep the unrelated Linux composer draft.");
     const recovered = await inspect(chat.id);
     expect(recovered.nativeId).toBe(chat.nativeId);
     expect(recovered.turns?.map((turn) => turn.acceptedInputId)).toEqual([
