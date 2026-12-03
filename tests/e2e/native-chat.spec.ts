@@ -1269,11 +1269,15 @@ test("Managed detached Review feedback binds explicit output to its reserved inp
     );
     const chat = await shell.newChat(workspace, "codex");
     const draft = "Invented unsent draft beside Review";
-    const composer = shell.pane(chat.paneId).getByRole("textbox", {
-      name: "Message",
-      exact: true,
-    });
-    await composer.fill(draft);
+    const composer = () =>
+      shell.pane(chat.paneId).getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+    await composer().fill(draft);
+    const savedDraft = () =>
+      readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId);
+    await expect.poll(savedDraft).toContain(draft);
     const review = await shell.cli<ReviewSummary & { paneId: string }>(
       "review",
       "open-document",
@@ -1309,11 +1313,14 @@ test("Managed detached Review feedback binds explicit output to its reserved inp
     expect(await shell.prompts()).toHaveLength(0);
     expect((await inspect()).turns ?? []).toHaveLength(0);
     await shell.stop();
+    expect(savedDraft()).toContain(draft);
     await configure("trusted");
     await shell.start();
     expect((await submission())?.id).toBe(queued?.id);
     expect((await submission())?.delivery.status).toBe("queued");
     expect(await shell.prompts()).toHaveLength(0);
+    await shell.cli("conversation", "show", "--id", chat.id);
+    await expect(composer()).toHaveValue(draft);
     await shell.cli("review", "show", "--id", review.id);
     await shell
       .pane(review.paneId)
@@ -1349,7 +1356,7 @@ test("Managed detached Review feedback binds explicit output to its reserved inp
     expect(result.turns).toHaveLength(1);
     expect(result.error).toBeUndefined();
     await shell.cli("conversation", "show", "--id", chat.id);
-    await expect(composer).toHaveValue(draft);
+    await expect(composer()).toHaveValue(draft);
   } finally {
     await owner.stop();
   }
