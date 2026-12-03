@@ -1811,7 +1811,35 @@ test("Managed detached image is captured on the first live final", async () => {
       name: "Message",
       exact: true,
     });
-    await composer.fill("[detached-media-series:first]");
+    const prompt = "[detached-media-series:first]";
+    {
+      using db = openWorkspaceState(shell.data);
+      db.exec(`CREATE TRIGGER reject_test_managed_input BEFORE UPDATE ON records
+        WHEN NEW.kind = 'conversation'
+          AND instr(NEW.body, '${prompt}') > 0
+        BEGIN SELECT RAISE(ABORT, 'Invented managed input checkpoint rejection'); END;`);
+    }
+    await composer.fill(prompt);
+    await composer.press(`${modifier}+Enter`);
+    await expect(shell.pane(chat.paneId)).toContainText(
+      "Invented managed input checkpoint rejection",
+    );
+    await expect(composer).toHaveValue(prompt);
+    expect(await shell.prompts()).toHaveLength(0);
+    const rejected = await shell.cli<ConversationState>(
+      "conversation",
+      "inspect",
+      "--id",
+      chat.id,
+    );
+    expect(rejected.turns ?? []).toHaveLength(0);
+    expect(
+      rejected.messages.filter(({ role }) => role === "user"),
+    ).toHaveLength(0);
+    {
+      using db = openWorkspaceState(shell.data);
+      db.exec("DROP TRIGGER reject_test_managed_input");
+    }
     await composer.press(`${modifier}+Enter`);
     await expect
       .poll(async () =>

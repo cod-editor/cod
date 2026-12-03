@@ -588,6 +588,32 @@ export class ConversationApplicationService {
     await adapter.ensureMessengerReady?.();
     this.assertCurrent(conversation);
   }
+  private async checkpointDetachedInput(
+    conversation: ConversationState,
+    turnId: string,
+    messageId: string,
+  ): Promise<void> {
+    try {
+      // The owner reads registered roots from SQLite and requires this exact
+      // unfinished input. Save it before the native call can request an image.
+      await this.store.serialize(() => {
+        this.assertCurrent(conversation);
+        if (this.store.closing) throw new Error("Cod is shutting down");
+        this.store.scheduleConversationCheckpoint(conversation.id);
+        return this.store.persist("conversation");
+      });
+    } catch (error) {
+      conversation.messages = conversation.messages.filter(
+        ({ id }) => id !== messageId,
+      );
+      conversation.turns = conversation.turns?.filter(
+        ({ id }) => id !== turnId,
+      );
+      if (this.turnClocks.get(conversation.id)?.id === turnId)
+        this.turnClocks.delete(conversation.id);
+      throw error;
+    }
+  }
   async sendReserved(
     conversation: ConversationState,
     text: string,
@@ -597,6 +623,9 @@ export class ConversationApplicationService {
     if (this.store.closing) throw new Error("Cod is shutting down");
     const adapter = this.controllers.get(conversation.id);
     if (!adapter) throw new Error("Conversation controller unavailable");
+    const detachedSubmission =
+      adapter instanceof DetachedProviderAdapter &&
+      conversation.provider === "codex";
     const turnId = this.beginTurn(
       conversation,
       messageId,
@@ -609,11 +638,10 @@ export class ConversationApplicationService {
       text,
       order: this.nextOrder(conversation),
     });
-    this.store.notify();
     try {
-      const detachedSubmission =
-        adapter instanceof DetachedProviderAdapter &&
-        conversation.provider === "codex";
+      if (detachedSubmission && adapter.messengerToolStatus === "ready")
+        await this.checkpointDetachedInput(conversation, turnId, messageId);
+      this.store.notify();
       const outcome = detachedSubmission
         ? await adapter.send(text, undefined, undefined, {
             id: messageId,
@@ -2200,6 +2228,14 @@ export class ConversationApplicationService {
         order: post?.order ?? this.nextOrder(conversation),
       };
       conversation.messages.push(userMessage);
+      const managedDetached =
+        detachedCodexInput && adapter.messengerToolStatus === "ready";
+      if (managedDetached)
+        await this.checkpointDetachedInput(
+          conversation,
+          turnId,
+          userMessage.id,
+        );
       conversation.error = undefined;
       conversation.acknowledgedCompletionRevision =
         conversation.completionRevision ?? 0;
@@ -2221,7 +2257,7 @@ export class ConversationApplicationService {
         };
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
-      } else if (showPendingPost || (fromQueue && post)) {
+      } else if (!managedDetached && (showPendingPost || (fromQueue && post))) {
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
       } else {
