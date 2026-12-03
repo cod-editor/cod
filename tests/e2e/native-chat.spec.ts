@@ -4291,9 +4291,7 @@ async function backgroundFixture(
   await rename(destination + ".tmp", destination);
 }
 
-test("Messenger work row uses live calls and keeps counters still when Stop disappears", async ({}, info) => {
-  await shell.stop();
-  await shell.start();
+test("The shared work row keeps counters still when Stop disappears", async ({}, info) => {
   const options = { options: true, reasoningOptions: true };
   await shell.configure({ codex: { ...options, backgroundActivity: true } });
   const workspace = await shell.create("Invented work row");
@@ -4584,16 +4582,17 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
   const row = pane.locator(".composer-actions");
+  const workRow = pane.locator(".chat-work-row");
   const model = row.getByRole("button", { name: "Model", exact: true });
   const effort = row.getByRole("button", {
     name: "Reasoning effort",
     exact: true,
   });
-  const agents = row.getByRole("button", {
+  const agents = workRow.getByRole("button", {
     name: "Agents, 1 running",
     exact: true,
   });
-  const shells = row.getByRole("button", {
+  const shells = workRow.getByRole("button", {
     name: "Shells, 1 running",
     exact: true,
   });
@@ -4661,12 +4660,22 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
     const label = (selector: string) => toolbar.querySelector(selector)!;
     const glyph = (selector: string) =>
       paintedCenter(toolbar.querySelector<SVGGraphicsElement>(selector)!);
+    const workRow = toolbar
+      .closest(".chat-body")!
+      .querySelector(".chat-work-row")!;
     return {
       baselines: {
         provider: baseline(label(":scope > span:first-child")),
         model: baseline(label(".composer-choice-model .ui-button-label")),
         effort: baseline(label(".composer-choice-reasoning .ui-button-label")),
-        agents: baseline(label('[data-focus-key="background:agent"]')),
+      },
+      workBaselines: {
+        working: baseline(
+          workRow.querySelector('[aria-label="Turn activity"]')!,
+        ),
+        agents: baseline(
+          workRow.querySelector('[data-focus-key="background:agent"]')!,
+        ),
       },
       centers: {
         model: glyph(".composer-choice-model svg > path"),
@@ -4703,6 +4712,7 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
     await expect(trigger).toBeFocused();
   }
   expect(spread(measured.baselines)).toBeLessThanOrEqual(0.5);
+  expect(spread(measured.workBaselines)).toBeLessThanOrEqual(0.5);
   expect(spread(measured.centers)).toBeLessThanOrEqual(0.5);
 });
 
@@ -4739,9 +4749,13 @@ test("Codex late background results preserve the parent reply, composer and nati
   await expect(agents).toHaveCSS("color", "rgb(133, 183, 255)");
   const model = pane.getByRole("button", { name: "Model", exact: true });
   await expect(model).toHaveText(modelLabel);
-  const modelBounds = await model.boundingBox();
+  const composerBounds = await pane.locator(".composer").boundingBox();
   const agentsBounds = await agents.boundingBox();
-  expect(Math.abs(modelBounds!.y - agentsBounds!.y)).toBeLessThanOrEqual(1);
+  const shellsBounds = await shells.boundingBox();
+  expect(Math.abs(shellsBounds!.y - agentsBounds!.y)).toBeLessThanOrEqual(1);
+  expect(agentsBounds!.y + agentsBounds!.height).toBeLessThan(
+    composerBounds!.y,
+  );
   await expect(agentList).toBeHidden();
   await agents.focus();
   await agents.press("Enter");
