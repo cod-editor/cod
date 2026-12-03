@@ -1491,7 +1491,8 @@ function receive(message, external = false) {
           notify("item/completed", { threadId: nativeId, turnId, item: tool });
           if (messengerMedia && configuration().messengerExplicitOnly) {
             text("Ordinary provider narration after answering");
-            const first = messengerStop(nativeId, turnId, false);
+            const installed = configuration().installedMessengerStop === true;
+            const first = messengerStop(nativeId, turnId, false, installed);
             record("messenger-stop-decision", {
               decision: first.decision ?? "allow",
             });
@@ -1500,7 +1501,7 @@ function receive(message, external = false) {
                 text: "The invented chart choice is saved.",
                 final: true,
               });
-            const second = messengerStop(nativeId, turnId, true);
+            const second = messengerStop(nativeId, turnId, true, installed);
             record("messenger-stop-decision", {
               decision: second.decision ?? "allow",
             });

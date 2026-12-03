@@ -491,7 +491,7 @@ export class ConversationApplicationService {
     readMessengerWorkspaceImage?: ConstructorParameters<
       typeof MessengerBroker
     >[1],
-    private readonly desktop = false,
+    private readonly runtime?: "desktop" | "workspace-host",
   ) {
     this.messenger = new MessengerBroker(store, readMessengerWorkspaceImage);
   }
@@ -1282,7 +1282,7 @@ export class ConversationApplicationService {
             executable: resolved.executable,
             args: resolved.args,
             commandSocket: defaultSocketPath(),
-            ...(this.desktop &&
+            ...(this.runtime === "desktop" &&
               conversation.provider === "codex" && {
                 managedMessaging: conversation.turns?.some(
                   ({ messengerOutput }) => messengerOutput,
@@ -1313,10 +1313,10 @@ export class ConversationApplicationService {
     let adapter: ProviderAdapter;
     const provider = conversation.provider;
     const directClaudeMessenger =
-      this.desktop && !onEvent && provider === "claude";
+      this.runtime !== undefined && !onEvent && provider === "claude";
     const profilePath = env.CODEX_HOME || path.join(os.homedir(), ".codex");
     const inspectCodex =
-      this.desktop && !onEvent && provider === "codex"
+      this.runtime !== undefined && !onEvent && provider === "codex"
         ? () =>
             inspectManagedCodexMessaging({
               profilePath: path.resolve(profilePath),
