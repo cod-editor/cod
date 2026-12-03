@@ -2043,13 +2043,23 @@ export class ConversationApplicationService {
         throw new Error("A turn is already active for this conversation");
       delete conversation.initialSelection;
       const userMessageId = randomUUID();
+      const canIdentifyCodexInput =
+        conversation.provider === "codex" &&
+        !(adapter instanceof DetachedProviderAdapter);
+      // A settled post may affect replay order only when the conversation owner
+      // can identify its native input independently of the prompt text.
+      const assignPost =
+        !questionId &&
+        (showPendingPost ||
+          canIdentifyCodexInput ||
+          conversation.provider === "claude");
       const post = fromQueue
         ? conversation.queuedMessages?.find(
             ({ id }) => id === request.queuedMessageId,
           )?.post
-        : questionId
-          ? undefined
-          : this.createPost(conversation, userMessageId);
+        : assignPost
+          ? this.createPost(conversation, userMessageId)
+          : undefined;
       const turnId = this.beginTurn(conversation, userMessageId);
       const userMessage: ConversationMessage = {
         id:
@@ -2102,10 +2112,7 @@ export class ConversationApplicationService {
         adapter instanceof DetachedProviderAdapter &&
         conversation.provider === "codex" &&
         process.env[detachedMessengerFixture] === "1";
-      const identifyCodexPost =
-        !!post &&
-        conversation.provider === "codex" &&
-        !(adapter instanceof DetachedProviderAdapter);
+      const identifyCodexPost = !!post && canIdentifyCodexInput;
       const turn = adapter.send(
         text,
         images,

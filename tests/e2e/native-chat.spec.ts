@@ -5794,6 +5794,26 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   expect(await shell.prompts()).toHaveLength(2);
 });
 
+test("Kimi ordinary transcript holds its order around repeated sends", async () => {
+  const workspace = await shell.create("Invented Kimi post replay");
+  const chat = await shell.newChat(workspace, "kimi");
+  const repeated = "Two separate Kimi sends with the same text";
+  const between = "Unique post in the middle";
+  for (const prompt of [repeated, between, repeated]) {
+    await shell.send(chat.id, prompt);
+    await expect.poll(() => status(chat.id)).toBe("ready");
+  }
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  const next = "New Kimi send to force native resume";
+  await shell.send(chat.id, next);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect(
+    transcript(chat).locator(".chat-message.user .message-text"),
+  ).toHaveText([repeated, between, repeated, next]);
+});
+
 test("Ordinary Kimi ACP send visibly queues when the provider cannot steer", async () => {
   const workspace = await shell.create("Kimi steering fixture");
   const chat = await shell.newChat(workspace, "kimi");
