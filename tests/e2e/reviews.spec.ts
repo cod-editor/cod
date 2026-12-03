@@ -838,6 +838,7 @@ async function sendReviewFromKeyboard(review: Opened) {
 }
 
 test("Review preflight failure explains a blocked retry and delivers saved feedback once after recovery", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Missing provider executable");
   const chat = await shell.newChat(workspace, "codex");
   const review = await open(workspace);
