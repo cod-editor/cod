@@ -622,12 +622,15 @@ export class NativeAdapter implements ProviderAdapter {
   }
 
   activeTurnIdentity(): string | undefined {
-    if (
-      this.provider === "codex" &&
-      !this.failure &&
-      !this.closed &&
-      !this.steeringUnavailable
-    )
+    return this.steeringUnavailable ? undefined : this.liveCodexTurnIdentity();
+  }
+
+  unsupportedSteeringTurnIdentity(): string | undefined {
+    return this.steeringUnavailable ? this.liveCodexTurnIdentity() : undefined;
+  }
+
+  private liveCodexTurnIdentity(): string | undefined {
+    if (this.provider === "codex" && !this.failure && !this.closed)
       return this.active?.cancelRequested ? undefined : this.active?.id;
   }
 

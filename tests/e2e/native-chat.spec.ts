@@ -8806,7 +8806,7 @@ for (const mode of [
     expect(await requests("turn/steer")).toHaveLength(1);
   });
 
-test("Ordinary managed Codex keeps an unsupported busy follow-up in the transcript until normal delivery", async ({}, info) => {
+test("Ordinary managed Codex keeps unsupported busy follow-ups in the transcript", async ({}, info) => {
   expect(shell.environment.COD_TEST_MESSENGER_POSTS).toBeUndefined();
   await shell.startManagedCodex({ steering: "unsupported" });
   const workspace = await shell.create("Invented busy Codex task");
@@ -8814,83 +8814,112 @@ test("Ordinary managed Codex keeps an unsupported busy follow-up in the transcri
   const pane = () => shell.pane(chat.paneId);
   const composer = () =>
     pane().getByRole("textbox", { name: "Message", exact: true });
-  const input = "Check a second invented item";
-  const draft = "Keep a third draft through restart";
-  const row = () =>
-    transcript(chat).locator(".chat-message.user").filter({ hasText: input });
+  const inputs = [
+    "Check a second invented item",
+    "Check the third invented item",
+  ];
+  const draft = "Keep a separate unsent draft through restart";
+  const row = (text: string) =>
+    transcript(chat).locator(".chat-message.user").filter({ hasText: text });
   const saved = () =>
     readWorkspaceState(shell.data).conversations.find(
       ({ id }) => id === chat.id,
     )!;
-  const starts = async () =>
-    (await shell.prompts()).filter(
-      ({ message }) => message?.params?.threadId === chat.nativeId,
+  const requests = async (method: string) =>
+    (await shell.records())
+      .filter(
+        ({ message }) =>
+          message?.method === method &&
+          message.params?.threadId === chat.nativeId,
+      )
+      .map(({ message }) => message!.params!);
+  const assertPosts = async (
+    posts: NonNullable<ConversationState["messages"][number]["post"]>[],
+  ) => {
+    for (const [index, post] of posts.entries()) {
+      const bubble = row(inputs[index]);
+      await expect(bubble).toHaveCount(1);
+      await expect(bubble).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble.locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
+    }
+    const ids = await transcript(chat)
+      .locator(".chat-message.user")
+      .evaluateAll((rows) =>
+        rows.map((row) => row.getAttribute("data-message-id")),
+      );
+    expect(ids.filter((id) => posts.some((post) => post.id === id))).toEqual(
+      posts.map(({ id }) => id),
     );
+  };
 
   await shell.send(chat.id, "Check the first invented item [approve]");
   await expect.poll(() => status(chat.id)).toBe("waiting");
-  await composer().fill(input);
-  await composer().press("Enter");
-  await expect(composer()).toHaveValue("");
-  await expect.poll(() => saved().queuedMessages?.[0]?.status).toBe("queued");
-  await expect(row()).toHaveCount(1);
-  const queued = saved().queuedMessages![0];
-  const post = queued.post!;
-  const before = {
-    visiblePosts: await row().count(),
-    separateQueue: await pane().locator(".message-queue").count(),
-    durableTimestamp: Boolean(queued.post?.postedAt),
-    nativeStarts: (await starts()).length,
-  };
-  await info.attach("before-native-admission", {
-    body: JSON.stringify(before),
-    contentType: "application/json",
+  for (const [index, text] of inputs.entries()) {
+    await composer().fill(text);
+    await composer().press("Enter");
+    await expect(composer()).toHaveValue("");
+    await expect
+      .poll(() => saved().queuedMessages?.[index]?.status)
+      .toBe("queued");
+    await expect(row(text)).toHaveCount(1);
+  }
+  const queued = saved().queuedMessages!;
+  expect(queued.map(({ text }) => text)).toEqual(inputs);
+  const posts = queued.map((entry) => {
+    expect(entry.steering).toBeUndefined();
+    expect(entry.presentPost).toBe(true);
+    expect(entry.resumeAfterReconnect).toBeUndefined();
+    expect(entry.post?.id).toBe(entry.id);
+    return entry.post!;
   });
-  expect(queued.text).toBe(input);
-  expect(queued.steering).toBeUndefined();
-  expect(queued.presentPost).toBe(true);
-  expect(queued.id).toBe(post.id);
-  expect(before.nativeStarts).toBe(1);
-  expect(before).toEqual({
-    visiblePosts: 1,
-    separateQueue: 0,
-    durableTimestamp: true,
-    nativeStarts: 1,
-  });
-  await expect(row()).toHaveAttribute("data-message-id", post.id);
-  await expect(row().locator("time")).toHaveAttribute(
-    "datetime",
-    post.postedAt,
-  );
+  await assertPosts(posts);
+  await expect(pane().locator(".message-queue")).toHaveCount(0);
+  expect(await requests("turn/start")).toHaveLength(1);
+  expect(
+    (await requests("turn/steer")).map(
+      ({ clientUserMessageId }) => clientUserMessageId,
+    ),
+  ).toEqual([posts[0].id]);
   await shell.page.screenshot({
     path: info.outputPath("ordinary-codex-busy-post.png"),
   });
 
   await composer().fill(draft);
   await pane().getByRole("button", { name: "Allow once" }).click();
-  await expectHiddenNativeReply(chat, `DONE ${input}`);
+  await expectHiddenNativeReply(chat, `DONE ${inputs[1]}`);
   await expect.poll(() => status(chat.id)).toBe("ready");
-  expect(await starts()).toHaveLength(2);
+  const started = await requests("turn/start");
+  expect(started).toHaveLength(3);
+  expect(
+    started
+      .slice(1)
+      .map(
+        ({ input }) =>
+          (input as Array<{ type: string; text?: string }>).find(
+            ({ type }) => type === "text",
+          )?.text,
+      ),
+  ).toEqual(inputs);
   const delivered = () =>
-    saved().messages.filter(
-      ({ role, text }) => role === "user" && text === input,
-    );
-  expect(delivered()).toHaveLength(1);
-  expect(delivered()[0].post).toEqual(post);
+    saved()
+      .messages.filter(
+        ({ role, text }) => role === "user" && inputs.includes(text),
+      )
+      .map(({ text, post }) => ({ text, post }));
+  const accepted = inputs.map((text, index) => ({ text, post: posts[index] }));
+  expect(delivered()).toEqual(accepted);
   expect(saved().queuedMessages ?? []).toHaveLength(0);
   await shell.stop();
   await shell.start();
   await shell.cli("conversation", "show", "--id", chat.id);
   await expect(composer()).toHaveValue(draft);
-  await expect(row()).toHaveCount(1);
-  await expect(row()).toHaveAttribute("data-message-id", post.id);
-  await expect(row().locator("time")).toHaveAttribute(
-    "datetime",
-    post.postedAt,
-  );
-  expect(delivered()).toHaveLength(1);
-  expect(delivered()[0].post).toEqual(post);
-  expect(await starts()).toHaveLength(2);
+  await assertPosts(posts);
+  expect(delivered()).toEqual(accepted);
+  expect(await requests("turn/start")).toEqual(started);
+  expect(await requests("turn/steer")).toHaveLength(1);
 });
 
 test("Ordinary chat shows settled owner timestamps across restart and keeps pending messages separate", async ({}, info) => {

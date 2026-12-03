@@ -2182,21 +2182,24 @@ export class ConversationApplicationService {
         if ((conversation.queuedMessages?.length ?? 0) >= 100)
           throw new Error("Message queue is full");
 
-        const presentManagedClaudePost =
+        const controller = this.controllers.get(conversation.id);
+        const presentManagedPost =
           trustedUi &&
           !questionId &&
           this.runtime !== undefined &&
-          conversation.provider === "claude" &&
           this.currentTurn(conversation) !== undefined &&
-          this.controllers.get(conversation.id)?.messengerToolStatus ===
-            "ready";
+          controller?.messengerToolStatus === "ready" &&
+          (conversation.provider === "claude" ||
+            (controller instanceof NativeAdapter &&
+              controller.nativeId === conversation.nativeId &&
+              controller.unsupportedSteeringTurnIdentity() !== undefined));
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
-          ...((showPendingPost || presentManagedClaudePost) && {
+          ...((showPendingPost || presentManagedPost) && {
             post: this.createPost(conversation, messageId),
           }),
-          ...(presentManagedClaudePost && { presentPost: true }),
+          ...(presentManagedPost && { presentPost: true }),
           ...(images.length ? { images } : {}),
           ...(skills.length ? { skills } : {}),
           status: "queued",
@@ -2478,10 +2481,11 @@ export class ConversationApplicationService {
     submittedDraftVersion?: string,
     showPendingPost = false,
   ) {
-    const isTargetActive = () =>
+    const isSameTurnOwner = () =>
       this.currentTurn(conversation) === localTurnId &&
-      this.controllers.get(conversation.id) === adapter &&
-      adapter.activeTurnIdentity() === nativeTurnId;
+      this.controllers.get(conversation.id) === adapter;
+    const isTargetActive = () =>
+      isSameTurnOwner() && adapter.activeTurnIdentity() === nativeTurnId;
     if (this.steering.has(conversation.id))
       throw new Error("A follow-up is being prepared for the current turn");
 
@@ -2550,7 +2554,9 @@ export class ConversationApplicationService {
             message.post?.id === message.id &&
             owner?.workspaceId === conversation.workspaceId &&
             owner.nativeId === conversation.nativeId &&
-            isTargetActive();
+            isSameTurnOwner() &&
+            adapter instanceof NativeAdapter &&
+            adapter.unsupportedSteeringTurnIdentity() === nativeTurnId;
           if (!showPendingPost && !managedPost) {
             conversation.queuedMessages = conversation.queuedMessages!.filter(
               (item) => item !== message,
