@@ -1882,7 +1882,7 @@ export class ConversationApplicationService {
     const awaitNativeReceipt =
       conversation.provider === "claude" && !fromQueue && !questionId;
     const submittedDraftVersion =
-      awaitNativeReceipt && typeof request.draftVersion === "string"
+      !fromQueue && !questionId && typeof request.draftVersion === "string"
         ? request.draftVersion
         : undefined;
     const text = typeof request.text === "string" ? request.text : "";
@@ -1918,7 +1918,7 @@ export class ConversationApplicationService {
       throw new Error("Claude Code already saved that prompt.");
     this.assertStableClaudePermissions(conversation.id);
     const directCodexSend = trustedUi && conversation.provider === "codex";
-    const showPost =
+    const showPendingPost =
       trustedUi &&
       !fromQueue &&
       !questionId &&
@@ -1968,7 +1968,8 @@ export class ConversationApplicationService {
           { id: randomUUID(), text, images, skills, status: "sending" },
           request.writer as string | undefined,
           questionId,
-          showPost,
+          submittedDraftVersion,
+          showPendingPost,
         );
         if (steered) return steered;
       }
@@ -1995,7 +1996,9 @@ export class ConversationApplicationService {
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
-          ...(showPost && { post: this.createPost(conversation, messageId) }),
+          ...(showPendingPost && {
+            post: this.createPost(conversation, messageId),
+          }),
           ...(images.length ? { images } : {}),
           ...(skills.length ? { skills } : {}),
           status: "queued",
@@ -2017,14 +2020,14 @@ export class ConversationApplicationService {
     try {
       // Capture the submitted version after pending composer writes and before native startup.
       const draftVersion = !fromQueue
-        ? await this.store.serialize(() =>
-            awaitNativeReceipt
-              ? (submittedDraftVersion ??
-                this.store.workspace(conversation.workspaceId).chatDrafts?.[
-                  conversation.paneId
-                ]?.version ??
-                "")
-              : undefined,
+        ? await this.store.serialize(
+            () =>
+              submittedDraftVersion ??
+              (awaitNativeReceipt
+                ? (this.store.workspace(conversation.workspaceId).chatDrafts?.[
+                    conversation.paneId
+                  ]?.version ?? "")
+                : undefined),
           )
         : undefined;
       const adapter = await this.applyClaudePermissionPreference(
@@ -2044,9 +2047,9 @@ export class ConversationApplicationService {
         ? conversation.queuedMessages?.find(
             ({ id }) => id === request.queuedMessageId,
           )?.post
-        : showPost
-          ? this.createPost(conversation, userMessageId)
-          : undefined;
+        : questionId
+          ? undefined
+          : this.createPost(conversation, userMessageId);
       const turnId = this.beginTurn(conversation, userMessageId);
       conversation.messages.push({
         id:
@@ -2081,7 +2084,7 @@ export class ConversationApplicationService {
         };
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
-      } else if (post) {
+      } else if (showPendingPost || (fromQueue && post)) {
         await this.store.serialize(() => this.store.persist());
         this.assertCurrent(conversation);
       } else {
@@ -2213,18 +2216,13 @@ export class ConversationApplicationService {
     writer?: string,
   ): void {
     const version = message.steering?.draftVersion;
-    if (
-      !version ||
-      this.store.workspace(conversation.workspaceId).chatDrafts?.[
-        conversation.paneId
-      ]?.version !== version
-    )
-      return;
+    if (!version) return;
     this.clearSubmittedDraft(
       conversation,
       message.text,
       message.images ?? [],
       writer,
+      version,
     );
   }
 
@@ -2236,7 +2234,8 @@ export class ConversationApplicationService {
     message: QueuedMessage,
     writer?: string,
     questionId?: string,
-    showPost = false,
+    submittedDraftVersion?: string,
+    showPendingPost = false,
   ) {
     const isTargetActive = () =>
       this.currentTurn(conversation) === localTurnId &&
@@ -2260,12 +2259,14 @@ export class ConversationApplicationService {
           localTurnId,
           draftVersion: questionId
             ? undefined
-            : this.store.workspace(conversation.workspaceId).chatDrafts?.[
+            : (submittedDraftVersion ??
+              this.store.workspace(conversation.workspaceId).chatDrafts?.[
                 conversation.paneId
-              ]?.version,
+              ]?.version),
         };
 
-        if (showPost) message.post = this.createPost(conversation, message.id);
+        if (showPendingPost)
+          message.post = this.createPost(conversation, message.id);
         queue.push(message);
       });
       let status;

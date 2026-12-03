@@ -5632,6 +5632,14 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
   await expect
     .poll(() => textFromInspection(chat.id))
     .toContain("STREAM Original task [hold]");
+  const admitted = await inspectQueuedChat(chat.id);
+  const originalPost = admitted.messages.find(
+    ({ role, text }) => role === "user" && text === "Original task [hold]",
+  );
+  expect(originalPost?.post).toMatchObject({
+    id: admitted.turns?.[0].acceptedInputId,
+    postedAt: expect.any(String),
+  });
   await shell.send(chat.id, "Keep waiting");
   await composer.fill("First live follow-up");
   await composer.press("Enter");

@@ -4772,14 +4772,20 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       COD_SOCKET_PATH: linux.socket,
       COD_TEST_MESSENGER_POSTS: "1",
     });
-    host = spawn(process.execPath, ["dist/workspace-host.cjs", linux.data], {
-      env: linux.environment,
-      stdio: "ignore",
-    });
-    exited = once(host, "exit");
-    await expect
-      .poll(async () => (await linux.raw("capabilities")).code)
-      .toBe(0);
+    const startHost = async () => {
+      const child = spawn(
+        process.execPath,
+        ["dist/workspace-host.cjs", linux.data],
+        { env: linux.environment, stdio: "ignore" },
+      );
+      host = child;
+      exited = once(child, "exit");
+      await expect
+        .poll(async () => (await linux.raw("capabilities")).code)
+        .toBe(0);
+      return child;
+    };
+    const firstHost = await startHost();
     const workspace = (await linux.state()).activeWorkspaceId!;
     await linux.cli(
       "workspace",
@@ -4822,12 +4828,21 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
     await expect(bubble(idle)).toHaveCount(1);
     await expect(composer()).toHaveValue("");
     await ready();
-    expect(
-      (await current()).messages.filter(
-        ({ role, text }) => role === "user" && text === idle,
-      ),
-    ).toHaveLength(1);
-    await linux.send(chat.id, "Keep the invented turn open [hold]");
+    const unpairedPosts = (await current()).messages.filter(
+      ({ role, text }) => role === "user" && text === idle,
+    );
+    expect(unpairedPosts).toHaveLength(1);
+    expect(unpairedPosts[0].post?.id).toBe(unpairedPosts[0].id);
+    await expect(bubble(idle).locator("time")).toHaveAttribute(
+      "datetime",
+      unpairedPosts[0].post!.postedAt,
+    );
+    const cliPrompt = "Keep the invented turn open [hold]";
+    await linux.send(chat.id, cliPrompt);
+    const cliPost = (await current()).messages.find(
+      ({ role, text }) => role === "user" && text === cliPrompt,
+    );
+    expect(cliPost?.post).toMatchObject({ id: cliPost?.id });
     await expect(
       pane().getByRole("status", { name: "Turn activity" }),
     ).toHaveText("Working");
@@ -4914,6 +4929,87 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       "datetime",
       idlePost!.postedAt,
     );
+    await expect(
+      pane().getByRole("status", { name: "Turn activity" }),
+    ).toHaveCount(0);
+
+    const concurrent = "Same text in a newer host draft";
+    const hold = reply + ".hold";
+    const hostDraft = async () =>
+      (await linux.cli<AppState>("state")).workspaces.find(
+        ({ id }) => id === workspace,
+      )?.chatDrafts?.[chat.paneId];
+    await writeFile(hold, "conversation.send");
+    await enter(concurrent);
+    await expect
+      .poll(() =>
+        access(hold + ".seen").then(
+          () => true,
+          () => false,
+        ),
+      )
+      .toBe(true);
+    const original = await hostDraft();
+    expect(original?.text).toBe(concurrent);
+    const otherWriter = "invented-second-writer";
+    const newer = (await invokeCommand(linux.socket, {
+      op: "conversation.composer",
+      workspace,
+      paneId: chat.paneId,
+      text: concurrent,
+      expectedVersion: original?.version,
+      writer: otherWriter,
+    })) as { version: string };
+    expect(newer.version).not.toBe(original?.version);
+    await unlink(hold);
+    await expect(bubble(concurrent)).toHaveCount(1);
+    await ready();
+    expect(await hostDraft()).toMatchObject({
+      text: concurrent,
+      writer: otherWriter,
+      version: newer.version,
+    });
+    await expect(composer()).toHaveValue(concurrent);
+    await expect(
+      pane().getByRole("status", { name: "Turn activity" }),
+    ).toHaveCount(0);
+    const durable = (await current()).messages.find(
+      ({ role, text }) => role === "user" && text === concurrent,
+    )?.post;
+    expect(durable).toBeTruthy();
+    firstHost.kill("SIGTERM");
+    await exited;
+    const selector = desktop.page.getByRole("button", {
+      name: "Overview",
+      exact: true,
+    });
+    await expect(selector).toHaveText(
+      "Invented delivery (invented-linux, disconnected)",
+    );
+    await startHost();
+    await desktop.command("Reconnect to Linux workspace");
+    await expect(selector).toHaveText("Invented delivery (invented-linux)");
+    await expect(composer()).toHaveValue(concurrent);
+    await expect(bubble(concurrent)).toHaveAttribute(
+      "data-message-id",
+      durable!.id,
+    );
+    await expect(bubble(concurrent).locator("time")).toHaveAttribute(
+      "datetime",
+      durable!.postedAt,
+    );
+    await expect.poll(hostDraft).toMatchObject({
+      text: concurrent,
+      writer: otherWriter,
+      version: newer.version,
+    });
+    await composer().press("Enter");
+    await expect(bubble(concurrent)).toHaveCount(2);
+    await expect(composer()).toHaveValue("");
+    await expect.poll(hostDraft).toMatchObject({
+      text: "",
+      clearedFromVersion: newer.version,
+    });
   } finally {
     try {
       await desktop.cleanup();
