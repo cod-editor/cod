@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { WorkspaceApp } from "../workspace-app";
+import { readProtocolRecords, type Provider } from "./protocol-records";
+
+export type { Provider } from "./protocol-records";
 
 export const messengerChart = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
   "base64",
 );
 
-export type Provider = "codex" | "kimi";
 export interface Chat {
   id: string;
   paneId: string;
@@ -21,13 +23,6 @@ export interface Chat {
     id: string;
     options: Array<{ id: string; label: string }>;
   }>;
-}
-export interface ProtocolRecord {
-  event: string;
-  pid?: number;
-  provider: Provider;
-  nativeId?: string;
-  message?: { method?: string; params?: Record<string, unknown> };
 }
 export class ChatApp extends WorkspaceApp {
   recording = "";
@@ -107,11 +102,8 @@ export class ChatApp extends WorkspaceApp {
     await writeFile(temporary, JSON.stringify(value));
     await rename(temporary, file);
   }
-  async records(): Promise<ProtocolRecord[]> {
-    return (await readFile(this.recording, "utf8"))
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+  records() {
+    return readProtocolRecords(this.recording);
   }
   async prompts() {
     return (await this.records()).filter((record) =>
