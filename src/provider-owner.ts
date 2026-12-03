@@ -65,7 +65,10 @@ class OwnedChat {
   }
 
   publish(event: ProviderEvent) {
-    const sequence = ++this.sequence;
+    const sequence = this.sequence + 1;
+    if (event.type === "detached-question")
+      this.messenger!.checkpointQuestion(event.question, sequence);
+    this.sequence = sequence;
     const frame =
       JSON.stringify({
         type: "event",

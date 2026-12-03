@@ -17,7 +17,7 @@ import {
   type LocalOwnerState,
   type OwnerMethod,
 } from "./local-owner-protocol";
-import { readDetachedFinal } from "./detached-messenger";
+import { readDetachedFinal, readDetachedQuestion } from "./detached-messenger";
 import { readDetachedInputReceipt } from "./detached-input-receipt";
 import { ProviderOptionError } from "./option-error";
 import type {
@@ -206,6 +206,10 @@ export class LocalProviderOwner {
 
   readMessengerFinal(id: string, generation: string) {
     return readDetachedFinal(this.profile, id, generation);
+  }
+
+  readMessengerQuestion(id: string, generation: string) {
+    return readDetachedQuestion(this.profile, id, generation);
   }
 
   readInitialInput(id: string, generation: string) {

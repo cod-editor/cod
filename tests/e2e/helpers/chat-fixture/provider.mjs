@@ -903,6 +903,11 @@ function receive(message, external = false) {
         messageId: reply.structuredContent.messageId,
         turnId,
       });
+      while (
+        configuration().holdDetachedQuestionConfirmation &&
+        active?.turnId === turnId
+      )
+        await new Promise((resolve) => later(resolve, 20));
       notify("item/completed", {
         threadId: nativeId,
         turnId,

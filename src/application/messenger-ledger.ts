@@ -11,7 +11,9 @@ import type { ConversationState } from "../types";
 import type {
   DetachedFinalReceipt,
   DetachedQuestion,
+  DetachedQuestionJournal,
 } from "../providers/detached-messenger";
+import type { LocalOwnerCursor } from "../providers/local-owner-protocol";
 import type { ApplicationStateStore } from "./state.ts";
 import type { ImageAttachment } from "../providers/types";
 import type { WorkspaceRow } from "./sqlite-state-rows.ts";
@@ -263,6 +265,48 @@ export class MessengerLedger {
     )
       return false;
     entry.answer.delivery = "delivered";
+    return true;
+  }
+
+  recoverDetachedQuestion(
+    conversation: ConversationState,
+    cursor: LocalOwnerCursor,
+    journal: DetachedQuestionJournal,
+  ): boolean {
+    const { question, answer } = journal;
+    if (
+      question.conversationId !== conversation.id ||
+      question.generation !== cursor.generation ||
+      question.nativeId !== conversation.nativeId
+    )
+      return false;
+    const imported =
+      journal.sequence > cursor.sequence &&
+      this.importDetachedQuestion(conversation, cursor.generation, question);
+    if (
+      !answer ||
+      !["sending", "delivered"].includes(answer.delivery) ||
+      !Number.isFinite(Date.parse(answer.submittedAt))
+    )
+      return imported;
+    const message = conversation.messengerMessages?.find(
+      (candidate) =>
+        candidate.id === question.messageId &&
+        candidate.callId === question.callId &&
+        candidate.turnId === question.turnId &&
+        candidate.nativeId === question.nativeId &&
+        candidate.detachedOwnerGeneration === cursor.generation,
+    );
+    if (!message?.question || message.answer?.delivery === "delivered")
+      return imported;
+    const value = readMessengerAnswer(message.question, answer.value);
+    if (message.answer && !isDeepStrictEqual(message.answer.value, value))
+      return imported;
+    message.answer = {
+      value,
+      submittedAt: message.answer?.submittedAt ?? answer.submittedAt,
+      delivery: answer.delivery === "delivered" ? "delivered" : "uncertain",
+    };
     return true;
   }
 
