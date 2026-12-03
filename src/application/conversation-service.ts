@@ -1222,6 +1222,11 @@ export class ConversationApplicationService {
                 !adapter.nativeId
               )
                 throw new Error("The agent session is no longer active");
+              if (
+                directClaudeMessenger &&
+                adapter.messengerToolStatus !== "ready"
+              )
+                throw new Error("Claude messaging tool is unavailable");
               const turn = conversation.turns?.at(-1);
               const finalCoverage =
                 turn?.acceptedInputId &&

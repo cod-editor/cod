@@ -1899,16 +1899,6 @@ export function createConversationViews({
     currentStatus.className = "conversation-status";
     currentStatus.setAttribute("role", "status");
     currentStatus.setAttribute("aria-label", "Conversation status");
-    const latestTurn = conversation.turns?.at(-1);
-    const missingFinal =
-      latestTurn?.messengerOutput &&
-      latestTurn.outcome === "completed" &&
-      !conversation.messengerMessages?.some(
-        (message) =>
-          message.turnId === latestTurn.id &&
-          message.final &&
-          message.coveredInputId === latestTurn.acceptedInputId,
-      );
     currentStatus.textContent =
       sendErrors.get(conversation.id) ??
       (remote && remoteHost
@@ -1918,11 +1908,9 @@ export function createConversationViews({
         ? `Provider failed${remote ? ` on "${remoteHost?.alias}"` : ""}: ${conversation.error}`
         : conversation.status === "starting"
           ? `Starting ${providerLabel(conversation.provider)}...`
-          : missingFinal
-            ? "The agent finished without sending a final message."
-            : conversation.messengerToolStatus === "unavailable"
-              ? "Claude did not make the Cod messaging tool available."
-              : "");
+          : conversation.messengerToolStatus === "unavailable"
+            ? "Claude did not make the Cod messaging tool available."
+            : "");
     if (conversation.handoffTerminalId)
       currentStatus.textContent =
         "Open in the CLI terminal. Exit the CLI before returning to chat.";

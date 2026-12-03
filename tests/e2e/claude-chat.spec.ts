@@ -61,7 +61,7 @@ async function prepareExplicitClaude(app: WorkspaceApp, endpoint: string) {
   });
 }
 
-test("Ordinary desktop Claude uses Messenger and the native completion hook", async () => {
+test("Ordinary desktop Claude uses Messenger and the native completion hook", async ({}, info) => {
   const app = new ChatApp();
   const reason =
     "Send the conclusion for the latest user message with send_message(final=true).";
@@ -157,6 +157,9 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
       true,
     );
     await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
+    await app.page.screenshot({
+      path: info.outputPath("ordinary-claude-explicit-final.png"),
+    });
     await app.send(chat.id, "Invented request whose final will remain absent");
     await expect
       .poll(
@@ -170,7 +173,14 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
       app
         .pane(chat.paneId)
         .getByRole("status", { name: "Conversation status" }),
-    ).toHaveText("The agent finished without sending a final message.");
+    ).toHaveText("");
+    await expect(app.pane(chat.paneId).getByText(/^Working\b/)).toHaveCount(0);
+    await expect(
+      app.pane(chat.paneId).getByRole("button", { name: "Stop" }),
+    ).toHaveCount(0);
+    await app.page.screenshot({
+      path: info.outputPath("ordinary-claude-absent-final.png"),
+    });
     await app.stop();
     await app.start();
     await app.cli("conversation", "show", "--id", chat.id);
@@ -678,9 +688,20 @@ test("Claude permission Settings apply on the first safe local send", async ({},
       code: "ENOENT",
     });
 
+    const previousTurn = (await chatIn(workspace))?.turns?.at(-1)?.id;
     await send("Run the bypass fixture");
-    await ready();
     await usesMarker("fixture-bypass");
+    await expect
+      .poll(async () => {
+        const conversation = await chatIn(workspace);
+        const turn = conversation?.turns?.at(-1);
+        return (
+          conversation?.status === "ready" &&
+          !!turn?.finishedAt &&
+          turn.id !== previousTurn
+        );
+      })
+      .toBe(true);
     expect((await chatIn(workspace))?.nativeId).toBe(chat.nativeId);
     await expect(button("Deny")).toHaveCount(0);
     await expect(button("Permission mode")).toHaveCount(0);
@@ -2270,6 +2291,9 @@ test("Claude composer shows foreground and background subagent activity exactly 
   const foreground = hold();
   const background = hold();
   const trigger = "Start the invented parallel agents";
+  const foregroundPrompt = "Return FOREGROUND-RESULT";
+  const foregroundConclusion = "An invented child cannot conclude the parent.";
+
   const model = await loopbackModel(
     "Bearer invented-agent-token",
     new Map(),
@@ -2278,7 +2302,7 @@ test("Claude composer shows foreground and background subagent activity exactly 
       children: [
         {
           description: "Invented foreground",
-          prompt: "Return FOREGROUND-RESULT",
+          prompt: foregroundPrompt,
           run_in_background: false,
           release: foreground.promise,
         },
@@ -2291,7 +2315,10 @@ test("Claude composer shows foreground and background subagent activity exactly 
       ],
     },
     undefined,
-    new Map([[followUp, { text: followUpReply, final: true }]]),
+    new Map([
+      [foregroundPrompt, { text: foregroundConclusion, final: true }],
+      [followUp, { text: followUpReply, final: true }],
+    ]),
   );
   try {
     await app.prepare();
@@ -2362,6 +2389,16 @@ test("Claude composer shows foreground and background subagent activity exactly 
 
     foreground.resolve();
     await expect.poll(async () => (await current())?.status).toBe("ready");
+    expect((await current())?.messengerMessages ?? []).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: foregroundConclusion }),
+      ]),
+    );
+    expect(
+      model.messengerAnswers.some((item) =>
+        item.includes("Only the main Claude session can message the user."),
+      ),
+    ).toBe(true);
     await expect(button("Agents, 1 running")).toBeVisible();
     await expect(button("Permission mode")).toHaveCount(0);
     await expect(

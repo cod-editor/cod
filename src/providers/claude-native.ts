@@ -242,6 +242,30 @@ export async function openClaudeSession(
       }),
       ...(options.messengerStop && {
         hooks: {
+          ...(options.directClaudeMessenger && {
+            PreToolUse: [
+              {
+                matcher: `mcp__${messengerServerName}__${messengerToolName}`,
+                hooks: [
+                  async (event) => {
+                    if (
+                      event.hook_event_name !== "PreToolUse" ||
+                      !event.agent_id
+                    )
+                      return {};
+                    return {
+                      hookSpecificOutput: {
+                        hookEventName: "PreToolUse",
+                        permissionDecision: "deny",
+                        permissionDecisionReason:
+                          "Only the main Claude session can message the user.",
+                      },
+                    };
+                  },
+                ],
+              },
+            ],
+          }),
           Stop: [
             {
               hooks: [
