@@ -1213,16 +1213,6 @@ export function createConversationViews({
   type HistoryRequest = { loading: true } | { error: string };
   const historyRequests = new Map<string, HistoryRequest>();
   const earlierThreshold = 100;
-  function explicitMessengerFixture(conversation: ConversationState) {
-    return (
-      window.cod.messengerExplicitFixture &&
-      conversation.provider !== "kimi" &&
-      !conversation.handoffTerminalId &&
-      !conversation.detachedOwner &&
-      !conversation.transfer &&
-      !getState().remoteWorkspace?.ids.includes(conversation.workspaceId)
-    );
-  }
   function presentsPendingPost(message: QueuedMessage): boolean {
     return (
       !!message.post &&
@@ -1239,18 +1229,16 @@ export function createConversationViews({
     );
   }
   function visibleMessagesFor(conversation: ConversationState) {
-    const fixture = explicitMessengerFixture(conversation);
     const explicit = messengerOutputTurns(conversation);
-    const nativeMessages =
-      fixture || explicit.size
-        ? conversation.messages.filter(
-            (message) =>
-              message.role !== "assistant" ||
-              message.interactive ||
-              message.questions?.length ||
-              (!fixture && !explicit.has(message.turnId ?? "")),
-          )
-        : conversation.messages;
+    const nativeMessages = explicit.size
+      ? conversation.messages.filter(
+          (message) =>
+            message.role !== "assistant" ||
+            message.interactive ||
+            message.questions?.length ||
+            !explicit.has(message.turnId ?? ""),
+        )
+      : conversation.messages;
     const pendingPosts = (conversation.queuedMessages ?? []).filter(
       presentsPendingPost,
     );
@@ -1286,10 +1274,8 @@ export function createConversationViews({
   }
   function visibleToolsFor(conversation: ConversationState) {
     const { tools, messengerMessages } = conversation;
-    const fixture = explicitMessengerFixture(conversation);
     const explicit = messengerOutputTurns(conversation);
-    if ((!fixture && !explicit.size) || !messengerMessages?.length)
-      return tools;
+    if (!explicit.size || !messengerMessages?.length) return tools;
     const messages = new Map(
       messengerMessages
         .filter(
@@ -1302,7 +1288,7 @@ export function createConversationViews({
       const details = tool.details as Record<string, unknown> | null;
       if (
         !tool.turnId ||
-        (!fixture && !explicit.has(tool.turnId)) ||
+        !explicit.has(tool.turnId) ||
         tool.phase !== "completed" ||
         details?.status !== "completed" ||
         details.error ||

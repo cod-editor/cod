@@ -28,7 +28,7 @@ const execute = promisify(execFile);
 const pixel =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
 
-async function prepareExplicitClaude(app: WorkspaceApp, endpoint: string) {
+async function prepareOrdinaryClaude(app: WorkspaceApp, endpoint: string) {
   await app.prepare();
   const executable = path.resolve(
     "node_modules",
@@ -45,26 +45,19 @@ async function prepareExplicitClaude(app: WorkspaceApp, endpoint: string) {
     "CLAUDE_CODE_USE_FOUNDRY",
     "ANTHROPIC_API_KEY",
     "COD_CLAUDE_ARGS",
+    "COD_TEST_MESSENGER",
+    "COD_TEST_MESSENGER_FINAL",
+    "COD_TEST_MESSENGER_IMAGES",
+    "COD_TEST_MESSENGER_POSTS",
   ])
     delete app.environment[name];
   Object.assign(app.environment, {
-    COD_TEST_MESSENGER: "1",
-    COD_TEST_MESSENGER_FINAL: "1",
-    COD_TEST_MESSENGER_EXPLICIT: "1",
-    COD_TEST_MESSENGER_IMAGES: "1",
-    COD_TEST_MESSENGER_POSTS: "1",
     COD_CLAUDE_EXECUTABLE: executable,
     CLAUDE_CONFIG_DIR: path.join(app.temporary, "explicit-claude"),
     ANTHROPIC_AUTH_TOKEN: "invented-explicit-token",
     ANTHROPIC_BASE_URL: endpoint,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   });
-}
-
-async function prepareOrdinaryClaude(app: WorkspaceApp, endpoint: string) {
-  await prepareExplicitClaude(app, endpoint);
-  for (const suffix of ["", "_FINAL", "_EXPLICIT", "_IMAGES", "_POSTS"])
-    delete app.environment[`COD_TEST_MESSENGER${suffix}`];
 }
 
 test("Ordinary desktop Claude uses Messenger and the native completion hook", async ({}, info) => {

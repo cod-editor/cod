@@ -9,13 +9,6 @@ import type {
 } from "./types";
 
 const bridge: CodBridge = {
-  messengerExplicitFixture: [
-    "COD_TEST_MESSENGER_EXPLICIT",
-    "COD_TEST_MESSENGER",
-    "COD_TEST_MESSENGER_FINAL",
-    "COD_TEST_MESSENGER_IMAGES",
-    "COD_TEST_MESSENGER_POSTS",
-  ].every((name) => process.env[name] === "1"),
   messengerPostsFixture: process.env.COD_TEST_MESSENGER_POSTS === "1",
   onReleaseUpdate(callback) {
     ipcRenderer.on("cod:release-update", (_event, notice) => callback(notice));
