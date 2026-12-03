@@ -87,11 +87,14 @@ export class ChatApp extends WorkspaceApp {
     const profile = path.join(this.temporary, "invented-managed-codex-profile");
     await mkdir(profile);
     this.environment.CODEX_HOME = profile;
+    await this.configureManagedCodex(options);
+    await this.start();
+    await this.installManagedCodex(profile);
+  }
+  async configureManagedCodex(options: Record<string, unknown> = {}) {
     await this.configure({
       codex: { ...options, managedMessengerTrust: "trusted" },
     });
-    await this.start();
-    await this.installManagedCodex(profile);
   }
   async configure(value: Record<string, unknown>) {
     const file = this.recording + ".config.json";

@@ -3456,10 +3456,12 @@ test("Collapsed tool history does not materialize output until expanded", async 
 });
 
 test("Failed opening cannot leave stale composer handlers when a pane is reused", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Composer recovery");
   const paneId = (await shell.workspace(workspace)).activePaneId;
-  await shell.configure({
-    codex: { initializeDelayMs: 600, initializeError: true },
+  await shell.configureManagedCodex({
+    initializeDelayMs: 600,
+    initializeError: true,
   });
   const failed = shell.raw(
     "conversation",
@@ -3479,7 +3481,7 @@ test("Failed opening cannot leave stale composer handlers when a pane is reused"
       .getByRole("status", { name: "Conversation status", exact: true }),
   ).toContainText("Starting");
   expect((await failed).code).not.toBe(0);
-  await shell.configure({});
+  await shell.configureManagedCodex();
   const chat = await shell.newChat(workspace, "codex");
   expect(chat.paneId).toBe(paneId);
   const composer = shell
@@ -4622,6 +4624,7 @@ async function captureAndCancelQuit(screenshot: string, closeWindow = false) {
 }
 
 test("Quit dialog names active local chats across workspaces and bounds the list", async ({}, info) => {
+  await shell.startManagedCodex();
   const research = await shell.create("Research");
   const operations = await shell.create("Operations");
   await shell.newChat(research, "codex");
@@ -5497,6 +5500,7 @@ for (const interruption of [
   "admission refusal",
 ] as const) {
   test(`Send after image acknowledgment keeps the draft after ${interruption} and allows one explicit retry`, async () => {
+    await shell.startManagedCodex();
     const workspace = await shell.create("Image acknowledgment fixture");
     const chat = await shell.newChat(workspace, "codex");
     const pane = () => shell.pane(chat.paneId);
@@ -5555,6 +5559,7 @@ for (const interruption of [
 }
 
 test("Send after image acknowledgment cannot steer a turn that started during the save", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Image turn identity fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
@@ -5621,6 +5626,7 @@ test("Send after image acknowledgment respects a newer saved draft at admission"
 });
 
 test("Send after image acknowledgment respects a changed tool permission request", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Image permission fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
@@ -6031,6 +6037,7 @@ async function removalMenu(id: string) {
 
 for (const provider of ["codex", "kimi"] as const) {
   test(`Chat removal ${provider}: keyboard action removes workspace membership, undo restores draft and native resume keeps history`, async ({}, info) => {
+    if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`Remove ${provider} task`);
     const chat = await shell.newChat(workspace, provider);
     await shell.send(chat.id, "Invented retained native history");
@@ -6157,6 +6164,7 @@ for (const provider of ["codex", "kimi"] as const) {
 }
 
 test("Chat removal refuses working, waiting and handed-off sessions without stopping their native process", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Removal guards");
   const chat = await shell.newChat(workspace, "codex");
   for (const prompt of [
@@ -6288,6 +6296,7 @@ test("Chat removal preserves unresolved review and interactive-page origins", as
 });
 
 test("Pasted images have stable references at the caret across removal and restart", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Image references");
   const chat = await shell.newChat(workspace, "codex");
   const composer = () =>
