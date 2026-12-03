@@ -218,21 +218,24 @@ export class MessengerLedger {
       !turn
     )
       return false;
-    if (turn.acceptedInputId !== post.inputId) {
-      const nativePrefix = `codex/${post.nativeId}/${post.nativeTurnId}/`;
-      if (
-        !conversation.messages.some(
-          (message) =>
-            message.role === "user" &&
-            message.turnId === turn.id &&
-            ((message.id === post.inputId &&
-              message.nativeMessageId?.startsWith(nativePrefix)) ||
-              (message.post?.id === post.inputId &&
-                message.id.startsWith(nativePrefix))),
-        )
-      )
-        return false;
-    }
+    const nativeSessionPrefix = `codex/${post.nativeId}/`;
+    const nativeTurnPrefix = nativeSessionPrefix + post.nativeTurnId + "/";
+    const inputMessage = conversation.messages.find(
+      (message) =>
+        message.role === "user" &&
+        message.turnId === turn.id &&
+        (message.id === post.inputId || message.post?.id === post.inputId),
+    );
+    const nativeInputId =
+      inputMessage?.nativeMessageId ??
+      (inputMessage?.id.startsWith(nativeSessionPrefix)
+        ? inputMessage.id
+        : undefined);
+    if (
+      (nativeInputId && !nativeInputId.startsWith(nativeTurnPrefix)) ||
+      (turn.acceptedInputId !== post.inputId && !nativeInputId)
+    )
+      return false;
     const input = readMessengerInput({ text: post.text });
     const messages = (conversation.messengerMessages ??= []);
     const previous = messages.find(
@@ -250,13 +253,16 @@ export class MessengerLedger {
       );
     const laterTurns = new Set(turns.slice(turnIndex + 1).map(({ id }) => id));
     let before = Infinity;
-    for (const message of conversation.messages)
+    for (const message of conversation.messages) {
+      if (message.role !== "user" || !message.turnId) continue;
       if (
-        message.role === "user" &&
-        message.turnId &&
-        laterTurns.has(message.turnId)
+        laterTurns.has(message.turnId) ||
+        (message.turnId === turn.id &&
+          inputMessage &&
+          message.order > inputMessage.order)
       )
         before = Math.min(before, message.order);
+    }
     for (const message of messages)
       if (
         message.turnId === turn.id &&

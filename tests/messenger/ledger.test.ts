@@ -429,6 +429,14 @@ test("detached plain posts preserve exact admitted inputs and original turn orde
           },
           {
             role: "user",
+            id: "codex/native-id/native-first-turn/exact-steer-item",
+            turnId: "first-turn",
+            post: { id: "accepted-steer", order: 2, postedAt: at },
+            order: 2,
+            text: "Invented exact steer",
+          },
+          {
+            role: "user",
             id: "later-input",
             turnId: "later-turn",
             order: 3,
@@ -481,7 +489,7 @@ test("detached plain posts preserve exact admitted inputs and original turn orde
         ],
       );
       const [old, recent] = chat.messengerMessages!;
-      assert.ok(old!.order < recent!.order && recent!.order < 3);
+      assert.ok(old!.order < 2 && 2 < recent!.order && recent!.order < 3);
       assert.equal(
         ledger.hasFinal("chat", "first-turn", "accepted-steer"),
         false,

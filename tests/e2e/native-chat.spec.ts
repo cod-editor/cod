@@ -846,6 +846,9 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
       const live = recovery === "live desktop";
       if (!live) await shell.quitWithChoice("Leave Running");
       await expect.poll(() => state()?.detachedOwner?.generation).toBeTruthy();
+      await expect
+        .poll(() => state()?.turns?.at(-1)?.acceptedInputId)
+        .toBeTruthy();
       const before = state();
       const generation = before.detachedOwner!.generation;
       const journal = () =>
