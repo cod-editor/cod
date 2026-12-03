@@ -3138,7 +3138,7 @@ export class ConversationApplicationService {
       const result = { name, namespace, output };
       const active = this.activeTurns.has(id);
       if (
-        this.desktop &&
+        this.runtime === "desktop" &&
         adapter instanceof NativeAdapter &&
         !active &&
         !adapter.activeTurnIdentity()
