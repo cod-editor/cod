@@ -195,7 +195,7 @@ test("Keyboard chat journey starts without a mouse, handles permission and prese
   const app = new ChatApp();
   await prepareKeyboardProfile(app);
   try {
-    await app.start();
+    await app.startManagedCodex();
     const composer = () =>
       app.page.getByRole("textbox", { name: "Message", exact: true });
     await expect(composer()).toBeFocused();
@@ -323,11 +323,14 @@ test("Keyboard chat journey starts without a mouse, handles permission and prese
     await invocations.close();
     await reach(app.page, allow);
     await app.page.keyboard.press("Enter");
-    await expect(
-      app.page.getByText("ALLOWED [approve] keyboard only task", {
-        exact: true,
-      }),
-    ).toBeVisible();
+    const [chat] = (await state(app)).conversations;
+    await expect
+      .poll(async () => (await app.inspect(chat.id)).status)
+      .toBe("ready");
+    expect(
+      (await app.inspect(chat.id)).messages.map(({ text }) => text),
+    ).toContain("ALLOWED [approve] keyboard only task");
+    await expect(allow).toBeHidden();
     await reach(app.page, composer());
     await app.page.keyboard.type("next draft remains intact");
     await app.page.keyboard.press("Home");
@@ -1680,7 +1683,7 @@ test("A long review supports keyboard range comments and submission without tabb
         (_, i) => `Invented review line ${i + 1}`,
       ).join("\n"),
     );
-    await app.start();
+    await app.startManagedCodex();
     const workspace = await app.create("Keyboard review");
     await app.cli(
       "workspace",

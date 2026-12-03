@@ -541,6 +541,7 @@ test("Opening a registered file reuses its native form and refreshes only on req
 });
 
 test("Registered local form binds its real isolated view to one origin conversation", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Artifact response task");
   const origin = await shell.newChat(workspace, "codex");
   const decoy = await shell.newChat(workspace, "kimi");

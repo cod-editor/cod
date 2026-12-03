@@ -440,6 +440,7 @@ test("Filter closed workspaces in Overview and reopen the selected older workspa
 });
 
 test("A closed workspace with a terminal requires confirmation to start fresh shells", async () => {
+  await shell.startManagedCodex();
   const state = () => shell.cli<AppState>("state");
   const workspace = await shell.create("Terminal archive");
   const terminal = await shell.cli<{ id: string; paneId: string }>(
@@ -689,6 +690,7 @@ test("Commands and Overview expose conversation management with exact targets", 
 });
 
 test("Commands shares busy and queued-message guards with conversation context actions", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Command availability");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Hold command fixture [hold]");
