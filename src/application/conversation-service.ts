@@ -16,7 +16,7 @@ import { parseProviderCommand } from "../provider-commands";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
-import { readManagedCodexStop } from "../agent-plugin";
+import { inspectManagedCodexMessaging } from "../agent-plugin";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NativeAdapter } from "../providers/adapter";
 import { ClaudeAdapter } from "../providers/claude-adapter";
@@ -1220,7 +1220,7 @@ export class ConversationApplicationService {
         return adapter;
       }
     }
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       ...process.env,
       COD_CONVERSATION_ID: conversation.id,
       COD_WORKSPACE_ID: conversation.workspaceId,
@@ -1233,19 +1233,26 @@ export class ConversationApplicationService {
     const provider = conversation.provider;
     const directClaudeMessenger =
       this.desktop && !onEvent && provider === "claude";
-    const directCodexMessenger =
-      this.desktop &&
-      !onEvent &&
-      provider === "codex" &&
-      process.env.COD_TEST_MANAGED_CODEX_MESSENGER === "1";
-    const directMessenger = directClaudeMessenger || directCodexMessenger;
+    const profilePath = env.CODEX_HOME || path.join(os.homedir(), ".codex");
+    const inspectCodex =
+      this.desktop && !onEvent && provider === "codex"
+        ? () =>
+            inspectManagedCodexMessaging({
+              profilePath: path.resolve(profilePath),
+            })
+        : undefined;
+    const inspectDirectCodex =
+      inspectCodex &&
+      ((await inspectCodex()).managed ||
+        conversation.turns?.some(({ messengerOutput }) => messengerOutput))
+        ? inspectCodex
+        : undefined;
+    const directMessenger = directClaudeMessenger || !!inspectDirectCodex;
     const checkMessengerCompletion =
       directMessenger || process.env.COD_TEST_MESSENGER_FINAL === "1";
     const messengerMcp =
-      directMessenger ||
-      (!onEvent &&
-        process.env.COD_TEST_MESSENGER === "1" &&
-        provider !== "kimi")
+      provider !== "kimi" &&
+      (directMessenger || (!onEvent && process.env.COD_TEST_MESSENGER === "1"))
         ? this.messengerConfig(
             conversation.id,
             () => {
@@ -1286,13 +1293,8 @@ export class ConversationApplicationService {
           : resolved.args,
       messengerMcp,
       directClaudeMessenger,
-      ...(directCodexMessenger && {
-        readCodexStop: () =>
-          readManagedCodexStop({
-            profilePath: path.resolve(
-              process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
-            ),
-          }),
+      ...(inspectDirectCodex && {
+        readCodexStop: async () => (await inspectDirectCodex()).stop,
       }),
       ...(messengerMcp &&
         provider === "claude" &&

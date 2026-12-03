@@ -33,6 +33,7 @@ import {
   readFile,
   rename,
   symlink,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -74,14 +75,31 @@ const status = (id: string) => shell.inspect(id).then((chat) => chat.status);
 const text = (chat: Pick<Chat, "messages">) =>
   chat.messages.map((message) => message.text).join("\n");
 
+async function installManagedTestCodex(profile: string) {
+  await shell.page.evaluate(async (profilePath) => {
+    const preview = (await window.cod.invoke({
+      op: "agent-integration.inspect",
+      provider: "codex",
+      profilePath,
+    })) as { previewHash: string };
+    await window.cod.invoke({
+      op: "agent-integration.install",
+      provider: "codex",
+      profilePath,
+      expectedPreviewHash: preview.previewHash,
+    });
+  }, profile);
+}
+
 test("Managed Codex Messenger requires the owned native Stop before admitting a draft", async () => {
   await shell.stop();
   const profile = path.join(shell.temporary, "managed-codex-profile");
   await mkdir(profile);
   shell.environment.CODEX_HOME = profile;
-  shell.environment.COD_TEST_MANAGED_CODEX_MESSENGER = "1";
   const draft = "[messenger-media-fixture] Invented pending managed reply";
   const final = "The invented managed response is saved.";
+  const oldPrompt = "An invented saved ordinary reply";
+  const failedDraft = "Keep this draft when the installed receipt is removed";
   const configure = (trust: "untrusted" | "trusted") =>
     shell.configure({
       codex: {
@@ -100,138 +118,205 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   const state = () =>
     shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
   const submit = () => composer().press(`${modifier}+Enter`);
-  await composer().fill(draft);
-  await submit();
-  await expect(pane()).toContainText(
-    "Review the managed Codex integration to make the messaging Stop hook available.",
-  );
-  expect((await state()).turns ?? []).toHaveLength(0);
-  expect(await shell.prompts()).toHaveLength(0);
+  await shell.send(chat.id, oldPrompt);
+  await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
+  await expect.poll(async () => (await state()).status).toBe("ready");
+  await installManagedTestCodex(profile);
+  await shell.stop();
+  await shell.start();
+  await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
+  const previous = await shell.prompts();
+  expect(previous).toHaveLength(1);
 
-  await shell.page.evaluate(async (profilePath) => {
-    const preview = (await window.cod.invoke({
-      op: "agent-integration.inspect",
-      provider: "codex",
-      profilePath,
-    })) as { previewHash: string };
-    await window.cod.invoke({
-      op: "agent-integration.install",
-      provider: "codex",
-      profilePath,
-      expectedPreviewHash: preview.previewHash,
-    });
-  }, profile);
+  await composer().fill(draft);
   await submit();
   await expect(pane()).toContainText(
     "Review and trust the Cod messaging Stop hook in Codex.",
   );
   await expect(composer()).toHaveValue(draft);
-  expect((await state()).turns ?? []).toHaveLength(0);
-  expect(await shell.prompts()).toHaveLength(0);
+  expect((await state()).turns).toHaveLength(1);
+  expect(await shell.prompts()).toHaveLength(1);
+
+  const runner = path.join(profile, "cod-integration/status-hook.mjs");
+  const bytes = await readFile(runner);
+  await writeFile(
+    runner,
+    Buffer.concat([bytes, Buffer.from("\n// Invented changed runner\n")]),
+  );
+  await submit();
+  await expect(pane()).toContainText(
+    "Review the managed Codex integration to make the messaging Stop hook available.",
+  );
+  await expect(composer()).toHaveValue(draft);
+  expect(await shell.prompts()).toHaveLength(1);
+  await writeFile(runner, bytes);
 
   await shell.stop();
   await configure("trusted");
   await shell.start();
   await expect(composer()).toHaveValue(draft);
   expect((await state()).nativeId).toBe(chat.nativeId);
-  expect(await shell.prompts()).toHaveLength(0);
+  expect(await shell.prompts()).toHaveLength(1);
   await submit();
   await expect(transcript(chat)).toContainText(final);
+  await expect(transcript(chat)).toContainText(`DONE ${oldPrompt}`);
   await expect(transcript(chat)).not.toContainText(
     "Ordinary assistant output still visible",
   );
   await expect.poll(async () => (await state()).status).toBe("ready");
   await expect(composer()).toHaveValue("");
   const saved = await state();
-  expect(saved.messages.filter(({ role }) => role === "user")).toHaveLength(1);
+  expect(
+    saved.messages
+      .filter(({ role }) => role === "user")
+      .map(({ text }) => text),
+  ).toEqual([oldPrompt, draft]);
   expect(saved.turns?.at(-1)?.messengerOutput).toBe(true);
   expect(saved.turns?.at(-1)?.messengerCompletion?.state).toBe("covered");
   expect(saved.messengerMessages?.[0]?.coveredInputId).toBe(
     saved.turns?.at(-1)?.acceptedInputId,
   );
   const prompts = await shell.prompts();
-  expect(prompts).toHaveLength(1);
-  expect(prompts[0].message?.params?.additionalContext).toMatchObject({
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1].message?.params?.additionalContext).toMatchObject({
     "cod-messenger": {
       kind: "application",
       value: expect.stringContaining("user-visible replies"),
     },
   });
-});
 
-test("Codex completion hook requires a new final after a native steer", async () => {
+  await shell.send(chat.id, "[approve] Invented managed permission");
+  const deny = pane().getByRole("button", { name: "Deny", exact: true });
+  await expect(deny).toBeVisible();
+  expect((await state()).pendingPermissions).toHaveLength(1);
+  await deny.click();
+  await expect.poll(async () => (await state()).status).toBe("ready");
+  expect((await state()).pendingPermissions).toHaveLength(0);
+  await expect(transcript(chat)).not.toContainText("DENIED [approve]");
+
   await shell.stop();
-  shell.environment.COD_TEST_MESSENGER = "1";
-  shell.environment.COD_TEST_MESSENGER_FINAL = "1";
+  await unlink(path.join(profile, "cod-integration/manifest.json"));
   await shell.start();
-  const workspace = await shell.create("Codex final coverage");
-  const chat = await shell.newChat(workspace, "codex");
-  const current = async () =>
-    (await shell.cli<AppState>("state")).conversations.find(
-      ({ id }) => id === chat.id,
-    )!;
-  await shell.send(
-    chat.id,
-    "[messenger-final-then-steer] Initial invented request",
+  await expect(transcript(chat)).toContainText(final);
+  await composer().fill(failedDraft);
+  await submit();
+  await expect(pane()).toContainText(
+    "Review the managed Codex integration to make the messaging Stop hook available.",
   );
-  await expect(transcript(chat)).toContainText("Initial result");
-  const initial = (await current()).messengerMessages?.[0]?.coveredInputId;
-  expect(initial).toBeTruthy();
-  const composer = shell
-    .pane(chat.paneId)
-    .getByRole("textbox", { name: "Message", exact: true });
-  await composer.fill("Invented follow-up reached the active provider");
-  await composer.press("Enter");
-  await expect(transcript(chat)).toContainText(
-    "Invented follow-up reached the active provider",
-  );
-  await expect
-    .poll(async () => {
-      const input = (await current()).turns?.at(-1)?.acceptedInputId;
-      return !!input && input !== initial;
-    })
-    .toBe(true);
-  await shell.configure({ codex: { completeMessengerAfterSteer: true } });
-  await expect.poll(() => status(chat.id)).toBe("ready");
-  const finished = await current();
-  const turn = finished.turns?.at(-1);
-  expect(
-    finished.messengerMessages?.map(({ coveredInputId }) => coveredInputId),
-  ).toEqual([initial, turn?.acceptedInputId]);
-  expect(turn?.messengerCompletion).toEqual({
-    inputId: turn?.acceptedInputId,
-    state: "covered",
-  });
-  expect(
-    (await shell.records()).filter(
-      ({ event }) => event === "messenger-stop-decision",
-    ),
-  ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
-  await expect(transcript(chat)).toContainText(
-    "Ordinary assistant output still visible",
-  );
-  await expect(transcript(chat)).not.toContainText(
-    "Send the conclusion for the latest user message",
-  );
-
-  await shell.configure({
-    codex: { completeMessengerAfterSteer: true, holdMessengerAfterFinal: true },
-  });
-  await shell.send(
-    chat.id,
-    "[messenger-final-then-steer] Invented request that will be interrupted",
-  );
-  await expect
-    .poll(
-      async () => (await current()).turns?.at(-1)?.messengerCompletion?.state,
-    )
-    .toBe("covered");
-  await shell.cli("conversation", "interrupt", "--id", chat.id);
-  await expect.poll(() => status(chat.id)).toBe("ready");
-  const interrupted = (await current()).turns?.at(-1);
-  expect(interrupted?.outcome).toBe("cancelled");
-  expect(interrupted?.messengerCompletion).toBeUndefined();
+  await expect(composer()).toHaveValue(failedDraft);
+  expect((await state()).nativeId).toBe(chat.nativeId);
+  expect(await shell.prompts()).toHaveLength(3);
 });
+
+for (const managed of [false, true]) {
+  const title = managed
+    ? "Managed Codex Messenger requires a new final after a native steer"
+    : "Codex completion hook requires a new final after a native steer";
+  test(title, async () => {
+    await shell.stop();
+    const profile = path.join(shell.temporary, "managed-steer-profile");
+    const configure = (options = {}) =>
+      shell.configure({
+        codex: {
+          ...(managed && { managedMessengerTrust: "trusted" }),
+          ...options,
+        },
+      });
+    if (managed) {
+      await mkdir(profile);
+      shell.environment.CODEX_HOME = profile;
+      await configure();
+    } else {
+      shell.environment.COD_TEST_MESSENGER = "1";
+      shell.environment.COD_TEST_MESSENGER_FINAL = "1";
+    }
+    await shell.start();
+    if (managed) await installManagedTestCodex(profile);
+    const workspace = await shell.create("Codex final coverage");
+    const chat = await shell.newChat(workspace, "codex");
+    const current = async () =>
+      (await shell.cli<AppState>("state")).conversations.find(
+        ({ id }) => id === chat.id,
+      )!;
+    await shell.send(
+      chat.id,
+      "[messenger-final-then-steer] Initial invented request",
+    );
+    await expect(transcript(chat)).toContainText("Initial result");
+    const initial = (await current()).messengerMessages?.[0]?.coveredInputId;
+    expect(initial).toBeTruthy();
+    const composer = shell
+      .pane(chat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("Invented follow-up reached the active provider");
+    await composer.press("Enter");
+    await expect(transcript(chat)).toContainText(
+      "Invented follow-up reached the active provider",
+    );
+    await expect
+      .poll(async () => {
+        const input = (await current()).turns?.at(-1)?.acceptedInputId;
+        return !!input && input !== initial;
+      })
+      .toBe(true);
+    await configure({ completeMessengerAfterSteer: true });
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    const finished = await current();
+    const turn = finished.turns?.at(-1);
+    expect(
+      finished.messengerMessages?.map(({ coveredInputId }) => coveredInputId),
+    ).toEqual([initial, turn?.acceptedInputId]);
+    expect(turn?.messengerCompletion).toEqual({
+      inputId: turn?.acceptedInputId,
+      state: "covered",
+    });
+    expect(
+      (await shell.records()).filter(
+        ({ event }) => event === "messenger-stop-decision",
+      ),
+    ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
+    if (managed) {
+      await expect(transcript(chat)).not.toContainText(
+        "Ordinary assistant output still visible",
+      );
+      const providerSteer = (await shell.records()).find(
+        ({ message }) => message?.method === "turn/steer",
+      );
+      expect(providerSteer?.message?.params?.additionalContext).toMatchObject({
+        "cod-messenger": {
+          kind: "application",
+          value: expect.stringContaining("user-visible replies"),
+        },
+      });
+    } else {
+      await expect(transcript(chat)).toContainText(
+        "Ordinary assistant output still visible",
+      );
+    }
+    await expect(transcript(chat)).not.toContainText(
+      "Send the conclusion for the latest user message",
+    );
+
+    await configure({
+      completeMessengerAfterSteer: true,
+      holdMessengerAfterFinal: true,
+    });
+    await shell.send(
+      chat.id,
+      "[messenger-final-then-steer] Invented request that will be interrupted",
+    );
+    await expect
+      .poll(
+        async () => (await current()).turns?.at(-1)?.messengerCompletion?.state,
+      )
+      .toBe("covered");
+    await shell.cli("conversation", "interrupt", "--id", chat.id);
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    const interrupted = (await current()).turns?.at(-1);
+    expect(interrupted?.outcome).toBe("cancelled");
+    expect(interrupted?.messengerCompletion).toBeUndefined();
+  });
+}
 
 for (const replaceOwner of [false, true]) {
   test(`Detached Messenger imports one final for the late input after ${replaceOwner ? "owner replacement" : "desktop reopen"}`, async () => {

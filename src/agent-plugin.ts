@@ -276,10 +276,13 @@ function editLinkedHooks(
   return result;
 }
 
-export async function readManagedCodexStop(
+export async function inspectManagedCodexMessaging(
   options: Pick<IntegrationOptions, "profilePath" | "bundleRoot" | "nodePath">,
-): Promise<{ sourcePath: string; command: string } | undefined> {
-  if (!path.isAbsolute(options.profilePath)) return;
+): Promise<{
+  managed: boolean;
+  stop?: { sourcePath: string; command: string };
+}> {
+  if (!path.isAbsolute(options.profilePath)) return { managed: false };
   const profile = path.resolve(options.profilePath);
   const directory = path.join(profile, "cod-integration");
   const runnerPath = path.join(directory, "status-hook.mjs");
@@ -290,24 +293,34 @@ export async function readManagedCodexStop(
     runnerPath,
   );
   const stop = managedStopCommand(command);
+  let managed = false;
   try {
     await safeAncestors(directory);
-    const [manifestText, installedRunner, bundledRunner] = await Promise.all([
-      read(path.join(directory, "manifest.json")),
+    const manifest: Manifest | null = JSON.parse(
+      (await read(path.join(directory, "manifest.json"))) ?? "null",
+    );
+    managed =
+      typeof manifest?.stopCommand === "string" &&
+      manifest.stopCommand.endsWith(" messenger-stop-v1");
+    if (!managed) return { managed };
+    const [installedRunner, bundledRunner] = await Promise.all([
       read(runnerPath),
       readFile(path.join(root, "plugins/cod/hooks/status-hook.mjs"), "utf8"),
     ]);
-    if (!manifestText || installedRunner !== bundledRunner) return;
-    const manifest: Manifest = JSON.parse(manifestText);
     if (
+      installedRunner === bundledRunner &&
       manifest?.command === command &&
       manifest.stopCommand === stop &&
       manifest.hashes?.["status-hook.mjs"] === hash(bundledRunner)
     )
-      return { sourcePath: path.join(profile, "hooks.json"), command: stop };
+      return {
+        managed,
+        stop: { sourcePath: path.join(profile, "hooks.json"), command: stop },
+      };
   } catch {
     // Managed files that are missing, malformed, or substituted are not usable.
   }
+  return { managed };
 }
 
 export async function inspectIntegration(
