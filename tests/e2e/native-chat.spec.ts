@@ -451,7 +451,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
     "Review and trust the Cod messaging Stop hook in Codex.",
   );
   await expect(composer()).toHaveValue(draft);
-  expect((await state()).turns).toHaveLength(1);
+  expect((await state()).turns ?? []).toHaveLength(0);
   expect(await shell.prompts()).toHaveLength(0);
   const review = pane().getByRole("button", {
     name: "Review integration",
@@ -548,7 +548,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   );
   await expect(composer()).toHaveValue(failedDraft);
   expect((await state()).nativeId).toBe(chat.nativeId);
-  expect(await shell.prompts()).toHaveLength(3);
+  expect(await shell.prompts()).toHaveLength(2);
 });
 
 for (const managed of [false, true]) {
@@ -5669,13 +5669,31 @@ test("Send after image acknowledgment respects a changed tool permission request
 
 for (const detached of [false, true]) {
   test(`Chat Codex large pasted images survive native echoes in ${detached ? "detached" : "direct"} chat`, async () => {
-    await shell.configure({
-      codex: {
-        echoUserInput: true,
-        steeringReply: true,
-        finishSteeringReply: true,
-      },
-    });
+    const configure = (completeMessengerAfterSteer = false) =>
+      shell.configure({
+        codex: {
+          echoUserInput: true,
+          ...(detached
+            ? { steeringReply: true, finishSteeringReply: true }
+            : {
+                managedMessengerTrust: "trusted",
+                completeMessengerAfterSteer,
+              }),
+        },
+      });
+    if (detached) await configure();
+    else {
+      await shell.stop();
+      const profile = path.join(
+        shell.temporary,
+        "invented-image-paste-profile",
+      );
+      await mkdir(profile);
+      shell.environment.CODEX_HOME = profile;
+      await configure();
+      await shell.start();
+      await installManagedTestCodex(profile);
+    }
     const owner = new LocalProviderOwner(shell.data);
     try {
       if (detached)
@@ -5711,11 +5729,29 @@ for (const detached of [false, true]) {
         }
         await expect(composer).toHaveValue("");
       };
-      await paste("First image [hold]");
-      await expect(transcript(chat)).toContainText("STREAM First image");
-      await paste("Live image");
+      const firstPrompt = detached
+        ? "First image [hold]"
+        : "[messenger-final-then-steer] First image";
+      await paste(firstPrompt);
       await expect(transcript(chat)).toContainText(
-        "Export verified. The file is ready.",
+        detached ? "STREAM First image" : "Initial result",
+      );
+      await paste("Live image");
+      if (!detached) {
+        await expect
+          .poll(
+            async () =>
+              (await inspectQueuedChat(chat.id)).messages.filter(
+                ({ role }) => role === "user",
+              ).length,
+          )
+          .toBe(2);
+        await configure(true);
+      }
+      await expect(transcript(chat)).toContainText(
+        detached
+          ? "Export verified. The file is ready."
+          : "Result covering the follow-up",
       );
       await expect.poll(() => status(chat.id)).toBe("ready");
       const saved = await inspectQueuedChat(chat.id);
@@ -5728,9 +5764,19 @@ for (const detached of [false, true]) {
             images: message.images?.length,
           })),
       ).toEqual([
-        { text: "First image [hold][Image 1]", images: 1 },
+        { text: `${firstPrompt}[Image 1]`, images: 1 },
         { text: "Live image[Image 1]", images: 1 },
       ]);
+      if (!detached) {
+        const turn = saved.turns?.at(-1);
+        expect(turn?.messengerCompletion).toEqual({
+          inputId: turn?.acceptedInputId,
+          state: "covered",
+        });
+        await expect(transcript(chat)).not.toContainText(
+          "Ordinary assistant output still visible",
+        );
+      }
       expect(
         (await shell.records())
           .filter((record) =>
