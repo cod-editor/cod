@@ -573,7 +573,8 @@ export class ConversationApplicationService {
     this.scheduleQueue(id);
   }
   async ensureReady(conversation: ConversationState): Promise<void> {
-    await this.ensureController(conversation);
+    const adapter = await this.ensureController(conversation);
+    if (adapter instanceof ClaudeAdapter) await adapter.ensureMessengerReady();
     this.assertCurrent(conversation);
   }
   async sendReserved(
@@ -585,7 +586,11 @@ export class ConversationApplicationService {
     if (this.store.closing) throw new Error("Cod is shutting down");
     const adapter = this.controllers.get(conversation.id);
     if (!adapter) throw new Error("Conversation controller unavailable");
-    const turnId = this.beginTurn(conversation, messageId);
+    const turnId = this.beginTurn(
+      conversation,
+      messageId,
+      adapter.messengerToolStatus === "ready",
+    );
     conversation.messages.push({
       id: messageId,
       turnId,
@@ -2093,6 +2098,8 @@ export class ConversationApplicationService {
         await this.ensureController(conversation),
         trustedUi && !fromQueue && !questionId,
       );
+      if (adapter instanceof ClaudeAdapter)
+        await adapter.ensureMessengerReady();
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
       if (fromQueue && conversation.pendingPermissions.length)

@@ -61,6 +61,12 @@ async function prepareExplicitClaude(app: WorkspaceApp, endpoint: string) {
   });
 }
 
+async function prepareOrdinaryClaude(app: WorkspaceApp, endpoint: string) {
+  await prepareExplicitClaude(app, endpoint);
+  for (const suffix of ["", "_FINAL", "_EXPLICIT", "_IMAGES", "_POSTS"])
+    delete app.environment[`COD_TEST_MESSENGER${suffix}`];
+}
+
 test("Ordinary desktop Claude uses Messenger and the native completion hook", async ({}, info) => {
   const app = new ChatApp();
   const reason =
@@ -81,9 +87,7 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
     ]),
   );
   try {
-    await prepareExplicitClaude(app, model.endpoint);
-    for (const suffix of ["", "_FINAL", "_EXPLICIT", "_IMAGES", "_POSTS"])
-      delete app.environment[`COD_TEST_MESSENGER${suffix}`];
+    await prepareOrdinaryClaude(app, model.endpoint);
     await writeFile(
       path.join(app.folders[0], "chart.png"),
       Buffer.from(pixel, "base64"),
@@ -173,7 +177,7 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
       app
         .pane(chat.paneId)
         .getByRole("status", { name: "Conversation status" }),
-    ).toHaveText("");
+    ).toHaveCount(0);
     await expect(app.pane(chat.paneId).getByText(/^Working\b/)).toHaveCount(0);
     await expect(
       app.pane(chat.paneId).getByRole("button", { name: "Stop" }),
@@ -197,6 +201,87 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
     );
     await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
     await expect(app.pane(chat.paneId)).toContainText(followUpReply);
+  } finally {
+    await app.cleanup();
+    await model.close();
+  }
+});
+
+test("Ordinary Claude retains an unavailable Messenger draft for one retry", async () => {
+  const app = new ChatApp();
+  const draft = "An invented message to send when Cod messaging reconnects";
+  const reply = "The invented saved draft arrived once.";
+  const model = await loopbackModel(
+    "Bearer invented-explicit-token",
+    new Map(),
+    undefined,
+    undefined,
+    new Map([[draft, { text: reply, final: true }]]),
+  );
+  try {
+    await prepareOrdinaryClaude(app, model.endpoint);
+    const bundled = app.environment.COD_CLAUDE_EXECUTABLE!;
+    app.environment.COD_CLAUDE_EXECUTABLE = path.resolve(
+      "tests/e2e/helpers/claude-follow-up.mjs",
+    );
+    app.environment.CLAUDE_FIXTURE_MCP_UNAVAILABLE = "1";
+    await app.start();
+    const workspace = await app.create("Invented Claude availability");
+    const chat = await app.cli<{
+      id: string;
+      paneId: string;
+      nativeId: string;
+    }>(
+      "conversation",
+      "create",
+      "--workspace",
+      workspace,
+      "--provider",
+      "claude",
+      "--cwd",
+      app.folders[0],
+    );
+    const pane = () => app.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const current = async () =>
+      (await app.cli<AppState>("state")).conversations.find(
+        ({ id }) => id === chat.id,
+      )!;
+
+    await composer().fill(draft);
+    await composer().press(`${modifier}+Enter`);
+    await expect(pane()).toContainText(
+      "Claude Code could not connect to Cod messaging. Your message was not sent.",
+    );
+    await expect(composer()).toHaveValue(draft);
+    expect((await current()).turns ?? []).toHaveLength(0);
+    expect((await current()).messages).toHaveLength(0);
+    await expect(
+      access(path.join(app.environment.CLAUDE_CONFIG_DIR!, "follow-ups.jsonl")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(model.requests).toBe(0);
+
+    await app.stop();
+    app.environment.COD_CLAUDE_EXECUTABLE = bundled;
+    delete app.environment.CLAUDE_FIXTURE_MCP_UNAVAILABLE;
+    await app.start();
+    await expect(composer()).toHaveValue(draft);
+    expect((await current()).nativeId).toBe(chat.nativeId);
+    expect(model.requests).toBe(0);
+    await composer().press(`${modifier}+Enter`);
+    await expect(pane().getByText(reply, { exact: true })).toBeVisible();
+    await expect(composer()).toHaveValue("");
+    await expect.poll(async () => (await current()).status).toBe("ready");
+    expect(
+      model.turns.filter(({ text }) => text.split("\n").at(-1) === draft),
+    ).toHaveLength(1);
+    expect(
+      (await current()).messages.filter(({ role }) => role === "user"),
+    ).toHaveLength(1);
+    expect(
+      (await current()).messengerMessages?.map(({ text }) => text),
+    ).toEqual([reply]);
   } finally {
     await app.cleanup();
     await model.close();
