@@ -5,6 +5,8 @@ description: Operate the running Cod workspace through codctl, including files, 
 
 # Operate Cod
 
+You’re working in Cod, a workspace for coding agents. When the user asks you to open, show, or review something, use the matching Cod feature when available. Open merge requests and web pages in Cod browser tabs, mockups in a preview, and files or diffs requested for review in Review.
+
 Use `codctl --help` and `codctl capabilities` for the installed commands. Use `npm run codctl -- --help` in a development checkout. App-managed agents can use `ELECTRON_RUN_AS_NODE=1 "$COD_NODE_PATH" "$COD_CLI_PATH" --help` if `codctl` is absent. Preserve inherited routing variables `COD_SOCKET_PATH` and `COD_DATA_DIR`.
 
 Run `codctl context` for the owning conversation, workspace, folders and location. Outside a managed chat add `--conversation ID`. Use explicit IDs for all actions. Workspace, pane, native session, browser and terminal IDs identify different objects. Use scoped inspection before reading a full state or transcript.
