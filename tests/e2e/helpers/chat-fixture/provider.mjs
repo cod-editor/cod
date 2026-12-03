@@ -439,10 +439,13 @@ function receive(message, external = false) {
       });
       return;
     }
-    const items =
+    const listed =
       params.sortDirection === "desc"
         ? turn.items.slice().reverse()
         : turn.items;
+    const items = configuration().omitSteerReceipt
+      ? listed.filter((item) => !item.clientId)
+      : listed;
     const limit = isPaged
       ? Math.min(
           params.limit ?? items.length,
@@ -717,10 +720,17 @@ function receive(message, external = false) {
       params.expectedTurnId !== active.turnId ||
       mode === "reject"
     ) {
-      write({
-        id: message.id,
-        error: { code: -32600, message: "Fixture turn no longer active" },
-      });
+      const rejectSteer = () => {
+        if (configuration().holdSteeringRejection) {
+          later(rejectSteer, 20);
+          return;
+        }
+        write({
+          id: message.id,
+          error: { code: -32600, message: "Fixture turn no longer active" },
+        });
+      };
+      rejectSteer();
       return;
     }
     const turn = active.turn;

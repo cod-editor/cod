@@ -6167,9 +6167,13 @@ test("Codex steering preserves a rejected draft and reconciles an uncertain rece
   await pasteLargeFixtureImage(composer());
   await expect(pane().locator(".composer-images img")).toHaveCount(1);
   await composer().press("Enter");
-  await expect(pane().getByLabel("Pending follow-ups")).toContainText(
-    "Waiting for the current turn",
-  );
+  const post = () =>
+    transcript(chat)
+      .locator(".chat-message.user")
+      .filter({ hasText: "Recoverable follow-up" });
+  await expect(post()).toHaveCount(1);
+  await expect(post().locator("time")).toHaveCount(1);
+  await expect(pane().getByLabel("Pending follow-ups")).toHaveCount(0);
   await expect(composer()).toHaveValue("");
   await composer().fill("Keep my next draft");
   await shell.stop();
@@ -6184,6 +6188,7 @@ test("Codex steering preserves a rejected draft and reconciles an uncertain rece
     "status",
   );
   await expect(pane().getByLabel("Pending follow-ups")).toHaveCount(0);
+  await expect(post()).toHaveCount(1);
   await expect(composer()).toHaveValue("Keep my next draft");
   const restored = await inspectQueuedChat(chat.id);
   expect(
@@ -6698,6 +6703,206 @@ test("Short composer input with 25 MB state writes only small draft data", async
       .getByRole("textbox", { name: "Message", exact: true }),
   ).toHaveValue(expected);
 });
+
+for (const mode of [
+  "accepted",
+  "rejected",
+  "unsupported",
+  "uncertain",
+] as const)
+  test(`Direct Codex active post presentation preserves ${mode} transport behavior`, async ({}, info) => {
+    const fixtureMode =
+      mode === "rejected"
+        ? "reject"
+        : mode === "unsupported"
+          ? "unsupported"
+          : "silent";
+    await shell.configure({
+      codex: {
+        steering: fixtureMode,
+        holdSteeringRejection: mode === "rejected",
+      },
+    });
+    const workspace = await shell.create(
+      "Invented direct active post appearance",
+    );
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const input = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const current = () => inspectQueuedChat(chat.id);
+    const submitted = "Invented active follow-up with stable presentation";
+    const bubble = () =>
+      transcript(chat)
+        .locator(".chat-message.user")
+        .filter({ hasText: submitted });
+    const followups = () =>
+      pane().getByRole("region", { name: "Pending follow-ups" });
+    const pending = () =>
+      pane().getByRole("region", { name: "Queued messages" });
+    const holdPrompt = "Hold the invented ordinary turn [hold]";
+    const streamed = `STREAM ${holdPrompt}`;
+    const displayedOrder = [holdPrompt, streamed, "Calls 1", submitted];
+    const holdTranscript = () =>
+      transcript(chat)
+        .locator(".chat-message .message-text, .turn-activity > summary")
+        .allTextContents()
+        .then((texts) =>
+          texts
+            .map((text) => text.trim())
+            .filter((text) => displayedOrder.includes(text)),
+        );
+    const requests = async (method: string) =>
+      (await shell.records())
+        .filter(
+          ({ message }) =>
+            message?.method === method &&
+            message.params?.threadId === chat.nativeId,
+        )
+        .map(({ message }) => message?.params);
+
+    await shell.send(
+      chat.id,
+      mode === "accepted" ? "Invented ordinary turn [approve]" : holdPrompt,
+    );
+    await expect
+      .poll(() => status(chat.id))
+      .toBe(mode === "accepted" ? "waiting" : "working");
+    if (mode === "uncertain")
+      await expect.poll(holdTranscript).toEqual(displayedOrder.slice(0, -1));
+    await input().fill(submitted);
+    await input().press("Enter");
+    await expect.poll(() => requests("turn/steer")).toHaveLength(1);
+    if (mode === "rejected") {
+      await expect
+        .poll(async () => (await current()).queuedMessages?.[0]?.presentPost)
+        .toBe(false);
+      await expect(bubble()).toHaveCount(0);
+      await expect(followups()).toHaveCount(0);
+      await expect(input()).toHaveValue(submitted);
+      await shell.configure({ codex: { steering: "reject" } });
+      await expect(
+        pane().getByRole("status", { name: "Conversation status" }),
+      ).toContainText("Fixture turn no longer active");
+      await expect(input()).toHaveValue(submitted);
+      expect((await current()).queuedMessages ?? []).toHaveLength(0);
+    } else if (mode === "unsupported") {
+      await expect(pending()).toContainText(submitted);
+      await expect(input()).toHaveValue("");
+      await expect(bubble()).toHaveCount(0);
+      const unsent = (await current()).queuedMessages?.[0];
+      expect(unsent).toMatchObject({ status: "queued", text: submitted });
+      expect(unsent?.post).toBeUndefined();
+      expect(unsent?.resumeAfterReconnect).toBeUndefined();
+      await pane().getByRole("button", { name: "Stop", exact: true }).click();
+      await expect(
+        pending().getByRole("button", { name: "Continue queue" }),
+      ).toBeVisible();
+      await shell.stop();
+      await shell.start();
+      await shell.cli("conversation", "show", "--id", chat.id);
+      expect((await current()).queuePaused).toBe(true);
+      expect((await current()).queuedMessages?.[0]?.id).toBe(unsent?.id);
+      await expect(bubble()).toHaveCount(0);
+    } else {
+      await expect(input()).toHaveValue("");
+      await expect(bubble()).toHaveCount(1);
+      await expect(followups()).toHaveCount(0);
+      const original = (await current()).queuedMessages?.[0];
+      const post = original?.post;
+      expect(original).toMatchObject({ presentPost: true, id: post?.id });
+      expect(original?.resumeAfterReconnect).toBeUndefined();
+      await expect(bubble()).toHaveAttribute("data-message-id", post!.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post!.postedAt,
+      );
+      await input().fill("Keep the independent draft");
+      if (mode === "accepted") {
+        await pane().getByRole("button", { name: "Allow once" }).click();
+        await expect
+          .poll(async () => (await current()).queuedMessages ?? [])
+          .toHaveLength(0);
+        expect(
+          (await current()).messages.filter(
+            ({ post: saved }) => saved?.id === post!.id,
+          ),
+        ).toHaveLength(1);
+      } else {
+        await expect.poll(holdTranscript).toEqual(displayedOrder);
+        await shell.page.screenshot({
+          path: info.outputPath("uncertain-running.png"),
+        });
+        await shell.configure({
+          codex: { steering: "silent", inconclusiveSteerReceipt: true },
+        });
+        await pane().getByRole("button", { name: "Stop", exact: true }).click();
+        await expect(followups()).toContainText("Follow-up delivery uncertain");
+        await expect(followups()).not.toContainText(submitted);
+        await expect(
+          followups().getByRole("button", { name: "Check delivery" }),
+        ).toBeVisible();
+        expect((await current()).queuedMessages?.[0]).toMatchObject({
+          id: post!.id,
+          status: "uncertain",
+          presentPost: true,
+        });
+        await shell.stop();
+        await shell.start();
+        await shell.cli("conversation", "show", "--id", chat.id);
+        await expect(
+          followups().getByRole("button", { name: "Check delivery" }),
+        ).toBeVisible();
+        const restored = await current();
+        expect(restored.queuePaused).toBe(true);
+        expect(
+          restored.messages.find(({ post: saved }) => saved?.id === post!.id),
+        ).toMatchObject({ order: post!.order });
+        await expect.poll(holdTranscript).toEqual(displayedOrder);
+      }
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post!.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post!.postedAt,
+      );
+      await expect(input()).toHaveValue("Keep the independent draft");
+      await shell.page.screenshot({ path: info.outputPath(`${mode}.png`) });
+      if (mode === "uncertain") {
+        // A terminal negative response can conflict with the already loaded
+        // exact user item. It must not turn this post into a sendable retry.
+        await shell.configure({
+          codex: { steering: "silent", omitSteerReceipt: true },
+        });
+        const conflict = await shell.page.evaluate(
+          ({ id, messageId }) =>
+            window.cod.invoke({
+              op: "conversation.check-steer",
+              id,
+              messageId,
+            }),
+          { id: chat.id, messageId: post!.id },
+        );
+        expect(conflict).toMatchObject({ status: "uncertain" });
+        expect((await current()).queuedMessages?.[0]).toMatchObject({
+          id: post!.id,
+          status: "uncertain",
+        });
+        await expect(bubble()).toHaveCount(1);
+        await shell.configure({ codex: { steering: "silent" } });
+        await followups()
+          .getByRole("button", { name: "Check delivery" })
+          .click();
+        await expect(followups()).toHaveCount(0);
+        await expect(bubble()).toHaveCount(1);
+        await expect(bubble()).toHaveAttribute("data-message-id", post!.id);
+        await expect(input()).toHaveValue("Keep the independent draft");
+        expect((await current()).queuePaused).toBe(true);
+      }
+    }
+    expect(await requests("turn/start")).toHaveLength(1);
+    expect(await requests("turn/steer")).toHaveLength(1);
+  });
 
 test("Ordinary chat shows settled owner timestamps across restart and keeps pending messages separate", async ({}, info) => {
   const setLocale = async (locale: string) => {

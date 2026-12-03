@@ -1455,6 +1455,7 @@ export class ConversationApplicationService {
         return { added: 0 };
       const before = conversation.messages.length + conversation.tools.length;
       commitHistory(conversation, staged, true);
+      this.bindCodexPendingPosts(conversation, staged);
       conversation.historyPartial = Boolean(nextCursor);
       conversation.metadata = {
         ...object(conversation.metadata),
@@ -1554,6 +1555,7 @@ export class ConversationApplicationService {
       if (metadata.turnsBackwardsCursor || metadata.itemsBackwardsCursor)
         staged.partial = true;
       commitHistory(conversation, staged);
+      this.bindCodexPendingPosts(conversation, staged);
       conversation.metadata = native.metadata;
       conversation.status = "ready";
       conversation.error = undefined;
@@ -2313,8 +2315,11 @@ export class ConversationApplicationService {
             }),
         };
 
-        if (showPendingPost)
+        const presentAfterAdmission =
+          !showPendingPost && !!message.steering.receiptOwner;
+        if (showPendingPost || presentAfterAdmission)
           message.post = this.createPost(conversation, message.id);
+        if (presentAfterAdmission) message.presentPost = false;
         queue.push(message);
       });
       let status;
@@ -2325,7 +2330,7 @@ export class ConversationApplicationService {
           );
         status = await adapter.steer(message, nativeTurnId, message.id);
       } finally {
-        if (!status || (status === "unsupported" && !message.post))
+        if (!status || (status === "unsupported" && !showPendingPost))
           await this.store.change(() => {
             this.assertCurrent(conversation);
             conversation.queuedMessages = conversation.queuedMessages!.filter(
@@ -2335,7 +2340,7 @@ export class ConversationApplicationService {
       }
       if (status === "unsupported") {
         // Method Not Found proves that native input was never admitted.
-        if (message.post)
+        if (showPendingPost)
           return this.store.change(() => {
             this.assertCurrent(conversation);
             if (!conversation.queuedMessages?.includes(message))
@@ -2368,8 +2373,11 @@ export class ConversationApplicationService {
         const current = conversation.queuedMessages?.find(
           (item) => item.id === message.id,
         );
-        if (current && (status === "uncertain" || !isTargetActive()))
-          current.status = "uncertain";
+        if (current) {
+          if (current.presentPost === false) current.presentPost = true;
+          if (status === "uncertain" || !isTargetActive())
+            current.status = "uncertain";
+        }
         this.clearSteeredDraft(conversation, message, writer);
       });
       return { id: conversation.id, status, messageId: message.id };
@@ -2418,6 +2426,37 @@ export class ConversationApplicationService {
       (item) => item.id !== message.id,
     );
     this.confirmQuestionAnswers(conversation, message.text);
+  }
+
+  private bindCodexPendingPosts(
+    conversation: ConversationState,
+    staged: StagedHistory,
+  ): void {
+    const identities = staged.codexUserIdentities;
+    if (!identities) return;
+    for (const queued of conversation.queuedMessages ?? []) {
+      const steering = queued.steering;
+      if (
+        queued.presentPost === undefined ||
+        !queued.post ||
+        steering?.receiptOwner?.workspaceId !== conversation.workspaceId ||
+        steering.receiptOwner.nativeId !== conversation.nativeId
+      )
+        continue;
+      const matches = conversation.messages.filter((message) => {
+        const identity = identities.get(message.id);
+        return (
+          identity?.turnId === steering.nativeTurnId &&
+          identity.clientId === queued.id
+        );
+      });
+      if (matches.length !== 1) continue;
+      // Reuse the displayed post without settling its transport receipt.
+      matches[0]!.post = queued.post;
+      matches[0]!.order = queued.post.order;
+      matches[0]!.images = queued.images;
+      matches[0]!.text = queued.text;
+    }
   }
 
   private releaseQuestionAnswer(conversation: ConversationState, id: string) {
@@ -2773,6 +2812,17 @@ export class ConversationApplicationService {
         message.status !== "uncertain"
       )
         return { status: "uncertain" };
+      const replayed =
+        message.presentPost !== undefined &&
+        conversation.messages.find((item) => item.post?.id === message.id);
+      // Keep a contradictory lookup uncertain; it may not make this post
+      // sendable or replace its exact already replayed native identity.
+      if (
+        replayed &&
+        (!itemId ||
+          replayed.id !== `codex/${nativeId}/${nativeTurnId}/${itemId}`)
+      )
+        return { status: "uncertain" };
       if (itemId) {
         this.recordSteeredItem(conversation, message, itemId);
         this.clearSteeredDraft(conversation, message);
@@ -2792,6 +2842,7 @@ export class ConversationApplicationService {
       }
       delete message.steering;
       message.status = "queued";
+      if (message.presentPost === false) message.presentPost = true;
       conversation.queuePaused = true;
       return { status: "queued" };
     });
