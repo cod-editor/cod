@@ -5793,9 +5793,28 @@ for (const detached of [false, true]) {
   });
 
   test(`Chat Codex restores a failed image turn and sends the saved draft after restart in ${detached ? "detached" : "direct"} chat`, async () => {
-    await shell.configure({
-      codex: { echoUserInput: true, pagedHistory: true },
-    });
+    const historyOptions = { echoUserInput: true, pagedHistory: true };
+    const earlier = detached
+      ? "Earlier fixture turn"
+      : "[messenger-media-fixture] Earlier fixture turn";
+    const retry = detached
+      ? "Saved retry draft"
+      : "[messenger-media-fixture] Saved retry draft";
+    const retryWithImage = `${retry}[Image 1]`;
+    const retryFinal = detached
+      ? "DONE Saved retry draft"
+      : "Invented result after recovering the saved image";
+    if (detached) await shell.configure({ codex: historyOptions });
+    else
+      await shell.startManagedCodex({
+        ...historyOptions,
+        messengerExplicitOnly: true,
+        messengerMedia: {
+          [earlier]: { text: "Invented earlier result", final: true },
+          // The adapter includes a reference again beside the binary image.
+          [`${retryWithImage}[Image 1]`]: { text: retryFinal, final: true },
+        },
+      });
     const owner = new LocalProviderOwner(shell.data);
     try {
       if (detached)
@@ -5817,7 +5836,7 @@ for (const detached of [false, true]) {
         chat.nativeId + ".json",
       );
 
-      await shell.send(chat.id, "Earlier fixture turn");
+      await shell.send(chat.id, earlier);
       await expect.poll(() => status(chat.id)).toBe("ready");
 
       const draftImages = () =>
@@ -5839,14 +5858,14 @@ for (const detached of [false, true]) {
       ).toHaveLength(2);
       expect(JSON.stringify(stored).length).toBeGreaterThan(8 * 1024 * 1024);
 
-      await composer().fill("Saved retry draft");
+      await composer().fill(retry);
       await pasteLargeFixtureImage(composer());
-      await expect(composer()).toHaveValue("Saved retry draft[Image 1]");
+      await expect(composer()).toHaveValue(retryWithImage);
       await expect(draftImages()).toHaveCount(1);
       await shell.stop();
       if (detached) await owner.stop();
       await shell.start();
-      await expect(composer()).toHaveValue("Saved retry draft[Image 1]");
+      await expect(composer()).toHaveValue(retryWithImage);
       await expect(
         shell.pane(chat.paneId).locator(".composer-images img"),
       ).toHaveCount(1);
@@ -5854,7 +5873,7 @@ for (const detached of [false, true]) {
       expect(await shell.prompts()).toHaveLength(2);
 
       await composer().press(`${modifier}+Enter`);
-      await expect(transcript(chat)).toContainText("DONE Saved retry draft");
+      await expect(transcript(chat)).toContainText(retryFinal);
       await expect(composer()).toHaveValue("");
       await expect.poll(() => status(chat.id)).toBe("ready");
       const resumed = await inspectQueuedChat(chat.id);
@@ -5864,10 +5883,17 @@ for (const detached of [false, true]) {
           .filter((message) => message.role === "user")
           .map(({ text, images }) => ({ text, images: images?.length })),
       ).toEqual([
-        { text: "Earlier fixture turn", images: undefined },
+        { text: earlier, images: undefined },
         { text: "[crash] Saved image prompt[Image 1][Image 2]", images: 2 },
-        { text: "Saved retry draft[Image 1]", images: 1 },
+        { text: retryWithImage, images: 1 },
       ]);
+      if (!detached) {
+        const turn = resumed.turns?.at(-1);
+        expect(turn?.messengerCompletion).toEqual({
+          inputId: turn?.acceptedInputId,
+          state: "covered",
+        });
+      }
       expect(await shell.prompts()).toHaveLength(3);
     } finally {
       if (detached) await owner.stop();
@@ -7775,6 +7801,8 @@ function inspectQueuedChat(id: string) {
 }
 
 test("Codex tool result CLI targets an idle chat, preserves its draft and restores native activity", async () => {
+  await shell.startManagedCodex({ probeManagedIdleToolFinal: true });
+  const final = "Invented explicit tool result conclusion";
   const workspace = await shell.create("Result destination");
   const chat = await shell.newChat(workspace, "codex");
   const pane = () => shell.pane(chat.paneId);
@@ -7808,20 +7836,26 @@ test("Codex tool result CLI targets an idle chat, preserves its draft and restor
   await expect.poll(() => status(chat.id)).toBe("ready");
   await shell.cli("conversation", "show", "--id", chat.id);
   await expect(composer()).toHaveValue("Keep this draft");
-  await expect(transcript(chat)).toContainText("Tool result received.");
+  await expect(transcript(chat)).toContainText(final);
+  await expect(transcript(chat)).not.toContainText("Tool result received.");
   await expect(item()).toHaveCount(1);
   await expect(item()).toHaveAttribute("data-tool-phase", "completed");
   await expandActivity(pane());
   await item().locator(":scope > summary").click();
   await expect(item().locator("pre")).toHaveText(output);
-  expect(
-    (await shell.inspect(chat.id)).messages.map((message) => message.role),
-  ).toEqual(["assistant"]);
+  const saved = await inspectQueuedChat(chat.id);
+  expect(saved.messages.map((message) => message.role)).toEqual(["assistant"]);
+  const turn = saved.turns?.at(-1);
+  expect(turn?.messengerCompletion).toEqual({
+    inputId: turn?.acceptedInputId,
+    state: "covered",
+  });
   const requests = await shell.prompts();
   expect(requests).toHaveLength(1);
   expect(requests[0].message?.params).toMatchObject({
     threadId: chat.nativeId,
     input: [],
+    additionalContext: { "cod-messenger": { kind: "application" } },
     toolOutput: {
       name: "file_check",
       namespace: "fixture",
@@ -7839,10 +7873,13 @@ test("Codex tool result CLI targets an idle chat, preserves its draft and restor
   );
   await expect(item()).toHaveAttribute("data-tool-phase", "completed");
   await expect(composer()).toHaveValue("Keep this draft");
+  await expect(transcript(chat)).toContainText(final);
+  expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
   expect(await shell.prompts()).toHaveLength(1);
 });
 
 test("Both ordinary Codex send shortcuts steer the same live turn and keep the existing queue", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Steering fixture");
   const chat = await shell.newChat(workspace, "codex");
   const pane = shell.pane(chat.paneId);
@@ -8249,11 +8286,17 @@ test("Ordinary Kimi ACP send visibly queues when the provider cannot steer", asy
 });
 
 test("Codex tool result CLI joins a busy turn and leaves the human message queued", async () => {
+  const followup = "[messenger-media-fixture] Message after check";
+  const final = "Invented queued message result";
+  await shell.startManagedCodex({
+    messengerExplicitOnly: true,
+    messengerMedia: { [followup]: { text: final, final: true } },
+  });
   const workspace = await shell.create("Running check");
   const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "Begin [approve]");
   await expect.poll(() => status(chat.id)).toBe("waiting");
-  await shell.send(chat.id, "Message after check");
+  await shell.send(chat.id, followup);
   const receipt = await shell.cli(
     "conversation",
     "send-tool-result",
@@ -8287,7 +8330,7 @@ test("Codex tool result CLI joins a busy turn and leaves the human message queue
   expect(active.status).toBe("waiting");
   expect(active.turns).toHaveLength(1);
   expect(active.queuedMessages?.map((message) => message.text)).toEqual([
-    "Message after check",
+    followup,
   ]);
   expect(
     active.messages
@@ -8308,16 +8351,22 @@ test("Codex tool result CLI joins a busy turn and leaves the human message queue
     "--option-id",
     "deny",
   );
-  await expect(transcript(chat)).toContainText("DONE Message after check");
+  await expect(transcript(chat)).toContainText(final);
+  await expect.poll(() => status(chat.id)).toBe("ready");
   const finished = await inspectQueuedChat(chat.id);
   expect(finished.turns).toHaveLength(2);
   expect(finished.queuedMessages).toEqual([]);
+  const turn = finished.turns?.at(-1);
+  expect(turn?.messengerCompletion).toEqual({
+    inputId: turn?.acceptedInputId,
+    state: "covered",
+  });
   expect(
     (await shell.prompts()).map((entry) => entry.message?.params?.input),
   ).toMatchObject([
     [{ type: "text", text: "Begin [approve]" }],
     [],
-    [{ type: "text", text: "Message after check" }],
+    [{ type: "text", text: followup }],
   ]);
 });
 
