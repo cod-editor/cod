@@ -70,6 +70,13 @@ const events = [
 const hash = (contents: string | Buffer) =>
   createHash("sha256").update(contents).digest("hex");
 const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
+const runnerCommand = (
+  provider: IntegrationProvider,
+  nodePath: string,
+  runnerPath: string,
+) =>
+  `ELECTRON_RUN_AS_NODE=1 ${quote(nodePath)} ${quote(runnerPath)} ${quote(provider)}`;
+const managedStopCommand = (command: string) => `${command} messenger-stop-v1`;
 const begin = "# BEGIN Cod managed hooks";
 const end = "# END Cod managed hooks";
 const maxLinkedSettingsBytes = 4 * 1024 * 1024;
@@ -269,6 +276,40 @@ function editLinkedHooks(
   return result;
 }
 
+export async function readManagedCodexStop(
+  options: Pick<IntegrationOptions, "profilePath" | "bundleRoot" | "nodePath">,
+): Promise<{ sourcePath: string; command: string } | undefined> {
+  if (!path.isAbsolute(options.profilePath)) return;
+  const profile = path.resolve(options.profilePath);
+  const directory = path.join(profile, "cod-integration");
+  const runnerPath = path.join(directory, "status-hook.mjs");
+  const root = options.bundleRoot ?? path.resolve(__dirname, "..");
+  const command = runnerCommand(
+    "codex",
+    options.nodePath ?? process.execPath,
+    runnerPath,
+  );
+  const stop = managedStopCommand(command);
+  try {
+    await safeAncestors(directory);
+    const [manifestText, installedRunner, bundledRunner] = await Promise.all([
+      read(path.join(directory, "manifest.json")),
+      read(runnerPath),
+      readFile(path.join(root, "plugins/cod/hooks/status-hook.mjs"), "utf8"),
+    ]);
+    if (!manifestText || installedRunner !== bundledRunner) return;
+    const manifest: Manifest = JSON.parse(manifestText);
+    if (
+      manifest?.command === command &&
+      manifest.stopCommand === stop &&
+      manifest.hashes?.["status-hook.mjs"] === hash(bundledRunner)
+    )
+      return { sourcePath: path.join(profile, "hooks.json"), command: stop };
+  } catch {
+    // Managed files that are missing, malformed, or substituted are not usable.
+  }
+}
+
 export async function inspectIntegration(
   options: IntegrationOptions,
 ): Promise<IntegrationPreview> {
@@ -330,10 +371,14 @@ async function planIntegration(
     ? JSON.parse(previousText)
     : undefined;
   const runnerPath = path.join(directory, "status-hook.mjs");
-  const command = `ELECTRON_RUN_AS_NODE=1 ${quote(options.nodePath ?? process.execPath)} ${quote(runnerPath)} ${quote(options.provider)}`;
+  const command = runnerCommand(
+    options.provider,
+    options.nodePath ?? process.execPath,
+    runnerPath,
+  );
   // Codex reviews the new Stop declaration separately from the status hooks.
   const stopCommand =
-    options.provider === "codex" ? `${command} messenger-stop-v1` : undefined;
+    options.provider === "codex" ? managedStopCommand(command) : undefined;
   const runner = await readFile(
     path.join(root, "plugins/cod/hooks/status-hook.mjs"),
     "utf8",
