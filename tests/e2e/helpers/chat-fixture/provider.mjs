@@ -263,6 +263,23 @@ function complete(cancelled = false) {
     );
   }
 }
+
+function finishActivityFixture() {
+  const text = configuration().messengerActivityFinal;
+  if (!text || provider !== "codex") {
+    complete();
+    return;
+  }
+  const turnId = active.turnId;
+  void messengerCall(nativeId, randomUUID(), { text, final: true })
+    .catch((error) =>
+      record("messenger-test-error", { message: error.message }),
+    )
+    .finally(() => {
+      if (active?.turnId === turnId) complete();
+    });
+}
+
 record("started");
 createInterface({ input: process.stdin }).on("line", (line) =>
   receive(JSON.parse(line)),
@@ -1694,7 +1711,7 @@ function receive(message, external = false) {
       notify("item/started", { threadId: nativeId, turnId, item: rootCommand });
     }
     text("Tests are running in the background.");
-    complete();
+    finishActivityFixture();
     return;
   }
   if (provider === "codex" && prompt.startsWith("[collab-details]")) {
@@ -1741,7 +1758,7 @@ function receive(message, external = false) {
         if (!configuration().finishCollaboration) later(finish, 30);
         else {
           text("Invented final reply");
-          complete();
+          finishActivityFixture();
         }
       };
       later(finish, 30);

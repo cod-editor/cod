@@ -91,8 +91,12 @@ export class ChatApp extends WorkspaceApp {
     await this.start();
     await this.installManagedCodex(profile);
   }
-  async configureManagedCodex(options: Record<string, unknown> = {}) {
+  async configureManagedCodex(
+    options: Record<string, unknown> = {},
+    otherProviders: Record<string, unknown> = {},
+  ) {
     await this.configure({
+      ...otherProviders,
       codex: { ...options, managedMessengerTrust: "trusted" },
     });
   }
