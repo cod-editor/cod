@@ -1678,9 +1678,8 @@ export function createConversationViews({
           continue;
         const row = document.createElement("div");
         row.className = `chat-message ${entry.message.role}`;
-        const post = window.cod.messengerPostsFixture
-          ? entry.message.post
-          : undefined;
+        const post =
+          entry.message.role === "user" ? entry.message.post : undefined;
         const messageId = post?.id ?? entry.message.id;
         row.dataset.messageId = messageId;
         if (entry.message.turnId) row.dataset.turnId = entry.message.turnId;

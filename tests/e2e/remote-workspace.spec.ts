@@ -4764,7 +4764,6 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
   let exited: Promise<unknown> | undefined;
   await Promise.all([desktop.prepare(), linux.prepare()]);
   try {
-    desktop.environment.COD_TEST_MESSENGER_POSTS = "1";
     linux.socket = path.join(linux.data, "cod.sock");
     Object.assign(linux.environment, {
       HOME: linux.temporary,
