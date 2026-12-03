@@ -49,10 +49,9 @@ export function applyAppearance(): void {
     "--editor-tab-size",
     String(current.values["editor.tabSize"]),
   );
-  root.style.setProperty(
-    "--editor-white-space",
-    current.values["editor.wordWrap"] ? "pre-wrap" : "pre",
-  );
+  const wrap = current.values["editor.wordWrap"];
+  root.toggleAttribute("data-editor-wrap", wrap);
+  root.style.setProperty("--editor-white-space", wrap ? "pre-wrap" : "pre");
   root.style.setProperty(
     "--chat-line-height",
     String(current.values["chat.lineHeight"]),
