@@ -3,6 +3,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { readFile, readdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { messengerImagePath } from "../application/messenger-media";
 import {
@@ -28,8 +29,10 @@ type CapturedImage = DetachedMedia["images"][number] & {
   canonicalPath: string;
 };
 
-function unavailable() {
-  return new Error("The detached image workspace scope is unavailable");
+class DetachedMediaScopeUnavailable extends Error {
+  constructor() {
+    super("The detached image workspace scope is unavailable");
+  }
 }
 
 export function readDetachedMediaRoots(
@@ -46,7 +49,7 @@ export function readDetachedMediaRoots(
       db.prepare("PRAGMA user_version").get()?.user_version !==
       workspaceDatabaseVersion
     )
-      throw unavailable();
+      throw new DetachedMediaScopeUnavailable();
     const row = db
       .prepare(
         `
@@ -71,7 +74,8 @@ export function readDetachedMediaRoots(
         receipt.turnId,
         receipt.inputId,
       );
-    if (typeof row?.folders !== "string") throw unavailable();
+    if (typeof row?.folders !== "string")
+      throw new DetachedMediaScopeUnavailable();
     const folders: unknown = JSON.parse(row.folders);
     if (
       !Array.isArray(folders) ||
@@ -79,7 +83,7 @@ export function readDetachedMediaRoots(
         (folder) => typeof folder === "string" && path.isAbsolute(folder),
       )
     )
-      throw unavailable();
+      throw new DetachedMediaScopeUnavailable();
     return folders;
   } finally {
     db.close();
@@ -168,8 +172,25 @@ export async function captureDetachedMedia(
   workspaceId: string,
   receipt: DetachedFinalReceipt,
   references: string[],
+  waitingForAcceptedInput?: () => boolean,
 ): Promise<() => void> {
-  const roots = readDetachedMediaRoots(profile, workspaceId, receipt);
+  let roots: string[];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      roots = readDetachedMediaRoots(profile, workspaceId, receipt);
+      break;
+    } catch (error) {
+      // The provider can request an image on an admitted steer before the
+      // desktop event receiver commits that same input to SQLite.
+      if (
+        !(error instanceof DetachedMediaScopeUnavailable) ||
+        attempt >= 20 ||
+        !waitingForAcceptedInput?.()
+      )
+        throw error;
+      await delay(50);
+    }
+  }
   const captured: CapturedImage[] = [];
   let size = 0;
   for (const reference of references) {
@@ -226,16 +247,18 @@ export async function readDetachedMedia(
   receipt: DetachedFinalReceipt,
 ): Promise<WorkspaceRow[]> {
   const images = receipt.media?.images;
-  if (!images?.length || images.length > 8) throw unavailable();
+  if (!images?.length || images.length > 8)
+    throw new DetachedMediaScopeUnavailable();
   const file = mediaFile(profile, receipt);
   const bytes = await stat(file);
-  if (!bytes.isFile() || bytes.size > 28 * 1024 * 1024) throw unavailable();
+  if (!bytes.isFile() || bytes.size > 28 * 1024 * 1024)
+    throw new DetachedMediaScopeUnavailable();
   const items = JSON.parse(await readFile(file, "utf8")) as Array<{
     id: string;
     asset: ImageAttachment;
   }>;
   if (!Array.isArray(items) || items.length !== images.length)
-    throw unavailable();
+    throw new DetachedMediaScopeUnavailable();
   let total = 0;
   return images.map(({ id }, index) => {
     const entry = items[index];
@@ -246,9 +269,10 @@ export async function readDetachedMedia(
         entry.asset.mimeType,
       )
     )
-      throw unavailable();
+      throw new DetachedMediaScopeUnavailable();
     total += Buffer.byteLength(entry.asset.data, "base64");
-    if (total > maximumWorkspaceImageBytes) throw unavailable();
+    if (total > maximumWorkspaceImageBytes)
+      throw new DetachedMediaScopeUnavailable();
     return {
       kind: "messenger-image",
       id: JSON.stringify([receipt.conversationId, receipt.messageId, id]),

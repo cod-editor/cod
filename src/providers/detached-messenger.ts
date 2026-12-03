@@ -237,6 +237,7 @@ export async function removeDetachedPlainPost(
 export class DetachedMessenger {
   private input?: DetachedInput;
   private steers = new Set<string>();
+  private acceptedSteer = false;
   private stopCancelled = false;
   private stopInput?: DetachedInput & { nativeTurnId: string };
   private calls = new Map<string, string>();
@@ -264,6 +265,7 @@ export class DetachedMessenger {
   accept(input: DetachedInput) {
     this.cancelQuestion();
     this.input = input;
+    this.acceptedSteer = false;
     this.steers.clear();
     this.calls.clear();
     this.plainPosts.clear();
@@ -288,6 +290,7 @@ export class DetachedMessenger {
       this.input
     ) {
       this.input = { ...this.input, inputId: event.clientId };
+      this.acceptedSteer = true;
     } else if (
       event.type === "tool" &&
       event.phase === "started" &&
@@ -494,20 +497,22 @@ export class DetachedMessenger {
         ? messengerImageReferences(input.text)
         : [];
     if (references.length) {
+      const currentInput = () =>
+        this.input?.turnId === receipt.turnId &&
+        this.input.inputId === receipt.inputId &&
+        this.adapter.nativeId === nativeId &&
+        this.adapter.activeTurnIdentity() === nativeTurnId &&
+        this.calls.get(callId) === receipt.inputId &&
+        (!this.managedMessaging || !this.stopCancelled) &&
+        !this.steers.size;
       const commit = await captureDetachedMedia(
         this.profile,
         this.workspaceId,
         receipt,
         references,
+        this.managedMessaging && this.acceptedSteer ? currentInput : undefined,
       );
-      if (
-        this.input?.turnId !== receipt.turnId ||
-        this.input.inputId !== receipt.inputId ||
-        this.adapter.nativeId !== nativeId ||
-        this.adapter.activeTurnIdentity() !== nativeTurnId ||
-        this.calls.get(callId) !== receipt.inputId ||
-        this.steers.size
-      )
+      if (!currentInput())
         throw new Error("The agent turn changed while preparing images");
       const completed = this.receipt;
       if (completed?.inputId === receipt.inputId) {
