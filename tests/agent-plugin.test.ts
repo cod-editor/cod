@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   mkdtemp,
   readFile,
@@ -164,6 +165,133 @@ for (const provider of ["codex", "claude", "kimi"] as const) {
     }
   });
 }
+test("Codex upgrades only the managed Stop declaration and preserves native hook trust settings", async () => {
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "cod-managed-stop-")),
+  );
+  try {
+    const profilePath = path.join(root, "invented Codex profile");
+    await mkdir(profilePath);
+    const configPath = path.join(profilePath, "hooks.json");
+    const trustPath = path.join(profilePath, "config.toml");
+    const trust =
+      '[hooks.state."invented-old-hook"]\ntrusted_hash = "invented"\n';
+    await writeFile(trustPath, trust);
+    const destination = path.join(profilePath, "cod-integration");
+    const runner = path.join(destination, "status-hook.mjs");
+    const manifestPath = path.join(destination, "manifest.json");
+    const options = {
+      provider: "codex" as const,
+      profilePath,
+      bundleRoot: process.cwd(),
+    };
+    const installedHook = (command: string) => ({
+      hooks: [{ type: "command", command, timeout: 5 }],
+    });
+    const first = await inspectIntegration(options);
+    await installIntegration({
+      ...options,
+      expectedPreviewHash: first.previewHash,
+    });
+    const fresh = JSON.parse(await readFile(configPath, "utf8"));
+    const { stopCommand, ...oldReceipt } = JSON.parse(
+      await readFile(manifestPath, "utf8"),
+    );
+    assert.equal(stopCommand, `${oldReceipt.command} messenger-stop-v1`);
+    assert.deepEqual(Object.keys(fresh.hooks), [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PermissionRequest",
+      "PostToolUse",
+      "Stop",
+    ]);
+    for (const [name, entries] of Object.entries(fresh.hooks))
+      assert.deepEqual(entries, [
+        installedHook(name === "Stop" ? stopCommand : oldReceipt.command),
+      ]);
+
+    const oldRunner = 'process.stdout.write("{}");\n';
+    await writeFile(runner, oldRunner);
+    oldReceipt.hashes["status-hook.mjs"] = createHash("sha256")
+      .update(oldRunner)
+      .digest("hex");
+    await writeFile(manifestPath, JSON.stringify(oldReceipt, null, 2) + "\n");
+    const personalBefore = installedHook("echo before");
+    const personalAfter = installedHook("echo after");
+    const legacy = {
+      hooks: {
+        ...fresh.hooks,
+        PostToolUse: [...fresh.hooks.PostToolUse, personalAfter],
+        Stop: [
+          personalBefore,
+          installedHook(oldReceipt.command),
+          personalAfter,
+        ],
+      },
+      inventedPreference: true,
+    };
+    const legacyText = JSON.stringify(legacy, null, 2) + "\n";
+    await writeFile(configPath, legacyText);
+    const upgrade = await inspectIntegration(options);
+    assert.equal(await readFile(configPath, "utf8"), legacyText);
+    assert.equal(await readFile(runner, "utf8"), oldRunner);
+    assert.equal(await readFile(trustPath, "utf8"), trust);
+
+    // Replacing an unrelated hook after reviewing also requires a fresh preview.
+    const revisited = structuredClone(legacy);
+    revisited.hooks.Stop[0] = installedHook("echo updated-before");
+    const revisitedText = JSON.stringify(revisited, null, 2) + "\n";
+    await writeFile(configPath, revisitedText);
+    await assert.rejects(
+      installIntegration({
+        ...options,
+        expectedPreviewHash: upgrade.previewHash,
+      }),
+      /preview changed/,
+    );
+    assert.equal(await readFile(runner, "utf8"), oldRunner);
+    const reviewed = await inspectIntegration(options);
+    const installed = await installIntegration({
+      ...options,
+      expectedPreviewHash: reviewed.previewHash,
+    });
+    assert.equal(installed.installed, true);
+    assert.ok(
+      (
+        await Promise.all(
+          installed.backups.map((file) => readFile(file, "utf8")),
+        )
+      ).includes(revisitedText),
+    );
+    const upgraded = JSON.parse(await readFile(configPath, "utf8"));
+    revisited.hooks.Stop[1] = installedHook(stopCommand);
+    assert.deepEqual(upgraded, revisited);
+    const bundledRunner = await readFile("plugins/cod/hooks/status-hook.mjs");
+    assert.deepEqual(await readFile(runner), bundledRunner);
+    assert.deepEqual(JSON.parse(await readFile(manifestPath, "utf8")), {
+      ...oldReceipt,
+      stopCommand,
+      hashes: {
+        ...oldReceipt.hashes,
+        "status-hook.mjs": createHash("sha256")
+          .update(bundledRunner)
+          .digest("hex"),
+      },
+    });
+    assert.equal(await readFile(trustPath, "utf8"), trust);
+
+    upgraded.hooks.Stop[1].hooks[0].timeout = 4;
+    await writeFile(configPath, JSON.stringify(upgraded, null, 2) + "\n");
+    await assert.rejects(
+      inspectIntegration(options),
+      /Managed Stop hook was edited/,
+    );
+    assert.equal(await readFile(trustPath, "utf8"), trust);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("install rejects config races and edited owned hook scripts", async () => {
   const profilePath = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "cod-plugin-")),
