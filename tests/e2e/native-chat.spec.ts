@@ -562,14 +562,30 @@ test("Messenger stores a native tool question and delivers its answer once acros
   const multipleOther = multiple.getByRole("textbox", { name: "Other answer" });
   const send = button("Where should we verify?");
   await multipleOther.fill("A disposable VM");
-  await send.scrollIntoViewIfNeeded();
+  await expect(multipleOther).toBeFocused();
+  await shell.page.keyboard.press("Tab");
+  await expect(send).toBeFocused();
+  await expect(send).toBeEnabled();
+  const viewport = (await transcript(chat).boundingBox())!;
+  await shell.page.mouse.move(
+    viewport.x + viewport.width / 2,
+    viewport.y + viewport.height - 20,
+  );
+  await shell.page.mouse.wheel(0, 120);
   await expect(send).toBeInViewport({ ratio: 1 });
+  await shell.page.keyboard.press("Shift+Tab");
+  await expect(multipleOther).toBeFocused();
+
+  const revealForCapture = async () => {
+    await send.evaluate((button) => button.scrollIntoView({ block: "center" }));
+    await expect(send).toBeInViewport({ ratio: 1 });
+  };
+  await revealForCapture();
   await shell.page.screenshot({
     path: info.outputPath("messenger-question-and-receipt.png"),
   });
   await shell.page.setViewportSize({ width: 640, height: 800 });
-  await send.scrollIntoViewIfNeeded();
-  await expect(send).toBeInViewport({ ratio: 1 });
+  await revealForCapture();
   await expect(multipleOther).toBeFocused();
   await shell.page.screenshot({
     path: info.outputPath("messenger-multiple-other-narrow.png"),
@@ -6086,6 +6102,82 @@ test("Short composer input with 25 MB state writes only small draft data", async
       .pane(chat.paneId)
       .getByRole("textbox", { name: "Message", exact: true }),
   ).toHaveValue(expected);
+});
+
+test("Ordinary chat shows settled owner timestamps across restart and keeps pending messages separate", async ({}, info) => {
+  const setLocale = async (locale: string) => {
+    const cdp = await shell.page.context().newCDPSession(shell.page);
+    await cdp.send("Emulation.setLocaleOverride", { locale });
+  };
+  await setLocale("en_GB");
+  const workspace = await shell.create("Invented outgoing timestamps");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = () => shell.pane(chat.paneId);
+  const input = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const bubble = (prompt: string) =>
+    transcript(chat).locator(".chat-message.user").filter({ hasText: prompt });
+  const ready = () => expect.poll(() => status(chat.id)).toBe("ready");
+  const typed = "Write a short update";
+  await input().fill(typed);
+  await input().press("Enter");
+  await expect(transcript(chat)).toContainText(`DONE ${typed}`);
+  await ready();
+  const fromCli = "Add the timing from the command line";
+  await shell.send(chat.id, fromCli);
+  await expect(transcript(chat)).toContainText(`DONE ${fromCli}`);
+  await ready();
+  const accepted = await inspectQueuedChat(chat.id);
+  const checkPosts = async (clock: RegExp) => {
+    for (const prompt of [typed, fromCli]) {
+      const post = accepted.messages.find(
+        ({ role, text }) => role === "user" && text === prompt,
+      )?.post;
+      expect(post).toBeTruthy();
+      const row = bubble(prompt);
+      await expect(row).toHaveCount(1);
+      await expect(row).toHaveAttribute("data-message-id", post!.id);
+      const time = row.locator("time");
+      await expect(time).toHaveAttribute("datetime", post!.postedAt);
+      await expect(time).toHaveText(clock);
+      const timeBox = (await time.boundingBox())!;
+      const rowBox = (await row.boundingBox())!;
+      expect(timeBox.y + timeBox.height).toBeLessThanOrEqual(rowBox.y);
+      expect(
+        Math.abs(timeBox.x + timeBox.width - rowBox.x - rowBox.width),
+      ).toBeLessThanOrEqual(1);
+    }
+  };
+  await checkPosts(/^\d{2}:\d{2}$/);
+  await shell.page.screenshot({
+    path: info.outputPath("settled-posts-wide.png"),
+  });
+
+  const unsent = "My next draft is still here";
+  await input().fill(unsent);
+  await shell.stop();
+  await shell.start();
+  await setLocale("en_US");
+  await shell.page.setViewportSize({ width: 640, height: 800 });
+  await expect(input()).toHaveValue(unsent);
+  await checkPosts(/^\d{2}:\d{2} [AP]M$/);
+  await shell.page.screenshot({
+    path: info.outputPath("settled-posts-narrow.png"),
+  });
+  await input().press("Enter");
+  await expect(transcript(chat)).toContainText(`DONE ${unsent}`);
+  await ready();
+  await checkPosts(/^\d{2}:\d{2} [AP]M$/);
+  expect(await shell.prompts()).toHaveLength(3);
+
+  await shell.send(chat.id, "Keep the invented turn open [hold]");
+  await expect.poll(() => status(chat.id)).toBe("working");
+  const pending = "An ordinary pending CLI prompt";
+  await shell.send(chat.id, pending);
+  await expect(
+    pane().getByRole("region", { name: "Queued messages" }),
+  ).toContainText(pending);
+  await expect(bubble(pending)).toHaveCount(0);
 });
 
 test("Messenger Enter shows a durable timestamped post before native intake", async ({}, info) => {
