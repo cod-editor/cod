@@ -823,8 +823,11 @@ for (const recovery of [
   "desktop reopen",
   "owner loss",
   "a failed image commit",
+  "a failed image commit after owner loss",
 ]) {
   test(`Detached immutable image uses current registered roots and restores after ${recovery}`, async ({}, info) => {
+    const failCommit = recovery.startsWith("a failed image commit");
+    const loseOwner = recovery.endsWith("owner loss");
     await shell.stop();
     const owner = new LocalProviderOwner(shell.data);
     const scope = shell.folders[0];
@@ -978,11 +981,11 @@ for (const recovery of [
       expect(await events("detached-final-fixture-accepted")).toHaveLength(1);
       expect(state().messengerMessages).toBeUndefined();
       await writeFile(source, "Invented replacement contents");
-      if (recovery === "owner loss") {
+      if (loseOwner) {
         await owner.stop();
         await expect.poll(() => localOwnerSockets(shell.data)).toEqual([]);
       }
-      if (recovery === "a failed image commit") {
+      if (failCommit) {
         {
           using db = openWorkspaceState(shell.data);
           db.exec(`CREATE TRIGGER reject_test_image BEFORE INSERT ON records
@@ -1002,6 +1005,7 @@ for (const recovery of [
         await shell.stop();
         expect(state().turns?.at(-1)?.messengerCompletion).toBeUndefined();
         expect(state().messengerMessages ?? []).toHaveLength(0);
+        expect(state().detachedOwner?.generation).toBe(generation);
         {
           using db = openWorkspaceState(shell.data);
           db.exec("DROP TRIGGER reject_test_image");

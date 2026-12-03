@@ -457,6 +457,10 @@ export class ConversationApplicationService {
     string,
     { owner: string | undefined; result: Promise<boolean> }
   >();
+  private readonly detachedMediaCheckpoints = new WeakMap<
+    ConversationState,
+    DetachedFinalReceipt
+  >();
   constructor(
     private readonly store: ApplicationStateStore,
     private readonly terminals: Pick<
@@ -720,7 +724,11 @@ export class ConversationApplicationService {
     );
     if (!leaveRunning) {
       for (const conversation of this.store.data.conversations)
-        delete conversation.detachedOwner;
+        if (
+          this.detachedMediaCheckpoints.get(conversation)?.generation !==
+          conversation.detachedOwner?.generation
+        )
+          delete conversation.detachedOwner;
       disposals.push(this.detached?.owner.stop());
     }
     await Promise.all(disposals);
@@ -3416,7 +3424,15 @@ export class ConversationApplicationService {
       conversation.nativeId === receipt.nativeId &&
       conversation.workspaceId === media?.workspaceId &&
       receipt.generation === generation;
-    if (!media || !current()) return false;
+    const turn = conversation.turns?.find(({ id }) => id === receipt.turnId);
+    if (
+      !media ||
+      !current() ||
+      receipt.state !== "completed" ||
+      turn?.acceptedInputId !== receipt.inputId ||
+      (turn.finishedAt && turn.outcome !== "completed")
+    )
+      return false;
     const key = JSON.stringify([
       conversation.id,
       generation,
@@ -3434,13 +3450,23 @@ export class ConversationApplicationService {
         expectedOwner,
       );
     }
+    this.detachedMediaCheckpoints.set(conversation, receipt);
     const result = this.commitDetachedMediaFinal(
       conversation,
       generation,
       receipt,
       media,
       current,
-    ).finally(() => this.detachedMediaImports.delete(key));
+    )
+      .then((status) => {
+        if (
+          status !== "retry" &&
+          this.detachedMediaCheckpoints.get(conversation) === receipt
+        )
+          this.detachedMediaCheckpoints.delete(conversation);
+        return status === "saved";
+      })
+      .finally(() => this.detachedMediaImports.delete(key));
     this.detachedMediaImports.set(key, { owner: expectedOwner, result });
     return result;
   }
@@ -3451,7 +3477,7 @@ export class ConversationApplicationService {
     receipt: DetachedFinalReceipt,
     media: NonNullable<DetachedFinalReceipt["media"]>,
     current: () => boolean,
-  ): Promise<boolean> {
+  ): Promise<"saved" | "unavailable" | "retry"> {
     const saved = () =>
       conversation.messengerMessages?.find(
         ({ id, nativeId, callId, coveredInputId }) =>
@@ -3461,11 +3487,15 @@ export class ConversationApplicationService {
           coveredInputId === receipt.inputId,
       );
     if (JSON.stringify(saved()?.images) === JSON.stringify(media.images))
-      return true;
+      return "saved";
+    const rows = await readDetachedMedia(this.store.directory, receipt).catch(
+      () => undefined,
+    );
+    if (!rows) return "unavailable";
+    if (!current()) return this.store.closing ? "retry" : "unavailable";
+    let admitted = false;
     let rollbackCoverage: (() => void) | undefined;
     try {
-      const rows = await readDetachedMedia(this.store.directory, receipt);
-      if (!current()) return false;
       await this.store.change(
         () => {
           const turn = conversation.turns?.find(
@@ -3484,6 +3514,7 @@ export class ConversationApplicationService {
               "The detached media receipt no longer matches this conversation",
             );
           saved()!.images = media.images;
+          admitted = true;
           const coverage = turn?.messengerCompletion;
           if (turn && coverage !== previousCoverage) {
             // Store rollback preserves live turns, including native events that
@@ -3498,10 +3529,10 @@ export class ConversationApplicationService {
         { messengerImages: rows },
       );
       await removeDetachedMedia(this.store.directory, receipt);
-      return true;
+      return "saved";
     } catch {
       rollbackCoverage?.();
-      return false;
+      return admitted || this.store.closing ? "retry" : "unavailable";
     }
   }
 
@@ -4178,8 +4209,25 @@ export class ConversationApplicationService {
                       this.activeTurns.delete(conversation.id);
                       this.externalTurns.delete(conversation.id);
                       conversation.status = "ready";
+                      if (receipt.media) delete conversation.error;
                       return;
                     }
+                  } else if (
+                    receipt?.media &&
+                    receipt.turnId === turn?.id &&
+                    this.detachedMediaCheckpoints.get(conversation) === receipt
+                  ) {
+                    // The owner has stopped, but its final is still available.
+                    // Retain its exact cursor until the local import commits.
+                    conversation.detachedOwner = cursor;
+                    this.finishTurn(conversation, "completed");
+                    this.activeTurns.delete(conversation.id);
+                    this.externalTurns.delete(conversation.id);
+                    conversation.status = "failed";
+                    conversation.error =
+                      "Cod could not save the detached response. Reopen Cod to recover it.";
+                    this.store.schedulePersist(true);
+                    return;
                   }
                 } catch {
                   // Let the existing owner-loss path report an unresolved turn.
