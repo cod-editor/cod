@@ -1496,7 +1496,7 @@ for (const recovery of [
   "a failed image commit",
   "a failed image commit after owner loss",
 ]) {
-  test(`Detached immutable image uses current registered roots and restores after ${recovery}`, async ({}, info) => {
+  test(`Managed detached immutable image uses current registered roots and restores after ${recovery}`, async ({}, info) => {
     const failCommit = recovery.startsWith("a failed image commit");
     const loseOwner = recovery.endsWith("owner loss");
     await shell.stop();
@@ -1504,14 +1504,28 @@ for (const recovery of [
     const scope = shell.folders[0];
     const relocated = shell.folders[1];
     const source = path.join(relocated, "detached-chart.png");
-    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
-    shell.environment.COD_TEST_MESSENGER_IMAGES = "1";
+    const profile = path.join(
+      shell.temporary,
+      "invented-managed-image-profile",
+    );
+    await mkdir(profile);
+    shell.environment.CODEX_HOME = profile;
+    delete shell.environment.COD_TEST_DETACHED_MESSENGER;
+    delete shell.environment.COD_TEST_MESSENGER_IMAGES;
+    const prompt = "[detached-final-fixture]";
+    const testUntrusted = recovery === "owner loss";
     try {
       await writeFile(source, messengerChart);
       const oldImage = path.join(scope, "removed-chart.png");
       await writeFile(oldImage, messengerChart);
       await symlink(oldImage, path.join(relocated, "outside-chart.png"));
+      await shell.configure({
+        codex: {
+          managedMessengerTrust: testUntrusted ? "untrusted" : "trusted",
+        },
+      });
       await shell.start();
+      await installManagedTestCodex(profile);
       await shell.cli(
         "settings",
         "update",
@@ -1542,15 +1556,26 @@ for (const recovery of [
       const events = async (event: string) =>
         (await shell.records()).filter((row) => row.event === event);
       const pane = () => shell.pane(chat.paneId);
-      await shell.send(chat.id, "[detached-final-fixture]");
-      await expect
-        .poll(() => events("detached-final-fixture-waiting"))
-        .toHaveLength(1);
-      const initial = (await inspect()).turns!.at(-1)!.acceptedInputId;
       const composer = pane().getByRole("textbox", {
         name: "Message",
         exact: true,
       });
+      await composer.fill(prompt);
+      await composer.press(`${modifier}+Enter`);
+      if (testUntrusted) {
+        await expect(pane()).toContainText(
+          "Review and trust the Cod messaging Stop hook in Codex.",
+        );
+        await expect(composer).toHaveValue(prompt);
+        expect(await shell.prompts()).toHaveLength(0);
+        await shell.configure({ codex: { managedMessengerTrust: "trusted" } });
+        await composer.press(`${modifier}+Enter`);
+      }
+      await expect
+        .poll(() => events("detached-final-fixture-waiting"))
+        .toHaveLength(1);
+      const initial = (await inspect()).turns!.at(-1)!.acceptedInputId;
+      expect((await inspect()).turns?.at(-1)?.messengerOutput).toBe(true);
       await composer.fill("Invented latest image request");
       await composer.press("Enter");
       await expect
@@ -1592,6 +1617,7 @@ for (const recovery of [
       writeWorkspaceState(shell.data, staleScope);
       await shell.configure({
         codex: {
+          managedMessengerTrust: "trusted",
           detachedFinalImage: true,
           detachedRemovedImage: true,
           detachedStaleScope: true,
@@ -1609,6 +1635,7 @@ for (const recovery of [
       writeWorkspaceState(shell.data, savedScope);
       await shell.configure({
         codex: {
+          managedMessengerTrust: "trusted",
           detachedFinalImage: true,
           detachedRemovedImage: true,
           releaseDetachedFinal: true,
