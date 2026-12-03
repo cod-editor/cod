@@ -390,8 +390,14 @@ function receive(message, external = false) {
             ];
           }),
       );
+      const inspected = inspectionResponse(
+        message.method,
+        configuration(),
+        nativeId,
+      );
       reply(message, {
         config: {
+          ...inspected?.config,
           mcp_servers: {
             cod_messenger: {
               command: settings.get("command"),
