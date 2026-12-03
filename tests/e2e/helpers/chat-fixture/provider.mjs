@@ -1072,10 +1072,19 @@ function receive(message, external = false) {
         return;
       }
       if (configuration().probeManagedIdleToolFinal) {
+        const turnId = active.turnId;
         const finishToolResult = async () => {
+          const first = messengerStop(nativeId, turnId, false);
+          record("probe-idle-tool-stop", {
+            decision: first.decision ?? "allow",
+          });
           await messengerCall(nativeId, randomUUID(), {
             text: "Invented explicit tool result conclusion",
             final: true,
+          });
+          const second = messengerStop(nativeId, turnId, true);
+          record("probe-idle-tool-stop", {
+            decision: second.decision ?? "allow",
           });
           text("Tool result received.");
           complete();

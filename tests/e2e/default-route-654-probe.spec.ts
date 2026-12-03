@@ -101,6 +101,11 @@ test("Default route probe: admitted idle tool result uses its owned managed turn
     inputId: turn?.acceptedInputId,
     state: "covered",
   });
+  expect(
+    (await app.records()).filter(
+      ({ event }) => event === "probe-idle-tool-stop",
+    ),
+  ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
   expect(saved.messages.filter(({ role }) => role === "user")).toHaveLength(0);
   expect(
     (await app.records()).filter(
