@@ -9,10 +9,15 @@ import {
   uiButton,
 } from "../ui-kit";
 
+type WorkspaceConnection = {
+  alias: string;
+  reviewAccess: boolean;
+};
+
 export function remoteWorkspaceDialog(
   invoke: Invoke,
   restoreFocus: () => void,
-  afterConnect: (reviewAccess: boolean, selectedKey: boolean) => void,
+  afterConnect: (connection: WorkspaceConnection, selectedKey: boolean) => void,
 ): void {
   const dialog = dialogSurface("Connect to Linux workspace");
   const { body, actions } = dialogRegions(dialog, "Connect to Linux workspace");
@@ -35,7 +40,13 @@ export function remoteWorkspaceDialog(
     formField("SSH public key for private review (optional)", publicKey),
   );
   form.append(formField("SSH host alias", alias), options);
-  body.append(form);
+  const description = document.createElement("p");
+  description.className = "settings-note";
+  description.id = "connect-linux-workspace-description";
+  description.textContent =
+    "If the host has an active workspace, Cod opens it. Open Overview from the workspace name in the title bar to browse Linux workspaces or return to your local chat.";
+  dialog.setAttribute("aria-describedby", description.id);
+  body.append(description, form);
 
   // Show the dialog in the same turn as Commands closes so it keeps the frame.
   let saved: WorkspaceHostSelection | null = null;
@@ -95,14 +106,14 @@ export function remoteWorkspaceDialog(
         publicKey: publicKey.value.trim() || undefined,
       };
       connectingToHost = true;
-      const { reviewAccess } = await invoke<{ reviewAccess: boolean }>(
+      const connection = await invoke<WorkspaceConnection>(
         "workspace.connect",
         target,
         { reportError: false },
       );
       if (dialog.open) {
         dialog.close();
-        afterConnect(reviewAccess, Boolean(target.publicKey));
+        afterConnect(connection, Boolean(target.publicKey));
       }
     } catch (error) {
       if (dialog.open) showActionError(error, dialog);

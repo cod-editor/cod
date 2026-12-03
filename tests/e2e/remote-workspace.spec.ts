@@ -2545,6 +2545,9 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     await expect(desktop.page.locator("html")).toHaveCSS("font-size", "13px");
     await openDialog();
     await expect(alias()).toBeFocused();
+    await expect(dialog()).toHaveAccessibleDescription(
+      /If the host has an active workspace, Cod opens it.*Overview from the workspace name in the title bar.*return to your local chat/,
+    );
     const socket = () =>
       dialog().getByRole("textbox", { name: "Linux socket path (optional)" });
     await expect(socket()).toHaveCount(0);
@@ -2596,6 +2599,18 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     await alias().press("Enter");
     await expect(dialog()).toHaveCount(0);
     await expect(title()).toHaveText("Linux fixture (invented-linux)");
+    await expect(title()).toBeVisible();
+    await expect(desktop.page.locator("#status")).toHaveText(
+      "Connected to invented-linux.",
+    );
+    await desktop.page.screenshot({
+      path: info.outputPath("ssh-alias-connected.png"),
+    });
+    await title().click();
+    await expect(desktop.row("Linux fixture").first()).toContainText(
+      "Linux fixture (invented-linux)",
+    );
+    await desktop.page.keyboard.press("Escape");
     expect(JSON.parse(await readFile(savedTarget, "utf8"))).toEqual({
       alias: "invented-linux",
     });
@@ -2712,6 +2727,32 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     );
     await focusLocal();
     await expect(composer()).toHaveValue("Invented local draft");
+
+    await desktop.command("Disconnect Linux workspace");
+    for (const workspace of (await linux.state()).workspaces)
+      await linux.cli("workspace", "close", "--id", workspace.id);
+    expect((await linux.state()).activeWorkspaceId).toBeNull();
+    await openDialog();
+    await expect(alias()).toHaveValue("invented-linux");
+    await alias().press("Enter");
+    await expect(dialog()).toHaveCount(0);
+    await expect(title()).toHaveText("Desktop source");
+    await expect(title()).toBeVisible();
+    await expect(composer()).toBeFocused();
+    await expect(composer()).toHaveValue("Invented local draft");
+    await expect(desktop.page.locator("#status")).toHaveText(
+      "Connected to invented-linux.",
+    );
+    await desktop.page.screenshot({
+      path: info.outputPath("ssh-alias-connected-empty.png"),
+    });
+    await title().click();
+    await expect(
+      desktop.page.getByRole("dialog", { name: "Overview" }),
+    ).toContainText("Connected to invented-linux. No open Linux workspaces.");
+    await desktop.page.screenshot({
+      path: info.outputPath("ssh-alias-overview-empty.png"),
+    });
   } catch (error) {
     await desktop.page.screenshot({
       path: info.outputPath("ssh-alias-failure.png"),

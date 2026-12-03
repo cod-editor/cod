@@ -23,8 +23,17 @@ body {
   min-width: 0;
   text-align: center;
 }
-.titlebar-center:has(#status:not(:empty)) #workspace-selector {
+.titlebar-center:has(#status:not(:empty, .with-overview)) #workspace-selector {
   display: none;
+}
+.titlebar-center:has(#status.with-overview:not(:empty)) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+.titlebar-center:has(#status.with-overview:not(:empty)) > * {
+  min-width: 0;
 }
 .app-header button {
   -webkit-app-region: no-drag;

@@ -106,6 +106,9 @@ export function createWorkspaceOverview(
     );
     includeClosed.setAttribute("aria-pressed", String(showClosed));
     header.append(input, includeClosed);
+    const hostStatus = document.createElement("p");
+    hostStatus.className = "picker-empty";
+    hostStatus.hidden = true;
     const list = document.createElement("div");
     list.className = "command-list overview-list";
     list.setAttribute("role", "grid");
@@ -115,7 +118,7 @@ export function createWorkspaceOverview(
     empty.setAttribute("role", "status");
     const footer = document.createElement("footer");
     footer.className = "picker-footer";
-    dialog.append(header, list, empty, footer);
+    dialog.append(header, hostStatus, list, empty, footer);
     const renameBinding = formatBinding(
       { code: "Enter", mod: true, surfaces: ["shell"] },
       keyboardPlatform,
@@ -491,6 +494,11 @@ export function createWorkspaceOverview(
         return;
       }
       signature = nextSignature;
+      const emptyHost = remote?.connected && !remote.ids.length;
+      hostStatus.hidden = !emptyHost;
+      hostStatus.textContent = emptyHost
+        ? `Connected to ${remote.alias}. No open Linux workspaces.`
+        : "";
       if (!visible.some((row) => row.key === selectedKey))
         selectedKey = fallbackSelection(previous, visible, selectedKey);
       const top = list.scrollTop;

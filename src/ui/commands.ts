@@ -122,7 +122,7 @@ export function createCommands(
   getState: () => AppState,
   invoke: Invoke,
   panes: HTMLElement,
-  setStatus: (message: string) => void,
+  setStatus: (message: string, options?: { keepOverview?: boolean }) => void,
   features: CommandFeatures,
 ) {
   const { focus, files: projects, layout, chat: chats, navigation } = features;
@@ -1383,11 +1383,14 @@ export function createCommands(
           remoteWorkspaceDialog(
             invoke,
             () => focus.restore(origin),
-            (reviewAccess, selectedKey) => {
-              if (selectedKey && !reviewAccess)
-                setStatus(
-                  "Connected. Private review is unavailable with this key.",
-                );
+            ({ alias, reviewAccess }, selectedKey) => {
+              const connected = `Connected to ${alias}.`;
+              setStatus(
+                selectedKey && !reviewAccess
+                  ? `${connected} Private review is unavailable with this key.`
+                  : connected,
+                { keepOverview: true },
+              );
               const intent = keys.beginFocus();
               void features
                 .whenRendered(
