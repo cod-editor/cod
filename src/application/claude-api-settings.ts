@@ -23,7 +23,7 @@ type ClaudeApiStorage = "keychain" | "linux-keyring" | "disabled-linux-keyring";
 const maxCiphertextBytes = 64 * 1024;
 const unavailable = "Secure Claude API storage is unavailable on this device.";
 const keychainRecovery =
-  "Restart Cod, then allow Keychain access if macOS asks.";
+  "Unlock your login Keychain if it’s locked, then restart Cod and allow access if macOS asks.";
 const unreadableRoute =
   "Re-enter your API URL and token in Settings → Claude Code → API authentication.";
 

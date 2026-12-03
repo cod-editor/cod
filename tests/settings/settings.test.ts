@@ -171,16 +171,17 @@ test("Claude API route rejects unsafe or incomplete changes and never falls back
   setLocked(true);
   assert.deepEqual(await settings.command({ action: "status" }), {
     kind: "locked",
-    message: "Restart Cod, then allow Keychain access if macOS asks.",
+    message:
+      "Unlock your login Keychain if it’s locked, then restart Cod and allow access if macOS asks.",
   });
   await assert.rejects(
     settings.environment({ ANTHROPIC_API_KEY: "invented-inherited-key" }),
-    /Restart Cod, then allow Keychain access/,
+    /unlock your login Keychain if it’s locked, then restart Cod/i,
   );
   assert.equal(decryptions(), 2);
   await assert.rejects(
     settings.command({ action: "save", endpoint, token }),
-    /Restart Cod, then allow Keychain access/,
+    /unlock your login Keychain if it’s locked, then restart Cod/i,
   );
   assert.deepEqual(await readFile(file), saved);
   setLocked(false);
