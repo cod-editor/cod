@@ -17,10 +17,23 @@ test.afterEach(async () => {
 });
 
 async function createFromUI(name: string) {
+  const existing = new Set(
+    (await shell.state()).workspaces.map(({ id }) => id),
+  );
   await shell.command("New workspace");
   await expect(shell.page.getByRole("dialog")).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const { activeWorkspaceId } = await shell.state();
+      return activeWorkspaceId !== null && !existing.has(activeWorkspaceId);
+    })
+    .toBe(true);
+  const id = (await shell.state()).activeWorkspaceId!;
+  const { activePaneId } = await shell.workspace(id);
   await expect(
-    shell.page.getByRole("textbox", { name: "Message", exact: true }),
+    shell
+      .pane(activePaneId)
+      .getByRole("textbox", { name: "Message", exact: true }),
   ).toBeFocused();
   await shell.command("Rename workspace");
   const overview = await shell.overview();
@@ -33,11 +46,8 @@ async function createFromUI(name: string) {
   await expect(shell.row(name)).toBeVisible();
   await expect(overview.getByRole("combobox")).toBeFocused();
   await shell.page.keyboard.press("Escape");
-  const workspace = (await shell.state()).workspaces.find(
-    (item) => item.name === name,
-  );
-  expect(workspace).toBeDefined();
-  return workspace!.id;
+  expect((await shell.workspace(id)).name).toBe(name);
+  return id;
 }
 
 async function assertActive(workspaceId: string, paneId?: string) {
