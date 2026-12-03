@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import type { AppState } from "../../src/types";
 import { modifier, WorkspaceApp } from "./helpers/workspace-app";
-import { ChatApp } from "./helpers/chat-fixture/harness";
+import { ChatApp, messengerChart } from "./helpers/chat-fixture/harness";
 import {
   firstPrompt,
   followUp,
@@ -88,10 +88,7 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
   );
   try {
     await prepareOrdinaryClaude(app, model.endpoint);
-    await writeFile(
-      path.join(app.folders[0], "chart.png"),
-      Buffer.from(pixel, "base64"),
-    );
+    await writeFile(path.join(app.folders[0], "chart.png"), messengerChart);
     const nativeId = randomUUID();
     const old = await execute(
       app.environment.COD_CLAUDE_EXECUTABLE!,
@@ -207,7 +204,7 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
   }
 });
 
-test("Ordinary Claude retains an unavailable Messenger draft for one retry", async () => {
+test("Ordinary Claude retains an unavailable Messenger draft for one retry", async ({}, info) => {
   const app = new ChatApp();
   const draft = "An invented message to send when Cod messaging reconnects";
   const reply = "The invented saved draft arrived once.";
@@ -261,6 +258,9 @@ test("Ordinary Claude retains an unavailable Messenger draft for one retry", asy
       access(path.join(app.environment.CLAUDE_CONFIG_DIR!, "follow-ups.jsonl")),
     ).rejects.toMatchObject({ code: "ENOENT" });
     expect(model.requests).toBe(0);
+    await app.page.screenshot({
+      path: info.outputPath("ordinary-claude-unavailable.png"),
+    });
 
     await app.stop();
     app.environment.COD_CLAUDE_EXECUTABLE = bundled;

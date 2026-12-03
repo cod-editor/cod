@@ -3,6 +3,11 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { WorkspaceApp } from "../workspace-app";
 
+export const messengerChart = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
+  "base64",
+);
+
 export type Provider = "codex" | "kimi";
 export interface Chat {
   id: string;
