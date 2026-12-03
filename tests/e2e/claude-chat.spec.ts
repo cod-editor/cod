@@ -1040,11 +1040,29 @@ for (const scenario of ["combined", "later", "failed"]) {
       expect(
         (await current())?.messages.filter(({ role }) => role === "user"),
       ).toHaveLength(1);
-      await expect(
-        app.page.getByText(
-          "Claude Code will read this when its current tools finish or its next response starts",
-        ),
-      ).toBeVisible();
+      const pending = (await current())?.queuedMessages?.find(
+        ({ text }) => text === followup,
+      );
+      expect(pending).toMatchObject({
+        id: (await received())[1].id,
+        status: "sending",
+        presentPost: true,
+      });
+      const post = pending!.post!;
+      expect(post.id).toBe(pending!.id);
+      expect(Date.parse(post.postedAt)).toBeGreaterThan(0);
+      const bubble = () =>
+        app.page.locator(".chat-message.user").filter({ hasText: followup });
+      const assertFollowupPost = async () => {
+        await expect(bubble()).toHaveCount(1);
+        await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+        await expect(bubble().locator("time")).toHaveAttribute(
+          "datetime",
+          post.postedAt,
+        );
+      };
+      await assertFollowupPost();
+      await expect(app.page.locator(".message-queue")).toHaveCount(0);
       await composer().fill(draft);
       if (scenario === "combined")
         await app.page.screenshot({
@@ -1056,6 +1074,7 @@ for (const scenario of ["combined", "later", "failed"]) {
         await expect(
           app.page.getByText("Delivery hasn’t been confirmed."),
         ).toBeVisible();
+        await assertFollowupPost();
         await app.stop();
         await app.start();
         await expect(button("Check delivery")).toHaveCount(0);
@@ -1063,12 +1082,18 @@ for (const scenario of ["combined", "later", "failed"]) {
           (await current())?.messages.filter(({ role }) => role === "user"),
         ).toHaveLength(1);
         await expect(button("Continue queue")).toBeVisible();
+        expect(
+          (await current())?.queuedMessages?.find(({ id }) => id === post.id)
+            ?.post,
+        ).toEqual(post);
+        await assertFollowupPost();
         expect((await received()).map(({ text }) => text)).toEqual([
           first,
           followup,
         ]);
         await expect(composer()).toHaveValue(draft);
         await button("Cancel queued message").click();
+        await expect(bubble()).toHaveCount(0);
         await composer().press(`${modifier}+Enter`);
         await expect.poll(async () => (await current())?.status).toBe("ready");
         await expect(composer()).toHaveValue("");
@@ -1090,11 +1115,17 @@ for (const scenario of ["combined", "later", "failed"]) {
         expect(users[1].id).toBe(
           `claude/live/${chat.nativeId}/${inputs[1].id}`,
         );
+        expect(users[1].post).toEqual(post);
+        await assertFollowupPost();
         if (scenario === "combined") {
           await app.stop();
           await app.start();
           const reopened = (await current())!;
           expect(reopened.nativeId).toBe(chat.nativeId);
+          expect(
+            reopened.messages.find(({ id }) => id === users[1].id)?.post,
+          ).toEqual(post);
+          await assertFollowupPost();
           expect(
             reopened.messages
               .filter(({ role }) => role === "user")
