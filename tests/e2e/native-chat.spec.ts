@@ -8693,7 +8693,6 @@ for (const mode of [
       await pending().getByRole("button", { name: "Continue queue" }).click();
       await expectHiddenNativeReply(chat, `DONE ${submitted}`);
       await expect.poll(() => status(chat.id)).toBe("ready");
-      expect(await requests("turn/start")).toHaveLength(2);
       expect(
         (await current()).messages.filter(
           ({ post: saved }) => saved?.id === post.id,
@@ -8802,7 +8801,10 @@ for (const mode of [
         expect((await current()).queuePaused).toBe(true);
       }
     }
-    expect(await requests("turn/start")).toHaveLength(1);
+    const starts = await requests("turn/start");
+    expect(starts).toHaveLength(mode === "unsupported" ? 2 : 1);
+    if (mode === "unsupported")
+      expect(starts[1]?.input).toEqual([{ type: "text", text: submitted }]);
     expect(await requests("turn/steer")).toHaveLength(1);
   });
 
