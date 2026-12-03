@@ -172,10 +172,12 @@ export async function captureDetachedMedia(
   workspaceId: string,
   receipt: DetachedFinalReceipt,
   references: string[],
-  waitingForAcceptedInput?: () => boolean,
+  assertCurrentInput: () => void,
+  waitForAcceptedInput: boolean,
 ): Promise<() => void> {
   let roots: string[];
   for (let attempt = 0; ; attempt++) {
+    assertCurrentInput();
     try {
       roots = readDetachedMediaRoots(profile, workspaceId, receipt);
       break;
@@ -185,7 +187,7 @@ export async function captureDetachedMedia(
       if (
         !(error instanceof DetachedMediaScopeUnavailable) ||
         attempt >= 20 ||
-        !waitingForAcceptedInput?.()
+        !waitForAcceptedInput
       )
         throw error;
       await delay(50);
@@ -194,6 +196,7 @@ export async function captureDetachedMedia(
   const captured: CapturedImage[] = [];
   let size = 0;
   for (const reference of references) {
+    assertCurrentInput();
     const files = await resolveWorkspaceRelativeFiles(
       roots,
       messengerImagePath(reference),
@@ -203,6 +206,7 @@ export async function captureDetachedMedia(
         "Image reference must resolve to one file inside workspace folders",
       );
     const canonicalPath = files[0]!.path;
+    assertCurrentInput();
     const asset = await readImageFile(canonicalPath);
     size += Buffer.byteLength(asset.data, "base64");
     if (size > maximumWorkspaceImageBytes)

@@ -497,23 +497,27 @@ export class DetachedMessenger {
         ? messengerImageReferences(input.text)
         : [];
     if (references.length) {
-      const currentInput = () =>
-        this.input?.turnId === receipt.turnId &&
-        this.input.inputId === receipt.inputId &&
-        this.adapter.nativeId === nativeId &&
-        this.adapter.activeTurnIdentity() === nativeTurnId &&
-        this.calls.get(callId) === receipt.inputId &&
-        (!this.managedMessaging || !this.stopCancelled) &&
-        !this.steers.size;
+      const assertCurrentInput = () => {
+        if (
+          this.input?.turnId !== receipt.turnId ||
+          this.input.inputId !== receipt.inputId ||
+          this.adapter.nativeId !== nativeId ||
+          this.adapter.activeTurnIdentity() !== nativeTurnId ||
+          this.calls.get(callId) !== receipt.inputId ||
+          (this.managedMessaging && this.stopCancelled) ||
+          this.steers.size
+        )
+          throw new Error("The agent turn changed while preparing images");
+      };
       const commit = await captureDetachedMedia(
         this.profile,
         this.workspaceId,
         receipt,
         references,
-        this.managedMessaging && this.acceptedSteer ? currentInput : undefined,
+        assertCurrentInput,
+        this.managedMessaging && this.acceptedSteer,
       );
-      if (!currentInput())
-        throw new Error("The agent turn changed while preparing images");
+      assertCurrentInput();
       const completed = this.receipt;
       if (completed?.inputId === receipt.inputId) {
         if (
