@@ -1,37 +1,48 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.6
 
-This release brings a new chat experience to Codex and Claude Code, improves reviews and Markdown, and keeps background agent activity from interrupting the workspace you are using.
+Chat with Codex and Claude Code while they work, review changes side by side, and open more of your files and tools in connected Linux workspaces.
 
 ### Features
 
 #### Chat
 
-- In supported Codex and Claude Code chats, messages appear with timestamps as soon as you send them, even while the agent is working. Agents can send Markdown, images, and questions you can answer in the chat. The row above the composer shows current work and background activity. ([#223](https://github.com/cod-editor/cod/issues/223))
+- In supported Codex and Claude Code chats, outgoing messages appear immediately in the conversation with timestamps, even while the agent is working. Agents can send Markdown, images, and questions you can answer in place. The row above the composer shows current work and background activity. ([#223](https://github.com/cod-editor/cod/issues/223))
+- Follow-up recovery stays with the outgoing message in the chat. Cod preserves the message and its timestamp while it checks delivery or offers a retry. ([#683](https://github.com/cod-editor/cod/pull/683))
 
-  **Codex setup.** Review the Cod integration and approve its Stop hook in Codex. For a Linux workspace, use the reviewed setup on the host. ([#681](https://github.com/cod-editor/cod/pull/681), [#677](https://github.com/cod-editor/cod/pull/677))
+  **Codex setup.** Review the Cod integration and approve its Stop hook in Codex. A fresh Linux Codex profile uses ordinary chat until you set up the integration on the host. Kimi Messenger support is deferred. ([#681](https://github.com/cod-editor/cod/pull/681), [#677](https://github.com/cod-editor/cod/pull/677), [#657](https://github.com/cod-editor/cod/issues/657))
 
 #### Editor and Review
 
-- **Editor → Wrap long lines** now applies to the file editor, repository diffs, and Review, including Inline and Split. Wrapping fits the pane without changing the file, line numbers, or comment anchors. ([#682](https://github.com/cod-editor/cod/pull/682))
+- Switch between Inline and Split in Git Review. The Review tree can show changed files or the full snapshot, highlights folders with changes, and lets you jump between changed files. ([#611](https://github.com/cod-editor/cod/pull/611))
+- Comment on an exact selection on either side of a diff and edit drafts in place. Review shows feedback delivery status beside its controls. ([#611](https://github.com/cod-editor/cod/pull/611), [#592](https://github.com/cod-editor/cod/pull/592))
+- Agents can close a specific Review with `codctl review close --id ID`. An unfinished comment or pending feedback keeps the Review open. ([#641](https://github.com/cod-editor/cod/pull/641))
+- **Editor → Wrap long lines** applies to the file editor, repository diffs, and Review, including Inline and Split. Wrapping fits the pane without changing the file, line numbers, or comment anchors. ([#682](https://github.com/cod-editor/cod/pull/682))
 - Copy or cut the current line when there is no selection. ([#587](https://github.com/cod-editor/cod/pull/587))
 - Markdown Preview and Review display images referenced relative to the document. ([#584](https://github.com/cod-editor/cod/pull/584))
-- Review comments sit next to the line they refer to, and feedback delivery status appears by the review controls. ([#592](https://github.com/cod-editor/cod/pull/592))
 - Remove a review from Overview with the existing remove shortcut, even when its tab is closed. Review history remains available in **Show closed**. ([#590](https://github.com/cod-editor/cod/pull/590))
 
 #### Workspace
 
-- Chat tab icons show the same attention states as Overview. ([#576](https://github.com/cod-editor/cod/pull/576))
-- Cod opens the release notes on the first launch of each installed version. They are available offline. ([#591](https://github.com/cod-editor/cod/issues/591))
+- Rename a chat directly from its tab. Chat tab icons show the same attention states as Overview. ([#607](https://github.com/cod-editor/cod/pull/607), [#576](https://github.com/cod-editor/cod/pull/576))
+- Close and reopen connected Linux workspaces in Overview. Cod shows the connection result and keeps the local composer in place when the host has no open workspace. ([#609](https://github.com/cod-editor/cod/pull/609), [#676](https://github.com/cod-editor/cod/pull/676))
+- Open Markdown Preview, Git Diff, and agent web pages in connected Linux workspaces. HTML artifacts open in browser tabs, and a paired workspace can return a bound form response to its originating chat. ([#615](https://github.com/cod-editor/cod/pull/615), [#613](https://github.com/cod-editor/cod/pull/613), [#621](https://github.com/cod-editor/cod/pull/621))
+- Run Claude Code on a connected Linux host. Paired workspaces support Messenger questions, answers, and images with installed Claude Code or a configured Codex integration. ([#616](https://github.com/cod-editor/cod/pull/616), [#669](https://github.com/cod-editor/cod/pull/669), [#677](https://github.com/cod-editor/cod/pull/677))
+- Cod opens the release notes on the first launch of each installed version. They are available offline. ([#594](https://github.com/cod-editor/cod/pull/594))
 
 ### Bug Fixes
 
+- Review Find keeps keyboard focus while highlighting matches, and Review shortcuts work as Overview regains focus. ([#662](https://github.com/cod-editor/cod/pull/662), [#596](https://github.com/cod-editor/cod/pull/596))
+- Tab and workspace selection can proceed while pending chat drafts save. ([#663](https://github.com/cod-editor/cod/pull/663))
+- Local macOS terminals, including Quick Terminal, use the login shell's PATH. ([#605](https://github.com/cod-editor/cod/pull/605))
+- When Cod cannot read a saved Claude Code API key, it explains how to recover access to the macOS Keychain. ([#672](https://github.com/cod-editor/cod/pull/672))
+- Dismiss Settings by clicking outside the dialog. ([#599](https://github.com/cod-editor/cod/pull/599))
 - Follow links from rendered Markdown Preview and Review. Relative links resolve from the document's folder. ([#588](https://github.com/cod-editor/cod/pull/588))
 - Opening or refreshing an agent page in another workspace preserves the workspace and keyboard focus you are using. ([#582](https://github.com/cod-editor/cod/pull/582))
 - Keyboard focus returns to the editor after reloading a changed file and stays on a registered page when you click it. ([#561](https://github.com/cod-editor/cod/pull/561), [#564](https://github.com/cod-editor/cod/pull/564))
 - The new-tab menu stays consistent over live browser pages. Ordinary website copy buttons work without a permission prompt. ([#580](https://github.com/cod-editor/cod/pull/580), [#579](https://github.com/cod-editor/cod/pull/579))
-- An agent page can queue a response while its originating chat is busy. ([#578](https://github.com/cod-editor/cod/pull/578))
+- Agent page responses stay with their originating chat while it is busy. ([#578](https://github.com/cod-editor/cod/pull/578))
 - Cod automatically reconciles Claude follow-up delivery after an interruption. New chats honor the configured Claude model. ([#571](https://github.com/cod-editor/cod/pull/571), [#569](https://github.com/cod-editor/cod/pull/569))
 
 ## 0.1.5
