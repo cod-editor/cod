@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { marked } from "marked";
+import {
+  messengerImagePath,
+  messengerImageReferences,
+} from "./messenger-media.ts";
+import { maximumWorkspaceImageBytes } from "./workspace-image.ts";
 import {
   nextConversationOrder,
   readMessengerAnswer,
@@ -32,29 +36,6 @@ export type ReadWorkspaceImage = (
   workspaceId: string,
   path: string,
 ) => Promise<ImageAttachment>;
-
-function messengerImageReferences(text: string): string[] {
-  const references = new Set<string>();
-  marked.walkTokens(marked.lexer(text), (token) => {
-    if (token.type === "image") references.add(token.href);
-  });
-  if (references.size > 8) throw new Error("At most 8 images may be attached");
-  return [...references];
-}
-
-function imagePath(reference: string): string {
-  const path = decodeURIComponent(reference);
-  if (
-    !path ||
-    path.length > 4_096 ||
-    /^(?:~\/|[a-z][a-z\d+.-]*:|\/)|[\\\0?#]/i.test(path) ||
-    path.split("/").includes("..")
-  )
-    throw new Error(
-      "Messenger images require workspace-relative file references",
-    );
-  return path;
-}
 
 export class MessengerLedger {
   private readonly store: Pick<
@@ -108,7 +89,7 @@ export class MessengerLedger {
         const images: NonNullable<MessengerMessage["images"]> = [];
         if (this.readWorkspaceImage) {
           const references = messengerImageReferences(input.text);
-          const paths = references.map(imagePath);
+          const paths = references.map(messengerImagePath);
           const workspaceId = conversation.workspaceId;
           let bytes = 0;
           for (const [index, reference] of references.entries()) {
@@ -117,7 +98,7 @@ export class MessengerLedger {
               paths[index]!,
             );
             bytes += Buffer.byteLength(image.data, "base64");
-            if (bytes > 20 * 1024 * 1024)
+            if (bytes > maximumWorkspaceImageBytes)
               throw new Error("Attachments exceed 20 MB");
             const imageId = randomUUID();
             images.push({ id: imageId, reference });

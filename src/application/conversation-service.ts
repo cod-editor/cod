@@ -25,7 +25,14 @@ import {
 import { resolveProviderExecutable } from "../provider-executables";
 import { providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
-import { detachedMessengerFixture } from "../providers/detached-messenger";
+import {
+  detachedMessengerFixture,
+  type DetachedFinalReceipt,
+} from "../providers/detached-messenger";
+import {
+  readDetachedMedia,
+  removeDetachedMedia,
+} from "../providers/detached-media";
 import type { DetachedInputReceipt } from "../providers/detached-input-receipt";
 import { defaultSocketPath } from "../paths";
 import { MessengerBroker } from "./messenger-broker";
@@ -3269,14 +3276,23 @@ export class ConversationApplicationService {
           conversation.detachedOwner &&
           process.env[detachedMessengerFixture] === "1"
         ) {
-          try {
-            this.messenger.ledger.importDetachedFinal(
+          if (event.detachedFinal.media) {
+            void this.importDetachedMediaFinal(
               conversation,
               conversation.detachedOwner.generation,
               event.detachedFinal,
+              conversation.detachedOwner.generation,
             );
-          } catch {
-            // A malformed fixture receipt cannot interrupt provider completion.
+          } else {
+            try {
+              this.messenger.ledger.importDetachedFinal(
+                conversation,
+                conversation.detachedOwner.generation,
+                event.detachedFinal,
+              );
+            } catch {
+              // A malformed fixture receipt cannot interrupt provider completion.
+            }
           }
         }
         if (
@@ -3379,6 +3395,60 @@ export class ConversationApplicationService {
     );
     if (receipt && receipt.sequence > owner.sequence)
       this.claimDetachedInitialInput(conversation, receipt);
+  }
+
+  private async importDetachedMediaFinal(
+    conversation: ConversationState,
+    generation: string,
+    receipt: DetachedFinalReceipt,
+    expectedOwner: string | undefined,
+  ): Promise<boolean> {
+    const media = receipt.media;
+    const current = () =>
+      !this.store.closing &&
+      this.isCurrent(conversation) &&
+      conversation.detachedOwner?.generation === expectedOwner &&
+      conversation.id === receipt.conversationId &&
+      conversation.nativeId === receipt.nativeId &&
+      conversation.workspaceId === media?.workspaceId &&
+      receipt.generation === generation;
+    if (!media || !current()) return false;
+    const saved = () =>
+      conversation.messengerMessages?.find(
+        ({ id, nativeId, callId, coveredInputId }) =>
+          id === receipt.messageId &&
+          nativeId === receipt.nativeId &&
+          callId === receipt.callId &&
+          coveredInputId === receipt.inputId,
+      );
+    const alreadyImported = () =>
+      JSON.stringify(saved()?.images) === JSON.stringify(media.images);
+    if (alreadyImported()) return true;
+    try {
+      const rows = await readDetachedMedia(this.store.directory, receipt);
+      if (!current()) return false;
+      await this.store.change(
+        () => {
+          if (
+            !current() ||
+            !this.messenger.ledger.importDetachedFinal(
+              conversation,
+              generation,
+              receipt,
+            )
+          )
+            throw new Error(
+              "The detached media receipt no longer matches this conversation",
+            );
+          saved()!.images = media.images;
+        },
+        { messengerImages: rows },
+      );
+      await removeDetachedMedia(this.store.directory, receipt);
+      return true;
+    } catch {
+      return current() && alreadyImported();
+    }
   }
 
   private claimDetachedInitialInput(
@@ -3958,6 +4028,26 @@ export class ConversationApplicationService {
             );
             this.controllers.set(conversation.id, adapter);
             if (
+              process.env[detachedMessengerFixture] === "1" &&
+              process.env.COD_TEST_MESSENGER_IMAGES === "1"
+            ) {
+              try {
+                const receipt = this.detached.owner.readMessengerFinal(
+                  conversation.id,
+                  cursor.generation,
+                );
+                if (receipt?.state === "completed" && receipt.media)
+                  await this.importDetachedMediaFinal(
+                    conversation,
+                    cursor.generation,
+                    receipt,
+                    cursor.generation,
+                  );
+              } catch {
+                // A failed media read does not detach a live provider owner.
+              }
+            }
+            if (
               adapter.activeTurnIdentity() &&
               (!this.activeTurns.has(conversation.id) ||
                 !["working", "waiting"].includes(conversation.status) ||
@@ -4015,11 +4105,18 @@ export class ConversationApplicationService {
                   );
                   if (
                     receipt &&
-                    this.messenger.ledger.importDetachedFinal(
-                      conversation,
-                      cursor.generation,
-                      receipt,
-                    )
+                    (receipt.media
+                      ? await this.importDetachedMediaFinal(
+                          conversation,
+                          cursor.generation,
+                          receipt,
+                          undefined,
+                        )
+                      : this.messenger.ledger.importDetachedFinal(
+                          conversation,
+                          cursor.generation,
+                          receipt,
+                        ))
                   ) {
                     this.store.schedulePersist(true);
                     if (receipt.turnId === turn?.id) {

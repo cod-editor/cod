@@ -334,6 +334,7 @@ async function main() {
             chat.generation,
             adapter,
             token,
+            options.env.COD_WORKSPACE_ID,
             (event) => chat.publish(event),
           );
           chat.attachMessenger(messenger);

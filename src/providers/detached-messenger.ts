@@ -4,6 +4,12 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { object } from "../application/request";
+import { messengerImageReferences } from "../application/messenger-media";
+import {
+  captureDetachedMedia,
+  removeDetachedMedia,
+  type DetachedMedia,
+} from "./detached-media";
 import {
   readMessengerInput,
   readMessengerAnswer,
@@ -25,6 +31,7 @@ export interface DetachedFinalReceipt extends DetachedInput {
   postedAt: string;
   text: string;
   state: "pending" | "completed";
+  media?: DetachedMedia;
 }
 
 export interface DetachedQuestion extends DetachedInput {
@@ -129,6 +136,7 @@ export class DetachedMessenger {
     private readonly generation: string,
     private readonly adapter: ProviderAdapter,
     readonly token: string,
+    private readonly workspaceId: string,
     private readonly publish: (event: ProviderEvent) => void,
   ) {}
 
@@ -265,7 +273,43 @@ export class DetachedMessenger {
       text: input.text,
       state: "pending",
     };
-    this.save(receipt);
+    const references =
+      process.env.COD_TEST_MESSENGER_IMAGES === "1"
+        ? messengerImageReferences(input.text)
+        : [];
+    if (references.length) {
+      const commit = await captureDetachedMedia(
+        this.profile,
+        this.workspaceId,
+        receipt,
+        references,
+      );
+      if (
+        this.input?.turnId !== receipt.turnId ||
+        this.input.inputId !== receipt.inputId ||
+        this.adapter.nativeId !== nativeId ||
+        this.adapter.activeTurnIdentity() !== nativeTurnId ||
+        this.calls.get(callId) !== receipt.inputId ||
+        this.steers.size
+      )
+        throw new Error("The agent turn changed while preparing images");
+      const completed = this.receipt;
+      if (completed?.inputId === receipt.inputId) {
+        if (
+          completed.callId !== receipt.callId ||
+          completed.text !== receipt.text
+        )
+          throw new Error("An explicit final already covers this input");
+        return { messageId: completed.messageId };
+      }
+      commit();
+    }
+    try {
+      this.save(receipt);
+    } catch (error) {
+      if (receipt.media) await removeDetachedMedia(this.profile, receipt);
+      throw error;
+    }
     return { messageId: receipt.messageId };
   }
 
