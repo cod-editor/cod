@@ -200,8 +200,10 @@ test("Claude explicit Messenger posts while busy and preserves its final and tim
     };
     await send(first);
     await expect
-      .poll(() => model.turns.map(({ text }) => text))
-      .toContain(first);
+      .poll(() =>
+        model.turns.some(({ text }) => text.split("\n").at(-1) === first),
+      )
+      .toBe(true);
     const original = await current();
     const firstPost = original.messages.find(
       ({ text }) => text === first,

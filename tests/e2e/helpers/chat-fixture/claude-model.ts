@@ -91,7 +91,8 @@ export async function loopbackModel(
     const content = blocks(users.at(-1));
     const text = content.map((block) => block.text ?? "").join("");
     turns.push({ text, model: body.model, effort: body.output_config?.effort });
-    if (responseGate?.prompt === text) await responseGate.release;
+    if (responseGate && text.split("\n").at(-1) === responseGate.prompt)
+      await responseGate.release;
     const earlierImage = users
       .slice(0, -1)
       .some((message: Parameters<typeof blocks>[0]) =>
