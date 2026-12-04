@@ -6852,6 +6852,156 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(row).toHaveCount(0);
 });
 
+for (const selection of ["defaults", "explicit", "unavailable"] as const) {
+  test(`Switching providers preserves the Codex draft and ${selection} choices`, async ({}, info) => {
+    const profileOptions = {
+      options: true,
+      reasoningOptions: true,
+      multipleModels: true,
+      alternateReasoning: true,
+      configuredDraftModel: "fixture-model",
+      configuredDraftReasoning: "medium",
+    };
+    await shell.startManagedCodex(profileOptions);
+    const workspace = await shell.create("Invented provider switches");
+    await shell.command("New chat");
+    const paneId = (await shell.workspace(workspace)).activePaneId;
+    const pane = () => shell.pane(paneId);
+    const button = (name: string) =>
+      pane().getByRole("button", { name, exact: true });
+    const input = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const model = () => button("Model");
+    const effort = () => button("Reasoning effort");
+    const choose = async (control: string, value: string) => {
+      await button(control).click();
+      await shell.page
+        .getByRole("dialog", { name: "Actions", exact: true })
+        .getByRole("button", { name: value, exact: true })
+        .click();
+      await expect(button(control)).toBeFocused();
+    };
+    const body = "Keep this invented note through the provider switch.";
+    await input().fill(body);
+    await input().evaluate((element: HTMLTextAreaElement) =>
+      element.setSelectionRange(3, 10),
+    );
+    await expect(model()).toHaveText("Fixture model");
+    await expect(effort()).toHaveText("Medium");
+    if (selection !== "defaults") {
+      await choose("Model", "Alternate fixture");
+      await expect(model()).toHaveAttribute("aria-busy", "false");
+      await expect(model()).toHaveText("Alternate fixture");
+      await choose("Reasoning effort", "Extra high");
+      await expect(effort()).toHaveAttribute("aria-busy", "false");
+      await expect(effort()).toHaveText("Extra high");
+    }
+
+    await choose("Provider", "Claude Code");
+    await expect(input()).toHaveAttribute(
+      "placeholder",
+      "Message Claude Code...",
+    );
+    await expect(input()).toHaveValue(body);
+    if (selection !== "defaults") {
+      await shell.stop();
+      await shell.start();
+      await expect(input()).toHaveAttribute(
+        "placeholder",
+        "Message Claude Code...",
+      );
+      await expect(input()).toHaveValue(body);
+    }
+    await shell.configureManagedCodex({
+      ...profileOptions,
+      multipleModels: selection !== "unavailable",
+      draftModelDelayMs: 1200,
+      ...(selection === "unavailable" && { boundModelDelayMs: 250 }),
+    });
+    await choose("Provider", "Codex");
+    await expect(input()).toHaveAttribute("placeholder", "Message Codex...");
+    await expect(input()).toHaveValue(body);
+    if (selection === "defaults") {
+      expect(await model().innerText()).toBe("Fixture model");
+      expect(await effort().innerText()).toBe("Medium");
+      expect(
+        await input().evaluate((element: HTMLTextAreaElement) => [
+          element.selectionStart,
+          element.selectionEnd,
+        ]),
+      ).toEqual([3, 10]);
+    }
+    await expect(model()).toHaveText(
+      selection === "explicit" ? "Alternate fixture" : "Fixture model",
+    );
+    await expect(effort()).toHaveText(
+      selection === "explicit" ? "Extra high" : "Medium",
+    );
+    if (selection === "defaults") {
+      const recorded = (event: string) =>
+        shell
+          .records()
+          .then((rows) => rows.filter((entry) => entry.event === event));
+      const savedProvider = async () =>
+        (await shell.cli<AppState>("state")).workspaces.find(
+          (entry) => entry.id === workspace,
+        )?.chatDrafts?.[paneId]?.provider;
+      await choose("Provider", "Claude Code");
+      await expect.poll(savedProvider).toBe("claude");
+      await shell.configureManagedCodex({
+        ...profileOptions,
+        modelDisplayName: "Obsolete fixture model",
+        holdDraftModelReply: true,
+      });
+      await choose("Provider", "Codex");
+      await expect.poll(savedProvider).toBe("codex");
+      await model().click();
+      await expect
+        .poll(async () => (await recorded("draft-model-list-held")).length)
+        .toBe(1);
+      const older = (await recorded("draft-model-list-held"))[0];
+      await choose("Provider", "Claude Code");
+      await expect.poll(savedProvider).toBe("claude");
+      await expect(model()).not.toHaveText("Obsolete fixture model");
+      await shell.configureManagedCodex({
+        ...profileOptions,
+        modelDisplayName: "Current fixture model",
+      });
+      await choose("Provider", "Codex");
+      await expect(model()).toHaveText("Current fixture model");
+      await writeFile(shell.recording + ".draft-model-release", "");
+      await expect
+        .poll(async () =>
+          (await recorded("draft-model-list-replied")).some(
+            ({ pid }) => pid === older.pid,
+          ),
+        )
+        .toBe(true);
+      await expect(model()).toHaveText("Current fixture model");
+      await expect(effort()).toHaveText("Medium");
+      await expect(button("Provider")).toBeFocused();
+      await expect(input()).toHaveValue(body);
+    }
+    expect(await shell.prompts()).toHaveLength(0);
+    await shell.page.screenshot({
+      path: info.outputPath(`provider-switch-${selection}.png`),
+    });
+    await input().press(`${modifier}+Enter`);
+    await expect.poll(async () => (await shell.prompts()).length).toBe(1);
+    const first = (await shell.prompts())[0]!;
+    expect(first.message?.method).toBe("turn/start");
+    expect(first.message?.params).toMatchObject({
+      input: [{ type: "text", text: body }],
+    });
+    expect(first.message?.params?.model).toBe(
+      selection === "explicit" ? "fixture-alternate" : undefined,
+    );
+    expect(first.message?.params?.effort).toBe(
+      selection === "explicit" ? "xhigh" : undefined,
+    );
+  });
+}
+
 test("Composer choice menus keep the Cod appearance beside a live browser", async ({}, info) => {
   test.skip(
     process.platform !== "linux",

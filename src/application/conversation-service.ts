@@ -19,6 +19,7 @@ import os from "node:os";
 import { inspectManagedCodexMessaging } from "../agent-plugin-receipt";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NativeAdapter } from "../providers/adapter";
+import { ProviderOptionError } from "../providers/option-error";
 import { ClaudeAdapter } from "../providers/claude-adapter";
 import {
   verifyLinkedCodexRollout,
@@ -1584,8 +1585,27 @@ export class ConversationApplicationService {
       if (selection) {
         for (const option of ["model", "reasoning"] as const) {
           const value = selection[option];
-          if (value && adapter.getSelection()[option] !== value)
+          if (!value || adapter.getSelection()[option] === value) continue;
+          try {
             await adapter.setOption({ option, value });
+          } catch (error) {
+            if (
+              conversation.provider !== "codex" ||
+              !(error instanceof ProviderOptionError) ||
+              error.code !== "invalid-selection"
+            )
+              throw error;
+            this.assertCurrent(conversation);
+            // Drop rejected overrides before the first send and the options
+            // menu share this controller. An effort only belongs to a valid model.
+            if (conversation.initialSelection === selection) {
+              if (option === "reasoning" && selection.model)
+                conversation.initialSelection = { model: selection.model };
+              else delete conversation.initialSelection;
+              this.store.schedulePersist(true);
+            }
+            if (option === "model") break;
+          }
           this.assertCurrent(conversation);
         }
       }
@@ -4294,12 +4314,28 @@ export class ConversationApplicationService {
             };
           }
           const version = randomUUID();
+          const previousProvider = previous?.provider ?? "codex";
+          const selectedProvider = provider ?? "codex";
+          let inactiveSelections = { ...previous?.inactiveSelections };
+          let initialSelection = previous?.initialSelection;
+          if (selectedProvider !== previousProvider) {
+            if (previousProvider === "kimi" || selectedProvider === "kimi") {
+              initialSelection = undefined;
+              inactiveSelections = {};
+            } else {
+              if (initialSelection)
+                inactiveSelections[previousProvider] = initialSelection;
+              initialSelection = inactiveSelections[selectedProvider];
+              delete inactiveSelections[selectedProvider];
+            }
+          }
           workspace.chatDrafts[pane.id] = {
             text,
             version,
             ...(previous?.cwd ? { cwd: previous.cwd } : {}),
-            ...(provider === previous?.provider && previous?.initialSelection
-              ? { initialSelection: previous.initialSelection }
+            ...(initialSelection ? { initialSelection } : {}),
+            ...(Object.keys(inactiveSelections).length
+              ? { inactiveSelections }
               : {}),
             ...(!versioned && previous?.localDraft
               ? { localDraft: previous.localDraft }

@@ -2193,6 +2193,7 @@ test("Claude composer picks native model and effort without sending, then restor
     await expect(selector("Model")).toBeFocused();
     await choose("Model", sonnetLabel);
     await expect(selector("Model")).toHaveText(sonnetLabel);
+    await expect(selector("Model")).toHaveAttribute("aria-busy", "false");
     await selector("Reasoning effort").click();
     await expect(selector("Low")).toBeVisible();
     await app.page.screenshot({
@@ -2201,6 +2202,14 @@ test("Claude composer picks native model and effort without sending, then restor
     await selector("Low").click();
     await expect(selector("Reasoning effort")).toBeFocused();
     await expect(selector("Reasoning effort")).toContainText("Low");
+    await expect(selector("Reasoning effort")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    await choose("Provider", "Codex");
+    await choose("Provider", "Claude Code");
+    await expect(selector("Model")).toHaveText(sonnetLabel);
+    await expect(selector("Reasoning effort")).toHaveText("Low");
     await expect(composer()).toHaveValue(imageDraft);
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
     expect(model.requests).toBe(0);
@@ -3114,5 +3123,136 @@ test("Claude composer tracks native background tasks across task completion and 
         await model.close();
       }
     }
+  }
+});
+
+test("Claude draft discovery failures stay scoped across provider switches and allow retry", async ({}, info) => {
+  test.skip(
+    process.platform !== "linux",
+    "Uses the isolated native Claude runner",
+  );
+  const app = new ChatApp();
+  const loopback = await loopbackModel(
+    "Bearer invented-explicit-token",
+    new Map(),
+  );
+  try {
+    await prepareOrdinaryClaude(app, loopback.endpoint);
+    const wrapper = path.join(app.temporary, "delayed-claude");
+    const gate = path.join(app.temporary, "discovery");
+    await writeFile(
+      wrapper,
+      [
+        "#!/bin/sh",
+        'if mv "$COD_CHOICE_GATE.next" "$COD_CHOICE_GATE.started" 2>/dev/null; then',
+        "  remaining=350",
+        '  while [ ! -e "$COD_CHOICE_GATE.release" ] && [ "$remaining" -gt 0 ]; do',
+        "    remaining=$((remaining - 1))",
+        "    sleep 0.02",
+        "  done",
+        '  touch "$COD_CHOICE_GATE.failed"',
+        "  exit 19",
+        "fi",
+        'exec "$COD_CHOICE_EXECUTABLE" "$@"',
+        "",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+    Object.assign(app.environment, {
+      COD_CHOICE_EXECUTABLE: app.environment.COD_CLAUDE_EXECUTABLE,
+      COD_CHOICE_GATE: gate,
+      COD_CLAUDE_EXECUTABLE: wrapper,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5",
+    });
+    const arm = async () => {
+      for (const suffix of ["started", "release", "failed"])
+        await rm(gate + "." + suffix, { force: true });
+      await writeFile(gate + ".next", "invented probe");
+    };
+    const seen = (suffix: string) =>
+      expect
+        .poll(() =>
+          access(gate + "." + suffix).then(
+            () => true,
+            () => false,
+          ),
+        )
+        .toBe(true);
+    const button = (name: string) =>
+      app.page.getByRole("button", { name, exact: true });
+    const select = async (label: string) => {
+      await button("Provider").click();
+      await button(label).click();
+      await expect(button("Provider")).toBeFocused();
+    };
+    const composer = () =>
+      app.page.getByRole("textbox", { name: "Message", exact: true });
+    const error = () =>
+      app.page.getByText(
+        /^Could not load .* choices\. Reopen the menu to retry\.$/,
+      );
+    const holdChoice = async (draft: string) => {
+      await composer().fill(draft);
+      await arm();
+      await select("Claude Code");
+      await seen("started");
+      await button("Model").click();
+      await expect(button("Model")).toHaveAttribute("aria-busy", "true");
+    };
+    await app.start();
+    await app.create("Abandoned Claude lookup");
+    await holdChoice("Keep the abandoned lookup draft");
+    await select("Codex");
+    await select("Claude Code");
+    await expect(button("Model")).toHaveText(
+      /^(Opus|Sonnet|Haiku|Fable|Mythos) \d/,
+    );
+    await writeFile(gate + ".release", "");
+    await seen("failed");
+    await expect(composer()).toHaveValue("Keep the abandoned lookup draft");
+    await expect(error()).toHaveCount(0);
+    await button("Model").click();
+    await expect(button("Use provider default")).toBeVisible();
+    await app.page.keyboard.press("Escape");
+    await expect(error()).toHaveCount(0);
+
+    await app.create("Active Claude lookup");
+    await holdChoice("Keep the active lookup draft");
+    await writeFile(gate + ".release", "");
+    await seen("failed");
+    await expect(error()).toHaveText(
+      "Could not load Claude Code choices. Reopen the menu to retry.",
+    );
+    await expect(composer()).toHaveValue("Keep the active lookup draft");
+    await expect(button("Model")).toBeFocused();
+    await app.page.screenshot({
+      path: info.outputPath("claude-discovery-retry.png"),
+    });
+    await button("Model").click();
+    await expect(button("Use provider default")).toBeVisible();
+    await expect(error()).toHaveCount(0);
+    await expect(composer()).toHaveValue("Keep the active lookup draft");
+    expect(loopback.requests).toBe(0);
+    expect((await app.cli<AppState>("state")).conversations).toEqual([]);
+    await button("Sonnet 5").click();
+    await expect(button("Model")).toHaveAttribute("aria-busy", "false");
+    await button("Reasoning effort").click();
+    await button("Low").click();
+    await expect(button("Reasoning effort")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    await expect(button("Reasoning effort")).toHaveText("Low");
+    await composer().press(`${modifier}+Enter`);
+    await expect
+      .poll(() =>
+        loopback.turns.filter(({ text }) =>
+          text.includes("Keep the active lookup draft"),
+        ),
+      )
+      .toMatchObject([{ model: "claude-sonnet-5", effort: "low" }]);
+  } finally {
+    await app.cleanup();
+    await loopback.close();
   }
 });
