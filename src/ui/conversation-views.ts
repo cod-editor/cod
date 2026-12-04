@@ -647,7 +647,9 @@ export function createConversationViews({
     feedback.setAttribute("role", "status");
     feedback.textContent =
       sendErrors.get(pane.id) ??
-      (selected === "kimi" ? kimiChatPaused : undefined) ??
+      (selected === "kimi"
+        ? "Choose Codex or Claude Code to send this draft."
+        : undefined) ??
       providerProblem ??
       draftModels.get(pane.id)?.error ??
       (pendingStarts.has(pane.id)
@@ -2094,7 +2096,7 @@ export function createConversationViews({
     currentStatus.textContent =
       sendErrors.get(conversation.id) ??
       (conversation.provider === "kimi" && !conversation.handoffTerminalId
-        ? kimiChatPaused
+        ? `${kimiChatPaused} ${remote ? "Use Kimi on the Linux host to continue." : "Use Continue in CLI to send a message."}`
         : undefined) ??
       (remote && remoteHost
         ? hostProviderProblem(remoteHost, conversation.provider)
@@ -2639,6 +2641,7 @@ export function createConversationViews({
     const host = state.remoteWorkspace;
     const remote = owner && host?.ids.includes(owner);
     const provider = conversation?.provider ?? started?.provider;
+    if (provider === "kimi") return;
     if (remote && host && provider && hostProviderProblem(host, provider))
       return;
     const turn = conversation?.turns?.at(-1);

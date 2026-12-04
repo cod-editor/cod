@@ -186,8 +186,7 @@ export interface SteeringInput {
 
 export type DiscoveryScope = "directory" | "all";
 
-export const kimiChatPaused =
-  "New messages to Kimi are paused in Cod. Use Continue in CLI to send a message.";
+export const kimiChatPaused = "New messages to Kimi are paused in Cod.";
 
 export type MessengerToolStatus = "ready" | "unavailable" | "setup-required";
 
