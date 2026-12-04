@@ -37,6 +37,13 @@ if [[ "$tag" == *-preview.* ]]; then
   volume="Cod Preview"
 fi
 hdiutil create -volname "$volume" -srcfolder "$stage/image" -fs HFS+ -format UDZO "$stage/$name" >&2
+if [[ -n "${COD_MACOS_SIGNING_IDENTITY:-}" ]]; then
+  signing=(--force --timestamp --sign "$COD_MACOS_SIGNING_IDENTITY")
+  if [[ -n "${COD_MACOS_SIGNING_KEYCHAIN:-}" ]]; then
+    signing+=(--keychain "$COD_MACOS_SIGNING_KEYCHAIN")
+  fi
+  codesign "${signing[@]}" "$stage/$name"
+fi
 hdiutil verify "$stage/$name" >&2
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$stage/$name" >&2
 mounted=true

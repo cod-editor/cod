@@ -1,7 +1,9 @@
 import { readReleaseNotes, releaseNotesFile } from "./release-notes.mjs";
 import { packageDirectoryName, publishPackage } from "./release-retention.mjs";
 import { bitwardenRelease, extractBitwarden } from "./bitwarden-release.mjs";
-// Local host-platform packaging from prebuilt Electron; ad-hoc macOS signing only.
+import { sign as signMacApplication } from "@electron/osx-sign";
+// Local host-platform packaging from prebuilt Electron. Release automation can
+// opt into Developer ID signing; ordinary local packages stay ad-hoc signed.
 import {
   cp,
   mkdir,
@@ -25,7 +27,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
 if (argv.includes("--help")) {
   console.log(
-    "Usage: node scripts/package.mjs [--dist PATH]\nPackages the host platform using installed prebuilt Electron and fresh locked production dependencies. Does not build, publish or launch. macOS bundles receive a local ad-hoc signature. COD_PACKAGE_VERSION can set an Apple Silicon release version.",
+    "Usage: node scripts/package.mjs [--dist PATH]\nPackages the host platform using installed prebuilt Electron and fresh locked production dependencies. Does not build, publish or launch. macOS bundles receive a local ad-hoc signature unless COD_MACOS_SIGNING_IDENTITY names an installed Developer ID Application identity. COD_PACKAGE_VERSION can set an Apple Silicon release version.",
   );
   process.exit(0);
 }
@@ -49,6 +51,15 @@ if (
     "Expected a macOS version of the form X.Y.Z or X.Y.Z-preview.N",
   );
 const applicationVersion = releaseVersion ?? manifest.version;
+const macosSigningIdentity = process.env.COD_MACOS_SIGNING_IDENTITY?.trim();
+const macosSigningKeychain = process.env.COD_MACOS_SIGNING_KEYCHAIN?.trim();
+if (
+  (macosSigningIdentity || macosSigningKeychain) &&
+  (process.platform !== "darwin" || !macosSigningIdentity)
+)
+  throw new Error(
+    "Developer ID signing requires macOS and COD_MACOS_SIGNING_IDENTITY",
+  );
 const releaseNotes =
   releaseVersion && releaseVersion !== "0.0.0"
     ? await readReleaseNotes(path.join(root, "CHANGELOG.md"), releaseVersion)
@@ -324,7 +335,12 @@ try {
         electron: electron.version,
         applicationVersion,
         signedByThisScript: process.platform === "darwin",
-        signingIdentity: process.platform === "darwin" ? "ad-hoc" : null,
+        signingIdentity:
+          process.platform === "darwin"
+            ? macosSigningIdentity
+              ? "Developer ID Application"
+              : "ad-hoc"
+            : null,
         notarized: false,
         asar: false,
         sourceHashes: before,
@@ -346,18 +362,22 @@ try {
     packageDirectoryName(process.platform, process.arch, Date.now()),
   );
   await publishPackage(output, destination, async (stagedOutput) => {
-    if (process.platform === "darwin")
-      await run(
-        "codesign",
-        [
-          "--force",
-          "--deep",
-          "--sign",
-          "-",
-          path.join(stagedOutput, "Cod.app"),
-        ],
-        { timeout: 120000, maxBuffer: 1024 * 1024 },
-      );
+    if (process.platform !== "darwin") return;
+    const app = path.join(stagedOutput, "Cod.app");
+    if (macosSigningIdentity)
+      await signMacApplication({
+        app,
+        identity: macosSigningIdentity,
+        ...(macosSigningKeychain ? { keychain: macosSigningKeychain } : {}),
+        platform: "darwin",
+        version: electron.version,
+        preEmbedProvisioningProfile: false,
+      });
+    else
+      await run("codesign", ["--force", "--deep", "--sign", "-", app], {
+        timeout: 120000,
+        maxBuffer: 1024 * 1024,
+      });
   });
   console.log(
     JSON.stringify({

@@ -7,6 +7,7 @@ on:
       - ".github/workflows/macos-preview.yml"
       - "scripts/package.mjs"
       - "scripts/release-notes.mjs"
+      - "docs/macos-release.md"
       - "CHANGELOG.md"
       - "src/macos/release-helper.swift"
       - "scripts/macos-preview.sh"
@@ -36,12 +37,61 @@ jobs:
       - run: npm run build
       - run: npm run prepare:bitwarden
       - run: node tests/support/electron/check-update-helper.mjs
+      - name: Import Developer ID identity
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -n "$DEVELOPER_ID_P12" && -n "$DEVELOPER_ID_P12_PASSWORD" ]]
+          keychain="$RUNNER_TEMP/cod-signing.keychain-db"
+          certificate="$RUNNER_TEMP/cod-developer-id.p12"
+          keychain_password=$(openssl rand -hex 32)
+          echo "::add-mask::$keychain_password"
+          printf '%s' "$DEVELOPER_ID_P12" | /usr/bin/base64 -D > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$keychain_password" "$keychain"
+          identity=$(security find-identity -v -p codesigning "$keychain" |
+            sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p')
+          [[ $(printf '%s\n' "$identity" | sed '/^$/d' | wc -l | tr -d ' ') == 1 ]]
+          printf 'COD_MACOS_SIGNING_IDENTITY=%s\n' "$identity" >> "$GITHUB_ENV"
+          printf 'COD_MACOS_SIGNING_KEYCHAIN=%s\n' "$keychain" >> "$GITHUB_ENV"
+          printf 'COD_EXPECT_DEVELOPER_ID=1\n' >> "$GITHUB_ENV"
+          rm -f "$certificate"
       - id: package
         env:
           RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
         run: |
           filename=$(scripts/macos-preview.sh "$RELEASE_VERSION")
           echo "filename=$filename" >> "$GITHUB_OUTPUT"
+      - name: Notarize and staple release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_PRIVATE_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          DMG: ${{ steps.package.outputs.filename }}
+        run: |
+          set -euo pipefail
+          [[ -n "$NOTARY_KEY" && -n "$NOTARY_KEY_ID" && -n "$NOTARY_ISSUER_ID" ]]
+          key="$RUNNER_TEMP/cod-notary-key.p8"
+          printf '%s' "$NOTARY_KEY" | /usr/bin/base64 -D > "$key"
+          chmod 600 "$key"
+          xcrun notarytool submit "release/$DMG" --key "$key" \
+            --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+            --wait --timeout 20m
+          xcrun stapler staple "release/$DMG"
+          xcrun stapler validate "release/$DMG"
+          spctl --assess --type open --context context:primary-signature \
+            --verbose=4 "release/$DMG"
+          (cd release && shasum -a 256 "$DMG" > "$DMG.sha256")
+          rm -f "$key"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: macos-arm64-release
@@ -49,6 +99,11 @@ jobs:
             release/${{ steps.package.outputs.filename }}
             release/${{ steps.package.outputs.filename }}.sha256
           if-no-files-found: error
+      - name: Remove signing keychain
+        if: always() && github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          rm -f "$RUNNER_TEMP/cod-developer-id.p12" "$RUNNER_TEMP/cod-notary-key.p8"
+          security delete-keychain "${COD_MACOS_SIGNING_KEYCHAIN:-}" 2>/dev/null || true
 
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
