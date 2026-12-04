@@ -6962,35 +6962,51 @@ test("Composer choice menus keep the Cod appearance beside a live browser", asyn
     "--direction",
     "right",
   );
-  const browser = await shell.cli<{ id: string }>(
-    "browser",
-    "open",
-    "--workspace",
-    workspace,
-    "--url",
-    "about:blank",
-    "--source-pane",
-    split.paneId,
-    "--focus",
-    "true",
-  );
-  const browserVisible = async () =>
-    (
-      await shell.cli<{ visible: boolean }>(
-        "browser",
-        "inspect",
-        "--id",
-        browser.id,
-      )
-    ).visible;
-  await expect.poll(browserVisible).toBe(true);
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html");
+    response.end(
+      "<!doctype html><title>Invented browser</title><p>Invented browser page</p>",
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing browser fixture address");
+    const browser = await shell.cli<{ id: string }>(
+      "browser",
+      "open",
+      "--workspace",
+      workspace,
+      "--url",
+      `http://127.0.0.1:${address.port}/menu-fixture`,
+      "--source-pane",
+      split.paneId,
+      "--focus",
+      "true",
+    );
+    const browserVisible = async () =>
+      (
+        await shell.cli<{ visible: boolean }>(
+          "browser",
+          "inspect",
+          "--id",
+          browser.id,
+        )
+      ).visible;
+    await expect.poll(browserVisible).toBe(true);
     for (const { id, label, file } of cases) {
       await focus(id);
       const button = trigger(id, label);
       await button.focus();
       await button.press("Enter");
-      await expect.poll(overlay, { timeout: 2500 }).not.toBeNull();
+      await expect
+        .poll(overlay, { timeout: 2500 })
+        .not.toBeNull()
+        .catch(async (error) => {
+          await capture(file + "-missing-overlay");
+          throw error;
+        });
       const menu = (await overlay())!;
       expect(menu.rows).toEqual(baselines.get(file));
       expect(menu.bottom).toBeLessThanOrEqual(
@@ -7013,6 +7029,8 @@ test("Composer choice menus keep the Cod appearance beside a live browser", asyn
     }
   } finally {
     await nativeKey("Escape");
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   await focus(draft);
   await expect(draftInput).toHaveValue("Keep the invented draft");
