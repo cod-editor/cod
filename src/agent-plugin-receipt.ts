@@ -30,6 +30,19 @@ export const runnerCommand = (
   `ELECTRON_RUN_AS_NODE=1 ${quote(nodePath)} ${quote(runnerPath)} ${quote(provider)}`;
 export const managedStopCommand = (command: string) =>
   `${command} messenger-stop-v1`;
+export const unstableMacApplicationRecovery =
+  "Quit Cod, move Cod.app to Applications, and reopen it before reviewing the agent integration. The current temporary app location changes across launches, so Keychain access and managed hooks cannot stay valid.";
+export function hasUnstableMacApplicationPath(
+  executable: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform !== "darwin") return false;
+  const normalized = executable.replaceAll("\\", "/");
+  return (
+    normalized.includes("/AppTranslocation/") ||
+    /^\/Volumes\/[^/]+\/[^/]+\.app\/Contents\/MacOS\//.test(normalized)
+  );
+}
 export async function read(file: string): Promise<string | null> {
   try {
     if ((await lstat(file)).isSymbolicLink())
@@ -64,19 +77,19 @@ export async function inspectManagedCodexMessaging(options: {
   profilePath: string;
   bundleRoot?: string;
   nodePath?: string;
+  platform?: NodeJS.Platform;
 }): Promise<{
   managed: boolean;
   stop?: { sourcePath: string; command: string };
 }> {
+  const nodePath = options.nodePath ?? process.execPath;
+  if (hasUnstableMacApplicationPath(nodePath, options.platform))
+    throw new Error(unstableMacApplicationRecovery);
   if (!path.isAbsolute(options.profilePath)) return { managed: false };
   const profile = path.resolve(options.profilePath);
   const directory = path.join(profile, "cod-integration");
   const runnerPath = path.join(directory, "status-hook.mjs");
-  const command = runnerCommand(
-    "codex",
-    options.nodePath ?? process.execPath,
-    runnerPath,
-  );
+  const command = runnerCommand("codex", nodePath, runnerPath);
   const stop = managedStopCommand(command);
   let managed = false;
   try {

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  hasUnstableMacApplicationPath,
+  inspectManagedCodexMessaging,
+  unstableMacApplicationRecovery,
+} from "../../src/agent-plugin-receipt.ts";
 import { codexMessengerReadiness } from "../../src/providers/codex-messenger-readiness.ts";
 
 const cwd = "/invented/workspace";
@@ -85,4 +90,41 @@ test("Codex Messenger never substitutes a differently owned or untrusted native 
   const unverifiedHash = fixture();
   unverifiedHash.hook.currentHash = "unknown";
   assert.equal(unverifiedHash.classifies(), "stop-untrusted");
+});
+
+test("temporary macOS app paths cannot own durable messaging hooks", () => {
+  assert.equal(
+    hasUnstableMacApplicationPath(
+      "/private/var/folders/example/AppTranslocation/ABC/d/Cod.app/Contents/MacOS/Cod",
+      "darwin",
+    ),
+    true,
+  );
+  assert.equal(
+    hasUnstableMacApplicationPath(
+      "/Volumes/Cod/Cod.app/Contents/MacOS/Cod",
+      "darwin",
+    ),
+    true,
+  );
+  assert.equal(
+    hasUnstableMacApplicationPath(
+      "/Applications/Cod.app/Contents/MacOS/Cod",
+      "darwin",
+    ),
+    false,
+  );
+  assert.match(unstableMacApplicationRecovery, /move Cod\.app to Applications/);
+});
+
+test("managed messaging reports the durable macOS recovery before inspecting hooks", async () => {
+  await assert.rejects(
+    inspectManagedCodexMessaging({
+      profilePath: "/invented/profile",
+      platform: "darwin",
+      nodePath:
+        "/private/var/folders/example/AppTranslocation/ABC/d/Cod.app/Contents/MacOS/Cod",
+    }),
+    /Keychain access and managed hooks cannot stay valid/,
+  );
 });

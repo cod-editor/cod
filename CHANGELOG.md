@@ -1,5 +1,11 @@
 # Cod changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- On macOS, Cod now identifies temporary app locations before they cause recurring Keychain prompts or install a managed agent hook that breaks on the next launch. The recovery message directs you to install Cod in Applications first. ([#713](https://github.com/cod-editor/cod/issues/713))
+
 ## 0.1.8
 
 Codex chats recover managed messaging without losing a saved draft when an open native thread has outdated hook setup.
