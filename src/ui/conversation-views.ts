@@ -316,6 +316,15 @@ export function createConversationViews({
   }
 
   const draftProviders = new Map<string, ProviderId>();
+  interface LoadedDraftOptions {
+    location: string;
+    selection: string;
+    options: ProviderOptions;
+  }
+  const cachedDraftOptions = new Map<
+    string,
+    Map<"codex" | "claude", LoadedDraftOptions>
+  >();
   interface DraftModelState {
     location: string;
     target: {
@@ -325,12 +334,35 @@ export function createConversationViews({
     };
     attempted?: string;
     read?: Promise<ProviderOptions>;
-    options?: ProviderOptions;
+    loaded?: LoadedDraftOptions;
     loading?: { trigger: HTMLButtonElement; canceled: boolean };
     saving?: Promise<boolean>;
     error?: string;
   }
   const draftModels = new Map<string, DraftModelState>();
+  function rememberDraftOptions(
+    state: DraftModelState,
+    selection: string,
+    options: ProviderOptions,
+  ) {
+    const { paneId, expectedProvider } = state.target;
+    if (draftModels.get(paneId) !== state) return;
+    const loaded = { location: state.location, selection, options };
+    state.loaded = loaded;
+    const choices = cachedDraftOptions.get(paneId) ?? new Map();
+    choices.set(expectedProvider, loaded);
+    cachedDraftOptions.set(paneId, choices);
+  }
+  function draftProviderSelection(
+    draft: ComposerDraft | undefined,
+    provider: "codex" | "claude",
+  ) {
+    return (draft?.provider ?? "codex") === provider
+      ? draft?.initialSelection
+      : draft?.inactiveSelections?.[provider];
+  }
+  const draftSelectionKey = (selection?: ProviderOptions["current"]) =>
+    JSON.stringify([selection?.model, selection?.reasoning]);
   function readDraftOptions(state: DraftModelState) {
     const target = state.target;
     state.read ??= Promise.resolve()
@@ -356,8 +388,7 @@ export function createConversationViews({
     provider: "codex" | "claude",
   ) {
     const draft = workspace.chatDrafts?.[pane.id];
-    const saved =
-      draft?.provider === provider ? draft.initialSelection : undefined;
+    const saved = draftProviderSelection(draft, provider);
     const target = {
       workspace: workspace.id,
       paneId: pane.id,
@@ -373,18 +404,19 @@ export function createConversationViews({
     ]);
     let current = draftModels.get(pane.id);
     if (current?.location !== location) {
-      current = { location, target };
+      const loaded = cachedDraftOptions.get(pane.id)?.get(provider);
+      current = {
+        location,
+        target,
+        loaded: loaded?.location === location ? loaded : undefined,
+      };
       draftModels.set(pane.id, current);
     }
     const state = current;
-    const options = state.options;
-    const matchesDraft =
-      options &&
-      options.pending?.model === saved?.model &&
-      options.pending?.reasoning === saved?.reasoning;
-    const selection = JSON.stringify([saved?.model, saved?.reasoning]);
+    const selection = draftSelectionKey(saved);
+    const options =
+      state.loaded?.selection === selection ? state.loaded.options : undefined;
     if (
-      !matchesDraft &&
       state.attempted !== selection &&
       !state.loading &&
       !state.saving &&
@@ -395,7 +427,8 @@ export function createConversationViews({
       state.attempted = selection;
       void readDraftOptions(state)
         .then((result) => {
-          state.options = result;
+          if (state.attempted === selection && !state.saving)
+            rememberDraftOptions(state, selection, result);
         })
         .catch(() => {
           // Viewing a draft leaves its choices usable even without discovery.
@@ -412,9 +445,11 @@ export function createConversationViews({
       if (provider === "claude" && option === "reasoning" && !choices?.length)
         continue;
       const stored = saved?.[option];
-      const effective = matchesDraft ? options.current[option] : undefined;
-      const value =
-        provider === "claude" ? (effective ?? stored) : (stored ?? effective);
+      const value = options
+        ? provider === "claude"
+          ? (options.current[option] ?? options.pending?.[option])
+          : (options.pending?.[option] ?? options.current[option])
+        : stored;
       const choice =
         choices?.find((entry) => entry.value === value) ??
         (value
@@ -427,7 +462,7 @@ export function createConversationViews({
             }
           : undefined);
       const caption =
-        provider === "claude" && matchesDraft
+        provider === "claude" && options
           ? option === "model"
             ? "Default model"
             : "Default effort"
@@ -436,7 +471,7 @@ export function createConversationViews({
             : "Effort";
       const button = optionButton(
         option,
-        `draft:${pane.id}:${option}`,
+        `draft:${pane.id}:${provider}:${option}`,
         choice
           ? provider === "claude" && option === "model"
             ? (choice.menuLabel ?? optionLabel(option, choice))
@@ -471,12 +506,23 @@ export function createConversationViews({
         const state = draftModels.get(pane.id);
         if (
           !state ||
+          state.target.expectedProvider !== provider ||
           state.loading ||
           state.saving ||
           pendingStarts.has(pane.id)
         )
           return;
         const target = state.target;
+        const currentDraft = getState().workspaces.find(
+          (entry) => entry.id === target.workspace,
+        )?.chatDrafts?.[pane.id];
+        const selection = draftSelectionKey(
+          draftProviderSelection(currentDraft, provider),
+        );
+        const retainedOptions =
+          state.loaded?.selection === selection
+            ? state.loaded.options
+            : undefined;
         trigger.focus({ preventScroll: true });
         trigger.setAttribute("aria-busy", "true");
         const loading = { trigger, canceled: false };
@@ -489,7 +535,7 @@ export function createConversationViews({
         let opened = false;
         try {
           const loaded =
-            (provider === "claude" && state.options) ||
+            (provider === "claude" && retainedOptions) ||
             (await readDraftOptions(state));
           if (
             !active() ||
@@ -498,7 +544,7 @@ export function createConversationViews({
             document.activeElement !== trigger
           )
             return;
-          state.options = loaded;
+          rememberDraftOptions(state, selection, loaded);
           const currentValue = loaded.pending?.[option];
           const available =
             option === "model" ? loaded.models : loaded.reasoning;
@@ -512,7 +558,9 @@ export function createConversationViews({
               { reportError: false },
             )
               .then((result) => {
-                state.options = result;
+                const savedSelection = draftSelectionKey(result.pending);
+                state.attempted = savedSelection;
+                rememberDraftOptions(state, savedSelection, result);
                 return true;
               })
               .catch((error: unknown) => {
@@ -683,7 +731,9 @@ export function createConversationViews({
     provider.dataset.focusKey = `provider:${pane.id}`;
     provider.setAttribute("aria-label", "Provider");
     provider.disabled =
-      (remote && !remote.connected) || !!draftModels.get(pane.id)?.saving;
+      (remote && !remote.connected) ||
+      pendingStarts.has(pane.id) ||
+      !!draftModels.get(pane.id)?.saving;
     provider.onclick = () => {
       const owner = hostForDraft();
       menu(
@@ -2930,7 +2980,10 @@ export function createConversationViews({
         )
       )
         expandedActivity = undefined;
-      for (const paneId of draftModels.keys())
+      for (const paneId of new Set([
+        ...draftModels.keys(),
+        ...cachedDraftOptions.keys(),
+      ]))
         if (
           !getState().workspaces.some((workspace) =>
             workspace.panes.some(
@@ -2940,8 +2993,10 @@ export function createConversationViews({
                 !pane.filePath,
             ),
           )
-        )
+        ) {
           draftModels.delete(paneId);
+          cachedDraftOptions.delete(paneId);
+        }
       for (const id of views.keys())
         if (
           id.startsWith("chat:")

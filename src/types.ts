@@ -362,6 +362,12 @@ export interface WorkspaceState {
       };
       provider?: ProviderId;
       initialSelection?: import("./providers/types").ProviderOptions["current"];
+      inactiveSelections?: Partial<
+        Record<
+          "codex" | "claude",
+          import("./providers/types").ProviderOptions["current"]
+        >
+      >;
       cwd?: string;
       skills?: Array<{ name: string; path: string }>;
       images?: import("./providers/types").ImageAttachment[];

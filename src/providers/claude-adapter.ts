@@ -131,6 +131,10 @@ function draftOptions(
   change?: DraftOptionChange,
 ): ProviderOptions {
   const pending = { ...selection };
+  if (pending.model && !modelChoice(models, pending.model)) {
+    delete pending.model;
+    delete pending.reasoning;
+  }
   if (change?.option === "model") {
     if (change.value && !models.some((model) => model.value === change.value))
       invalidChoice("model");

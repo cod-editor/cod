@@ -493,14 +493,15 @@ function receive(message, external = false) {
     return;
   }
   if (message.method === "model/list" && configuration().options) {
-    reply(message, {
+    const options = configuration();
+    const result = {
       data: [
         {
           model: "fixture-model",
-          displayName: configuration().modelDisplayName ?? "Fixture model",
+          displayName: options.modelDisplayName ?? "Fixture model",
           isDefault: true,
           defaultReasoningEffort: "medium",
-          supportedReasoningEfforts: configuration().reasoningOptions
+          supportedReasoningEfforts: options.reasoningOptions
             ? [
                 {
                   reasoningEffort: "low",
@@ -518,12 +519,12 @@ function receive(message, external = false) {
               ]
             : [],
         },
-        ...(configuration().multipleModels
+        ...(options.multipleModels
           ? [
               {
                 model: "fixture-alternate",
                 displayName: "Alternate fixture",
-                ...(configuration().alternateReasoning
+                ...(options.alternateReasoning
                   ? {
                       defaultReasoningEffort: "high",
                       supportedReasoningEfforts: [
@@ -540,7 +541,24 @@ function receive(message, external = false) {
           : []),
       ],
       nextCursor: null,
-    });
+    };
+    const delay = nativeId
+      ? options.boundModelDelayMs
+      : options.draftModelDelayMs;
+    const respond = () => {
+      reply(message, result);
+      if (!nativeId && (delay || options.holdDraftModelReply))
+        record("draft-model-list-replied");
+    };
+    if (!nativeId && options.holdDraftModelReply) {
+      record("draft-model-list-held");
+      const release = () => {
+        if (existsSync(recording + ".draft-model-release")) respond();
+        else later(release, 20);
+      };
+      release();
+    } else if (delay) later(respond, delay);
+    else respond();
     return;
   }
   if (message.method === "thread/turns/list") {

@@ -117,6 +117,13 @@ export async function readCodexDraftOptions(
       ? undefined
       : models.find((model) => model.isDefault));
   const pending = { ...selection };
+  if (
+    pending.model &&
+    !models.some(({ choice }) => choice.value === pending.model)
+  ) {
+    delete pending.model;
+    delete pending.reasoning;
+  }
   if (change?.option === "model") {
     if (
       change.value &&
@@ -143,7 +150,7 @@ export async function readCodexDraftOptions(
       );
     if (change.value) pending.reasoning = change.value;
     else delete pending.reasoning;
-  } else if (change?.option === "model" && !supports(pending.reasoning)) {
+  } else if (!supports(pending.reasoning)) {
     delete pending.reasoning;
   }
   const defaultEffort =
