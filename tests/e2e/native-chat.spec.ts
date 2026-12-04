@@ -1590,6 +1590,72 @@ for (const mode of [
   });
 }
 
+test("Managed detached Codex preserves explicit replies after a busy steer is unsupported", async () => {
+  const options = { steering: "unsupported", detachedStopMode: "covered" };
+  await shell.startManagedCodex(options);
+  const owner = new LocalProviderOwner(shell.data);
+  try {
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented detached unavailable steer");
+    const chat = await shell.newChat(workspace, "codex");
+    const events = async (name: string) =>
+      (await shell.records()).filter(({ event }) => event === name);
+    await shell.send(chat.id, "[detached-managed-stop]");
+    await expect
+      .poll(() => events("detached-managed-stop-waiting"))
+      .toHaveLength(1);
+    const input = shell
+      .pane(chat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true });
+    await input.fill("Defer this invented follow-up to the next turn");
+    await input.press("Enter");
+    await expect
+      .poll(
+        async () =>
+          (await inspectQueuedChat(chat.id)).queuedMessages?.[0]?.status,
+      )
+      .toBe("queued");
+    expect(await shell.prompts()).toHaveLength(1);
+    await shell.configureManagedCodex({
+      ...options,
+      releaseDetachedStop: true,
+    });
+    await expect
+      .poll(async () => {
+        const finished = await events("detached-managed-stop-decisions");
+        const failed = await events("detached-managed-stop-failed");
+        return { finished: finished.length, failed };
+      })
+      .toEqual({ finished: 1, failed: [] });
+    await expect(transcript(chat)).toContainText(
+      "Invented detached managed progress",
+    );
+    await expect(transcript(chat)).toContainText(
+      "Invented final after detached Stop",
+    );
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    const saved = await inspectQueuedChat(chat.id);
+    expect(saved.turns?.[0]?.messengerCompletion).toMatchObject({
+      state: "covered",
+    });
+    expect(saved.turns).toHaveLength(2);
+    expect(await shell.prompts()).toHaveLength(2);
+    expect(
+      (await shell.records()).filter(
+        ({ message }) => message?.method === "turn/steer",
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await shell.stop();
+    await owner.stop();
+  }
+});
+
 test("Managed detached Review feedback binds explicit output to its reserved input", async () => {
   await shell.stop();
   const profile = path.join(

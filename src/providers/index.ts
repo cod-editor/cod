@@ -3,7 +3,7 @@ import { NativeAdapter } from "./adapter.ts";
 import { ClaudeAdapter } from "./claude-adapter.ts";
 import type { AdapterOptions, ProviderAdapter, ProviderId } from "./types.ts";
 export type * from "./types.ts";
-export const createCodexAdapter = (options: AdapterOptions): ProviderAdapter =>
+export const createCodexAdapter = (options: AdapterOptions): NativeAdapter =>
   new NativeAdapter("codex", options);
 export const createKimiAdapter = (options: AdapterOptions): ProviderAdapter =>
   new NativeAdapter("kimi", options);

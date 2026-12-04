@@ -18,7 +18,8 @@ import {
   type MessengerAnswer,
   type MessengerQuestion,
 } from "../messenger";
-import type { ProviderAdapter, ProviderEvent } from "./types";
+import type { NativeAdapter } from "./adapter";
+import type { ProviderEvent } from "./types";
 
 export const detachedMessengerFixture = "COD_TEST_DETACHED_MESSENGER";
 export type DetachedInput = { turnId: string; inputId: string };
@@ -250,7 +251,7 @@ export class DetachedMessenger {
     private readonly profile: string,
     private readonly conversationId: string,
     private readonly generation: string,
-    private readonly adapter: ProviderAdapter,
+    private readonly adapter: NativeAdapter,
     readonly token: string,
     private readonly workspaceId: string,
     private readonly publish: (event: ProviderEvent) => void,
@@ -284,7 +285,7 @@ export class DetachedMessenger {
     if (
       event.type === "text" &&
       event.role === "user" &&
-      event.nativeTurnId === this.adapter.activeTurnIdentity() &&
+      event.nativeTurnId === this.adapter.liveCodexTurnIdentity() &&
       event.clientId &&
       this.steers.delete(event.clientId) &&
       this.input
@@ -331,7 +332,7 @@ export class DetachedMessenger {
 
   stop(value: unknown): import("../messenger").MessengerStopOutput {
     const source = object(value);
-    const nativeTurnId = this.adapter.activeTurnIdentity();
+    const nativeTurnId = this.adapter.liveCodexTurnIdentity();
     const input = this.input;
     if (
       !this.managedMessaging ||
@@ -394,7 +395,7 @@ export class DetachedMessenger {
     const source = object(sourceValue);
     const input = readMessengerInput(value);
     const nativeId = this.adapter.nativeId;
-    const nativeTurnId = this.adapter.activeTurnIdentity();
+    const nativeTurnId = this.adapter.liveCodexTurnIdentity();
     const callId = source.callId;
     if (typeof callId !== "string" || !callId || callId.length > 256)
       throw new Error("This detached Messenger call has no native identity");
@@ -417,7 +418,7 @@ export class DetachedMessenger {
       expectedTurn !== this.input.turnId ||
       !nativeId ||
       !nativeTurnId ||
-      this.adapter.activeTurnIdentity() !== nativeTurnId ||
+      this.adapter.liveCodexTurnIdentity() !== nativeTurnId ||
       source.threadId !== nativeId ||
       this.calls.get(callId) !== this.input.inputId ||
       this.steers.size
@@ -502,7 +503,7 @@ export class DetachedMessenger {
           this.input?.turnId !== receipt.turnId ||
           this.input.inputId !== receipt.inputId ||
           this.adapter.nativeId !== nativeId ||
-          this.adapter.activeTurnIdentity() !== nativeTurnId ||
+          this.adapter.liveCodexTurnIdentity() !== nativeTurnId ||
           this.calls.get(callId) !== receipt.inputId ||
           (this.managedMessaging && this.stopCancelled) ||
           this.steers.size
@@ -580,7 +581,7 @@ export class DetachedMessenger {
       !pending ||
       pending.receipt.messageId !== messageId ||
       pending.receipt.nativeId !== this.adapter.nativeId ||
-      pending.receipt.nativeTurnId !== this.adapter.activeTurnIdentity()
+      pending.receipt.nativeTurnId !== this.adapter.liveCodexTurnIdentity()
     )
       throw new Error(
         "The originating detached Messenger question is unavailable",
