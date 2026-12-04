@@ -1,6 +1,8 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.7
+
+Cod exits cleanly after closing its window, while chat and update workflows keep their saved state and provider choices.
 
 ### Chat
 
