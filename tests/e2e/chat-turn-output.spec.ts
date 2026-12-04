@@ -1,3 +1,4 @@
+import type { ConversationState } from "../../src/types";
 import {
   readWorkspaceState,
   writeWorkspaceState,
@@ -202,26 +203,31 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   const activity = transcript.locator(":scope > details.turn-activity");
   const trigger = pane.locator(".chat-work-calls-trigger");
   const calls = pane.getByRole("list", { name: "Current calls" });
-  const inspectOrder = (view = transcript) =>
-    view.evaluate((element) =>
-      [...element.children].map((node) =>
-        [
-          node.textContent,
-          ...Array.from(
-            node.querySelectorAll<HTMLElement>("summary[title]"),
-            (summary) => summary.title,
-          ),
-        ].join(" "),
-      ),
+  const expectStoredOrder = async () => {
+    const saved = await shell.cli<ConversationState>(
+      "conversation",
+      "inspect",
+      "--id",
+      chat.id,
     );
-  const expectOrder = async (texts: string[], view = transcript) => {
-    const actual = (await inspectOrder(view)).join("\n");
-    let previous = -1;
-    for (const text of texts) {
-      const index = actual.indexOf(text);
-      expect(index, `transcript order for ${text}`).toBeGreaterThan(previous);
-      previous = index;
-    }
+    const order = [
+      ...saved.messages
+        .filter(({ role }) => role === "user")
+        .map(({ order, text }) => ({ order, text })),
+      ...saved.tools.map(({ order, details }) => ({
+        order,
+        text: (details as { command?: string }).command,
+      })),
+    ]
+      .sort((a, b) => a.order - b.order)
+      .flatMap(({ text }) => (text ? [text] : []));
+    expect(order).toEqual([
+      "Run the demo export [hold]",
+      "echo invented-tool",
+      user,
+      "echo before-follow-up-reply",
+      "node examples/export.mjs",
+    ]);
   };
 
   await shell.send(chat.id, "Run the demo export [hold]");
@@ -236,7 +242,7 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   await expect(transcript).not.toContainText(partial);
   await expect(progress).toHaveCount(1);
   await expect(activity).toHaveCount(0);
-  await expectOrder(["Run the demo export [hold]", user]);
+  await expect(rows.filter({ hasText: user })).toHaveCount(1);
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("");
   await shell.page.screenshot({
@@ -310,14 +316,8 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   ).toBe(true);
   await expect(progress).toHaveCount(0);
   await expect(trigger).toHaveCount(0);
-  await expect(activity).toHaveCount(2);
-  await expectOrder([
-    "Run the demo export [hold]",
-    "echo invented-tool",
-    user,
-    "echo before-follow-up-reply",
-    "node examples/export.mjs",
-  ]);
+  await expect(activity).toHaveCount(0);
+  await expectStoredOrder();
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("Invented unsent draft");
   expect((await shell.prompts()).length).toBe(1);
@@ -343,10 +343,10 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   await expect(
     reopened.getByRole("textbox", { name: "Message", exact: true }),
   ).toHaveValue("Invented unsent draft");
-  await expectOrder(
-    [user, "echo before-follow-up-reply", "node examples/export.mjs"],
-    reopenedTranscript,
-  );
+  await expect(
+    reopenedTranscript.locator(".tool-activity, .turn-activity"),
+  ).toHaveCount(0);
+  await expectStoredOrder();
   await shell.page.screenshot({
     path: info.outputPath("accepted-follow-up-reopened.png"),
   });

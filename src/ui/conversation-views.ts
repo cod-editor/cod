@@ -34,6 +34,7 @@ import {
   compactToolCaption,
   currentWorkCalls,
   toolFailed,
+  toolReportsError,
   toolRequestsAnswer,
   turnWorkStatus,
 } from "./turn-activity";
@@ -1290,13 +1291,10 @@ export function createConversationViews({
     return tools.filter((tool) => {
       const details = tool.details as Record<string, unknown> | null;
       if (
+        !details ||
         !tool.turnId ||
         !explicit.has(tool.turnId) ||
-        tool.phase !== "completed" ||
-        details?.status !== "completed" ||
-        details.error ||
-        details.isError ||
-        (details.result as { isError?: boolean } | null)?.isError
+        toolFailed(details)
       )
         return true;
       const callId =
@@ -1321,6 +1319,28 @@ export function createConversationViews({
     const work = canStopResponse(conversation)
       ? currentWorkCalls(conversation, tools)
       : [];
+    if (conversation.provider !== "kimi") {
+      const interrupted = new Set(
+        conversation.turns
+          ?.filter(({ outcome }) => outcome === "cancelled")
+          .map(({ id }) => id),
+      );
+      return {
+        work,
+        transcript: tools.filter(({ details, turnId }) => {
+          const info = details as Record<string, unknown> | null;
+          if (toolRequestsAnswer(info) || toolReportsError(info)) return true;
+          // Codex can report the stopped shell as failed without any error.
+          // The existing turn-interrupted message covers that case.
+          const stoppedShell =
+            turnId !== undefined &&
+            interrupted.has(turnId) &&
+            info?.type === "commandExecution" &&
+            info.exitCode == null;
+          return !stoppedShell && toolFailed(info);
+        }),
+      };
+    }
     if (!work.length) return { work, transcript: tools };
     const workIds = new Set(work.map(({ id }) => id));
     return { work, transcript: tools.filter(({ id }) => !workIds.has(id)) };
@@ -1362,6 +1382,10 @@ export function createConversationViews({
         message,
       })),
     ].sort((a, b) => a.order - b.order);
+  }
+  function timelineEntryId(entry: ReturnType<typeof timelineFor>[number]) {
+    const id = entry.type === "tool" ? entry.tool.id : entry.message.id;
+    return `${entry.type}:${id}`;
   }
   function recentCount(entries: ReturnType<typeof timelineFor>): number {
     let characters = 0,
@@ -1410,13 +1434,10 @@ export function createConversationViews({
     const current = getState().conversations.find((item) => item.id === id);
     const request = historyRequests.get(id);
     if (!current || (request && "loading" in request)) return false;
-    const entryCount = timelineSize(current);
+    const timeline = timelineFor(current, projectedTools(current).transcript);
     const visible = historyCounts.get(id) ?? 0;
-    if (visible < entryCount) {
-      const prefix = timelineFor(
-        current,
-        projectedTools(current).transcript,
-      ).slice(0, entryCount - visible);
+    if (visible < timeline.length) {
+      const prefix = timeline.slice(0, timeline.length - visible);
       historyCounts.set(id, visible + recentCount(prefix));
       if (retry) historyRequests.delete(id);
       renderHistoryUpdate(id);
@@ -1454,8 +1475,33 @@ export function createConversationViews({
         if (historyRequests.get(id) !== pending) return;
         // The provider saves the page even when this pane is offscreen. Reveal
         // the saved rows on the next upward scroll if the reader switched away.
-        if (views.get("chat:" + id)?.isConnected)
-          historyCounts.set(id, (historyCounts.get(id) ?? visible) + added);
+        if (views.get("chat:" + id)?.isConnected) {
+          const latest = getState().conversations.find(
+            (item) => item.id === id,
+          );
+          if (latest) {
+            const updated = timelineFor(
+              latest,
+              projectedTools(latest).transcript,
+            );
+            const first = timeline[0] && timelineEntryId(timeline[0]);
+            const previousStart = first
+              ? updated.findIndex((entry) => timelineEntryId(entry) === first)
+              : updated.length;
+            // Native pages count tool rows too, including routine calls hidden
+            // from the transcript. Reserve space only for visible earlier rows.
+            const revealed = Math.min(
+              added,
+              previousStart < 0
+                ? Math.max(0, updated.length - timeline.length)
+                : previousStart,
+            );
+            historyCounts.set(
+              id,
+              Math.max(historyCounts.get(id) ?? 0, visible + revealed),
+            );
+          }
+        }
         historyRequests.delete(id);
       } catch (error) {
         if (historyRequests.get(id) !== pending) return;
@@ -1926,7 +1972,7 @@ export function createConversationViews({
         transcript.append(tool);
       }
     }
-    groupTurnActivity(transcript);
+    if (conversation.provider === "kimi") groupTurnActivity(transcript);
     const remoteHost = getState().remoteWorkspace;
     const remote = remoteHost?.ids.includes(conversation.workspaceId);
     const needsCodexSetup =

@@ -7,6 +7,7 @@
 - **Install & restart** stages eligible macOS updates. If automatic preparation fails, Cod explains why and shows when to quit before replacing the app manually. ([#689](https://github.com/cod-editor/cod/issues/689))
 - Follow-ups sent while a recovered Codex chat is busy appear in the conversation with their original send times. Pending delivery stays with the messages when you reopen Cod. ([#691](https://github.com/cod-editor/cod/issues/691))
 - Current commands appear once above the composer. Assistant replies show their recorded time above the message, including after reopening the chat. ([#690](https://github.com/cod-editor/cod/issues/690))
+- Codex and Claude chats hide routine call disclosures in the conversation. The row above the composer shows a short command or activity name while the turn is running. ([#695](https://github.com/cod-editor/cod/issues/695))
 
 ## 0.1.6
 

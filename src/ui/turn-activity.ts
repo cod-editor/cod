@@ -5,11 +5,17 @@ type ToolActivity = import("../types").ToolActivity;
 
 type ToolDetails = Record<string, unknown> | null;
 
-export function toolFailed(info: ToolDetails): boolean {
+export function toolReportsError(info: ToolDetails): boolean {
   return !!(
     info?.error ||
     info?.isError ||
-    ["failed", "error"].includes(String(info?.status))
+    (info?.result as { isError?: boolean } | null)?.isError
+  );
+}
+
+export function toolFailed(info: ToolDetails): boolean {
+  return (
+    toolReportsError(info) || ["failed", "error"].includes(String(info?.status))
   );
 }
 
@@ -123,7 +129,7 @@ export function currentWorkCalls(
 ) {
   const turn = conversation.turns?.at(-1);
   if (!turn || turn.finishedAt) return [];
-  return tools.flatMap((tool) => {
+  const calls = tools.flatMap((tool) => {
     const info = tool.details as ToolDetails;
     if (
       tool.turnId !== turn.id ||
@@ -147,6 +153,9 @@ export function currentWorkCalls(
       },
     ];
   });
+  return conversation.provider === "kimi" || calls.some(({ active }) => active)
+    ? calls
+    : [];
 }
 
 export function turnWorkStatus(
@@ -156,9 +165,9 @@ export function turnWorkStatus(
   choose: (open: boolean) => void,
 ): HTMLElement {
   const turn = conversation.turns?.at(-1);
-  const current = calls
+  const currentCommand = calls
     .filter(({ active, command }) => active && command)
-    .at(-1)?.command;
+    .at(-1);
   const status = document.createElement("div");
   status.className = "chat-work-status";
   const label = document.createElement("span");
@@ -176,10 +185,17 @@ export function turnWorkStatus(
   }
   updateLiveActivity(status);
   if (!calls.length) return status;
-  const trigger = uiButton(
-    (current && shortCommand(current)) || `Calls ${calls.length}`,
-    "quiet",
-  );
+  const activity =
+    currentCommand ?? calls.filter(({ active }) => active).at(-1);
+  const caption =
+    conversation.provider === "kimi"
+      ? (currentCommand?.command && shortCommand(currentCommand.command)) ||
+        `Calls ${calls.length}`
+      : activity &&
+        ((activity.command && shortCommand(activity.command)) ||
+          compactToolCaption(activity.info));
+  if (!caption) return status;
+  const trigger = uiButton(caption, "quiet");
   trigger.onclick = (event) =>
     choose(
       (event.currentTarget as HTMLButtonElement).getAttribute(

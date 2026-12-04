@@ -852,7 +852,7 @@ test("Fresh workspace opens an empty right pane without duplicating its existing
   }
 });
 
-test("Explicit agent messages stay visible while calls move from current work to history", async ({}, info) => {
+test("Explicit agent messages stay visible with calls only in current work", async ({}, info) => {
   const app = new ChatApp();
   const instruction = "Choose Keep Open to continue.";
   const nativeInstruction = "Read the provider-only scope note.";
@@ -918,34 +918,21 @@ test("Explicit agent messages stay visible while calls move from current work to
     const liveState = await app.cli<AppState>("state");
     const conversationId = liveState.conversations[0].id;
     await expect(working).toHaveCount(0);
-    await expect(groups).toHaveCount(2);
-    const earlier = groups
-      .filter({ has: app.page.locator('summary[title="echo invented-tool"]') })
-      .first();
-    const current = groups
-      .filter({
-        has: app.page.locator('summary[title="echo invented-extra-0"]'),
-      })
-      .first();
-    const order = await progressText.evaluate((text) => {
-      const row = text.closest(".chat-message")!;
-      return [...row.parentElement!.children].indexOf(row);
-    });
-    await expect(earlier).not.toHaveAttribute("open", "");
+    await expect(groups).toHaveCount(0);
+    const completed = await app.cli<
+      import("../../src/types").ConversationState
+    >("conversation", "inspect", "--id", conversationId);
     expect(
-      await earlier.evaluate((row) =>
-        [...row.parentElement!.children].indexOf(row),
-      ),
-    ).toBeLessThan(order);
-    await expect(current.locator(":scope > summary")).toHaveText("Calls 3");
-    await expect(current.locator(".tool-activity")).toHaveCount(3);
-    expect(
-      await current.evaluate((row) =>
-        [...row.parentElement!.children].indexOf(row),
-      ),
-    ).toBeGreaterThan(order);
+      completed.tools
+        .map(({ details }) => (details as { command?: string }).command)
+        .filter(Boolean),
+    ).toEqual([
+      "echo invented-tool",
+      "echo invented-extra-0",
+      "echo invented-extra-1",
+      "echo invented-extra-2",
+    ]);
     await expect(transcript.getByText(reply, { exact: true })).toBeVisible();
-    await expect(current).not.toHaveAttribute("open", "");
     await expect(progressText).toBeVisible();
     const question = app.page.getByText(
       "Should the report include archived rows?",
@@ -995,13 +982,6 @@ test("Explicit agent messages stay visible while calls move from current work to
       BrowserWindow.getAllWindows()[0].setContentSize(1280, 800),
     );
 
-    await current.locator(":scope > summary").click();
-    await expect(current.locator(".tool-activity")).toHaveCount(3);
-    await current.locator('summary[title*="invented-extra-0"]').click();
-    await expect(current).toContainText("Fixture detail 0");
-    await app.page.screenshot({
-      path: info.outputPath("completed-expanded-commentary-tools.png"),
-    });
     const approval = "The next command is approved.";
     await app.configureManagedCodex({ messengerApprovalFinal: approval });
     await composer.fill("Ask before the next command. [approve]");
@@ -1013,7 +993,7 @@ test("Explicit agent messages stay visible while calls move from current work to
     await expect(
       app.page.locator(".chat-body > .conversation-status"),
     ).toBeHidden();
-    await expect(current).toHaveAttribute("open", "");
+    await expect(groups).toHaveCount(0);
     expect(
       await app.page
         .getByRole("button", { name: /Allow once/ })
@@ -1049,17 +1029,12 @@ test("Explicit agent messages stay visible while calls move from current work to
       .toBe("ready");
     await expect(failure.locator(":scope > summary")).toContainText("failed");
     await expect(failure).not.toHaveAttribute("data-action-required", "true");
-    const failedTurn = failure.locator(
-      "xpath=ancestor::details[contains(@class, 'turn-activity')][1]",
-    );
-    await expect(failedTurn).toHaveCount(1);
-    await expect(failure).toBeHidden();
-    await failedTurn.scrollIntoViewIfNeeded();
-    await app.page.screenshot({
-      path: info.outputPath("completed-tool-error-collapsed.png"),
-    });
-    await failedTurn.locator(":scope > summary").click();
+    await expect(groups).toHaveCount(0);
     await expect(failure).toBeVisible();
+    await failure.scrollIntoViewIfNeeded();
+    await app.page.screenshot({
+      path: info.outputPath("completed-tool-error.png"),
+    });
     await failure.locator(":scope > summary").click();
     await expect(failure.locator("pre")).toContainText("Invented tool failed");
     await app.send(conversationId, "[hold] Cancel this observed turn");
@@ -1077,9 +1052,6 @@ test("Explicit agent messages stay visible while calls move from current work to
     const runningTool = transcript
       .locator(`.tool-activity[data-turn-id="${running.id}"]`)
       .filter({ has: app.page.locator('summary[title="echo invented-tool"]') });
-    const runningTurn = runningTool.locator(
-      "xpath=ancestor::details[contains(@class, 'turn-activity')][1]",
-    );
     const currentCommand = workRow.getByRole("button", {
       name: "echo",
       exact: true,
@@ -1109,9 +1081,9 @@ test("Explicit agent messages stay visible while calls move from current work to
     );
     expect(observed.turns!.at(-1)!.outcome).toBe("cancelled");
     await expect(working).toHaveCount(0);
-    await expect(runningTurn.locator(":scope > summary")).toHaveText(
-      /Calls \d+/,
-    );
+    await expect(runningTool).toHaveCount(0);
+    await expect(groups).toHaveCount(0);
+    await expect(transcript).toContainText("Turn interrupted.");
     await expect(transcript).not.toContainText("Stopped after");
     await app.page.screenshot({
       path: info.outputPath("cancelled-turn-with-history.png"),
@@ -1138,14 +1110,8 @@ test("Explicit agent messages stay visible while calls move from current work to
       exact: true,
     });
     await expect(reopenedInstruction).toBeVisible();
-    const reopenedTools = reopened
-      .locator(":scope > details.turn-activity")
-      .filter({
-        has: app.page.locator('summary[title="echo invented-extra-0"]'),
-      })
-      .first();
-    await expect(reopenedTools).toBeAttached();
-    await expect(reopenedTools).not.toHaveAttribute("open", "");
+    await expect(reopened.locator(".turn-activity")).toHaveCount(0);
+    await expect(reopened.getByText(/Run echo · failed/).first()).toBeVisible();
     await expect(reopened.getByText(reply, { exact: true })).toBeVisible();
     await reopenedInstruction.scrollIntoViewIfNeeded();
     await app.page.screenshot({
@@ -1359,28 +1325,27 @@ test("Imported native history does not invent duration and final-only live repli
     );
     const pane = app.pane(chat.paneId),
       activity = pane.locator("details.turn-activity");
-    await expect(activity.locator(":scope > summary")).toHaveText(/Calls \d+/);
+    await expect(activity).toHaveCount(0);
     await expect(
       pane.getByText("Imported final answer.", { exact: true }),
     ).toBeVisible();
     await expect(
       pane.getByText("I inspected the old fixture files.", { exact: true }),
     ).toBeVisible();
-    const reasoning = activity.locator(".tool-activity").filter({
-      has: app.page.locator('summary[title="Reasoning"]'),
-    });
-    await expect(reasoning).toBeAttached();
-    await expect(reasoning).toBeHidden();
-    expect(
-      (
-        await app.cli<import("../../src/types").ConversationState>(
-          "conversation",
-          "inspect",
-          "--id",
-          chat.id,
-        )
-      ).turns ?? [],
-    ).toHaveLength(0);
+    const stored = await app.cli<import("../../src/types").ConversationState>(
+      "conversation",
+      "inspect",
+      "--id",
+      chat.id,
+    );
+    expect(stored.turns ?? []).toHaveLength(0);
+    expect(stored.tools).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          details: expect.objectContaining({ type: "reasoning" }),
+        }),
+      ]),
+    );
     await app.page.screenshot({
       path: info.outputPath("imported-history-unknown-duration.png"),
     });
@@ -1390,7 +1355,7 @@ test("Imported native history does not invent duration and final-only live repli
       .poll(async () => (await app.inspect(chat.id)).status)
       .toBe("ready");
     await expect(pane.locator("div.turn-activity")).toHaveCount(0);
-    await expect(pane.locator("details.turn-activity")).toHaveCount(1);
+    await expect(pane.locator("details.turn-activity")).toHaveCount(0);
     await app.page.screenshot({
       path: info.outputPath("final-only-turn-duration.png"),
     });
