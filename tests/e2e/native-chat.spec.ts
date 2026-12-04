@@ -2765,9 +2765,16 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   expect(callId).toBeTruthy();
   const delivery = before.tools.find(({ id }) => id.endsWith(`/${callId}`));
   expect(delivery?.phase).toBe("started");
-  await expect(reportTool()).toHaveCount(1);
+  await expect(reportTool()).toHaveCount(0);
   const work = pane().getByRole("status", { name: "Turn activity" });
   await expect(work).toHaveText("Working");
+  const calls = pane().getByRole("button", { name: "Calls 1", exact: true });
+  await calls.press("Enter");
+  await expect(
+    pane().getByRole("list", { name: "Current calls" }),
+  ).toContainText(/mcp tool call/i);
+  await shell.page.keyboard.press("Escape");
+  await expect(calls).toBeFocused();
   await expect(
     pane().getByRole("button", { name: "Stop", exact: true }),
   ).toBeVisible();
