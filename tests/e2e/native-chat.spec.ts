@@ -45,6 +45,7 @@ import {
   type Chat,
   type Provider,
 } from "./helpers/chat-fixture/harness";
+import { kimiChatPaused } from "../../src/providers/types";
 import { questionAnswers } from "../../src/codex-questions";
 import { modifier, tabTo } from "./helpers/workspace-app";
 import {
@@ -8851,6 +8852,139 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   await pane.getByRole("button", { name: "Resume sending" }).click();
   await expectHiddenNativeReply(chat, "DONE Keep this follow-up");
   expect(await shell.prompts()).toHaveLength(2);
+});
+
+test("Kimi paused in Cod preserves native history and CLI continuation", async ({}, info) => {
+  const nativeId = "kimi-fixture-saved-conversation";
+  const nativeName = "Invented Kimi archive";
+  const oldPrompt = "An earlier question about an invented meadow";
+  const oldReply = "An earlier answer about invented wildflowers";
+  const blockedDraft = "An unsent follow-up about a fictional forest";
+  const directory = shell.recording + ".sessions";
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    path.join(directory, nativeId + ".json"),
+    JSON.stringify([
+      {
+        items: [
+          {
+            type: "userMessage",
+            content: [{ type: "text", text: oldPrompt }],
+          },
+          { type: "agentMessage", text: oldReply },
+        ],
+      },
+    ]),
+  );
+  await shell.configure({
+    kimi: { sessions: [{ nativeId, cwd: shell.folders[0], name: nativeName }] },
+  });
+  const workspace = await shell.create("Invented Kimi compatibility probe");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    shell.folders[0],
+  );
+  await shell.page
+    .getByRole("button", { name: "Provider", exact: true })
+    .click();
+  const kimiChoice = shell.page.getByRole("button", {
+    name: "Kimi",
+    exact: true,
+  });
+  await expect(kimiChoice).toBeDisabled();
+  await expect(kimiChoice).toHaveAttribute("title", /Kimi are paused/);
+  await shell.page.screenshot({
+    path: info.outputPath("paused-new-provider.png"),
+  });
+  await shell.page.keyboard.press("Escape");
+
+  await shell.command("Open existing native session");
+  const picker = shell.page.getByRole("dialog", {
+    name: "Open existing session",
+    exact: true,
+  });
+  await picker
+    .getByRole("combobox", { name: "Provider", exact: true })
+    .selectOption("kimi");
+  await picker.getByRole("button", { name: new RegExp(nativeName) }).click();
+  await expect(picker).toBeHidden();
+  const saved = (await shell.cli<AppState>("state")).conversations.find(
+    (item) => item.nativeId === nativeId,
+  )!;
+  expect(saved).toBeDefined();
+  const pane = shell.pane(saved.paneId);
+  const transcript = pane.getByRole("region", {
+    name: "Conversation transcript",
+    exact: true,
+  });
+  await expect(transcript.getByText(oldPrompt, { exact: true })).toBeVisible();
+  await expect(transcript.getByText(oldReply, { exact: true })).toBeVisible();
+  const status = pane.getByRole("status", { name: "Conversation status" });
+  await expect(status).toContainText(kimiChatPaused);
+  await expect(status).toContainText("Continue in CLI");
+  const input = pane.getByRole("textbox", { name: "Message", exact: true });
+  await input.fill(blockedDraft);
+  await input.press("Enter");
+  await expect(input).toHaveValue(blockedDraft);
+  await expect(status).toContainText("Continue in CLI");
+  await expect
+    .poll(
+      async () =>
+        (await shell.cli<AppState>("state")).workspaces.find(
+          (item) => item.id === workspace,
+        )?.chatDrafts?.[saved.paneId]?.text,
+    )
+    .toBe(blockedDraft);
+  const rejected = await shell.raw(
+    "conversation",
+    "send",
+    "--id",
+    saved.id,
+    "--text",
+    blockedDraft,
+  );
+  expect(rejected.code).not.toBe(0);
+  expect(rejected.stderr).toContain(kimiChatPaused);
+  expect(await shell.prompts()).toHaveLength(0);
+  const afterRejectedSend = (
+    await shell.cli<AppState>("state")
+  ).conversations.find((item) => item.id === saved.id)!;
+  expect(afterRejectedSend.queuedMessages ?? []).toHaveLength(0);
+  expect(afterRejectedSend.nativeId).toBe(nativeId);
+  await shell.page.screenshot({
+    path: info.outputPath("saved-kimi-paused.png"),
+  });
+
+  await shell.command("Continue in CLI");
+  await expect
+    .poll(
+      async () =>
+        (await shell.cli<AppState>("state")).conversations.find(
+          (item) => item.id === saved.id,
+        )?.handoffTerminalId,
+    )
+    .toBeTruthy();
+  const state = await shell.cli<AppState>("state");
+  const conversation = state.conversations.find(
+    (item) => item.id === saved.id,
+  )!;
+  const terminal = state.terminals.find(
+    (item) => item.id === conversation.handoffTerminalId,
+  )!;
+  expect(terminal.nativeConversationId).toBe(saved.id);
+  expect(conversation.nativeId).toBe(nativeId);
+  expect(terminal.cwd).toBe(shell.folders[0]);
+  const { stdout: argv } = await promisify(execFile)(
+    "ps",
+    ["-p", String(terminal.pid), "-o", "args="],
+    { encoding: "utf8" },
+  );
+  expect(argv).toContain("--session " + nativeId);
+  expect(await shell.prompts()).toHaveLength(0);
 });
 
 test("Kimi saved transcript retains repeated messages in native order after reopening", async () => {
