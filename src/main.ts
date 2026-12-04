@@ -304,7 +304,11 @@ function startReleaseChecks(): void {
   };
   pollReleaseUpdates(async () => {
     await trustedInstallation;
-    const update = await checkForReleaseUpdate(current, stop.signal, net.fetch);
+    const update = await checkForReleaseUpdate(
+      current,
+      stop.signal,
+      (url, options) => net.fetch(url, options),
+    );
     if (
       stop.signal.aborted ||
       releaseWork ||
