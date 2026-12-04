@@ -33,6 +33,12 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function recordedMessageTime(value: number | string | undefined) {
+  if (value === undefined) return;
+  const time = new Date(value);
+  if (Number.isFinite(time.getTime())) return time.toISOString();
+}
+
 function phase(value: unknown): ToolActivity["phase"] {
   return value === "completed" || value === "failed" ? "completed" : "updated";
 }
@@ -91,8 +97,13 @@ export function stageCodexSnapshot(
         });
       } else if (item.type === "agentMessage") {
         const questions = codexQuestions(itemId, item.questions);
+        const postedAt =
+          typeof item.startedAtMs === "number" && item.startedAtMs > 0
+            ? recordedMessageTime(item.startedAtMs)
+            : undefined;
         staged.messages.push({
           ...(questions.length ? { questions } : {}),
+          ...(postedAt ? { postedAt } : {}),
           id,
           turnId: historyTurnId,
           phase:
@@ -251,11 +262,17 @@ export function stageClaudeHistory(
       const id = role === "assistant" ? (text(message.id) ?? uuid) : uuid;
       const messageId = `claude/live/${nativeId}/${id}`;
       const existing = messages.get(messageId);
+      const postedAt =
+        role === "assistant"
+          ? recordedMessageTime(text(row.timestamp))
+          : undefined;
       if (existing) {
         existing.text += prose;
+        existing.postedAt ??= postedAt;
       } else {
         const row: ConversationMessage = {
           id: messageId,
+          ...(postedAt ? { postedAt } : {}),
           role,
           turnId,
           text: prose,
@@ -587,6 +604,7 @@ export function commitHistory(
       message.questions ??= cached.questions;
       message.post ??= cached.post;
       message.nativeMessageId ??= cached.nativeMessageId;
+      if (byItem) message.postedAt ??= cached.postedAt;
       message.interactive ||= cached.interactive;
     }
   }

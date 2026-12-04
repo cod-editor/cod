@@ -3033,35 +3033,41 @@ test("Routine collaboration stays in ordered activity details through completion
 
   await shell.send(chat.id, "[collab-details] Coordinate invented work");
   await expect.poll(() => status(chat.id)).toBe("working");
-  await expect(summary()).toHaveText("Calls 2");
-  await expect(calls()).toHaveText(["spawnAgent", "sendInput"]);
+  const work = () => pane().getByRole("list", { name: "Current calls" });
+  await expect(summary()).toHaveCount(0);
+  await pane().getByRole("button", { name: "Calls 2", exact: true }).click();
+  await expect(work().locator("li")).toHaveText(["spawnAgent", "sendInput"]);
+  await shell.page.keyboard.press("Escape");
   await expect(
     pane().getByRole("button", { name: "Agents, 1 running" }),
   ).toBeVisible();
-  await expect(calls().first()).toBeHidden();
   await expect(transcript(chat)).toContainText("Coordinate invented work");
   await pane().screenshot({
     path: info.outputPath("active-collaboration-collapsed.png"),
   });
 
   await shell.configureManagedCodex({ showMixedCollaboration: true });
-  await expect(summary()).toHaveText("Calls 4");
-  await expect(calls()).toHaveText([
+  await expect(summary()).toHaveCount(0);
+  const failed = transcript(chat)
+    .locator(".tool-activity")
+    .filter({
+      has: shell.page.getByText("sendInput · failed", { exact: true }),
+    });
+  await pane().getByRole("button", { name: "Calls 3", exact: true }).click();
+  await expect(work().locator("li")).toHaveText([
     "spawnAgent",
-    "sendInput · failed",
-    "Run echo",
+    "echo invented ordinary tool",
     "wait",
   ]);
-  await summary().click();
-  await expect(calls().first()).toBeVisible();
-  await call("sendInput · failed").locator("summary").click();
-  await expect(call("sendInput · failed").locator("pre")).toContainText(
+  await shell.page.keyboard.press("Escape");
+  await failed.locator("summary").click();
+  await expect(failed.locator("pre")).toContainText(
     "Invented agent call rejected",
   );
   await pane().screenshot({
     path: info.outputPath("active-collaboration-expanded.png"),
   });
-  await summary().click();
+  await failed.locator("summary").click();
 
   await shell.configureManagedCodex({
     showMixedCollaboration: true,
@@ -6563,6 +6569,109 @@ async function backgroundFixture(
   await rename(destination + ".tmp", destination);
 }
 
+test("A recovered detached Codex shows its actual assistant time and one current command control", async ({}, info) => {
+  const owner = new LocalProviderOwner(shell.data);
+  const command = "npm install --prefix invented-project --ignore-scripts";
+  const prompt = "[hold] Inspect the invented build";
+  const draft = "Keep this next invented instruction";
+  try {
+    await shell.configure({ codex: { foregroundCommand: command } });
+    const workspace = await shell.create("Invented detached chat");
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const input = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const work = () => pane().locator(".chat-work-row");
+    const activeCommand = () =>
+      work().getByRole("button", { name: "npm install", exact: true });
+    const assistant = () =>
+      transcript(chat)
+        .locator(".chat-message.assistant")
+        .filter({
+          hasText: `STREAM ${prompt}`,
+        });
+    const calls = () => transcript(chat).locator(".turn-activity");
+    const inspect = () =>
+      shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const firstAt = Date.now();
+    await shell.send(chat.id, prompt);
+    await expect(assistant()).toBeVisible();
+    await expect(activeCommand()).toBeVisible();
+    await input().fill(draft);
+    await expect
+      .poll(() =>
+        readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
+      )
+      .toContain(draft);
+    const original = await inspect();
+    const lastAt = Date.now();
+    await shell.quitWithChoice("Leave Running");
+    await shell.start();
+    await expect(input()).toHaveValue(draft);
+    await expect(activeCommand()).toBeVisible();
+    await expect(assistant()).toBeVisible();
+    await shell.page.screenshot({
+      path: info.outputPath("detached-chat-current-command.png"),
+    });
+    expect((await inspect()).nativeId).toBe(original.nativeId);
+    expect((await inspect()).detachedOwner?.generation).toBe(
+      original.detachedOwner?.generation,
+    );
+    const message = (await inspect()).messages.find(
+      ({ role, text }) => role === "assistant" && text.includes(prompt),
+    );
+    expect(message?.postedAt).toBe(
+      original.messages.find(({ id }) => id === message?.id)?.postedAt,
+    );
+    expect(Date.parse(message?.postedAt ?? "")).toBeGreaterThanOrEqual(firstAt);
+    expect(Date.parse(message?.postedAt ?? "")).toBeLessThanOrEqual(lastAt);
+    await expect(assistant().locator("time")).toHaveAttribute(
+      "datetime",
+      message!.postedAt!,
+    );
+    await expect(calls()).toHaveCount(0);
+
+    await activeCommand().focus();
+    await activeCommand().press("Enter");
+    await expect(
+      work().getByRole("list", { name: "Current calls" }),
+    ).toContainText(command);
+    await shell.page.screenshot({
+      path: info.outputPath("detached-chat-current-command-open.png"),
+    });
+    await shell.page.keyboard.press("Escape");
+    await expect(activeCommand()).toBeFocused();
+    await pane().getByRole("button", { name: "Stop", exact: true }).click();
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    await expect(calls()).toHaveCount(1);
+
+    await shell.configure({
+      codex: { latencyChunks: 4, pauseLatencyAfter: 0 },
+    });
+    await shell.send(chat.id, "[latency-fixture] Wait for invented work");
+    await expect(
+      work().getByRole("status", { name: "Turn activity" }),
+    ).toHaveText("Working");
+    await shell.page.screenshot({
+      path: info.outputPath("detached-chat-thinking.png"),
+    });
+    await expect(
+      work().getByRole("button", { name: "Calls", exact: true }),
+    ).toHaveCount(0);
+    await expect(input()).toHaveValue(draft);
+    await pane().getByRole("button", { name: "Stop", exact: true }).click();
+    await expect.poll(() => status(chat.id)).toBe("ready");
+  } finally {
+    await owner.stop();
+  }
+});
+
 test("The shared work row keeps counters still when Stop disappears", async ({}, info) => {
   const options = { options: true, reasoningOptions: true };
   await shell.startManagedCodex({ ...options, backgroundActivity: true });
@@ -6595,6 +6704,7 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await shell.configureManagedCodex({
     ...options,
     foregroundCommand: command,
+    messengerBetweenTools: "Invented status from the agent",
     extraTools: 1,
     toolCommands: ["git clone https://example.invalid/invented"],
   });
@@ -6612,6 +6722,25 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(transcript(chat)).not.toContainText("STREAM [hold]");
   await expect(transcript(chat).locator(".turn-progress")).toHaveCount(0);
   await expect(transcript(chat)).not.toContainText("Worked for");
+  await expect(transcript(chat).locator(".turn-activity")).toHaveCount(0);
+  const agentPost = transcript(chat)
+    .locator(".chat-message.assistant")
+    .filter({ hasText: "Invented status from the agent" });
+  await expect(agentPost).toBeVisible();
+  const chatState = await shell.cli<ConversationState>(
+    "conversation",
+    "inspect",
+    "--id",
+    chat.id,
+  );
+  const recordedPost = chatState.messengerMessages?.find(
+    ({ text }) => text === "Invented status from the agent",
+  );
+  expect(recordedPost?.postedAt).toBeDefined();
+  await expect(agentPost.locator("time")).toHaveAttribute(
+    "datetime",
+    recordedPost!.postedAt,
+  );
 
   await input.fill("Invented draft in the same composer");
   await shell.page.screenshot({
@@ -8611,10 +8740,10 @@ for (const mode of [
       bubble().getByRole("button", { name: "Check delivery", exact: true });
     const holdPrompt = "Hold the invented ordinary turn [hold]";
     const streamed = `STREAM ${holdPrompt}`;
-    const displayedOrder = [holdPrompt, "Calls 1", submitted];
+    const displayedOrder = [holdPrompt, submitted];
     const holdTranscript = () =>
       transcript(chat)
-        .locator(".chat-message .message-text, .turn-activity > summary")
+        .locator(".chat-message .message-text")
         .allTextContents()
         .then((texts) =>
           texts
@@ -10778,10 +10907,9 @@ test("Codex async questions retain structured replies and composer draft across 
   await expect(first()).toBeVisible();
   await draft().fill("Keep this draft intact");
   const staging = first().getByRole("radio", { name: "Staging" });
-  await shell.page.keyboard.press("Shift+Tab");
   await expect(
-    shell.pane(chat.paneId).getByRole("button", { name: "Calls", exact: true }),
-  ).toBeFocused();
+    shell.pane(chat.paneId).locator(".chat-work-calls-trigger"),
+  ).toHaveCount(0);
   for (let i = 0; i < 4; i++) await shell.page.keyboard.press("Shift+Tab");
   await expect(staging).toBeFocused();
   await shell.page.keyboard.press("ArrowDown");

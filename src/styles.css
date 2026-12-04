@@ -2621,7 +2621,7 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 }
 
 .chat-work-clock {
-  width: 7ch;
+  min-width: 4ch;
   flex: none;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;

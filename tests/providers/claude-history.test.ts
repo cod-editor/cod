@@ -32,7 +32,10 @@ test("Claude replay restores native prompt identity, image, reply and tool outco
         { type: "text", text: "Inspect my file" },
         { type: "image", source: image },
       ]),
-      row("assistant-text", "assistant", [{ type: "text", text: "One" }]),
+      {
+        ...row("assistant-text", "assistant", [{ type: "text", text: "One" }]),
+        timestamp: "2025-02-04T14:30:15.170Z",
+      },
       row("assistant-tool", "assistant", [
         { type: "tool_use", id: "call", name: "Write", input: {} },
       ]),
@@ -62,6 +65,7 @@ test("Claude replay restores native prompt identity, image, reply and tool outco
     ],
   );
   assert.equal(staged.messages[0]!.images?.[0]?.data, image.data);
+  assert.equal(staged.messages[1]!.postedAt, "2025-02-04T14:30:15.170Z");
   assert.equal(staged.tools[0]?.phase, "completed");
   assert.deepEqual(staged.tools[0]?.details, {
     toolCallId: "call",

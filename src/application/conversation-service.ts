@@ -3499,7 +3499,11 @@ export class ConversationApplicationService {
             ...(conversation.messengerMessages ?? []).map(({ order }) => order),
           );
           if (existing) {
-            if (event.role === "assistant") existing.text += event.text;
+            if (event.role === "assistant" && event.text) {
+              if (!existing.text)
+                existing.postedAt ??= new Date(at).toISOString();
+              existing.text += event.text;
+            }
           } else if (
             !event.itemId &&
             last?.role === event.role &&
@@ -3507,6 +3511,8 @@ export class ConversationApplicationService {
             !last.origin &&
             last.order >= lastToolOrder
           ) {
+            if (event.role === "assistant" && !last.text && event.text)
+              last.postedAt ??= new Date(at).toISOString();
             last.text += event.text;
           } else {
             conversation.messages.push({
@@ -3514,6 +3520,9 @@ export class ConversationApplicationService {
               role: event.role,
               turnId: this.currentTurn(conversation),
               text: event.text,
+              ...(event.role === "assistant" && event.text
+                ? { postedAt: new Date(at).toISOString() }
+                : {}),
               order: this.nextOrder(conversation),
             });
           }
@@ -3537,7 +3546,10 @@ export class ConversationApplicationService {
         if (event.phase) message.phase = event.phase;
         if (event.interactive) message.interactive = true;
         if (event.questions?.length) message.questions = event.questions;
-        if (!message.text && event.text) message.text = event.text;
+        if (!message.text && (event.text || event.questions?.length)) {
+          message.postedAt ??= new Date(at).toISOString();
+          if (event.text) message.text = event.text;
+        }
         break;
       }
       case "tool":

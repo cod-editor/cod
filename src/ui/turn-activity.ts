@@ -1,6 +1,26 @@
 import { icon, uiButton } from "../ui-kit";
 
 type Conversation = import("../types").ConversationState;
+type ToolActivity = import("../types").ToolActivity;
+
+type ToolDetails = Record<string, unknown> | null;
+
+export function toolFailed(info: ToolDetails): boolean {
+  return !!(
+    info?.error ||
+    info?.isError ||
+    ["failed", "error"].includes(String(info?.status))
+  );
+}
+
+export function toolRequestsAnswer(info: ToolDetails): boolean {
+  return (
+    info?.type !== "functionCallOutput" &&
+    /request.?user.?input|ask.?user|question/i.test(
+      String(info?.name ?? info?.toolName ?? ""),
+    )
+  );
+}
 
 interface TurnSection {
   key: string;
@@ -42,7 +62,7 @@ function orderedRuns(nodes: HTMLElement[]): HTMLElement[][] {
   for (const node of nodes) {
     if (
       !node.classList.contains("tool-activity") ||
-      node.hasAttribute("data-action-required")
+      node.matches("[data-action-required], [data-live-tool-failure]")
     ) {
       current = undefined;
       continue;
@@ -84,13 +104,12 @@ function shellCommand(command: string): string {
     .replace(/^(?:\S*\/)?(?:ba|z|fi|da)?sh\s+-[a-z]*c\s+['"]?/, "");
 }
 
-function shortCommand(command: string): string {
-  const [executable = "Shell", action, subaction] =
-    shellCommand(command)
-      .match(
-        /^(?:[\w./-]+\/)?([\w.+-]+)(?:[ \t]+([a-z][a-z-]*)(?=\s|$))?(?:[ \t]+([a-z][a-z-]*)(?=\s|$))?/,
-      )
-      ?.slice(1) ?? [];
+function shortCommand(command: string): string | undefined {
+  const match = shellCommand(command).match(
+    /^(?:[\w./-]+\/)?([\w.+-]+)(?:[ \t]+([a-z][a-z-]*)(?=\s|$))?(?:[ \t]+([a-z][a-z-]*)(?=\s|$))?/,
+  );
+  if (!match) return;
+  const [, executable, action, subaction] = match;
   if (!action || !["git", "npm", "docker", "codctl"].includes(executable))
     return executable;
   return [executable, action, executable === "codctl" ? subaction : undefined]
@@ -98,36 +117,47 @@ function shortCommand(command: string): string {
     .join(" ");
 }
 
+export function currentWorkCalls(
+  conversation: Conversation,
+  tools: ToolActivity[],
+) {
+  const turn = conversation.turns?.at(-1);
+  if (!turn || turn.finishedAt) return [];
+  return tools.flatMap((tool) => {
+    const info = tool.details as ToolDetails;
+    if (
+      tool.turnId !== turn.id ||
+      !info ||
+      toolFailed(info) ||
+      toolRequestsAnswer(info)
+    )
+      return [];
+    const bash =
+      conversation.provider === "claude" && info.kind === "Bash"
+        ? (info.input as Record<string, unknown> | undefined)
+        : undefined;
+    const command = info.command ?? bash?.command;
+    return [
+      {
+        id: tool.id,
+        info,
+        command:
+          typeof command === "string" && command.trim() ? command : undefined,
+        active: tool.phase !== "completed" && bash?.run_in_background !== true,
+      },
+    ];
+  });
+}
+
 export function turnWorkStatus(
   conversation: Conversation,
+  calls: ReturnType<typeof currentWorkCalls>,
   expanded: boolean,
   choose: (open: boolean) => void,
 ): HTMLElement {
   const turn = conversation.turns?.at(-1);
-  const calls = conversation.tools
-    .filter((tool) => turn && tool.turnId === turn.id)
-    .flatMap((tool) => {
-      const info = tool.details as Record<string, unknown> | null;
-      if (!info || info.type === "functionCallOutput") return [];
-      const bash =
-        conversation.provider === "claude" && info.kind === "Bash"
-          ? (info.input as Record<string, unknown> | undefined)
-          : undefined;
-      const command = info.command ?? bash?.command;
-      return [
-        {
-          phase: tool.phase,
-          info,
-          command: typeof command === "string" ? command : undefined,
-          background: bash?.run_in_background === true,
-        },
-      ];
-    });
   const current = calls
-    .filter(
-      ({ phase, command, background }) =>
-        phase !== "completed" && command !== undefined && !background,
-    )
+    .filter(({ active, command }) => active && command)
     .at(-1)?.command;
   const status = document.createElement("div");
   status.className = "chat-work-status";
@@ -144,8 +174,10 @@ export function turnWorkStatus(
     elapsed.setAttribute("aria-hidden", "true");
     status.append(elapsed);
   }
+  updateLiveActivity(status);
+  if (!calls.length) return status;
   const trigger = uiButton(
-    current === undefined ? "Calls" : shortCommand(current),
+    (current && shortCommand(current)) || `Calls ${calls.length}`,
     "quiet",
   );
   trigger.onclick = (event) =>
@@ -175,14 +207,8 @@ export function turnWorkStatus(
       row.append(text);
       list.append(row);
     }
-    if (!list.childElementCount) {
-      const row = document.createElement("li");
-      row.textContent = "No calls yet";
-      list.append(row);
-    }
     status.append(list);
   }
-  updateLiveActivity(status);
   return status;
 }
 

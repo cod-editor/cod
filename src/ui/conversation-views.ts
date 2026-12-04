@@ -32,6 +32,9 @@ import {
   groupTurnActivity,
   toolCaption,
   compactToolCaption,
+  currentWorkCalls,
+  toolFailed,
+  toolRequestsAnswer,
   turnWorkStatus,
 } from "./turn-activity";
 import {
@@ -1313,14 +1316,26 @@ export function createConversationViews({
       );
     });
   }
+  function projectedTools(conversation: ConversationState) {
+    const tools = visibleToolsFor(conversation);
+    const work = canStopResponse(conversation)
+      ? currentWorkCalls(conversation, tools)
+      : [];
+    if (!work.length) return { work, transcript: tools };
+    const workIds = new Set(work.map(({ id }) => id));
+    return { work, transcript: tools.filter(({ id }) => !workIds.has(id)) };
+  }
   function timelineSize(conversation: ConversationState) {
     return (
       visibleMessagesFor(conversation).length +
-      visibleToolsFor(conversation).length +
+      projectedTools(conversation).transcript.length +
       (conversation.messengerMessages?.length ?? 0)
     );
   }
-  function timelineFor(conversation: ConversationState) {
+  function timelineFor(
+    conversation: ConversationState,
+    tools: ReturnType<typeof projectedTools>["transcript"],
+  ) {
     const messenger = conversation.messengerMessages ?? [];
     const toolOrder = messenger.length
       ? new Map(
@@ -1336,7 +1351,7 @@ export function createConversationViews({
         order: message.order,
         message,
       })),
-      ...visibleToolsFor(conversation).map((tool) => ({
+      ...tools.map((tool) => ({
         type: "tool" as const,
         order: tool.order,
         tool,
@@ -1398,7 +1413,10 @@ export function createConversationViews({
     const entryCount = timelineSize(current);
     const visible = historyCounts.get(id) ?? 0;
     if (visible < entryCount) {
-      const prefix = timelineFor(current).slice(0, entryCount - visible);
+      const prefix = timelineFor(
+        current,
+        projectedTools(current).transcript,
+      ).slice(0, entryCount - visible);
       historyCounts.set(id, visible + recentCount(prefix));
       if (retry) historyRequests.delete(id);
       renderHistoryUpdate(id);
@@ -1602,7 +1620,12 @@ export function createConversationViews({
     transcript.setAttribute("role", "region");
     transcript.setAttribute("aria-label", "Conversation transcript");
     transcript.tabIndex = 0;
-    const timeline = timelineFor(conversation);
+    const responding = canStopResponse(conversation);
+    const activeTurnId = responding
+      ? conversation.turns?.at(-1)?.id
+      : undefined;
+    const tools = projectedTools(conversation);
+    const timeline = timelineFor(conversation, tools.transcript);
     const postRows = new Map<string, HTMLElement>();
     const count = Math.max(
       historyCounts.get(conversation.id) ?? 0,
@@ -1664,6 +1687,25 @@ export function createConversationViews({
       }
       body.append(feedback);
     }
+    const timeLabel = (postedAt: string) => {
+      const time = document.createElement("time");
+      time.dateTime = postedAt;
+      time.textContent = new Date(postedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      return time;
+    };
+    const assistantRole = (postedAt: string) => {
+      const role = document.createElement("div");
+      role.className = "message-role";
+      role.append(
+        providerLabel(conversation.provider),
+        " ",
+        timeLabel(postedAt),
+      );
+      return role;
+    };
     for (const entry of timeline.slice(start)) {
       if (entry.type === "messenger") {
         const { message } = entry;
@@ -1673,16 +1715,7 @@ export function createConversationViews({
         if (message.turnId) row.dataset.turnId = message.turnId;
         if (message.question && !message.answer)
           row.dataset.actionRequired = "true";
-        const role = document.createElement("div");
-        role.className = "message-role";
-        const time = document.createElement("time");
-        time.dateTime = message.postedAt;
-        time.textContent = new Date(message.postedAt).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        role.append(providerLabel(conversation.provider), " ", time);
-        row.append(role);
+        row.append(assistantRole(message.postedAt));
         if (message.text) {
           const text = document.createElement("div");
           text.className = "message-text";
@@ -1812,15 +1845,12 @@ export function createConversationViews({
             entry.message.role === "assistant",
           );
         if (entry.message.role === "system") row.append(role);
+        if (entry.message.role === "assistant" && entry.message.postedAt)
+          row.append(assistantRole(entry.message.postedAt));
         if (post) {
           postRows.set(post.id, row);
-          const time = document.createElement("time");
+          const time = timeLabel(post.postedAt);
           time.className = "chat-post-time";
-          time.dateTime = post.postedAt;
-          time.textContent = new Date(post.postedAt).toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          });
           row.append(time);
         }
         row.append(text);
@@ -1853,20 +1883,14 @@ export function createConversationViews({
         const label = document.createElement("summary");
         const info = entry.tool.details as Record<string, unknown> | null;
         tool.dataset.toolPhase = entry.tool.phase;
-        const failed = !!(
-          info?.error ||
-          info?.isError ||
-          ["failed", "error"].includes(String(info?.status))
-        );
+        const failed = toolFailed(info);
         label.textContent =
           compactToolCaption(info) + (failed ? " · failed" : "");
+        if (failed && activeTurnId && entry.tool.turnId === activeTurnId)
+          tool.dataset.liveToolFailure = "true";
         label.title = toolCaption(info);
         const result = info?.type === "functionCallOutput";
-        const actionable =
-          !result &&
-          /request.?user.?input|ask.?user|question/i.test(
-            String(info?.name ?? info?.toolName ?? ""),
-          );
+        const actionable = toolRequestsAnswer(info);
         if (actionable) {
           tool.dataset.actionRequired = "true";
         }
@@ -2311,7 +2335,6 @@ export function createConversationViews({
       activityKind === "calls" ? undefined : activityKind,
       chooseActivity,
     );
-    const responding = canStopResponse(conversation);
     if (responding) {
       const stop = iconButton("stop", "Stop", () => {
         void stopResponse(conversation.id).catch(() => undefined);
@@ -2352,9 +2375,14 @@ export function createConversationViews({
       workRow.className = "chat-work-row";
       if (responding)
         workRow.append(
-          turnWorkStatus(conversation, activityKind === "calls", (open) => {
-            chooseActivity(open ? "calls" : undefined);
-          }),
+          turnWorkStatus(
+            conversation,
+            tools.work,
+            activityKind === "calls",
+            (open) => {
+              chooseActivity(open ? "calls" : undefined);
+            },
+          ),
         );
       if (activity) workRow.append(activity);
       body.append(workRow);
@@ -2841,7 +2869,7 @@ export function createConversationViews({
           (item) =>
             item.id === expandedActivity?.conversationId &&
             (expandedActivity.kind === "calls"
-              ? canStopResponse(item)
+              ? canStopResponse(item) && projectedTools(item).work.length
               : item.backgroundActivities?.some(
                   (activity) =>
                     activity.kind === expandedActivity?.kind &&
