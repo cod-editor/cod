@@ -1,5 +1,5 @@
 import { readReleaseNotes, releaseNotesFile } from "./release-notes.mjs";
-import { publishPackage } from "./release-retention.mjs";
+import { packageDirectoryName, publishPackage } from "./release-retention.mjs";
 import { bitwardenRelease, extractBitwarden } from "./bitwarden-release.mjs";
 // Local host-platform packaging from prebuilt Electron; ad-hoc macOS signing only.
 import {
@@ -343,7 +343,7 @@ try {
   );
   const destination = path.join(
     release,
-    `cod-${process.platform}-${process.arch}-${Date.now()}`,
+    packageDirectoryName(process.platform, process.arch, Date.now()),
   );
   await publishPackage(output, destination, async (stagedOutput) => {
     if (process.platform === "darwin")

@@ -10,6 +10,10 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+export function packageDirectoryName(platform, arch, timestamp) {
+  return `cod-${platform}-${arch}-${timestamp}${platform === "darwin" ? ".noindex" : ""}`;
+}
+
 // Inspect executable paths only, never process arguments or environment values.
 export async function runningExecutables() {
   if (process.platform === "darwin") {
@@ -51,14 +55,20 @@ export async function pruneOlderPackages(
   destination,
   detectRunning = runningExecutables,
 ) {
-  const match = /^cod-(darwin|linux)-(arm64|x64)-(\d+)$/.exec(
+  const match = /^cod-(darwin|linux)-(arm64|x64)-(\d+)(\.noindex)?$/.exec(
     path.basename(destination),
   );
-  if (!match || !(await lstat(destination)).isDirectory())
+  if (
+    !match ||
+    (match[1] === "darwin") !== Boolean(match[4]) ||
+    !(await lstat(destination)).isDirectory()
+  )
     throw new Error("Expected an existing generated package directory");
   const [, platform, arch, timestamp] = match;
   const directory = path.dirname(destination);
-  const pattern = new RegExp(`^cod-${platform}-${arch}-(\\d+)$`);
+  const pattern = new RegExp(
+    `^cod-${platform}-${arch}-(\\d+)${platform === "darwin" ? "(?:\\.noindex)?" : ""}$`,
+  );
   const removed = [];
   let running;
   try {
