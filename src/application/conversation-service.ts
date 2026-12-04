@@ -2197,11 +2197,17 @@ export class ConversationApplicationService {
             : foreground &&
               controller instanceof NativeAdapter &&
               controller.unsupportedSteeringTurnIdentity() !== undefined);
+        const pausedVisibleBacklog =
+          conversation.queuePaused &&
+          conversation.queuedMessages?.some(
+            ({ id, pageId, post, presentPost }) =>
+              !pageId && presentPost && post?.id === id,
+          );
         // Reopening a paused direct session may load Codex options before
         // checking Messenger readiness. Keep its saved posts visible while the
         // existing dispatch path checks the owner again before sending.
         const pausedManagedPost =
-          conversation.queuePaused &&
+          pausedVisibleBacklog &&
           (conversation.provider === "codex" ||
             conversation.provider === "claude") &&
           !conversation.handoffTerminalId &&
@@ -2209,23 +2215,31 @@ export class ConversationApplicationService {
           !conversation.detachedOwner &&
           !(controller instanceof DetachedProviderAdapter) &&
           (!controller || readyOwner || unassessedNativeOwner) &&
-          conversation.turns?.some(({ messengerOutput }) => messengerOutput) &&
-          conversation.queuedMessages?.some(
-            ({ id, pageId, post, presentPost }) =>
-              !pageId && presentPost && post?.id === id,
-          );
-        const presentManagedPost =
+          conversation.turns?.some(({ messengerOutput }) => messengerOutput);
+        // A connected detached Codex owner can defer an app-accepted post
+        // without using the Messenger integration. Native dispatch still runs
+        // through the existing queue and owner readiness checks.
+        const detachedCodexPost =
+          this.runtime === "desktop" &&
+          conversation.provider === "codex" &&
+          controller instanceof DetachedProviderAdapter &&
+          !controller.watchError &&
+          controller.nativeId === conversation.nativeId &&
+          controller.cursor.generation ===
+            conversation.detachedOwner?.generation &&
+          (foreground || pausedVisibleBacklog);
+        const presentAcceptedPost =
           trustedUi &&
           !questionId &&
           this.runtime !== undefined &&
-          (activeManagedPost || pausedManagedPost);
+          (activeManagedPost || pausedManagedPost || detachedCodexPost);
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
-          ...((showPendingPost || presentManagedPost) && {
+          ...((showPendingPost || presentAcceptedPost) && {
             post: this.createPost(conversation, messageId),
           }),
-          ...(presentManagedPost && { presentPost: true }),
+          ...(presentAcceptedPost && { presentPost: true }),
           ...(images.length ? { images } : {}),
           ...(skills.length ? { skills } : {}),
           status: "queued",

@@ -5,6 +5,7 @@
 ### Bug Fixes
 
 - **Install & restart** stages eligible macOS updates. If automatic preparation fails, Cod explains why and shows when to quit before replacing the app manually. ([#689](https://github.com/cod-editor/cod/issues/689))
+- Follow-ups sent while a recovered Codex chat is busy appear in the conversation with their original send times. Pending delivery stays with the messages when you reopen Cod. ([#691](https://github.com/cod-editor/cod/issues/691))
 
 ## 0.1.6
 

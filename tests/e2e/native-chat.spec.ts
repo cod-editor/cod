@@ -9057,6 +9057,182 @@ test("Ordinary managed Codex keeps unsupported busy follow-ups in the transcript
   expect(await requests("turn/steer")).toHaveLength(1);
 });
 
+for (const managed of [false, true]) {
+  const kind = managed ? "managed" : "native";
+  test(`Recovered ${kind} Codex shows each deferred send as one dated post`, async ({}, info) => {
+    expect(shell.environment.COD_TEST_MESSENGER_POSTS).toBeUndefined();
+    expect(shell.environment.COD_TEST_DETACHED_MESSENGER).toBeUndefined();
+    const owner = new LocalProviderOwner(shell.data);
+    try {
+      if (managed) await shell.startManagedCodex({ steering: "reject" });
+      else await shell.configure({ codex: { steering: "reject" } });
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create(
+        "Invented recovered Codex workspace",
+      );
+      const chat = await shell.newChat(workspace, "codex");
+      const pane = () => shell.pane(chat.paneId);
+      const composer = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      const saved = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const requests = async (method: string) =>
+        (await shell.records()).flatMap(({ message }) =>
+          message?.method === method &&
+          message.params?.threadId === chat.nativeId
+            ? [message.params]
+            : [],
+        );
+      const texts = [
+        "Keep the first invented follow-up",
+        "Keep the next invented follow-up",
+      ];
+      const row = (text: string) =>
+        transcript(chat)
+          .locator(".chat-message.user")
+          .filter({ hasText: text });
+      const draft = "Keep a separate unsent draft";
+      await shell.send(chat.id, "Hold the invented recovered turn [approve]");
+      await expect.poll(() => status(chat.id)).toBe("waiting");
+      const generation = saved().detachedOwner?.generation;
+      expect(generation).toBeTruthy();
+      expect(saved().turns?.at(-1)?.messengerOutput).toBe(
+        managed ? true : undefined,
+      );
+      await shell.quitWithChoice("Leave Running");
+      await shell.start();
+      await expect.poll(() => status(chat.id)).toBe("waiting");
+      expect(saved().nativeId).toBe(chat.nativeId);
+      expect(saved().detachedOwner?.generation).toBe(generation);
+
+      await composer().fill(texts[0]);
+      await composer().press("Enter");
+      await expect(
+        pane().getByText("Fixture turn no longer active", { exact: true }),
+      ).toBeVisible();
+      await expect(composer()).toHaveValue(texts[0]);
+      expect(saved().queuedMessages ?? []).toHaveLength(0);
+      await expect(row(texts[0])).toHaveCount(0);
+      if (managed)
+        await shell.configureManagedCodex({ steering: "unsupported" });
+      else await shell.configure({ codex: { steering: "unsupported" } });
+      await composer().press("Enter");
+      await expect(composer()).toHaveValue("");
+      await composer().fill(texts[1]);
+      await composer().press("Enter");
+      await expect(composer()).toHaveValue("");
+      await expect
+        .poll(() => saved().queuedMessages?.map(({ text }) => text))
+        .toEqual(texts);
+      const entries = saved().queuedMessages!;
+      const verifyPresentation = async () => {
+        await expect(pane().locator(".message-queue")).toHaveCount(0);
+        for (const entry of entries) {
+          expect(entry.post).toMatchObject({
+            id: entry.id,
+            postedAt: expect.any(String),
+          });
+          await expect(row(entry.text)).toHaveCount(1);
+          await expect(row(entry.text)).toHaveAttribute(
+            "data-message-id",
+            entry.id,
+          );
+          await expect(row(entry.text).locator("time")).toHaveAttribute(
+            "datetime",
+            entry.post!.postedAt,
+          );
+        }
+        expect(entries[0].post!.order).toBeLessThan(entries[1].post!.order);
+        const outgoingIds = await transcript(chat)
+          .locator(".chat-message.user")
+          .evaluateAll((rows) =>
+            rows.map((row) => row.getAttribute("data-message-id")),
+          );
+        expect(
+          outgoingIds.filter((id) => entries.some((entry) => entry.id === id)),
+        ).toEqual(entries.map(({ id }) => id));
+      };
+      await verifyPresentation();
+      expect(await requests("turn/start")).toHaveLength(1);
+      expect(await requests("turn/steer")).toHaveLength(2);
+      await shell.page.screenshot({
+        path: info.outputPath("recovered-codex-active-posts.png"),
+      });
+
+      await composer().fill(draft);
+      await expect
+        .poll(() => {
+          const body = readWorkspaceChatDraftBody(
+            shell.data,
+            workspace,
+            chat.paneId,
+          );
+          return body ? JSON.parse(body).text : undefined;
+        })
+        .toBe(draft);
+      await shell.quitWithChoice("Leave Running");
+      await shell.start();
+      await expect(composer()).toHaveValue(draft);
+      await verifyPresentation();
+      const resumed = await inspectQueuedChat(chat.id);
+      expect(resumed.queuePaused).toBe(true);
+      expect(saved().detachedOwner?.generation).toBe(generation);
+      const resume = pane().getByRole("button", {
+        name: "Resume sending",
+        exact: true,
+      });
+      await expect(resume).toHaveCount(1);
+      await resume.focus();
+      await expect(resume).toBeFocused();
+      await shell.page.screenshot({
+        path: info.outputPath("recovered-codex-paused-posts.png"),
+      });
+      await pane().getByRole("button", { name: "Allow once" }).click();
+      await expect.poll(() => status(chat.id)).toBe("ready");
+      expect(await requests("turn/start")).toHaveLength(1);
+      await resume.focus();
+      await resume.press("Enter");
+      await expect(composer()).toBeFocused();
+      if (managed) await expectHiddenNativeReply(chat, `DONE ${texts[1]}`);
+      else await expect(transcript(chat)).toContainText(`DONE ${texts[1]}`);
+      await expect.poll(() => saved().queuedMessages ?? []).toHaveLength(0);
+      const starts = await requests("turn/start");
+      expect(starts).toHaveLength(3);
+      expect(starts.slice(1).map(({ input }) => input)).toEqual(
+        texts.map((text) => [{ type: "text", text }]),
+      );
+      await verifyPresentation();
+      await expect(composer()).toHaveValue(draft);
+      await shell.stop();
+      await shell.start();
+      await verifyPresentation();
+      await expect(composer()).toHaveValue(draft);
+      expect(await requests("turn/start")).toEqual(starts);
+      expect(await requests("turn/steer")).toHaveLength(2);
+      await shell.send(chat.id, "Next invented command on recovered owner");
+      if (managed)
+        await expectHiddenNativeReply(
+          chat,
+          "DONE Next invented command on recovered owner",
+        );
+      else
+        await expect(transcript(chat)).toContainText(
+          "DONE Next invented command on recovered owner",
+        );
+      expect(await requests("turn/start")).toHaveLength(4);
+    } finally {
+      await owner.stop();
+    }
+  });
+}
+
 test("Ordinary chat shows settled owner timestamps across restart and keeps pending messages separate", async ({}, info) => {
   await shell.startManagedCodex();
   const setLocale = async (locale: string) => {

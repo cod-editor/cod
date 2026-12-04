@@ -2011,10 +2011,11 @@ export function createConversationViews({
       ({ messengerOutput }) => messengerOutput,
     );
     const inlineRecovery = (message: QueuedMessage) =>
-      managedHistory &&
       !message.pageId &&
       message.presentPost !== undefined &&
-      presentsPendingPost(message);
+      presentsPendingPost(message) &&
+      (managedHistory ||
+        (conversation.provider === "codex" && !message.steering));
     const waiting = queueMessages.filter(
       (m) =>
         !(m.presentPost === false && m.status === "sending") &&
