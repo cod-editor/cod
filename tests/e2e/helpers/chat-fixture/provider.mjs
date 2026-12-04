@@ -1874,9 +1874,29 @@ function receive(message, external = false) {
       if (messengerBetweenTools) {
         const turnId = active.turnId;
         try {
-          await messengerCall(nativeId, randomUUID(), {
+          const callId = randomUUID();
+          const item = {
+            id: callId,
+            type: "mcpToolCall",
+            server: "cod_messenger",
+            tool: "send_message",
+          };
+          const detached = Boolean(process.env.COD_MESSENGER_STOP_SOCKET);
+          if (detached)
+            notify("item/started", { threadId: nativeId, turnId, item });
+          const answer = await messengerCall(nativeId, callId, {
             text: messengerBetweenTools,
           });
+          if (detached)
+            notify("item/completed", {
+              threadId: nativeId,
+              turnId,
+              item: {
+                ...item,
+                status: "completed",
+                result: { content: answer.content },
+              },
+            });
         } catch (error) {
           record("messenger-test-error", { message: error.message });
         }

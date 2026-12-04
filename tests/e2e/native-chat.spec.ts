@@ -77,9 +77,9 @@ const text = (chat: Pick<Chat, "messages">) =>
 
 async function expectHiddenNativeReply(
   chat: { id: string; paneId: string },
-  reply: string,
+  reply: string | RegExp,
 ) {
-  await expect.poll(() => textFromInspection(chat.id)).toContain(reply);
+  await expect.poll(() => textFromInspection(chat.id)).toMatch(reply);
   await expect(transcript(chat)).not.toContainText(reply);
 }
 
@@ -626,9 +626,7 @@ test("Managed Codex Messenger requires a new final after a native steer", async 
 
 for (const replaceOwner of [false, true]) {
   test(`Detached Messenger imports one final for the late input after ${replaceOwner ? "owner replacement" : "desktop reopen"}`, async () => {
-    await shell.stop();
-    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
-    await shell.start();
+    await shell.startManagedCodex();
     const owner = new LocalProviderOwner(shell.data);
     try {
       await shell.cli(
@@ -668,7 +666,7 @@ for (const replaceOwner of [false, true]) {
       const generation = state().detachedOwner?.generation;
       expect(generation).toBeTruthy();
       await shell.quitWithChoice("Leave Running");
-      await shell.configure({ codex: { releaseDetachedFinal: true } });
+      await shell.configureManagedCodex({ releaseDetachedFinal: true });
       const evidence = async () =>
         (await shell.records()).find(
           ({ event }) =>
@@ -730,10 +728,9 @@ for (const replaceOwner of [false, true]) {
       await expect(transcript(chat)).toContainText(
         "Invented detached final for the latest input",
       );
-      if (!replaceOwner)
-        await expect(transcript(chat)).toContainText(
-          "Ordinary detached fixture output still visible",
-        );
+      await expect(transcript(chat)).not.toContainText(
+        "Ordinary detached fixture output still visible",
+      );
       await shell.stop();
       await shell.start();
       expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
@@ -746,137 +743,109 @@ for (const replaceOwner of [false, true]) {
   });
 }
 
-for (const managed of [false, true]) {
-  const name = managed ? "Managed detached" : "Retained detached";
-  test(`${name} Messenger question keeps the original card and answer across desktop reopen`, async ({}, info) => {
-    await shell.stop();
-    const profile = path.join(
-      shell.temporary,
-      "invented-question-managed-profile",
+test("Managed detached Messenger question keeps the original card and answer across desktop reopen", async ({}, info) => {
+  await shell.startManagedCodex();
+  try {
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
     );
-    if (managed) {
-      await mkdir(profile);
-      shell.environment.CODEX_HOME = profile;
-      await shell.configure({ codex: { managedMessengerTrust: "trusted" } });
-    } else {
-      shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
-    }
+    const workspace = await shell.create("Invented detached question");
+    const chat = await shell.newChat(workspace, "codex");
+    const state = () =>
+      readWorkspaceState(shell.data).conversations.find(
+        ({ id }) => id === chat.id,
+      )!;
+    const events = (name: string) =>
+      shell
+        .records()
+        .then((items) => items.filter(({ event }) => event === name));
+    await shell.send(chat.id, "[detached-question-fixture]");
+    await expect
+      .poll(() => events("detached-question-fixture-waiting"))
+      .toHaveLength(1);
+    await expect.poll(() => state()?.detachedOwner?.generation).toBeTruthy();
+    const generation = state().detachedOwner!.generation;
+    const draft = () =>
+      shell
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    await draft().fill("Invented unsent separate draft");
+    await shell.quitWithChoice("Leave Running");
+    await shell.configureManagedCodex({ offerDetachedQuestion: true });
+    await expect
+      .poll(() => events("detached-question-fixture-offered"))
+      .toHaveLength(1);
+    expect(state().messengerMessages).toBeUndefined();
+
+    const card = () =>
+      transcript(chat).getByRole("form", {
+        name: "What should the fixture keep?",
+      });
     await shell.start();
-    if (managed) await shell.installManagedCodex(profile);
-    try {
-      await shell.cli(
-        "settings",
-        "update",
-        "--values",
-        '{"chat.detachedSessions":true}',
-      );
-      const workspace = await shell.create("Invented detached question");
-      const chat = await shell.newChat(workspace, "codex");
-      const state = () =>
-        readWorkspaceState(shell.data).conversations.find(
-          ({ id }) => id === chat.id,
-        )!;
-      const events = (name: string) =>
-        shell
-          .records()
-          .then((items) => items.filter(({ event }) => event === name));
-      await shell.send(chat.id, "[detached-question-fixture]");
-      await expect
-        .poll(() => events("detached-question-fixture-waiting"))
-        .toHaveLength(1);
-      await expect.poll(() => state()?.detachedOwner?.generation).toBeTruthy();
-      const generation = state().detachedOwner!.generation;
-      const draft = () =>
-        shell
-          .pane(chat.paneId)
-          .getByRole("textbox", { name: "Message", exact: true });
-      await draft().fill("Invented unsent separate draft");
-      await shell.quitWithChoice("Leave Running");
-      await shell.configure({
-        codex: {
-          offerDetachedQuestion: true,
-          ...(managed && { managedMessengerTrust: "trusted" }),
-        },
-      });
-      await expect
-        .poll(() => events("detached-question-fixture-offered"))
-        .toHaveLength(1);
-      expect(state().messengerMessages).toBeUndefined();
+    await expect(card()).toBeVisible();
+    await expect.poll(() => state().messengerMessages?.length).toBe(1);
+    const original = state().messengerMessages![0];
+    const turnId = state().turns?.at(-1)?.id;
+    expect(state().detachedOwner?.generation).toBe(generation);
+    expect(original.detachedOwnerGeneration).toBe(generation);
+    expect(state().nativeId).toBe(chat.nativeId);
 
-      const card = () =>
-        transcript(chat).getByRole("form", {
-          name: "What should the fixture keep?",
-        });
-      await shell.start();
-      await expect(card()).toBeVisible();
-      await expect.poll(() => state().messengerMessages?.length).toBe(1);
-      const original = state().messengerMessages![0];
-      const turnId = state().turns?.at(-1)?.id;
-      expect(state().detachedOwner?.generation).toBe(generation);
-      expect(original.detachedOwnerGeneration).toBe(generation);
-      expect(state().nativeId).toBe(chat.nativeId);
+    await shell.quitWithChoice("Leave Running");
+    await shell.start();
+    await expect(card()).toHaveCount(1);
+    expect(state().messengerMessages).toEqual([original]);
+    await expect(draft()).toHaveValue("Invented unsent separate draft");
+    const answer = card().getByRole("textbox", { name: "Your answer" });
+    await answer.fill("Keep the isolated result");
+    await shell.page.screenshot({
+      path: info.outputPath("retained-detached-question.png"),
+    });
+    await answer.press("Enter");
+    await expect
+      .poll(() => state().messengerMessages?.[0]?.answer?.delivery)
+      .toBe("delivered");
+    await expect(card()).toContainText(
+      "Your answer — Keep the isolated result",
+    );
+    await expectHiddenNativeReply(
+      chat,
+      "Ordinary detached question output still visible",
+    );
+    expect(state().turns?.at(-1)?.messengerOutput).toBe(true);
+    expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
+      original.id,
+    ]);
+    expect(state().turns?.at(-1)?.id).toBe(turnId);
+    expect(await events("detached-question-fixture-answer")).toMatchObject([
+      {
+        messageId: original.id,
+        answer: { kind: "text", text: "Keep the isolated result" },
+      },
+    ]);
+    expect(await events("detached-question-fixture-failed")).toHaveLength(0);
+    expect(await shell.prompts()).toHaveLength(1);
+    await expect.poll(() => status(chat.id)).toBe("ready");
 
-      await shell.quitWithChoice("Leave Running");
-      await shell.start();
-      await expect(card()).toHaveCount(1);
-      expect(state().messengerMessages).toEqual([original]);
-      await expect(draft()).toHaveValue("Invented unsent separate draft");
-      const answer = card().getByRole("textbox", { name: "Your answer" });
-      await answer.fill("Keep the isolated result");
-      await shell.page.screenshot({
-        path: info.outputPath("retained-detached-question.png"),
-      });
-      await answer.press("Enter");
-      await expect
-        .poll(() => state().messengerMessages?.[0]?.answer?.delivery)
-        .toBe("delivered");
-      await expect(card()).toContainText(
-        "Your answer — Keep the isolated result",
-      );
-      if (managed) {
-        await expect(transcript(chat)).not.toContainText(
-          "Ordinary detached question output still visible",
-        );
-        expect(state().turns?.at(-1)?.messengerOutput).toBe(true);
-      } else {
-        await expect(transcript(chat)).toContainText(
-          "Ordinary detached question output still visible",
-        );
-      }
-      expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
-        original.id,
-      ]);
-      expect(state().turns?.at(-1)?.id).toBe(turnId);
-      expect(await events("detached-question-fixture-answer")).toMatchObject([
-        {
-          messageId: original.id,
-          answer: { kind: "text", text: "Keep the isolated result" },
-        },
-      ]);
-      expect(await events("detached-question-fixture-failed")).toHaveLength(0);
-      expect(await shell.prompts()).toHaveLength(1);
-      await expect.poll(() => status(chat.id)).toBe("ready");
-
-      await shell.stop();
-      await shell.start();
-      await expect(card()).toHaveCount(1);
-      await expect(card()).toContainText(
-        "Your answer — Keep the isolated result",
-      );
-      expect(await events("detached-question-fixture-answer")).toHaveLength(1);
-    } finally {
-      await new LocalProviderOwner(shell.data).stop();
-    }
-  });
-}
+    await shell.stop();
+    await shell.start();
+    await expect(card()).toHaveCount(1);
+    await expect(card()).toContainText(
+      "Your answer — Keep the isolated result",
+    );
+    expect(await events("detached-question-fixture-answer")).toHaveLength(1);
+  } finally {
+    await new LocalProviderOwner(shell.data).stop();
+  }
+});
 
 for (const mode of ["unanswered", "uncertain", "delivered"] as const) {
   test(`Detached unseen question journal after owner replacement (${mode})`, async ({}, info) => {
-    await shell.stop();
+    await shell.startManagedCodex();
     const owner = new LocalProviderOwner(shell.data);
-    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
     try {
-      await shell.start();
       await shell.cli(
         "settings",
         "update",
@@ -917,11 +886,9 @@ for (const mode of ["unanswered", "uncertain", "delivered"] as const) {
       const journal = () =>
         owner.readMessengerQuestion(chat.id, checkpoint.generation);
       expect(state().messengerMessages).toBeUndefined();
-      await shell.configure({
-        codex: {
-          offerDetachedQuestion: true,
-          holdDetachedQuestionConfirmation: mode === "uncertain",
-        },
+      await shell.configureManagedCodex({
+        offerDetachedQuestion: true,
+        holdDetachedQuestionConfirmation: mode === "uncertain",
       });
       await expect.poll(() => journal()?.question.messageId).toBeTruthy();
       const record = journal()!;
@@ -1075,9 +1042,7 @@ for (const mode of ["unanswered", "uncertain", "delivered"] as const) {
 
 for (const delivery of ["recorded", "sending"] as const) {
   test(`Detached Messenger recovers a ${delivery} answer after owner replacement without repeating the original call`, async () => {
-    await shell.stop();
-    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
-    await shell.start();
+    await shell.startManagedCodex();
     try {
       await shell.cli(
         "settings",
@@ -1085,7 +1050,7 @@ for (const delivery of ["recorded", "sending"] as const) {
         "--values",
         '{"chat.detachedSessions":true}',
       );
-      await shell.configure({ codex: { offerDetachedQuestion: true } });
+      await shell.configureManagedCodex({ offerDetachedQuestion: true });
       const workspace = await shell.create("Invented replacement question");
       const chat = await shell.newChat(workspace, "codex");
       const state = () =>
@@ -1148,7 +1113,8 @@ for (const delivery of ["recorded", "sending"] as const) {
         await expect
           .poll(() => state().messengerMessages?.[0]?.answer?.delivery)
           .toBe("delivered");
-        await expect(transcript(chat)).toContainText(
+        await expectHiddenNativeReply(
+          chat,
           "Recovered messenger answer received",
         );
         const prompts = await shell.prompts();
@@ -1694,11 +1660,9 @@ test("Managed detached Review feedback binds explicit output to its reserved inp
 
 for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
   test(`Detached owner preserves plain explicit posts with ${recovery}`, async ({}, info) => {
-    await shell.stop();
+    await shell.startManagedCodex();
     const owner = new LocalProviderOwner(shell.data);
-    shell.environment.COD_TEST_DETACHED_MESSENGER = "1";
     try {
-      await shell.start();
       await shell.cli(
         "settings",
         "update",
@@ -1732,11 +1696,9 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
         "Invented second checkpoint from the detached owner.",
       ];
       expect(before.messengerMessages).toBeUndefined();
-      await shell.configure({
-        codex: {
-          releaseDetachedOrdinaryPost: true,
-          holdDetachedOrdinaryReplay: live,
-        },
+      await shell.configureManagedCodex({
+        releaseDetachedOrdinaryPost: true,
+        holdDetachedOrdinaryReplay: live,
       });
       if (live) {
         await expect.poll(() => events("live")).toHaveLength(1);
@@ -1744,7 +1706,9 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
           shell.pane(chat.paneId).getByText(text[0], { exact: true }),
         ).toHaveCount(1);
         await expect.poll(journal).toEqual([]);
-        await shell.configure({ codex: { releaseDetachedOrdinaryPost: true } });
+        await shell.configureManagedCodex({
+          releaseDetachedOrdinaryPost: true,
+        });
       }
       await expect.poll(() => events("accepted")).toHaveLength(2);
       const accepted = (await events("accepted")) as unknown as Array<{
@@ -3762,6 +3726,7 @@ for (const provider of ["codex", "kimi"] as Provider[]) {
 }
 
 test("Detached local chat finishes while Cod is closed and restores the same native session", async ({}, info) => {
+  await shell.startManagedCodex();
   const owner = new LocalProviderOwner(shell.data);
   try {
     await shell.app!.evaluate(({ BrowserWindow }) =>
@@ -3805,15 +3770,16 @@ test("Detached local chat finishes while Cod is closed and restores the same nat
           ).values["chat.detachedSessions"],
       )
       .toBe(true);
-    await shell.configure({
-      codex: { latencyChunks: 4, pauseLatencyAfter: 1 },
+    await shell.configureManagedCodex({
+      latencyChunks: 4,
+      pauseLatencyAfter: 1,
     });
     const workspace = await shell.create("Detached run fixture");
     const chat = await shell.newChat(workspace, "codex");
     const prompt = "[latency-fixture] continue while Cod is closed";
     await shell.send(chat.id, prompt);
-    await expect(transcript(chat)).toContainText(/inventedstream-1/);
-    await expect(transcript(chat)).not.toContainText(/inventedstream-2/);
+    await expectHiddenNativeReply(chat, /inventedstream-1/);
+    expect(await textFromInspection(chat.id)).not.toMatch(/inventedstream-2/);
     await expect
       .poll(async () => {
         const saved = readWorkspaceState(shell.data);
@@ -3828,7 +3794,7 @@ test("Detached local chat finishes while Cod is closed and restores the same nat
     const prompts = await shell.prompts();
     await shell.quitWithChoice("Leave Running");
 
-    await shell.configure({ codex: { latencyChunks: 4 } });
+    await shell.configureManagedCodex({ latencyChunks: 4 });
     const nativeHistory = path.join(
       shell.recording + ".sessions",
       chat.nativeId + ".json",
@@ -3847,9 +3813,10 @@ test("Detached local chat finishes while Cod is closed and restores the same nat
     expect(restored.status).toBe("ready");
     expect(text(restored).match(/inventedstream-[1-4]-/g)).toHaveLength(4);
     expect(await shell.prompts()).toEqual(prompts);
-    await expect(transcript(chat)).toContainText(/inventedstream-4/);
+    await expectHiddenNativeReply(chat, /inventedstream-4/);
     await shell.send(chat.id, "continue after detached completion");
-    await expect(transcript(chat)).toContainText(
+    await expectHiddenNativeReply(
+      chat,
       "DONE continue after detached completion",
     );
   } finally {
@@ -3859,6 +3826,7 @@ test("Detached local chat finishes while Cod is closed and restores the same nat
 
 for (const mode of ["retained", "stopped", "foreign receipt"] as const) {
   test(`Detached Codex claims the exact initial user item after ${mode}`, async ({}, info) => {
+    await shell.startManagedCodex();
     const owner = new LocalProviderOwner(shell.data);
     try {
       const workspace = await shell.create(
@@ -3890,24 +3858,18 @@ for (const mode of ["retained", "stopped", "foreign receipt"] as const) {
       const separated = "Invented separator";
       const nativeInput = (turnId: string) =>
         `codex/${chat.nativeId}/${turnId}/user-${turnId}`;
-      const transcript = shell
-        .pane(chat.paneId)
-        .getByRole("region", { name: "Conversation transcript", exact: true });
-
-      await shell.configure({ codex: { latencyChunks: 2 } });
+      await shell.configureManagedCodex({ latencyChunks: 2 });
       await shell.send(chat.id, sameText);
       await ready();
       await shell.send(chat.id, separated);
       await ready();
-      await shell.configure({
-        codex: {
-          latencyChunks: 4,
-          pauseLatencyAfter: 1,
-          holdInitialReceipt: true,
-        },
+      await shell.configureManagedCodex({
+        latencyChunks: 4,
+        pauseLatencyAfter: 1,
+        holdInitialReceipt: true,
       });
       await shell.send(chat.id, sameText);
-      await expect(transcript).toContainText(/inventedstream-1/);
+      await expectHiddenNativeReply(chat, /inventedstream-1/);
       await expect.poll(async () => (await inspect()).status).toBe("working");
       await expect.poll(() => users(saved()).length).toBe(3);
       const original = users(saved());
@@ -3928,8 +3890,9 @@ for (const mode of ["retained", "stopped", "foreign receipt"] as const) {
       expect(
         owner.readInitialInput(chat.id, checkpoint.generation)?.nativeTurnId,
       ).toBe("turn-2");
-      await shell.configure({
-        codex: { latencyChunks: 4, pauseLatencyAfter: 2 },
+      await shell.configureManagedCodex({
+        latencyChunks: 4,
+        pauseLatencyAfter: 2,
       });
       await expect
         .poll(
@@ -4015,7 +3978,7 @@ for (const mode of ["retained", "stopped", "foreign receipt"] as const) {
         );
         watcher.detach();
         expect(replayed).toEqual([]);
-        await shell.configure({ codex: { latencyChunks: 4 } });
+        await shell.configureManagedCodex({ latencyChunks: 4 });
         await ready();
       } else {
         expect(reopened.detachedOwner).toBeUndefined();
@@ -4028,7 +3991,7 @@ for (const mode of ["retained", "stopped", "foreign receipt"] as const) {
                 ?.nativeMessageId,
           )
           .toBe(nativeInput("turn-3"));
-      await shell.configure({ codex: { latencyChunks: 2 } });
+      await shell.configureManagedCodex({ latencyChunks: 2 });
       await shell.send(chat.id, "Invented explicit next submission");
       await ready();
       const finished = await inspect();
@@ -4065,6 +4028,7 @@ for (const mode of ["retained", "stopped", "foreign receipt"] as const) {
 
 for (const recovery of ["reachable", "unverified"] as const) {
   test(`Detached chat keeps its native owner when the event connection drops (${recovery})`, async () => {
+    await shell.startManagedCodex();
     const owner = new LocalProviderOwner(shell.data);
     const inspect = (id: string) =>
       shell.cli<ConversationState>("conversation", "inspect", "--id", id);
@@ -4110,12 +4074,13 @@ for (const recovery of ["reachable", "unverified"] as const) {
         "--values",
         '{"chat.detachedSessions":true}',
       );
-      await shell.configure({
-        codex: { latencyChunks: 4, pauseLatencyAfter: 1 },
+      await shell.configureManagedCodex({
+        latencyChunks: 4,
+        pauseLatencyAfter: 1,
       });
       const chat = await shell.newChat(workspace, "codex");
       await shell.send(chat.id, "[latency-fixture] retained native turn");
-      await expect(transcript(chat)).toContainText(/inventedstream-1/);
+      await expectHiddenNativeReply(chat, /inventedstream-1/);
       const original = await inspect(chat.id);
       const localTurn = original.turns?.at(-1)?.id;
       expect(localTurn).toBeDefined();
@@ -4218,13 +4183,13 @@ for (const recovery of ["reachable", "unverified"] as const) {
         original.detachedOwner?.generation,
       );
       expect(await shell.prompts()).toEqual(starts);
-      await shell.configure({ codex: { latencyChunks: 4 } });
-      await expect(transcript(chat)).toContainText(/inventedstream-4/);
+      await shell.configureManagedCodex({ latencyChunks: 4 });
+      await expectHiddenNativeReply(chat, /inventedstream-4/);
       await expect.poll(() => status(chat.id)).toBe("ready");
       expect((await inspect(chat.id)).turns?.at(-1)?.id).toBe(localTurn);
       await expect(composer).toHaveValue(draftText);
       await composer.press("Enter");
-      await expect(transcript(chat)).toContainText(`DONE ${draftText}`);
+      await expectHiddenNativeReply(chat, `DONE ${draftText}`);
       const finished = await inspect(chat.id);
       expect(finished.nativeId).toBe(original.nativeId);
       expect(finished.detachedOwner?.generation).toBe(
@@ -4251,6 +4216,7 @@ for (const recovery of ["reachable", "unverified"] as const) {
 }
 
 test("Detached chat can explicitly resume after its owner stops in the same desktop", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Ended owner recovery fixture");
   await shell.cli(
     "settings",
@@ -4262,7 +4228,8 @@ test("Detached chat can explicitly resume after its owner stops in the same desk
   try {
     await shell.send(chat.id, "Invented turn before the owner stops");
     await expect.poll(() => status(chat.id)).toBe("ready");
-    await expect(transcript(chat)).toContainText(
+    await expectHiddenNativeReply(
+      chat,
       "DONE Invented turn before the owner stops",
     );
     await new LocalProviderOwner(shell.data).stop();
@@ -4274,9 +4241,9 @@ test("Detached chat can explicitly resume after its owner stops in the same desk
     });
     await composer.fill("Invented retry after known owner stop");
     await composer.press("Enter");
-    await expect(transcript(chat)).toContainText(
+    await expectHiddenNativeReply(
+      chat,
       "DONE Invented retry after known owner stop",
-      { timeout: 8000 },
     );
     expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
     expect(await shell.prompts()).toHaveLength(2);
@@ -4287,6 +4254,7 @@ test("Detached chat can explicitly resume after its owner stops in the same desk
 
 for (const output of ["streaming", "quiet"] as const) {
   test(`Detached recovery keeps the live owner with a failed checkpoint and ${output} turn`, async () => {
+    await shell.startManagedCodex();
     const owner = new LocalProviderOwner(shell.data);
     const inspect = (id: string) =>
       shell.cli<ConversationState>("conversation", "inspect", "--id", id);
@@ -4298,11 +4266,9 @@ for (const output of ["streaming", "quiet"] as const) {
         "--values",
         '{"chat.detachedSessions":true}',
       );
-      await shell.configure({
-        codex: {
-          latencyChunks: 4,
-          pauseLatencyAfter: output === "quiet" ? 0 : 1,
-        },
+      await shell.configureManagedCodex({
+        latencyChunks: 4,
+        pauseLatencyAfter: output === "quiet" ? 0 : 1,
       });
       const chat = await shell.newChat(workspace, "codex");
       await shell.send(chat.id, "[latency-fixture] active across restart");
@@ -4310,7 +4276,7 @@ for (const output of ["streaming", "quiet"] as const) {
         await expect.poll(() => status(chat.id)).toBe("working");
         await expect.poll(async () => (await shell.prompts()).length).toBe(1);
       } else {
-        await expect(transcript(chat)).toContainText(/inventedstream-1/);
+        await expectHiddenNativeReply(chat, /inventedstream-1/);
       }
       const draft = () =>
         shell.pane(chat.paneId).getByRole("textbox", {
@@ -4369,15 +4335,15 @@ for (const output of ["streaming", "quiet"] as const) {
       expect(inspection.nativeId).toBe(original.nativeId);
       expect(await shell.prompts()).toEqual(starts);
 
-      await shell.configure({ codex: { latencyChunks: 4 } });
-      await expect(transcript(chat)).toContainText(/inventedstream-4/);
+      await shell.configureManagedCodex({ latencyChunks: 4 });
+      await expectHiddenNativeReply(chat, /inventedstream-4/);
       await expect.poll(() => status(chat.id)).toBe("ready");
       expect(
         text(await shell.inspect(chat.id)).match(/inventedstream-[1-4]-/g),
       ).toHaveLength(4);
       await expect(draft()).toHaveValue("Invented retry draft");
       await draft().press("Enter");
-      await expect(transcript(chat)).toContainText("DONE Invented retry draft");
+      await expectHiddenNativeReply(chat, "DONE Invented retry draft");
       const records = await shell.records();
       expect(
         records.filter((record) => record.message?.method === "thread/resume"),
@@ -4398,6 +4364,7 @@ for (const output of ["streaming", "quiet"] as const) {
 }
 
 test("Detached owner upgrade retains a running turn and opens saved chats on the current build", async () => {
+  await shell.startManagedCodex();
   const owner = new LocalProviderOwner(shell.data);
   const currentRoot = shell.root;
   const earlierRoot = path.join(shell.temporary, "other-cod-build");
@@ -4412,6 +4379,11 @@ test("Detached owner upgrade retains a running turn and opens saved chats on the
     await cp(path.join(currentRoot, "dist"), path.join(earlierRoot, "dist"), {
       recursive: true,
     });
+    await cp(
+      path.join(currentRoot, "plugins"),
+      path.join(earlierRoot, "plugins"),
+      { recursive: true },
+    );
     await symlink(
       path.join(currentRoot, "node_modules"),
       path.join(earlierRoot, "node_modules"),
@@ -4446,12 +4418,13 @@ test("Detached owner upgrade retains a running turn and opens saved chats on the
       },
       outfile: path.join(earlierRoot, "dist/provider-owner.cjs"),
     });
-    await shell.configure({
-      codex: { latencyChunks: 4, pauseLatencyAfter: 1 },
+    await shell.configureManagedCodex({
+      latencyChunks: 4,
+      pauseLatencyAfter: 1,
     });
     const running = await shell.newChat(workspace, "codex");
     await shell.send(running.id, "[latency-fixture] work through update");
-    await expect(transcript(running)).toContainText(/inventedstream-1/);
+    await expectHiddenNativeReply(running, /inventedstream-1/);
     const draft = () =>
       shell.pane(running.paneId).getByRole("textbox", {
         name: "Message",
@@ -4538,16 +4511,17 @@ test("Detached owner upgrade retains a running turn and opens saved chats on the
         .map((record) => record.message?.params?.threadId),
     ).toEqual([savedId]);
 
-    await shell.configure({ codex: { latencyChunks: 4 } });
+    await shell.configureManagedCodex({ latencyChunks: 4 });
     await expect.poll(() => status(running.id)).toBe("ready");
     await shell.cli("conversation", "show", "--id", running.id);
-    await expect(transcript(running)).toContainText(/inventedstream-4/);
+    await expectHiddenNativeReply(running, /inventedstream-4/);
     await expect(draft()).toHaveValue("Unsent text across builds");
     await shell.cli("conversation", "remove", "--id", running.id);
     await expect.poll(() => localOwnerSockets(shell.data)).toHaveLength(1);
     expect(await localOwnerSockets(shell.data)).not.toEqual(originalOwner);
     await shell.send(saved.id, "[hold] stop the current build");
-    await expect(transcript(saved)).toContainText(
+    await expectHiddenNativeReply(
+      saved,
       "STREAM [hold] stop the current build",
     );
     await shell.quitWithChoice("Stop");
@@ -4668,6 +4642,7 @@ test("Quit dialog names active local chats across workspaces and bounds the list
 });
 
 test("Detached local chat keeps an approval through restart, with Cancel and Stop at Quit", async ({}, info) => {
+  await shell.startManagedCodex();
   const owner = new LocalProviderOwner(shell.data);
   try {
     const workspace = await shell.create("Detached approval fixture");
@@ -4702,13 +4677,9 @@ test("Detached local chat keeps an approval through restart, with Cancel and Sto
       .getByRole("button", { name: "Allow once", exact: true });
     await allow.click();
     await expect.poll(() => status(chat.id)).toBe("ready");
-    await expect(transcript(chat)).toContainText(
-      "ALLOWED [approve] retained approval",
-    );
+    await expectHiddenNativeReply(chat, "ALLOWED [approve] retained approval");
     await shell.send(chat.id, "[hold] stop detached work");
-    await expect(transcript(chat)).toContainText(
-      "STREAM [hold] stop detached work",
-    );
+    await expectHiddenNativeReply(chat, "STREAM [hold] stop detached work");
     await shell.quitWithChoice("Stop");
 
     await shell.start();
@@ -6563,13 +6534,17 @@ async function backgroundFixture(
   await rename(destination + ".tmp", destination);
 }
 
-test("A recovered detached Codex shows its actual assistant time and one current command control", async ({}, info) => {
+test("A recovered detached Codex shows its explicit post time and one current command control", async ({}, info) => {
   const owner = new LocalProviderOwner(shell.data);
   const command = "npm install --prefix invented-project --ignore-scripts";
   const prompt = "[hold] Inspect the invented build";
   const draft = "Keep this next invented instruction";
+  const post = "Invented update while the command is still running";
   try {
-    await shell.configure({ codex: { foregroundCommand: command } });
+    await shell.startManagedCodex({
+      foregroundCommand: command,
+      messengerBetweenTools: post,
+    });
     const workspace = await shell.create("Invented detached chat");
     await shell.cli(
       "settings",
@@ -6585,11 +6560,9 @@ test("A recovered detached Codex shows its actual assistant time and one current
     const activeCommand = () =>
       work().getByRole("button", { name: "npm install", exact: true });
     const assistant = () =>
-      transcript(chat)
-        .locator(".chat-message.assistant")
-        .filter({
-          hasText: `STREAM ${prompt}`,
-        });
+      transcript(chat).locator(".chat-message.assistant").filter({
+        hasText: post,
+      });
     const calls = () =>
       transcript(chat).locator(".tool-activity, .turn-activity");
     const inspect = () =>
@@ -6618,11 +6591,12 @@ test("A recovered detached Codex shows its actual assistant time and one current
     expect((await inspect()).detachedOwner?.generation).toBe(
       original.detachedOwner?.generation,
     );
-    const message = (await inspect()).messages.find(
-      ({ role, text }) => role === "assistant" && text.includes(prompt),
+    const message = (await inspect()).messengerMessages?.find(
+      ({ text }) => text === post,
     );
     expect(message?.postedAt).toBe(
-      original.messages.find(({ id }) => id === message?.id)?.postedAt,
+      original.messengerMessages?.find(({ id }) => id === message?.id)
+        ?.postedAt,
     );
     expect(Date.parse(message?.postedAt ?? "")).toBeGreaterThanOrEqual(firstAt);
     expect(Date.parse(message?.postedAt ?? "")).toBeLessThanOrEqual(lastAt);
@@ -6646,7 +6620,12 @@ test("A recovered detached Codex shows its actual assistant time and one current
     await expect.poll(() => status(chat.id)).toBe("ready");
     await expect(calls()).toHaveCount(0);
     await expect(transcript(chat)).toContainText("Turn interrupted.");
-    expect((await inspect()).tools).toHaveLength(1);
+    expect(
+      (await inspect()).tools.filter(
+        ({ details }) =>
+          (details as { type?: string })?.type === "commandExecution",
+      ),
+    ).toHaveLength(1);
     await shell.stop();
     await shell.start();
     await shell.cli("conversation", "show", "--id", chat.id);
@@ -6656,8 +6635,9 @@ test("A recovered detached Codex shows its actual assistant time and one current
       message!.postedAt!,
     );
 
-    await shell.configure({
-      codex: { latencyChunks: 4, pauseLatencyAfter: 0 },
+    await shell.configureManagedCodex({
+      latencyChunks: 4,
+      pauseLatencyAfter: 0,
     });
     await shell.send(chat.id, "[latency-fixture] Wait for invented work");
     await expect(
@@ -9610,181 +9590,162 @@ test("Ordinary managed Codex keeps unsupported busy follow-ups in the transcript
   expect(await requests("turn/steer")).toHaveLength(1);
 });
 
-for (const managed of [false, true]) {
-  const kind = managed ? "managed" : "native";
-  test(`Recovered ${kind} Codex shows each deferred send as one dated post`, async ({}, info) => {
-    expect(shell.environment.COD_TEST_MESSENGER_POSTS).toBeUndefined();
-    expect(shell.environment.COD_TEST_DETACHED_MESSENGER).toBeUndefined();
-    const owner = new LocalProviderOwner(shell.data);
-    try {
-      if (managed) await shell.startManagedCodex({ steering: "reject" });
-      else await shell.configure({ codex: { steering: "reject" } });
-      await shell.cli(
-        "settings",
-        "update",
-        "--values",
-        '{"chat.detachedSessions":true}',
+test("Recovered managed Codex shows each deferred send as one dated post", async ({}, info) => {
+  expect(shell.environment.COD_TEST_MESSENGER_POSTS).toBeUndefined();
+  expect(shell.environment.COD_TEST_DETACHED_MESSENGER).toBeUndefined();
+  const owner = new LocalProviderOwner(shell.data);
+  try {
+    await shell.startManagedCodex({ steering: "reject" });
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented recovered Codex workspace");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const saved = () =>
+      readWorkspaceState(shell.data).conversations.find(
+        ({ id }) => id === chat.id,
+      )!;
+    const requests = async (method: string) =>
+      (await shell.records()).flatMap(({ message }) =>
+        message?.method === method && message.params?.threadId === chat.nativeId
+          ? [message.params]
+          : [],
       );
-      const workspace = await shell.create(
-        "Invented recovered Codex workspace",
-      );
-      const chat = await shell.newChat(workspace, "codex");
-      const pane = () => shell.pane(chat.paneId);
-      const composer = () =>
-        pane().getByRole("textbox", { name: "Message", exact: true });
-      const saved = () =>
-        readWorkspaceState(shell.data).conversations.find(
-          ({ id }) => id === chat.id,
-        )!;
-      const requests = async (method: string) =>
-        (await shell.records()).flatMap(({ message }) =>
-          message?.method === method &&
-          message.params?.threadId === chat.nativeId
-            ? [message.params]
-            : [],
-        );
-      const texts = [
-        "Keep the first invented follow-up",
-        "Keep the next invented follow-up",
-      ];
-      const row = (text: string) =>
-        transcript(chat)
-          .locator(".chat-message.user")
-          .filter({ hasText: text });
-      const draft = "Keep a separate unsent draft";
-      await shell.send(chat.id, "Hold the invented recovered turn [approve]");
-      await expect.poll(() => status(chat.id)).toBe("waiting");
-      const generation = saved().detachedOwner?.generation;
-      expect(generation).toBeTruthy();
-      expect(saved().turns?.at(-1)?.messengerOutput).toBe(
-        managed ? true : undefined,
-      );
-      await shell.quitWithChoice("Leave Running");
-      await shell.start();
-      await expect.poll(() => status(chat.id)).toBe("waiting");
-      expect(saved().nativeId).toBe(chat.nativeId);
-      expect(saved().detachedOwner?.generation).toBe(generation);
+    const texts = [
+      "Keep the first invented follow-up",
+      "Keep the next invented follow-up",
+    ];
+    const row = (text: string) =>
+      transcript(chat).locator(".chat-message.user").filter({ hasText: text });
+    const draft = "Keep a separate unsent draft";
+    await shell.send(chat.id, "Hold the invented recovered turn [approve]");
+    await expect.poll(() => status(chat.id)).toBe("waiting");
+    const generation = saved().detachedOwner?.generation;
+    expect(generation).toBeTruthy();
+    expect(saved().turns?.at(-1)?.messengerOutput).toBe(true);
+    await shell.quitWithChoice("Leave Running");
+    await shell.start();
+    await expect.poll(() => status(chat.id)).toBe("waiting");
+    expect(saved().nativeId).toBe(chat.nativeId);
+    expect(saved().detachedOwner?.generation).toBe(generation);
 
-      await composer().fill(texts[0]);
-      await composer().press("Enter");
-      await expect(
-        pane().getByText("Fixture turn no longer active", { exact: true }),
-      ).toBeVisible();
-      await expect(composer()).toHaveValue(texts[0]);
-      expect(saved().queuedMessages ?? []).toHaveLength(0);
-      await expect(row(texts[0])).toHaveCount(0);
-      if (managed)
-        await shell.configureManagedCodex({ steering: "unsupported" });
-      else await shell.configure({ codex: { steering: "unsupported" } });
-      await composer().press("Enter");
-      await expect(composer()).toHaveValue("");
-      await composer().fill(texts[1]);
-      await composer().press("Enter");
-      await expect(composer()).toHaveValue("");
-      await expect
-        .poll(() => saved().queuedMessages?.map(({ text }) => text))
-        .toEqual(texts);
-      const entries = saved().queuedMessages!;
-      const verifyPresentation = async () => {
-        await expect(pane().locator(".message-queue")).toHaveCount(0);
-        for (const entry of entries) {
-          expect(entry.post).toMatchObject({
-            id: entry.id,
-            postedAt: expect.any(String),
-          });
-          await expect(row(entry.text)).toHaveCount(1);
-          await expect(row(entry.text)).toHaveAttribute(
-            "data-message-id",
-            entry.id,
-          );
-          await expect(row(entry.text).locator("time")).toHaveAttribute(
-            "datetime",
-            entry.post!.postedAt,
-          );
-        }
-        expect(entries[0].post!.order).toBeLessThan(entries[1].post!.order);
-        const outgoingIds = await transcript(chat)
-          .locator(".chat-message.user")
-          .evaluateAll((rows) =>
-            rows.map((row) => row.getAttribute("data-message-id")),
-          );
-        expect(
-          outgoingIds.filter((id) => entries.some((entry) => entry.id === id)),
-        ).toEqual(entries.map(({ id }) => id));
-      };
-      await verifyPresentation();
-      expect(await requests("turn/start")).toHaveLength(1);
-      expect(await requests("turn/steer")).toHaveLength(2);
-      await shell.page.screenshot({
-        path: info.outputPath("recovered-codex-active-posts.png"),
-      });
+    await composer().fill(texts[0]);
+    await composer().press("Enter");
+    await expect(
+      pane().getByText("Fixture turn no longer active", { exact: true }),
+    ).toBeVisible();
+    await expect(composer()).toHaveValue(texts[0]);
+    expect(saved().queuedMessages ?? []).toHaveLength(0);
+    await expect(row(texts[0])).toHaveCount(0);
+    await shell.configureManagedCodex({ steering: "unsupported" });
+    await composer().press("Enter");
+    await expect(composer()).toHaveValue("");
+    await composer().fill(texts[1]);
+    await composer().press("Enter");
+    await expect(composer()).toHaveValue("");
+    await expect
+      .poll(() => saved().queuedMessages?.map(({ text }) => text))
+      .toEqual(texts);
+    const entries = saved().queuedMessages!;
+    const verifyPresentation = async () => {
+      await expect(pane().locator(".message-queue")).toHaveCount(0);
+      for (const entry of entries) {
+        expect(entry.post).toMatchObject({
+          id: entry.id,
+          postedAt: expect.any(String),
+        });
+        await expect(row(entry.text)).toHaveCount(1);
+        await expect(row(entry.text)).toHaveAttribute(
+          "data-message-id",
+          entry.id,
+        );
+        await expect(row(entry.text).locator("time")).toHaveAttribute(
+          "datetime",
+          entry.post!.postedAt,
+        );
+      }
+      expect(entries[0].post!.order).toBeLessThan(entries[1].post!.order);
+      const outgoingIds = await transcript(chat)
+        .locator(".chat-message.user")
+        .evaluateAll((rows) =>
+          rows.map((row) => row.getAttribute("data-message-id")),
+        );
+      expect(
+        outgoingIds.filter((id) => entries.some((entry) => entry.id === id)),
+      ).toEqual(entries.map(({ id }) => id));
+    };
+    await verifyPresentation();
+    expect(await requests("turn/start")).toHaveLength(1);
+    expect(await requests("turn/steer")).toHaveLength(2);
+    await shell.page.screenshot({
+      path: info.outputPath("recovered-codex-active-posts.png"),
+    });
 
-      await composer().fill(draft);
-      await expect
-        .poll(() => {
-          const body = readWorkspaceChatDraftBody(
-            shell.data,
-            workspace,
-            chat.paneId,
-          );
-          return body ? JSON.parse(body).text : undefined;
-        })
-        .toBe(draft);
-      await shell.quitWithChoice("Leave Running");
-      await shell.start();
-      await expect(composer()).toHaveValue(draft);
-      await verifyPresentation();
-      const resumed = await inspectQueuedChat(chat.id);
-      expect(resumed.queuePaused).toBe(true);
-      expect(saved().detachedOwner?.generation).toBe(generation);
-      const resume = pane().getByRole("button", {
-        name: "Resume sending",
-        exact: true,
-      });
-      await expect(resume).toHaveCount(1);
-      await resume.focus();
-      await expect(resume).toBeFocused();
-      await shell.page.screenshot({
-        path: info.outputPath("recovered-codex-paused-posts.png"),
-      });
-      await pane().getByRole("button", { name: "Allow once" }).click();
-      await expect.poll(() => status(chat.id)).toBe("ready");
-      expect(await requests("turn/start")).toHaveLength(1);
-      await resume.focus();
-      await resume.press("Enter");
-      await expect(composer()).toBeFocused();
-      if (managed) await expectHiddenNativeReply(chat, `DONE ${texts[1]}`);
-      else await expect(transcript(chat)).toContainText(`DONE ${texts[1]}`);
-      await expect.poll(() => saved().queuedMessages ?? []).toHaveLength(0);
-      const starts = await requests("turn/start");
-      expect(starts).toHaveLength(3);
-      expect(starts.slice(1).map(({ input }) => input)).toEqual(
-        texts.map((text) => [{ type: "text", text }]),
-      );
-      await verifyPresentation();
-      await expect(composer()).toHaveValue(draft);
-      await shell.stop();
-      await shell.start();
-      await verifyPresentation();
-      await expect(composer()).toHaveValue(draft);
-      expect(await requests("turn/start")).toEqual(starts);
-      expect(await requests("turn/steer")).toHaveLength(2);
-      await shell.send(chat.id, "Next invented command on recovered owner");
-      if (managed)
-        await expectHiddenNativeReply(
-          chat,
-          "DONE Next invented command on recovered owner",
+    await composer().fill(draft);
+    await expect
+      .poll(() => {
+        const body = readWorkspaceChatDraftBody(
+          shell.data,
+          workspace,
+          chat.paneId,
         );
-      else
-        await expect(transcript(chat)).toContainText(
-          "DONE Next invented command on recovered owner",
-        );
-      expect(await requests("turn/start")).toHaveLength(4);
-    } finally {
-      await owner.stop();
-    }
-  });
-}
+        return body ? JSON.parse(body).text : undefined;
+      })
+      .toBe(draft);
+    await shell.quitWithChoice("Leave Running");
+    await shell.start();
+    await expect(composer()).toHaveValue(draft);
+    await verifyPresentation();
+    const resumed = await inspectQueuedChat(chat.id);
+    expect(resumed.queuePaused).toBe(true);
+    expect(saved().detachedOwner?.generation).toBe(generation);
+    const resume = pane().getByRole("button", {
+      name: "Resume sending",
+      exact: true,
+    });
+    await expect(resume).toHaveCount(1);
+    await resume.focus();
+    await expect(resume).toBeFocused();
+    await shell.page.screenshot({
+      path: info.outputPath("recovered-codex-paused-posts.png"),
+    });
+    await pane().getByRole("button", { name: "Allow once" }).click();
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    expect(await requests("turn/start")).toHaveLength(1);
+    await resume.focus();
+    await resume.press("Enter");
+    await expect(composer()).toBeFocused();
+    await expectHiddenNativeReply(chat, `DONE ${texts[1]}`);
+    await expect.poll(() => saved().queuedMessages ?? []).toHaveLength(0);
+    const starts = await requests("turn/start");
+    expect(starts).toHaveLength(3);
+    expect(starts.slice(1).map(({ input }) => input)).toEqual(
+      texts.map((text) => [{ type: "text", text }]),
+    );
+    await verifyPresentation();
+    await expect(composer()).toHaveValue(draft);
+    await shell.stop();
+    await shell.start();
+    await verifyPresentation();
+    await expect(composer()).toHaveValue(draft);
+    expect(await requests("turn/start")).toEqual(starts);
+    expect(await requests("turn/steer")).toHaveLength(2);
+    await shell.send(chat.id, "Next invented command on recovered owner");
+    await expectHiddenNativeReply(
+      chat,
+      "DONE Next invented command on recovered owner",
+    );
+    expect(await requests("turn/start")).toHaveLength(4);
+  } finally {
+    await owner.stop();
+  }
+});
 
 test("Ordinary chat shows settled owner timestamps across restart and keeps pending messages separate", async ({}, info) => {
   await shell.startManagedCodex();
