@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Chat
+
+- New Codex and Claude Code turns show the messages the agent sends through Cod. Existing chat history and drafts remain available. On a connected Linux workspace, update the host and complete the native Codex setup before sending new messages. ([#700](https://github.com/cod-editor/cod/issues/700))
+- Kimi chats remain available as saved history. Continue in Kimi's native CLI to send a new message. ([#700](https://github.com/cod-editor/cod/issues/700))
+
 ### Bug Fixes
 
 - **Install & restart** stages eligible macOS updates. If automatic preparation fails, Cod explains why and shows when to quit before replacing the app manually. ([#689](https://github.com/cod-editor/cod/issues/689))
