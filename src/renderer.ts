@@ -266,7 +266,7 @@ function activeWorkspace(): WorkspaceState | undefined {
 let statusTimeout: number | undefined;
 function renderStatus(message = "", keepOverview = false): void {
   const reason = releaseNotice?.preparationFailure;
-  const fallback = reason ? `Quit Cod first. ${reason}` : "";
+  const fallback = reason ? `Quit before replacing Cod. ${reason}` : "";
   status.classList.toggle("with-overview", message ? keepOverview : !!fallback);
   status.textContent = message || fallback;
   status.title = message || fallback;

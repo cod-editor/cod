@@ -1786,7 +1786,7 @@ test("Install and restart uses its own title bar action and keeps an explicit in
     await expect(fallback).toBeFocused();
     const status = app.page.locator("#status");
     await expect(status).toHaveText(
-      "Quit Cod first. Applications is not writable.",
+      "Quit before replacing Cod. Applications is not writable.",
     );
     await expect(
       app.page.getByRole("button", { name: "Overview" }),
@@ -1805,7 +1805,7 @@ test("Install and restart uses its own title bar action and keeps an explicit in
     });
     await fallback.press("Enter");
     await expect(status).toHaveText(
-      "Quit Cod first. Applications is not writable.",
+      "Quit before replacing Cod. Applications is not writable.",
     );
   } finally {
     await app.cleanup();
