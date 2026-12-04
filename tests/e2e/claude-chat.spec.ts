@@ -1773,8 +1773,8 @@ test("Claude Code picker and chat reopen the same native conversation without se
   }
 });
 
-test("A new chat keeps a native provider choice beside a browser during a shell refresh", async ({}, info) => {
-  test.skip(process.platform !== "linux", "Uses X11 native menu input");
+test("A new chat keeps its provider menu beside a browser during a shell refresh", async ({}, info) => {
+  test.skip(process.platform !== "linux", "Uses X11 menu input");
   const app = new ChatApp();
   const model = await loopbackModel("Bearer invented-switch-token");
   try {
@@ -1812,37 +1812,22 @@ test("A new chat keeps a native provider choice beside a browser during a shell 
       app.page.getByRole("textbox", { name: "Message", exact: true });
     await expect(provider()).toContainText("Codex");
     await composer().fill("An invented unsent draft");
-    await app.app!.evaluate(({ Menu }) => {
-      const popup = Menu.prototype.popup;
-      Menu.prototype.popup = function (options) {
-        if (this.items.some((item) => item.label === "Claude Code")) {
-          Object.assign(globalThis, { providerMenuShown: false });
-          this.once("menu-will-show", () => {
-            Object.assign(globalThis, { providerMenuShown: true });
-          });
-          const item = this.items.find(
-            (entry) => entry.label === "Claude Code",
-          )!;
-          const click = item.click;
-          item.click = (...args: unknown[]) => {
-            Object.assign(globalThis, { providerMenuSelected: true });
-            click.apply(item, args);
-          };
+    const focusedChoice = () =>
+      app.app!.evaluate(async ({ BrowserWindow }) => {
+        for (const view of BrowserWindow.getAllWindows()[0].contentView
+          .children) {
+          if (!view.getVisible() || !("webContents" in view)) continue;
+          const contents = view.webContents as Electron.WebContents;
+          if (!contents.getURL().endsWith("/address-overlay.html")) continue;
+          return await contents.executeJavaScript(`document
+            .querySelector("dialog.context-menu:modal button:focus")
+            ?.getAttribute("aria-label") ?? null`);
         }
-        return popup.call(this, options);
-      };
-    });
+        return null;
+      });
     await provider().focus();
     await app.page.keyboard.press("Enter");
-    await expect
-      .poll(() =>
-        app.app!.evaluate(
-          () =>
-            (globalThis as typeof globalThis & { providerMenuShown?: boolean })
-              .providerMenuShown,
-        ),
-      )
-      .toBe(true);
+    await expect.poll(focusedChoice).toBe("Codex");
     await app.cli(
       "workspace",
       "rename",
@@ -1854,6 +1839,7 @@ test("A new chat keeps a native provider choice beside a browser during a shell 
     await expect(
       app.page.getByRole("button", { name: "Overview", exact: true }),
     ).toHaveText("Invented split chat updated");
+    await expect.poll(focusedChoice).toBe("Codex");
     await execute("xdotool", [
       "key",
       "--delay",
@@ -1862,20 +1848,10 @@ test("A new chat keeps a native provider choice beside a browser during a shell 
       "Home",
       "Down",
       "Down",
-      "Return",
     ]);
-    await expect
-      .poll(() =>
-        app.app!.evaluate(
-          () =>
-            (
-              globalThis as typeof globalThis & {
-                providerMenuSelected?: boolean;
-              }
-            ).providerMenuSelected,
-        ),
-      )
-      .toBe(true);
+    await expect.poll(focusedChoice).toBe("Claude Code");
+    await execute("xdotool", ["key", "Return"]);
+    await expect.poll(focusedChoice).toBeNull();
     await expect(provider()).toContainText("Claude Code");
     await expect(provider()).toBeFocused();
     await expect(composer()).toHaveAttribute(

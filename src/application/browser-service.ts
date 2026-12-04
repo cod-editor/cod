@@ -44,6 +44,7 @@ import type {
   BrowserLayout,
   BrowserRectangle,
   BrowserModalCover,
+  ShellMenuAnchor,
   ShellMenuAppearance,
   ShellMenuItem,
   OperationRequest,
@@ -1110,7 +1111,7 @@ export class BrowserApplicationService {
   }
 
   browserShellMenu(
-    anchor: { x: number; y: number },
+    anchor: ShellMenuAnchor,
     items: ShellMenuItem[],
     appearance: ShellMenuAppearance,
   ): Promise<number | null> {

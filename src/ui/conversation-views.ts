@@ -532,18 +532,22 @@ export function createConversationViews({
           }
           invalidate();
           if (!active()) return;
-          menu(trigger, [
-            {
-              label: "Use provider default",
-              selected: currentValue === undefined,
-              run: () => apply(),
-            },
-            ...available.map((entry) => ({
-              label: entry.menuLabel ?? optionLabel(option, entry),
-              selected: currentValue === entry.value,
-              run: () => apply(entry.value),
-            })),
-          ]);
+          menu(
+            trigger,
+            [
+              {
+                label: "Use provider default",
+                selected: currentValue === undefined,
+                run: () => apply(),
+              },
+              ...available.map((entry) => ({
+                label: entry.menuLabel ?? optionLabel(option, entry),
+                selected: currentValue === entry.value,
+                run: () => apply(entry.value),
+              })),
+            ],
+            { keepAppearance: true },
+          );
           opened = true;
         } catch {
           if (active() && !loading.canceled)
@@ -701,6 +705,7 @@ export function createConversationViews({
             },
           };
         }),
+        { keepAppearance: true },
       );
     };
     actions.append(provider);
@@ -1202,6 +1207,7 @@ export function createConversationViews({
                   });
               },
             })),
+            { keepAppearance: true },
           );
         };
         host.append(button);

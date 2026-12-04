@@ -44,8 +44,8 @@ export function menu(
         : undefined,
     };
   });
-  // A DOM dialog cannot paint over a sibling native browser. The tab chooser
-  // retains the same Cod menu in the trusted popup view when a browser is live.
+  // A DOM dialog cannot paint over a sibling native browser. Keep the Cod menu
+  // in the trusted popup view for controls that share its appearance.
   if (
     !document.querySelector("dialog:modal") &&
     [...document.querySelectorAll(".browser-content")].some(
@@ -75,7 +75,7 @@ export function menu(
         ? anchor.getBoundingClientRect()
         : undefined;
     const point = rectangle
-      ? { x: rectangle.left, y: rectangle.bottom }
+      ? { x: rectangle.left, y: rectangle.bottom, top: rectangle.top }
       : (anchor as { x: number; y: number });
     const appearance = options.keepAppearance
       ? getComputedStyle(document.documentElement)

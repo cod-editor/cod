@@ -1,7 +1,11 @@
 import { WebContentsView, type BrowserWindow, type Rectangle } from "electron";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { ShellMenuAppearance, ShellMenuItem } from "../types";
+import type {
+  ShellMenuAnchor,
+  ShellMenuAppearance,
+  ShellMenuItem,
+} from "../types";
 import type {
   AddressSuggestionPopup,
   SuggestionPaint,
@@ -14,7 +18,7 @@ import type {
 
 interface ShellMenuPopup {
   revision: number;
-  anchor: { x: number; y: number };
+  anchor: ShellMenuAnchor;
   items: ShellMenuItem[];
   appearance: ShellMenuAppearance;
 }

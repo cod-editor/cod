@@ -6852,6 +6852,190 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(row).toHaveCount(0);
 });
 
+test("Composer choice menus keep the Cod appearance beside a live browser", async ({}, info) => {
+  test.skip(
+    process.platform !== "linux",
+    "Cross-view keyboard and captures use isolated X11",
+  );
+  await shell.startManagedCodex({
+    options: true,
+    reasoningOptions: true,
+    multipleModels: true,
+  });
+  const workspace = await shell.create("Composer menus");
+  const chat = await shell.newChat(workspace, "codex");
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await shell.command("New chat");
+  const draft = (await shell.workspace(workspace)).activePaneId;
+  const execute = promisify(execFile);
+  const nativeKey = (key: string) => execute("xdotool", ["key", key]);
+  const focus = (id: string) =>
+    shell.cli("pane", "focus", "--workspace", workspace, "--id", id);
+  const snapshot = (dialog: Element) => ({
+    top: dialog.getBoundingClientRect().top,
+    bottom: dialog.getBoundingClientRect().bottom,
+    rows: [...dialog.querySelectorAll("button")].map((row) => {
+      const style = getComputedStyle(row);
+      return {
+        label: row.getAttribute("aria-label"),
+        selected: row.getAttribute("aria-pressed"),
+        checked: row.querySelector(".choice-check") !== null,
+        font: style.font,
+        height: row.getBoundingClientRect().height,
+      };
+    }),
+    focused: document.activeElement?.getAttribute("aria-label"),
+  });
+  const overlay = () =>
+    shell.app!.evaluate(async ({ BrowserWindow }, inspect) => {
+      for (const view of BrowserWindow.getAllWindows()[0].contentView
+        .children) {
+        if (!view.getVisible() || !("webContents" in view)) continue;
+        const contents = view.webContents as Electron.WebContents;
+        if (!contents.getURL().endsWith("/address-overlay.html")) continue;
+        return (await contents.executeJavaScript(`(() => {
+          const dialog = document.querySelector("dialog.context-menu:modal");
+          return dialog && (${inspect})(dialog);
+        })()`)) as ReturnType<typeof snapshot> | null;
+      }
+      return null;
+    }, snapshot.toString());
+  const capture = async (name: string) => {
+    const png = await shell.app!.evaluate(
+      async ({ BrowserWindow, desktopCapturer, screen }) => {
+        const [display] = await desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: screen.getPrimaryDisplay().size,
+        });
+        return display.thumbnail
+          .crop(BrowserWindow.getAllWindows()[0].getContentBounds())
+          .toPNG()
+          .toString("base64");
+      },
+    );
+    await writeFile(info.outputPath(name + ".png"), Buffer.from(png, "base64"));
+  };
+  const cases = [
+    { id: draft, label: "Provider", file: "draft-provider" },
+    { id: draft, label: "Model", file: "draft-model" },
+    { id: draft, label: "Reasoning effort", file: "draft-effort" },
+    { id: chat.paneId, label: "Model", file: "chat-model" },
+    { id: chat.paneId, label: "Reasoning effort", file: "chat-effort" },
+  ];
+  const trigger = (id: string, label: string) =>
+    shell.pane(id).getByRole("button", { name: label, exact: true });
+  const baselines = new Map<string, ReturnType<typeof snapshot>["rows"]>();
+  const draftInput = shell
+    .pane(draft)
+    .getByRole("textbox", { name: "Message", exact: true });
+  await draftInput.fill("Keep the invented draft");
+  for (const { id, label, file } of cases) {
+    await focus(id);
+    const button = trigger(id, label);
+    await expect(button).toBeEnabled();
+    await button.focus();
+    await button.press("Enter");
+    const rows = shell.page.getByRole("dialog", {
+      name: "Actions",
+      exact: true,
+    });
+    const menu = await rows.evaluate(snapshot);
+    expect(
+      menu.rows.some((row) => row.selected === "true" && row.checked),
+    ).toBe(true);
+    baselines.set(file, menu.rows);
+    if (file === "draft-model" || file === "draft-effort")
+      await shell.page.screenshot({
+        path: info.outputPath(file + "-without-browser.png"),
+      });
+    await shell.page.keyboard.press("Escape");
+    await expect(button).toBeFocused();
+  }
+
+  const split = await shell.cli<{ paneId: string }>(
+    "pane",
+    "split",
+    "--workspace",
+    workspace,
+    "--id",
+    draft,
+    "--direction",
+    "right",
+  );
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html");
+    response.end(
+      "<!doctype html><title>Invented browser</title><p>Invented browser page</p>",
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing browser fixture address");
+    const browser = await shell.cli<{ id: string }>(
+      "browser",
+      "open",
+      "--workspace",
+      workspace,
+      "--url",
+      `http://127.0.0.1:${address.port}/menu-fixture`,
+      "--source-pane",
+      split.paneId,
+      "--focus",
+      "true",
+    );
+    const browserVisible = async () =>
+      (
+        await shell.cli<{ visible: boolean }>(
+          "browser",
+          "inspect",
+          "--id",
+          browser.id,
+        )
+      ).visible;
+    await expect.poll(browserVisible).toBe(true);
+    for (const { id, label, file } of cases) {
+      await focus(id);
+      const button = trigger(id, label);
+      await button.focus();
+      await button.press("Enter");
+      await expect
+        .poll(overlay, { timeout: 2500 })
+        .not.toBeNull()
+        .catch(async (error) => {
+          await capture(file + "-missing-overlay");
+          throw error;
+        });
+      const menu = (await overlay())!;
+      expect(menu.rows).toEqual(baselines.get(file));
+      expect(menu.bottom).toBeLessThanOrEqual(
+        Math.ceil((await button.boundingBox())!.y),
+      );
+      await expect.poll(browserVisible).toBe(true);
+      await capture(file + "-with-browser");
+      const first = menu.focused;
+      await nativeKey("Down");
+      await expect.poll(async () => (await overlay())?.focused).not.toBe(first);
+      if (file === "chat-effort") {
+        const current = (await overlay())!.focused!;
+        await nativeKey("Return");
+        await expect(button).toHaveText(current);
+      } else {
+        await nativeKey("Escape");
+      }
+      await expect.poll(overlay).toBeNull();
+      await expect(button).toBeFocused();
+    }
+  } finally {
+    await nativeKey("Escape");
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  await focus(draft);
+  await expect(draftInput).toHaveValue("Keep the invented draft");
+});
+
 test("Composer options align in a draft and an existing chat at both interface sizes", async ({}, info) => {
   const longModel = "Fixture model with a deliberately long readable name";
   await shell.startManagedCodex({
