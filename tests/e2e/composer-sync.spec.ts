@@ -343,9 +343,14 @@ test("CLI updates an already open new-chat draft including its provider", async 
   ).toHaveCount(1);
   await input.press("Enter");
   await expect(shell.pane(opened.paneId).getByRole("status")).toHaveText(
-    "New messages to Kimi are paused in Cod.",
+    "Choose Codex or Claude Code to send this draft.",
   );
   await expect(input).toHaveValue("Draft for Kimi [Image 1]");
+  expect(await draft(workspace, opened.paneId)).toMatchObject({
+    provider: "kimi",
+    text: "Draft for Kimi [Image 1]",
+    images: [expect.objectContaining({ mimeType: "image/png" })],
+  });
   expect((await shell.cli<AppState>("state")).conversations).toEqual([]);
   expect(await shell.prompts()).toHaveLength(0);
 

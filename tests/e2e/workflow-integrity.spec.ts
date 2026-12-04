@@ -286,9 +286,14 @@ test("An unsent Codex draft selects model and effort for its first actual turn",
     await expect(pick("Kimi")).toBeDisabled();
     await pick("Codex").press("Escape");
     await expect(second.provider).toBeFocused();
-    await second.model.click();
-    await pick("Use provider default").click();
     await second.effort.click();
+    await pick("Use provider default").click();
+    await expect
+      .poll(
+        async () => (await draftSelections())?.[child.paneId]?.initialSelection,
+      )
+      .toEqual({ model: "fixture-alternate" });
+    await second.model.click();
     await pick("Use provider default").click();
     await expect(second.model).toHaveText("Fixture model");
     await expect(second.effort).toHaveText("Medium");
