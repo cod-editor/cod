@@ -1,6 +1,8 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.8
+
+Codex chats recover managed messaging without losing a saved draft when an open native thread has outdated hook setup.
 
 ### Bug Fixes
 
