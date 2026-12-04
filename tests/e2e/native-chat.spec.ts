@@ -227,6 +227,69 @@ test("Default managed Codex first run recovers the draft after reviewed setup", 
   expect(await shell.prompts()).toHaveLength(1);
 });
 
+test("Fresh detached Codex keeps the same draft and thread until managed messaging is ready", async () => {
+  const owner = new LocalProviderOwner(shell.data);
+  try {
+    await shell.stop();
+    const profile = path.join(
+      shell.temporary,
+      "invented-first-detached-profile",
+    );
+    await mkdir(profile);
+    shell.environment.CODEX_HOME = profile;
+    await shell.configure({ codex: { managedMessengerTrust: "untrusted" } });
+    await shell.start();
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented detached first run");
+    const chat = await shell.newChat(workspace, "codex");
+    const draft = "[messenger-media-fixture] Send the first detached request";
+    const final = "The first detached reply arrived through Cod messaging.";
+    const pane = () => shell.pane(chat.paneId);
+    const input = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const inspect = () =>
+      shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const original = await inspect();
+    await input().fill(draft);
+    await input().press("Enter");
+    await expect(pane()).toContainText("Review the managed Codex integration");
+    await expect(input()).toHaveValue(draft);
+    expect(await shell.prompts()).toHaveLength(0);
+    expect((await inspect()).turns ?? []).toHaveLength(0);
+
+    await shell.installManagedCodex(profile);
+    await input().press("Enter");
+    await expect(pane()).toContainText(
+      "Review and trust the Cod messaging Stop hook in Codex.",
+    );
+    await expect(input()).toHaveValue(draft);
+    expect(await shell.prompts()).toHaveLength(0);
+    expect((await inspect()).detachedOwner?.generation).toBe(
+      original.detachedOwner?.generation,
+    );
+
+    await shell.configureManagedCodex({
+      messengerExplicitOnly: true,
+      messengerMedia: { [draft]: { text: final, final: true } },
+    });
+    await input().press("Enter");
+    await expect(transcript(chat)).toContainText(final);
+    await expect(input()).toHaveValue("");
+    const sent = await inspect();
+    expect(sent.nativeId).toBe(chat.nativeId);
+    expect(sent.turns?.at(-1)?.messengerOutput).toBe(true);
+    expect(await shell.prompts()).toHaveLength(1);
+  } finally {
+    await shell.stop();
+    await owner.stop();
+  }
+});
+
 test("An upgraded Codex profile retains its draft and history until exact native Stop trust", async ({}, info) => {
   await shell.stop();
   const profile = path.join(shell.temporary, "invented-old-managed-codex");
