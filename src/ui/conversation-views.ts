@@ -2095,11 +2095,11 @@ export function createConversationViews({
     currentStatus.setAttribute("aria-label", "Conversation status");
     currentStatus.textContent =
       sendErrors.get(conversation.id) ??
-      (conversation.provider === "kimi" && !conversation.handoffTerminalId
-        ? `${kimiChatPaused} ${remote ? "Use Kimi on the Linux host to continue." : "Use Continue in CLI to send a message."}`
-        : undefined) ??
       (remote && remoteHost
         ? hostProviderProblem(remoteHost, conversation.provider)
+        : undefined) ??
+      (conversation.provider === "kimi" && !conversation.handoffTerminalId
+        ? `${kimiChatPaused} ${remote ? "Use Kimi on the Linux host to continue." : "Use Continue in CLI to send a message."}`
         : undefined) ??
       (conversation.error
         ? `Provider failed${remote ? ` on "${remoteHost?.alias}"` : ""}: ${conversation.error}`

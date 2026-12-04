@@ -335,6 +335,7 @@ export async function attachWorkspaceHost(
               update(link, frame);
             } else {
               clearTimeout(timeout);
+              const explicitChatTurns = frame.explicitChatTurns === true;
               link = {
                 selection,
                 state: frame.value,
@@ -345,7 +346,7 @@ export async function attachWorkspaceHost(
                 async invoke(request) {
                   if (
                     this.connected &&
-                    frame.explicitChatTurns !== true &&
+                    !explicitChatTurns &&
                     startsHostChat.has(request.op)
                   )
                     throw new Error(
