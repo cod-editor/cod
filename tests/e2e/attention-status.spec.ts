@@ -152,11 +152,11 @@ test("Chat tab icons match Overview and keyboard acknowledgement clears the comp
   await expect(row(chats[1].id)).toHaveAttribute("data-status", "");
 });
 
-for (const provider of ["codex", "kimi"] as const) {
-  test(`${provider} ready attention acknowledges through UI and CLI, survives restart and returns only for a new completion`, async ({}, info) => {
-    if (provider === "codex") await shell.startManagedCodex({ options: true });
-    const workspace = await shell.create(`${provider} completion attention`);
-    const chat = await shell.newChat(workspace, provider);
+for (const via of ["keyboard", "pointer"] as const) {
+  test(`Ready attention via ${via} acknowledges through UI and CLI, survives restart and returns only for a new completion`, async ({}, info) => {
+    await shell.startManagedCodex({ options: true });
+    const workspace = await shell.create(`${via} completion attention`);
+    const chat = await shell.newChat(workspace, "codex");
     const row = () =>
       shell.page.locator(
         `.overview-row[data-navigation-key="conversation:${chat.id}"]`,
@@ -215,7 +215,7 @@ for (const provider of ["codex", "kimi"] as const) {
         return result;
       });
     }, chat.id);
-    if (provider === "kimi") await row().locator(".overview-item").click();
+    if (via === "pointer") await row().locator(".overview-item").click();
     else {
       const overview = await shell.overview();
       await overview
@@ -254,7 +254,7 @@ for (const provider of ["codex", "kimi"] as const) {
     await shell.send(chat.id, "Second completed answer");
     await ready();
     await shell.page.screenshot({
-      path: info.outputPath(`${provider}-new-completion-ready.png`),
+      path: info.outputPath(`${via}-new-completion-ready.png`),
     });
     await shell.stop();
     await shell.start();

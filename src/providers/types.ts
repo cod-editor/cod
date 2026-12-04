@@ -186,6 +186,8 @@ export interface SteeringInput {
 
 export type DiscoveryScope = "directory" | "all";
 
+export const kimiChatPaused = "New messages to Kimi are paused in Cod.";
+
 export type MessengerToolStatus = "ready" | "unavailable" | "setup-required";
 
 export interface ProviderAdapter {
@@ -237,6 +239,7 @@ export interface ProviderAdapter {
   sendToolResult(
     result: ToolResult,
     requireDispatchedTurn: boolean,
+    managedInputId?: string,
   ): Promise<string>;
   permission(requestId: string, optionId: string): Promise<void>;
   cancel(): Promise<void>;

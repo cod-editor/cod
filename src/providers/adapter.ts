@@ -629,7 +629,7 @@ export class NativeAdapter implements ProviderAdapter {
     return this.steeringUnavailable ? this.liveCodexTurnIdentity() : undefined;
   }
 
-  private liveCodexTurnIdentity(): string | undefined {
+  liveCodexTurnIdentity(): string | undefined {
     if (this.provider === "codex" && !this.failure && !this.closed)
       return this.active?.cancelRequested ? undefined : this.active?.id;
   }

@@ -432,6 +432,7 @@ async function main(): Promise<void> {
           type: "state",
           value: watchState(newestState),
           providers,
+          explicitChatTurns: true,
         } satisfies WorkspaceHostFrame) + "\n",
       );
       if (request.review === true) {

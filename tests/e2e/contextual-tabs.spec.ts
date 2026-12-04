@@ -10,7 +10,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { modifier } from "./helpers/workspace-app";
-import { ChatApp } from "./helpers/chat-fixture/harness";
+import { ChatApp, interactiveProviders } from "./helpers/chat-fixture/harness";
 import type { AppState } from "../../src/types";
 
 let app: ChatApp, workspace: string;
@@ -642,7 +642,7 @@ test("Contextual terminal starts a fresh shell in the live directory after cd", 
   expect((await active()).activePaneId).toBe(child);
 });
 
-for (const provider of ["codex", "kimi"] as const) {
+for (const provider of interactiveProviders) {
   test(`Contextual ${provider} chat inherits selection without interrupting or copying the source`, async () => {
     const fixtureOptions = {
       options: true,
@@ -1064,7 +1064,22 @@ for (const provider of ["codex", "kimi"] as const) {
     ).toEqual({ model: "fixture-alternate" });
     await app.stop();
     await app.start();
-    await app.send(started.id, "First request after idle startup");
+    if (provider === "codex") {
+      await app.send(started.id, "First request after idle startup");
+    } else {
+      const result = await app.raw(
+        "conversation",
+        "send",
+        "--id",
+        started.id,
+        "--text",
+        "First request after idle startup",
+      );
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain(
+        "New messages to Kimi are paused in Cod.",
+      );
+    }
     await expect
       .poll(async () => (await app.inspect(started.id)).status)
       .toBe("ready");
@@ -1078,7 +1093,7 @@ for (const provider of ["codex", "kimi"] as const) {
     expect(
       (await state()).conversations.find((c) => c.id === started.id)
         ?.initialSelection,
-    ).toBeUndefined();
+    ).toEqual(provider === "kimi" ? { model: "fixture-alternate" } : undefined);
   });
 }
 

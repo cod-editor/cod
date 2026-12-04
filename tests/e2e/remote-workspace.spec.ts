@@ -790,7 +790,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
   }
 });
 
-test("An installed Linux workspace discovers, starts and resumes Kimi from the desktop", async ({}, info) => {
+test("An installed Linux workspace opens saved Kimi history with in-app messages paused", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(90_000);
   const desktop = new ChatApp();
@@ -905,7 +905,10 @@ test("An installed Linux workspace discovers, starts and resumes Kimi from the d
     await expect(button("Kimi")).toBeDisabled();
     const missing =
       /Kimi on "invented-linux" needs an executable available to the workspace host service/;
-    await expect(button("Kimi")).toHaveAttribute("title", missing);
+    await expect(button("Kimi")).toHaveAttribute(
+      "title",
+      /^New messages to Kimi are paused in Cod/,
+    );
     await desktop.page.screenshot({
       path: info.outputPath("kimi-linux-missing.png"),
     });
@@ -934,46 +937,18 @@ test("An installed Linux workspace discovers, starts and resumes Kimi from the d
 
     await restart("ready");
     await button("Provider").click();
-    await expect(button("Kimi")).toBeEnabled();
+    await expect(button("Kimi")).toBeDisabled();
+    await expect(button("Kimi")).toHaveAttribute(
+      "title",
+      /^New messages to Kimi are paused in Cod/,
+    );
     await desktop.page.screenshot({
       path: info.outputPath("kimi-linux-ready.png"),
     });
-    await button("Kimi").click();
-    const first = "Approve the invented Kimi action [approve]";
-    await send(first);
-    await expect(
-      desktop.page.getByText("Pair this desktop to respond to the approval."),
-    ).toBeVisible();
-    await expect(button("Allow once")).toHaveCount(0);
-    const chat = (await linux.cli<AppState>("state")).conversations.find(
-      ({ provider }) => provider === "kimi",
-    )!;
-    expect(chat.workspaceId).toBe(workspace);
+    await desktop.page.keyboard.press("Escape");
+    const first = "An invented saved Kimi question";
+    const chat = await linux.reopenRecordedKimi(workspace, [first]);
     expect(chat.nativeId).toBeTruthy();
-    const key = path.join(desktop.temporary, "invented-kimi-approval-key");
-    execFileSync("/usr/bin/ssh-keygen", [
-      "-q",
-      "-N",
-      "",
-      "-t",
-      "ed25519",
-      "-f",
-      key,
-    ]);
-    await writeFile(
-      path.join(linux.data, "desktop-signers"),
-      'cod-desktop namespaces="cod-review" ' +
-        (await readFile(key + ".pub", "utf8")),
-      { mode: 0o600 },
-    );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
-    await button("Allow once").click();
-    await expect(desktop.page.locator(".transcript")).toContainText(
-      "ALLOWED " + first,
-    );
-    await expect
-      .poll(async () => (await linux.inspect(chat.id)).status)
-      .toBe("ready");
     await linux.configure({
       kimi: {
         sessions: [
@@ -986,11 +961,29 @@ test("An installed Linux workspace discovers, starts and resumes Kimi from the d
       },
     });
 
-    await restart("missing-cli");
+    const openSaved = async () => {
+      await desktop.command("Open existing native session");
+      await picker()
+        .getByRole("combobox", { name: "Provider" })
+        .selectOption("kimi");
+      await picker()
+        .getByRole("textbox", { name: "Filter sessions" })
+        .fill(chat.nativeId);
+      await picker()
+        .getByRole("button", { name: /Invented saved Kimi chat/ })
+        .click();
+      await expect(composer()).toBeFocused();
+    };
+    await openSaved();
+    await expect(desktop.page.locator(".transcript")).toContainText(
+      "DONE " + first,
+    );
     await expect(
       desktop.page.getByRole("status", { name: "Conversation status" }),
-    ).toHaveText(missing);
-    const second = "Continue the same invented Kimi chat";
+    ).toContainText("Use Kimi on the Linux host to continue.");
+    expect(await linux.prompts()).toHaveLength(1);
+    const second = "Retain the next invented Kimi draft";
+    await restart("missing-cli");
     await send(second);
     await expect(composer()).toHaveValue(second);
     expect(await linux.prompts()).toHaveLength(1);
@@ -1006,35 +999,27 @@ test("An installed Linux workspace discovers, starts and resumes Kimi from the d
     await expect(picker().locator("option[value=kimi]")).toBeDisabled();
     await desktop.page.keyboard.press("Escape");
     await restart("ready");
-    await desktop.command("Open existing native session");
-    await picker()
-      .getByRole("combobox", { name: "Provider" })
-      .selectOption("kimi");
-    await picker()
-      .getByRole("textbox", { name: "Filter sessions" })
-      .fill(chat.nativeId);
-    await picker()
-      .getByRole("button", { name: /Invented saved Kimi chat/ })
-      .click();
-    await expect(composer()).toBeFocused();
-    expect(await linux.prompts()).toHaveLength(1);
+    await openSaved();
+    await expect(desktop.page.locator(".transcript")).toContainText(
+      "DONE " + first,
+    );
     await expect(composer()).toHaveValue(second);
     await composer().press(`${modifier}+Enter`);
-    await expect(desktop.page.locator(".transcript")).toContainText(
-      "DONE " + second,
+    await expect(composer()).toHaveValue(second);
+    const rejection = await linux.raw(
+      "conversation",
+      "send",
+      "--id",
+      chat.id,
+      "--text",
+      second,
     );
-    await expect
-      .poll(async () => (await linux.inspect(chat.id)).status)
-      .toBe("ready");
+    expect(rejection.code).not.toBe(0);
+    expect(rejection.stderr).toContain(
+      "New messages to Kimi are paused in Cod.",
+    );
     expect((await linux.inspect(chat.id)).nativeId).toBe(chat.nativeId);
-    expect(
-      (await linux.records()).filter(
-        ({ message }) =>
-          message?.method === "session/load" &&
-          message.params?.sessionId === chat.nativeId,
-      ),
-    ).toHaveLength(1);
-    expect(await linux.prompts()).toHaveLength(2);
+    expect(await linux.prompts()).toHaveLength(1);
     expect(await desktop.prompts()).toHaveLength(0);
   } finally {
     await desktop.cleanup();
@@ -1328,6 +1313,39 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
   }
 });
 
+async function prepareHostedCodex(
+  linux: ChatApp,
+  options: Record<string, unknown> = {},
+) {
+  const profile = (linux.environment.CODEX_HOME ??= path.join(
+    linux.temporary,
+    "invented-managed-host-codex",
+  ));
+  await mkdir(profile, { recursive: true });
+  await linux.configureManagedCodex(options);
+}
+
+async function installHostedCodex(linux: ChatApp) {
+  const profile = [
+    "--provider",
+    "codex",
+    "--profile-path",
+    linux.environment.CODEX_HOME,
+  ];
+  const preview = await linux.cli<{ previewHash: string }>(
+    "agent-integration",
+    "inspect",
+    ...profile,
+  );
+  await linux.cli(
+    "agent-integration",
+    "install",
+    ...profile,
+    "--expected-preview-hash",
+    preview.previewHash,
+  );
+}
+
 test("A saved Codex chat moves to Linux once after a lost reply and restart", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(90_000);
@@ -1341,7 +1359,7 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
       "isolated-native",
     );
   }
-  await linux.configure({ codex: { portableRollout: true } });
+  await prepareHostedCodex(linux, { portableRollout: true });
   await mkdir(desktop.environment.CODEX_HOME);
   const configureDesktop = (portableReadPath?: string) =>
     desktop.configure({
@@ -1370,6 +1388,7 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
+    await installHostedCodex(linux);
     const destination = await linux.cli<{ id: string }>(
       "workspace",
       "prepare",
@@ -1619,8 +1638,9 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
     await confirm.press("Escape");
     await expect(picker).toBeVisible();
     expect((await linux.cli<AppState>("state")).conversations).toHaveLength(0);
-    await linux.configure({
-      codex: { portableRollout: true, holdPortableResume: true },
+    await linux.configureManagedCodex({
+      portableRollout: true,
+      holdPortableResume: true,
     });
     await chosen.click();
     await confirm.getByRole("button", { name: "Move conversation" }).click();
@@ -1668,7 +1688,7 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
     });
 
     await desktop.stop();
-    await linux.configure({ codex: { portableRollout: true } });
+    await linux.configureManagedCodex({ portableRollout: true });
     host = startHost();
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
@@ -1768,6 +1788,7 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
   for (const app of [desktop, linux])
     app.environment.CODEX_HOME = path.join(app.temporary, "invented-native");
   await mkdir(desktop.environment.CODEX_HOME);
+  await prepareHostedCodex(linux);
   await desktop.configure({
     codex: { portableRollout: true, managedMessengerTrust: "trusted" },
   });
@@ -1789,6 +1810,7 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
     expect.poll(async () => (await linux.raw("capabilities")).code).toBe(0);
   try {
     await ready();
+    await installHostedCodex(linux);
     const destination = await linux.cli<{ id: string }>(
       "workspace",
       "prepare",
@@ -1871,17 +1893,15 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
       name: "Neighbor",
     };
     const destinationProvider = (version: string, failIndex = false) =>
-      linux.configure({
-        codex: {
-          portableRollout: true,
-          sessions: [ordinary],
-          linkedTransfer: {
-            version,
-            rolloutPath: target,
-            archivePath: archive,
-            cwd: linux.folders[0],
-            failIndex,
-          },
+      linux.configureManagedCodex({
+        portableRollout: true,
+        sessions: [ordinary],
+        linkedTransfer: {
+          version,
+          rolloutPath: target,
+          archivePath: archive,
+          cwd: linux.folders[0],
+          failIndex,
         },
       });
 
@@ -2007,6 +2027,7 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
   const linux = new ChatApp();
   await desktop.prepare();
   await linux.prepare();
+  await prepareHostedCodex(linux);
   linux.socket = path.join(linux.data, "cod.sock");
   linux.environment.COD_SOCKET_PATH = linux.socket;
 
@@ -2050,6 +2071,7 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
+    await installHostedCodex(linux);
     await desktop.startManagedCodex();
 
     const local = await desktop.cli<{ id: string }>(
@@ -3149,6 +3171,7 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
   const desktop = new ChatApp();
   const linux = new ChatApp();
   await Promise.all([desktop.prepare(), linux.prepare()]);
+  await prepareHostedCodex(linux);
   linux.socket = path.join(linux.data, "cod.sock");
   linux.environment.COD_SOCKET_PATH = linux.socket;
   const dropReply = path.join(desktop.temporary, "invented-form-drop");
@@ -3174,6 +3197,7 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
 
   try {
     await startHost();
+    await installHostedCodex(linux);
     await writeFile(
       file,
       `<!doctype html><h1>Invented report</h1>
@@ -3947,16 +3971,19 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
   let exited: Promise<unknown> | undefined;
   await desktop.prepare();
   await linux.prepare();
-  await linux.configure({
-    codex: {
-      options: true,
-      multipleModels: true,
-      reasoningOptions: true,
-      alternateReasoning: true,
-      configuredDraftModel: "fixture-alternate",
-      configuredDraftReasoning: "xhigh",
-      draftOptionsCwd: linux.folders[0],
-    },
+  const message = "Invented remote chat input";
+  const options = {
+    options: true,
+    multipleModels: true,
+    reasoningOptions: true,
+    alternateReasoning: true,
+    configuredDraftModel: "fixture-alternate",
+    configuredDraftReasoning: "xhigh",
+    draftOptionsCwd: linux.folders[0],
+  };
+  await prepareHostedCodex(linux, {
+    ...options,
+    messengerActivityFinal: `DONE ${message}`,
   });
   try {
     linux.socket = path.join(linux.data, "cod.sock");
@@ -3972,6 +3999,7 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
+    await installHostedCodex(linux);
     const workspace = (await linux.state()).activeWorkspaceId!;
     await linux.cli(
       "workspace",
@@ -4096,7 +4124,6 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
     expect((await linux.cli<AppState>("state")).conversations).toHaveLength(0);
     expect(await linux.prompts()).toHaveLength(0);
     expect(await desktopCatalogs()).toEqual(localCatalogs);
-    const message = "Invented remote chat input";
     await beforeNextWorkspaceSnapshot(dropReply, async () => {
       await draft.fill(message);
       await draft.press("Enter");
@@ -4175,6 +4202,10 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
     await expect
       .poll(async () => (await linux.raw("state")).stdout)
       .toContain(nextDraft);
+    await linux.configureManagedCodex({
+      ...options,
+      messengerActivityFinal: `DONE ${nextDraft}`,
+    });
     await draft.press("Enter");
     await expect(
       desktop.page.getByText("DONE " + nextDraft, { exact: true }),
@@ -4259,6 +4290,7 @@ test("Overview closes and reopens a connected workspace without losing its sessi
   const linux = new ChatApp();
   await desktop.prepare();
   await linux.prepare();
+  await prepareHostedCodex(linux);
   linux.socket = path.join(linux.data, "cod.sock");
   linux.environment.COD_SOCKET_PATH = linux.socket;
   const host = spawn(
@@ -4274,6 +4306,7 @@ test("Overview closes and reopens a connected workspace without losing its sessi
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
+    await installHostedCodex(linux);
     const previousName = "Invented prior workspace";
     const targetName = "Invented archived workspace";
     const previous = await linux.cli<{ id: string }>(
@@ -4698,6 +4731,7 @@ test("Paired desktop answers the installed host native Codex question once acros
     COD_SOCKET_PATH: linux.socket,
     CODEX_HOME: path.join(linux.temporary, "native-history"),
   });
+  await prepareHostedCodex(linux, { asyncQuestionHold: true });
   const replyFile = path.join(desktop.temporary, "drop-answer-reply");
   const readChat = (id: string) =>
     linux.cli<ConversationState>("conversation", "inspect", "--id", id);
@@ -4736,6 +4770,7 @@ test("Paired desktop answers the installed host native Codex question once acros
       timeout: 15_000,
       stdio: "pipe",
     });
+    await installHostedCodex(linux);
     const { id: workspace } = await linux.cli<{ id: string }>(
       "workspace",
       "prepare",
@@ -4746,7 +4781,6 @@ test("Paired desktop answers the installed host native Codex question once acros
     );
     const wrongChat = await linux.newChat(workspace, "codex");
     const chat = await linux.newChat(workspace, "codex");
-    await linux.configure({ codex: { asyncQuestionHold: true } });
     await linux.send(chat.id, "[async-question] Prepare invented checks");
     const questions = async () =>
       (await readChat(chat.id)).messages.flatMap(
@@ -4899,11 +4933,9 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
         CODEX_HOME: path.join(linux.temporary, "invented-codex-owner"),
         COD_SOCKET_PATH: linux.socket,
       });
-      await linux.configure({
-        codex: {
-          steering: receipt === "found" ? "silent" : "absent",
-          inconclusiveSteerReceipt: receipt === "inconclusive",
-        },
+      await prepareHostedCodex(linux, {
+        steering: receipt === "found" ? "silent" : "absent",
+        inconclusiveSteerReceipt: receipt === "inconclusive",
       });
       host = spawn(process.execPath, ["dist/workspace-host.cjs", linux.data], {
         env: linux.environment,
@@ -4913,6 +4945,7 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
       await expect
         .poll(async () => (await linux.raw("capabilities")).code)
         .toBe(0);
+      await installHostedCodex(linux);
       const workspace = (await linux.state()).activeWorkspaceId!;
       await linux.cli(
         "workspace",
@@ -5426,15 +5459,19 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
       "--path",
       folder,
     );
-    const ordinary = await linux.newChat(workspace, "codex");
-    await linux.send(ordinary.id, "An invented unmanaged host prompt");
-    await expect
-      .poll(async () => (await inspect(ordinary.id)).status)
-      .toBe("ready");
-    expect(
-      (await inspect(ordinary.id)).turns?.at(-1)?.messengerOutput,
-    ).toBeUndefined();
-    expect(await linux.prompts()).toHaveLength(1);
+    const chat = await linux.newChat(workspace, "codex");
+    const missing = await linux.raw(
+      "conversation",
+      "send",
+      "--id",
+      chat.id,
+      "--text",
+      prompt,
+    );
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("Review the managed Codex integration");
+    expect((await inspect(chat.id)).turns ?? []).toHaveLength(0);
+    expect(await linux.prompts()).toHaveLength(0);
 
     const integration = ["--provider", "codex", "--profile-path", profile];
     const preview = await linux.cli<{ previewHash: string }>(
@@ -5452,7 +5489,6 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
     const runner = path.join(profile, "cod-integration/status-hook.mjs");
     const bytes = await readFile(runner);
     await configure("untrusted");
-    const chat = await linux.newChat(workspace, "codex");
     const key = path.join(desktop.temporary, "invented-host-messenger-key");
     execFileSync("/usr/bin/ssh-keygen", [
       "-q",
@@ -5507,7 +5543,7 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
       "Review and trust the Cod messaging Stop hook in Codex.",
     );
     await expect(composer()).toHaveValue(prompt);
-    expect(await linux.prompts()).toHaveLength(1);
+    expect(await linux.prompts()).toHaveLength(0);
     expect((await inspect(chat.id)).turns ?? []).toHaveLength(0);
 
     await writeFile(
@@ -5519,7 +5555,7 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
       "Review the managed Codex integration to make the messaging Stop hook available.",
     );
     await expect(composer()).toHaveValue(prompt);
-    expect(await linux.prompts()).toHaveLength(1);
+    expect(await linux.prompts()).toHaveLength(0);
     await writeFile(runner, bytes);
 
     await expect
@@ -5570,7 +5606,7 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
         ({ event }) => event === "messenger-stop-decision",
       ),
     ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
-    expect(await linux.prompts()).toHaveLength(2);
+    expect(await linux.prompts()).toHaveLength(1);
     expect(await desktop.prompts()).toHaveLength(0);
   } finally {
     await desktop.cleanup();
@@ -5601,10 +5637,8 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
   const linux = new ChatApp();
   await Promise.all([desktop.prepare(), linux.prepare()]);
   linux.socket = path.join(linux.data, "cod.sock");
-  Object.assign(linux.environment, {
-    COD_SOCKET_PATH: linux.socket,
-    COD_TEST_MESSENGER: "1",
-  });
+  linux.environment.COD_SOCKET_PATH = linux.socket;
+  await prepareHostedCodex(linux);
   const replyFile = path.join(desktop.temporary, "drop-messenger-answer");
   let host: ChildProcess | undefined;
   let exited: Promise<unknown> | undefined;
@@ -5629,6 +5663,7 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
 
   try {
     await start();
+    await installHostedCodex(linux);
     const workspace = (await linux.state()).activeWorkspaceId!;
     const folder = linux.folders[0];
     const chart = path.join(folder, "paired-chart.png");
@@ -5646,13 +5681,13 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     const chat = await linux.newChat(workspace, "codex");
     const prompt = "[messenger-media-fixture] Send the paired report";
     const title = "Keep the invented report?";
-    await linux.configure({
-      codex: {
-        messengerMedia: {
-          [prompt]: {
-            text: "Invented paired report. ![Paired chart](paired-chart.png)",
-            question: { kind: "text", prompt: title },
-          },
+    await linux.configureManagedCodex({
+      messengerExplicitOnly: true,
+      installedMessengerStop: true,
+      messengerMedia: {
+        [prompt]: {
+          text: "Invented paired report. ![Paired chart](paired-chart.png)",
+          question: { kind: "text", prompt: title },
         },
       },
     });
@@ -5792,6 +5827,15 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
       invoke({ ...answer, answer: { kind: "text", text: "Different answer" } }),
     ).rejects.toThrow(/An answer was already saved/);
 
+    const finalText = "The invented chart choice is saved.";
+    await expect(pane.getByText(finalText, { exact: true })).toBeVisible();
+    const final = (await inspect(chat.id)).messengerMessages?.find(
+      ({ final }) => final,
+    );
+    expect(final).toMatchObject({
+      text: finalText,
+      coveredInputId: acceptedInputId,
+    });
     await unlink(chart);
     await expect
       .poll(
@@ -5833,6 +5877,7 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
           delivery: "delivered",
         }),
       },
+      final,
     ]);
     expect(await linux.prompts()).toHaveLength(1);
     expect(await desktop.prompts()).toHaveLength(0);
@@ -5866,6 +5911,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       CODEX_HOME: path.join(linux.temporary, "invented-codex-profile"),
       COD_SOCKET_PATH: linux.socket,
     });
+    await prepareHostedCodex(linux);
     const startHost = async () => {
       const child = spawn(
         process.execPath,
@@ -5880,6 +5926,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       return child;
     };
     const firstHost = await startHost();
+    await installHostedCodex(linux);
     const workspace = (await linux.state()).activeWorkspaceId!;
     await linux.cli(
       "workspace",
@@ -6148,6 +6195,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
   let exited: Promise<unknown> | undefined;
   await desktop.prepare();
   await linux.prepare();
+  await prepareHostedCodex(linux);
   try {
     linux.socket = path.join(linux.data, "cod.sock");
     linux.environment.COD_SOCKET_PATH = linux.socket;
@@ -6159,6 +6207,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
+    await installHostedCodex(linux);
     expect(await linux.cli("capabilities")).not.toMatchObject({
       operations: expect.arrayContaining(["review.close"]),
     });
@@ -6235,9 +6284,17 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
 
     await connectWorkspace(desktop, linux.socket, key + ".pub");
     await chatPane.getByRole("button", { name: "Deny", exact: true }).click();
-    await expect(
-      chatPane.getByText("DENIED " + prompt, { exact: true }),
-    ).toBeVisible();
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).messages)
+      .toContainEqual(
+        expect.objectContaining({
+          role: "assistant",
+          text: "DENIED " + prompt,
+        }),
+      );
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
     await linux.send(chat.id, "[hold] Continue the same native turn");
     await expect(
       chatPane.getByRole("status", { name: "Turn activity", exact: true }),

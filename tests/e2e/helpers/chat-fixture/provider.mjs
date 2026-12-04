@@ -1118,9 +1118,26 @@ function receive(message, external = false) {
           record("probe-idle-tool-stop", {
             decision: first.decision ?? "allow",
           });
-          await messengerCall(nativeId, randomUUID(), {
+          const callId = randomUUID();
+          const item = {
+            id: callId,
+            type: "mcpToolCall",
+            server: "cod_messenger",
+            tool: "send_message",
+          };
+          notify("item/started", { threadId: nativeId, turnId, item });
+          const answer = await messengerCall(nativeId, callId, {
             text: "Invented explicit tool result conclusion",
             final: true,
+          });
+          notify("item/completed", {
+            threadId: nativeId,
+            turnId,
+            item: {
+              ...item,
+              status: "completed",
+              result: { content: answer.content },
+            },
           });
           const second = messengerStop(nativeId, turnId, true);
           record("probe-idle-tool-stop", {
@@ -1661,7 +1678,37 @@ function receive(message, external = false) {
         return;
       }
       notify("item/completed", { threadId: nativeId, turnId, item });
-      complete();
+      const final = configuration().latencyMessengerFinal;
+      if (!final) {
+        complete();
+        return;
+      }
+      const callId = randomUUID();
+      const tool = {
+        id: callId,
+        type: "mcpToolCall",
+        server: "cod_messenger",
+        tool: "send_message",
+      };
+      notify("item/started", { threadId: nativeId, turnId, item: tool });
+      void messengerCall(nativeId, callId, { text: final, final: true }).then(
+        (answer) => {
+          notify("item/completed", {
+            threadId: nativeId,
+            turnId,
+            item: {
+              ...tool,
+              status: "completed",
+              result: { content: answer.content },
+            },
+          });
+          complete();
+        },
+        (error) => {
+          record("messenger-test-error", { message: error.message });
+          complete();
+        },
+      );
     };
     let step = 0;
     const tick = () => {
@@ -1857,9 +1904,29 @@ function receive(message, external = false) {
       if (messengerBetweenTools) {
         const turnId = active.turnId;
         try {
-          await messengerCall(nativeId, randomUUID(), {
+          const callId = randomUUID();
+          const item = {
+            id: callId,
+            type: "mcpToolCall",
+            server: "cod_messenger",
+            tool: "send_message",
+          };
+          const detached = Boolean(process.env.COD_MESSENGER_STOP_SOCKET);
+          if (detached)
+            notify("item/started", { threadId: nativeId, turnId, item });
+          const answer = await messengerCall(nativeId, callId, {
             text: messengerBetweenTools,
           });
+          if (detached)
+            notify("item/completed", {
+              threadId: nativeId,
+              turnId,
+              item: {
+                ...item,
+                status: "completed",
+                result: { content: answer.content },
+              },
+            });
         } catch (error) {
           record("messenger-test-error", { message: error.message });
         }

@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { ChatApp, type Provider } from "./helpers/chat-fixture/harness";
+import { ChatApp, interactiveProviders } from "./helpers/chat-fixture/harness";
 import { tabTo, modifier } from "./helpers/workspace-app";
 import type { AppState, ConversationState } from "../../src/types";
 import { LocalProviderOwner } from "../../src/providers/local-owner-client";
@@ -185,6 +185,7 @@ const feedbackPrompts = async (id: string) =>
     JSON.stringify(record.message?.params).includes(id),
   );
 test("Detached review delivery leaves the live native turn open on desktop quit", async () => {
+  await shell.startManagedCodex();
   const owner = new LocalProviderOwner(shell.data);
   try {
     await shell.cli(
@@ -528,7 +529,7 @@ test("Review AC3 refreshed rounds preserve outdated private anchors and compare 
   );
 });
 
-for (const provider of ["codex", "kimi"] as Provider[])
+for (const provider of interactiveProviders)
   test(`Review AC4 ${provider} origin-bound submission publishes frozen feedback once with stable identity`, async ({}, info) => {
     if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} review destination`);
@@ -651,8 +652,9 @@ for (const provider of ["codex", "kimi"] as Provider[])
   });
 
 test("Review AC5 busy destinations remain queued and accepted-disconnected feedback never automatically resends", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Review dispatch recovery");
-  const chat = await shell.newChat(workspace, "kimi");
+  const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "[hold] ordinary busy turn");
   await expect
     .poll(async () => (await shell.inspect(chat.id)).status)
@@ -747,7 +749,7 @@ test("Review AC6 CLI wait times out without publishing, reconnects after restart
   ).toBe(2);
 });
 
-for (const provider of ["codex", "kimi"] as Provider[])
+for (const provider of interactiveProviders)
   test(`Review native reconciliation ${provider} uses fresh history, never cached submitted text`, async () => {
     if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create("Native receipt evidence");
@@ -1040,8 +1042,9 @@ test("Review closed panes reopen from Overview and private drafts protect worksp
 });
 
 test("Overview cancels only queued feedback from a closed Git Review and preserves history after restart", async ({}, info) => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Example review workspace");
-  const chat = await shell.newChat(workspace, "kimi");
+  const chat = await shell.newChat(workspace, "codex");
   const folder = shell.folders[0];
   await shell.cli(
     "workspace",
@@ -3784,8 +3787,9 @@ test("Overview remove shortcut dismisses open and tabless reviews without losing
 });
 
 test("Cancel review leaves history and resolves waiters without delivering to a working chat", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Cancel review fixture");
-  const chat = await shell.newChat(workspace, "kimi");
+  const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "[hold] continuing fixture");
   await expect
     .poll(async () => (await shell.inspect(chat.id)).status)

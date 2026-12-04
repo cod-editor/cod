@@ -40,6 +40,7 @@ export interface LocalOwnerCursor {
 export interface LocalOwnerState {
   nativeId: string | null;
   activeTurnId?: string;
+  managedMessaging?: true;
   messengerToolStatus?: ProviderAdapter["messengerToolStatus"];
   selection?: ReturnType<ProviderAdapter["getSelection"]>;
   capabilities: ProviderAdapter["capabilities"];

@@ -1847,7 +1847,6 @@ test("A new chat keeps its provider menu beside a browser during a shell refresh
       "--clearmodifiers",
       "Home",
       "Down",
-      "Down",
     ]);
     await expect.poll(focusedChoice).toBe("Claude Code");
     await execute("xdotool", ["key", "Return"]);

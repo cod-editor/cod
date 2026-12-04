@@ -53,6 +53,7 @@ import { unconfirmedRemoteSend } from "../remote-workspace/protocol";
 import { hostProviderProblem } from "../remote-workspace/view";
 import {
   isProviderId,
+  kimiChatPaused,
   providerIds,
   providerLabels,
   type ProviderId,
@@ -646,6 +647,9 @@ export function createConversationViews({
     feedback.setAttribute("role", "status");
     feedback.textContent =
       sendErrors.get(pane.id) ??
+      (selected === "kimi"
+        ? "Choose Codex or Claude Code to send this draft."
+        : undefined) ??
       providerProblem ??
       draftModels.get(pane.id)?.error ??
       (pendingStarts.has(pane.id)
@@ -667,7 +671,10 @@ export function createConversationViews({
       }
       const currentProvider = draftProviders.get(pane.id) ?? "codex";
       const owner = hostForDraft();
-      const unavailable = owner && hostProviderProblem(owner, currentProvider);
+      const unavailable =
+        currentProvider === "kimi"
+          ? kimiChatPaused
+          : owner && hostProviderProblem(owner, currentProvider);
       if (unavailable) {
         setStatus(unavailable);
         return;
@@ -739,7 +746,10 @@ export function createConversationViews({
       menu(
         provider,
         providerIds.map((id) => {
-          const unavailable = owner && hostProviderProblem(owner, id);
+          const unavailable =
+            id === "kimi"
+              ? kimiChatPaused
+              : owner && hostProviderProblem(owner, id);
           return {
             label: providerLabels[id],
             ...(unavailable && { disabled: true, title: unavailable }),
@@ -2088,6 +2098,9 @@ export function createConversationViews({
       (remote && remoteHost
         ? hostProviderProblem(remoteHost, conversation.provider)
         : undefined) ??
+      (conversation.provider === "kimi" && !conversation.handoffTerminalId
+        ? `${kimiChatPaused} ${remote ? "Use Kimi on the Linux host to continue." : "Use Continue in CLI to send a message."}`
+        : undefined) ??
       (conversation.error
         ? `Provider failed${remote ? ` on "${remoteHost?.alias}"` : ""}: ${conversation.error}`
         : conversation.status === "starting"
@@ -2628,6 +2641,7 @@ export function createConversationViews({
     const host = state.remoteWorkspace;
     const remote = owner && host?.ids.includes(owner);
     const provider = conversation?.provider ?? started?.provider;
+    if (provider === "kimi") return;
     if (remote && host && provider && hostProviderProblem(host, provider))
       return;
     const turn = conversation?.turns?.at(-1);

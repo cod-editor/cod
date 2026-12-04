@@ -80,7 +80,9 @@ export function conversationHandoffReason(
   if (conversation.handoffTerminalId)
     return "Conversation is already handed off";
   if (conversation.queuedMessages?.length)
-    return "Send or cancel queued messages first";
+    return conversation.provider === "kimi"
+      ? "Cancel queued messages before continuing in CLI"
+      : "Send or cancel queued messages first";
   if (
     ["starting", "working", "waiting"].includes(conversation.status) ||
     conversation.pendingPermissions.length

@@ -102,6 +102,16 @@ function readHostProviders(value: unknown): HostProviders {
   return providers;
 }
 
+const startsHostChat = new Set([
+  "conversation.start",
+  "conversation.create",
+  "conversation.send",
+  "conversation.queue-resume",
+  "review.submit",
+  "review.deliver",
+  "workspace-host.artifact-submit",
+]);
+
 export interface HostLink {
   selection: WorkspaceHostSelection;
   state: AppState;
@@ -325,6 +335,7 @@ export async function attachWorkspaceHost(
               update(link, frame);
             } else {
               clearTimeout(timeout);
+              const explicitChatTurns = frame.explicitChatTurns === true;
               link = {
                 selection,
                 state: frame.value,
@@ -333,6 +344,14 @@ export async function attachWorkspaceHost(
                 providers: readHostProviders(frame.providers),
                 close,
                 async invoke(request) {
+                  if (
+                    this.connected &&
+                    !explicitChatTurns &&
+                    startsHostChat.has(request.op)
+                  )
+                    throw new Error(
+                      `Update the Cod workspace host on "${selection.alias}" and reconnect to send new chat messages.`,
+                    );
                   if (
                     canUsePairedDesktop(request) &&
                     (request.op !== "conversation.send" || this.reviewAccess)

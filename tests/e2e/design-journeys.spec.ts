@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { ChatApp } from "./helpers/chat-fixture/harness";
+import { ChatApp, interactiveProviders } from "./helpers/chat-fixture/harness";
 import { modifier, tabTo } from "./helpers/workspace-app";
 import { readFile, access, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -317,8 +317,11 @@ for (const provider of ["codex", "kimi"] as const) {
   test(`${provider} native CLI handoff has one controller and explicit reclaim without inference`, async () => {
     if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} handoff task`);
-    const chat = await shell.newChat(workspace, provider);
-    await shell.send(chat.id, "handoff baseline");
+    const chat =
+      provider === "kimi"
+        ? await shell.reopenRecordedKimi(workspace, ["handoff baseline"])
+        : await shell.newChat(workspace, provider);
+    if (provider === "codex") await shell.send(chat.id, "handoff baseline");
     await expect
       .poll(async () => (await shell.inspect(chat.id)).status)
       .toBe("ready");
@@ -361,7 +364,8 @@ for (const provider of ["codex", "kimi"] as const) {
         .getByRole("region", { name: "Conversation transcript", exact: true }),
     ).toContainText("handoff baseline");
   });
-
+}
+for (const provider of interactiveProviders) {
   test(`${provider} image-only first message: native clipboard preview, restart and provider delivery`, async ({}, info) => {
     if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} image task`);
@@ -629,6 +633,7 @@ test("Opening first material preserves the fresh workspace conversation draft", 
 });
 
 test("First conversation initialization failure restores the same draft beside open material", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Recover initial connection");
   await shell.cli(
     "workspace",
@@ -643,7 +648,7 @@ test("First conversation initialization failure restores the same draft beside o
     .pane(draftId)
     .getByRole("button", { name: "Provider", exact: true })
     .click();
-  await shell.page.getByRole("button", { name: "Kimi", exact: true }).click();
+  await shell.page.getByRole("button", { name: "Codex", exact: true }).click();
   const draftText = "Keep my original request after the connection fails";
   const composer = shell
     .pane(draftId)
@@ -657,7 +662,7 @@ test("First conversation initialization failure restores the same draft beside o
     "--path",
     shell.file,
   );
-  await shell.configure({ kimi: { initializeError: true } });
+  await shell.configureManagedCodex({ initializeError: true });
   await composer.press(`${modifier}+Enter`);
   await expect(
     shell
@@ -712,7 +717,7 @@ test("Workspace status icons match their chats and prioritize actual failures", 
   );
   expect(await color(workspaceRow)).toBe(await color(readyRow));
 
-  const failed = await shell.newChat(workspace, "kimi");
+  const failed = await shell.newChat(workspace, "codex");
   await shell.send(failed.id, "[crash]");
   await expect
     .poll(async () => (await shell.inspect(failed.id)).status)
