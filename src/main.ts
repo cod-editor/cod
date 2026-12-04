@@ -39,6 +39,7 @@ import {
   dialog,
   shell,
   safeStorage,
+  net,
   webContents,
   WebContentsView,
   type WebContents,
@@ -156,7 +157,7 @@ let releaseInstaller: ReleaseInstaller | undefined;
 let restartInstaller: Awaited<ReturnType<typeof macReleaseRestart>>;
 let restartFallback: { version: string; reason: string } | undefined;
 let releaseRestart: ReleaseRestart | undefined;
-let releaseStop: AbortSignal | undefined;
+let releaseStop: AbortController | undefined;
 let releaseWork: Promise<void> | undefined;
 let acknowledgeReleaseStartup: (() => Promise<void>) | undefined;
 function publishReleaseNotice(
@@ -186,7 +187,7 @@ function cancelReleaseRestart() {
 function openReleaseUpdate(): Promise<void> | undefined {
   const update = releaseUpdate;
   const installer = releaseInstaller;
-  const signal = releaseStop;
+  const signal = releaseStop?.signal;
   if (!update || !installer || !signal || releaseRestart) return;
   if (!update.sha256)
     return shell.openExternal(releaseImage(update.version).releaseUrl);
@@ -278,7 +279,7 @@ function startReleaseChecks(): void {
     macReleaseDesktop((file) => shell.openPath(file)),
   );
   releaseInstaller = installer;
-  releaseStop = stop.signal;
+  releaseStop = stop;
   // An operating-system approval can reopen the app without its old command
   // line or environment. Only offer automatic restart for the default profile.
   const defaultProfile =
@@ -303,7 +304,7 @@ function startReleaseChecks(): void {
   };
   pollReleaseUpdates(async () => {
     await trustedInstallation;
-    const update = await checkForReleaseUpdate(current, stop.signal);
+    const update = await checkForReleaseUpdate(current, stop.signal, net.fetch);
     if (
       stop.signal.aborted ||
       releaseWork ||
@@ -1914,6 +1915,7 @@ app.on("before-quit", (event) => {
       }
       const restart = releaseRestart;
       releaseRestart = undefined;
+      releaseStop?.abort();
       commandServer?.close();
       commandServer = null;
       attachingWorkspace?.abort();
