@@ -46,7 +46,7 @@ type SessionRequest = {
   args?: string[];
   workspace: string;
   commandSocket: string;
-  managedMessaging?: "eligible" | "required";
+  managedMessaging?: "required";
 };
 type Method = Required<Pick<ProviderAdapter, Exclude<OwnerMethod, "send">>> & {
   send(
@@ -495,6 +495,9 @@ export class DetachedProviderAdapter implements ProviderAdapter {
   }
   get watchError() {
     return this.watchFailure;
+  }
+  get managedMessaging() {
+    return this.state.managedMessaging === true;
   }
   get messengerToolStatus() {
     return this.state.messengerToolStatus;

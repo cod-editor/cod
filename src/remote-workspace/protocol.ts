@@ -27,6 +27,7 @@ export type WorkspaceHostFrame =
       value: AppState;
       follow?: WorkspaceFollow;
       providers?: HostProviders;
+      explicitChatTurns?: true;
     }
   | { type: "terminal"; value: TerminalUiEvent }
   | ({ type: "browser-presentation"; id: string; workspace: string } & (

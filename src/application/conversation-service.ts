@@ -26,7 +26,7 @@ import {
   type LinkedCodexRollout,
 } from "../providers/codex-rollout";
 import { resolveProviderExecutable } from "../provider-executables";
-import { providerLabels } from "../providers/types";
+import { kimiChatPaused, providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
 import {
   detachedMessengerFixture,
@@ -588,13 +588,27 @@ export class ConversationApplicationService {
     const status = adapter.messengerToolStatus;
     try {
       await adapter.ensureMessengerReady?.();
+      if (
+        this.runtime !== undefined &&
+        adapter.provider !== "kimi" &&
+        adapter.messengerToolStatus !== "ready"
+      )
+        throw new Error(
+          "Cod messaging is unavailable. Your message was not sent.",
+        );
     } finally {
       if (adapter.messengerToolStatus !== status) this.store.notify();
     }
   }
 
+  private assertCanSend(conversation: ConversationState): void {
+    if (this.runtime !== undefined && conversation.provider === "kimi")
+      throw new Error(kimiChatPaused);
+  }
+
   async ensureReady(conversation: ConversationState): Promise<void> {
-    const adapter = await this.ensureController(conversation);
+    this.assertCanSend(conversation);
+    const adapter = await this.ensureController(conversation, true);
     await this.ensureMessengerReady(adapter);
     this.assertCurrent(conversation);
   }
@@ -1294,11 +1308,7 @@ export class ConversationApplicationService {
             commandSocket: defaultSocketPath(),
             ...(this.runtime === "desktop" &&
               conversation.provider === "codex" && {
-                managedMessaging: conversation.turns?.some(
-                  ({ messengerOutput }) => messengerOutput,
-                )
-                  ? "required"
-                  : "eligible",
+                managedMessaging: "required",
               }),
           },
           (event, cursor, at) => {
@@ -1325,19 +1335,12 @@ export class ConversationApplicationService {
     const directClaudeMessenger =
       this.runtime !== undefined && !onEvent && provider === "claude";
     const profilePath = env.CODEX_HOME || path.join(os.homedir(), ".codex");
-    const inspectCodex =
+    const inspectDirectCodex =
       this.runtime !== undefined && !onEvent && provider === "codex"
         ? () =>
             inspectManagedCodexMessaging({
               profilePath: path.resolve(profilePath),
             })
-        : undefined;
-    const inspectDirectCodex =
-      inspectCodex &&
-      (this.runtime === "desktop" ||
-        (await inspectCodex()).managed ||
-        conversation.turns?.some(({ messengerOutput }) => messengerOutput))
-        ? inspectCodex
         : undefined;
     const directMessenger = directClaudeMessenger || !!inspectDirectCodex;
     const checkMessengerCompletion =
@@ -1566,7 +1569,20 @@ export class ConversationApplicationService {
     return { id, paneId: conversation.paneId };
   }
 
-  ensureController(conversation: ConversationState): Promise<ProviderAdapter> {
+  private needsManagedOwner(adapter: ProviderAdapter): boolean {
+    return (
+      this.runtime === "desktop" &&
+      adapter.provider === "codex" &&
+      adapter instanceof DetachedProviderAdapter &&
+      !adapter.managedMessaging &&
+      adapter.messengerToolStatus === undefined
+    );
+  }
+
+  ensureController(
+    conversation: ConversationState,
+    forSend = false,
+  ): Promise<ProviderAdapter> {
     if (
       conversation.provider === "codex" &&
       this.store.data.transferredCodexSessions?.includes(conversation.nativeId)
@@ -1579,39 +1595,48 @@ export class ConversationApplicationService {
         new Error("Resolve the pending move to Linux first"),
       );
     const pending = this.controllerInitializations.get(conversation.id);
-    if (pending) return pending;
-    const loading = this.loadController(conversation).then(async (adapter) => {
-      const selection = conversation.initialSelection;
-      if (selection) {
-        for (const option of ["model", "reasoning"] as const) {
-          const value = selection[option];
-          if (!value || adapter.getSelection()[option] === value) continue;
-          try {
-            await adapter.setOption({ option, value });
-          } catch (error) {
-            if (
-              conversation.provider !== "codex" ||
-              !(error instanceof ProviderOptionError) ||
-              error.code !== "invalid-selection"
-            )
-              throw error;
-            this.assertCurrent(conversation);
-            // Drop rejected overrides before the first send and the options
-            // menu share this controller. An effort only belongs to a valid model.
-            if (conversation.initialSelection === selection) {
-              if (option === "reasoning" && selection.model)
-                conversation.initialSelection = { model: selection.model };
-              else delete conversation.initialSelection;
-              this.store.schedulePersist(true);
+    if (pending)
+      return forSend
+        ? pending.then((adapter) =>
+            this.needsManagedOwner(adapter)
+              ? this.ensureController(conversation, true)
+              : adapter,
+          )
+        : pending;
+    const loading = this.loadController(conversation, undefined, forSend).then(
+      async (adapter) => {
+        const selection = conversation.initialSelection;
+        if (selection) {
+          for (const option of ["model", "reasoning"] as const) {
+            const value = selection[option];
+            if (!value || adapter.getSelection()[option] === value) continue;
+            try {
+              await adapter.setOption({ option, value });
+            } catch (error) {
+              if (
+                conversation.provider !== "codex" ||
+                !(error instanceof ProviderOptionError) ||
+                error.code !== "invalid-selection"
+              )
+                throw error;
+              this.assertCurrent(conversation);
+              // Drop rejected overrides before the first send and the options
+              // menu share this controller. An effort only belongs to a valid model.
+              if (conversation.initialSelection === selection) {
+                if (option === "reasoning" && selection.model)
+                  conversation.initialSelection = { model: selection.model };
+                else delete conversation.initialSelection;
+                this.store.schedulePersist(true);
+              }
+              if (option === "model") break;
             }
-            if (option === "model") break;
+            this.assertCurrent(conversation);
           }
-          this.assertCurrent(conversation);
         }
-      }
-      this.scheduleCodexReceiptReadback(conversation, adapter);
-      return adapter;
-    });
+        this.scheduleCodexReceiptReadback(conversation, adapter);
+        return adapter;
+      },
+    );
     this.controllerInitializations.set(conversation.id, loading);
     void loading
       .finally(() => {
@@ -1686,6 +1711,7 @@ export class ConversationApplicationService {
   async loadController(
     conversation: ConversationState,
     replaceForClaudePermission?: ClaudePermissionChoice,
+    forSend = false,
   ): Promise<ProviderAdapter> {
     if (conversation.handoffTerminalId)
       throw new Error(
@@ -1703,11 +1729,30 @@ export class ConversationApplicationService {
       this.recoverDetachedInitialInput(conversation);
       delete conversation.detachedOwner;
     } else if (existing) {
+      const replaceUnmanaged = forSend && this.needsManagedOwner(existing);
+      if (
+        replaceUnmanaged &&
+        (conversation.status !== "ready" ||
+          conversation.turns?.some(
+            ({ id, finishedAt }) =>
+              id === this.currentTurn(conversation) && !finishedAt,
+          ) ||
+          existing.activeTurnIdentity() ||
+          conversation.pendingPermissions.length ||
+          hasRunningBackground(conversation) ||
+          conversation.queuedMessages?.some(
+            ({ steering, status }) => steering || status === "uncertain",
+          ))
+      )
+        throw new Error(
+          "Finish the current Codex work before connecting Cod messaging. Your message was not sent.",
+        );
       const credentialsChanged =
         conversation.provider === "claude" &&
         !!this.claudeApi &&
         this.claudeRevisions.get(existing) !== this.claudeApi.revision;
       if (
+        !replaceUnmanaged &&
         conversation.status !== "failed" &&
         replaceForClaudePermission === undefined &&
         (!credentialsChanged ||
@@ -2067,6 +2112,7 @@ export class ConversationApplicationService {
     answerReceipt?: (received: boolean) => void,
   ): Promise<{ id: string; status: string; messageId?: string }> {
     const conversation = this.store.conversation(requiredString(request, "id"));
+    this.assertCanSend(conversation);
     this.assertStableClaudePermissions(conversation.id);
     if (conversation.transfer)
       throw new Error("Resolve the pending move to Linux first");
@@ -2168,7 +2214,12 @@ export class ConversationApplicationService {
             ? "A new turn started while saving the image. Your message was not sent."
             : "The selected turn has ended. Your message was not sent.",
         );
-      if (localTurnId && adapter && nativeTurnId) {
+      if (
+        localTurnId &&
+        adapter &&
+        nativeTurnId &&
+        !this.needsManagedOwner(adapter)
+      ) {
         const steered = await this.steerConversation(
           conversation,
           adapter,
@@ -2293,7 +2344,7 @@ export class ConversationApplicationService {
         : undefined;
       const adapter = await this.applyClaudePermissionPreference(
         conversation,
-        await this.ensureController(conversation),
+        await this.ensureController(conversation, true),
         trustedUi && !fromQueue && !questionId,
       );
       await this.ensureMessengerReady(adapter);
@@ -3225,16 +3276,16 @@ export class ConversationApplicationService {
       // Preserve transactions already admitted before this result arrived.
       await this.store.serialize(() => undefined);
       this.assertCurrent(conversation);
-      const adapter = await this.ensureController(conversation);
+      const managedIdleResult =
+        this.runtime !== undefined && !this.activeTurns.has(id);
+      const adapter = await this.ensureController(
+        conversation,
+        managedIdleResult,
+      );
       this.assertCurrent(conversation);
       const result = { name, namespace, output };
       const active = this.activeTurns.has(id);
-      if (
-        this.runtime === "desktop" &&
-        adapter instanceof NativeAdapter &&
-        !active &&
-        !adapter.activeTurnIdentity()
-      ) {
+      if (managedIdleResult && !active && !adapter.activeTurnIdentity()) {
         await this.ensureMessengerReady(adapter);
         this.assertCurrent(conversation);
         if (
@@ -3245,18 +3296,24 @@ export class ConversationApplicationService {
           throw new Error(
             "The conversation changed while preparing the tool result",
           );
-        if (adapter.messengerToolStatus === "ready")
-          return {
-            id,
-            status: "accepted",
-            nativeTurnId: await adapter.sendToolResult(
-              result,
-              false,
-              randomUUID(),
-            ),
-          };
+        if (!(adapter instanceof NativeAdapter))
+          throw new Error(
+            "An idle detached Codex chat cannot receive a tool result yet. The tool result was not sent.",
+          );
+        return {
+          id,
+          status: "accepted",
+          nativeTurnId: await adapter.sendToolResult(
+            result,
+            false,
+            randomUUID(),
+          ),
+        };
       }
-      const nativeTurnId = await adapter.sendToolResult(result, active);
+      const nativeTurnId = await adapter.sendToolResult(
+        result,
+        this.runtime !== undefined || active,
+      );
       return { id, status: "accepted", nativeTurnId };
     } finally {
       const remaining = this.pendingToolResults.get(id)! - 1;

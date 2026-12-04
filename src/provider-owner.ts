@@ -122,6 +122,7 @@ class OwnedChat {
     return {
       nativeId: this.adapter.nativeId,
       activeTurnId: this.adapter.activeTurnIdentity(),
+      ...(this.managedMessaging && { managedMessaging: true }),
       messengerToolStatus: this.adapter.messengerToolStatus,
       selection,
       capabilities: this.adapter.capabilities,
@@ -383,9 +384,7 @@ async function main() {
           });
         const managedMessaging =
           request.provider === "codex" &&
-          (request.managedMessaging === "required" ||
-            (request.managedMessaging === "eligible" &&
-              (await inspectStop()).managed));
+          request.managedMessaging === "required";
         if (
           request.provider === "codex" &&
           (managedMessaging || environment[detachedMessengerFixture] === "1")
