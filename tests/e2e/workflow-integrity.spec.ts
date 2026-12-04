@@ -852,7 +852,7 @@ test("Fresh workspace opens an empty right pane without duplicating its existing
   }
 });
 
-test("Explicit agent messages stay visible between collapsed tool groups while working and after completion", async ({}, info) => {
+test("Explicit agent messages stay visible while calls move from current work to history", async ({}, info) => {
   const app = new ChatApp();
   const instruction = "Choose Keep Open to continue.";
   const nativeInstruction = "Read the provider-only scope note.";
@@ -885,6 +885,39 @@ test("Explicit agent messages stay visible between collapsed tool groups while w
       path: info.outputPath("working-in-turn-activity.png"),
     });
     const groups = transcript.locator(":scope > details.turn-activity");
+    await expect(groups).toHaveCount(0);
+    const command = workRow.getByRole("button", { name: "echo", exact: true });
+    await expect(progressText).toBeVisible();
+    await expect(
+      transcript
+        .locator(":scope > .assistant")
+        .filter({ hasText: instruction }),
+    ).toHaveCount(1);
+    await expect(working).toHaveCount(1);
+    expect(await working.evaluate((node) => !!node.closest("summary"))).toBe(
+      false,
+    );
+    await command.press("Enter");
+    const calls = workRow.getByRole("list", { name: "Current calls" });
+    await expect(calls.locator("li")).toHaveText([
+      "echo invented-tool",
+      "echo invented-extra-0",
+      "echo invented-extra-1",
+      "echo invented-extra-2",
+    ]);
+    await expect(command).toBeFocused();
+    await expect(progressText).toBeVisible();
+    await expect(workRow.locator(".chat-work-clock")).toHaveText(/[1-9]\d*s/);
+    await app.page.keyboard.press("Escape");
+    await expect(calls).toHaveCount(0);
+    await expect(command).toBeFocused();
+    await expect(transcript.locator(":scope > .tool-activity")).toHaveCount(0);
+    await expect(
+      app.page.locator(".chat-body > .conversation-status"),
+    ).toBeHidden();
+    const liveState = await app.cli<AppState>("state");
+    const conversationId = liveState.conversations[0].id;
+    await expect(working).toHaveCount(0);
     await expect(groups).toHaveCount(2);
     const earlier = groups
       .filter({ has: app.page.locator('summary[title="echo invented-tool"]') })
@@ -894,12 +927,6 @@ test("Explicit agent messages stay visible between collapsed tool groups while w
         has: app.page.locator('summary[title="echo invented-extra-0"]'),
       })
       .first();
-    await expect(progressText).toBeVisible();
-    await expect(
-      transcript.locator(":scope > .assistant").filter({
-        hasText: instruction,
-      }),
-    ).toHaveCount(1);
     const order = await progressText.evaluate((text) => {
       const row = text.closest(".chat-message")!;
       return [...row.parentElement!.children].indexOf(row);
@@ -917,26 +944,6 @@ test("Explicit agent messages stay visible between collapsed tool groups while w
         [...row.parentElement!.children].indexOf(row),
       ),
     ).toBeGreaterThan(order);
-    await expect(working).toHaveCount(1);
-    expect(await working.evaluate((node) => !!node.closest("summary"))).toBe(
-      false,
-    );
-    const currentSummary = current.locator(":scope > summary");
-    await currentSummary.press("Enter");
-    await expect(current).toHaveAttribute("open", "");
-    await expect(currentSummary).toBeFocused();
-    await expect(progressText).toBeVisible();
-    await expect(workRow.locator(".chat-work-clock")).toHaveText(/[1-9]\d*s/);
-    await currentSummary.press("Enter");
-    await expect(current).not.toHaveAttribute("open", "");
-    await expect(transcript.locator(":scope > .tool-activity")).toHaveCount(0);
-    await expect(
-      app.page.locator(".chat-body > .conversation-status"),
-    ).toBeHidden();
-    const liveState = await app.cli<AppState>("state");
-    const conversationId = liveState.conversations[0].id;
-    await expect(working).toHaveCount(0);
-    await expect(current.locator(":scope > summary")).toHaveText("Calls 3");
     await expect(transcript.getByText(reply, { exact: true })).toBeVisible();
     await expect(current).not.toHaveAttribute("open", "");
     await expect(progressText).toBeVisible();
@@ -1059,13 +1066,26 @@ test("Explicit agent messages stay visible between collapsed tool groups while w
     await expect
       .poll(async () => (await app.inspect(conversationId)).status)
       .toBe("working");
-    const runningTurn = app.page.locator("details.turn-activity").last();
+    const running = (
+      await app.cli<import("../../src/types").ConversationState>(
+        "conversation",
+        "inspect",
+        "--id",
+        conversationId,
+      )
+    ).turns!.at(-1)!;
+    const runningTool = transcript
+      .locator(`.tool-activity[data-turn-id="${running.id}"]`)
+      .filter({ has: app.page.locator('summary[title="echo invented-tool"]') });
+    const runningTurn = runningTool.locator(
+      "xpath=ancestor::details[contains(@class, 'turn-activity')][1]",
+    );
     const currentCommand = workRow.getByRole("button", {
       name: "echo",
       exact: true,
     });
     await expect(currentCommand).toBeVisible();
-    await expect(runningTurn.locator(".tool-activity").first()).toBeHidden();
+    await expect(runningTool).toHaveCount(0);
     await app.page.screenshot({
       path: info.outputPath("live-current-action.png"),
     });

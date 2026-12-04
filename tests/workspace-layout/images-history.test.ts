@@ -74,6 +74,7 @@ test("Codex replay preserves known timing identity and native phases without inv
     order: 2,
     turnId: "local-turn",
     phase: "final",
+    postedAt: "2026-01-01T00:00:01.700Z",
   });
   const staged = emptyHistory();
   stageCodexSnapshot(
@@ -93,6 +94,7 @@ test("Codex replay preserves known timing identity and native phases without inv
               type: "agentMessage",
               phase: "commentary",
               text: "Checking",
+              startedAtMs: Date.parse("2026-01-01T00:00:00.500Z"),
             },
             {
               id: "final-item",
@@ -114,6 +116,9 @@ test("Codex replay preserves known timing identity and native phases without inv
   commitHistory(conversation, staged);
   assert.equal(conversation.messages[1]!.phase, "commentary");
   assert.equal(conversation.messages[2]!.phase, "final");
+  assert.equal(conversation.messages[1]!.postedAt, "2026-01-01T00:00:00.500Z");
+  assert.equal(conversation.messages[2]!.postedAt, "2026-01-01T00:00:01.700Z");
+  assert.equal(conversation.messages[3]!.postedAt, undefined);
   assert.equal(conversation.messages[0]!.turnId, "local-turn");
   assert.equal(conversation.turns[0]!.durationMs, 700);
   assert.equal(

@@ -180,6 +180,8 @@ export interface ConversationMessage {
   images?: import("./providers/types").ImageAttachment[];
   id: string;
   nativeMessageId?: string;
+  /** First observed assistant output, or the provider's recorded message time. */
+  postedAt?: string;
   role: "user" | "assistant" | "system";
   text: string;
   order: number;
