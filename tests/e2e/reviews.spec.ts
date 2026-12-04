@@ -185,6 +185,7 @@ const feedbackPrompts = async (id: string) =>
     JSON.stringify(record.message?.params).includes(id),
   );
 test("Detached review delivery leaves the live native turn open on desktop quit", async () => {
+  await shell.startManagedCodex();
   const owner = new LocalProviderOwner(shell.data);
   try {
     await shell.cli(

@@ -5648,31 +5648,13 @@ test("Send after image acknowledgment respects a changed tool permission request
 
 for (const detached of [false, true]) {
   test(`Chat Codex large pasted images survive native echoes in ${detached ? "detached" : "direct"} chat`, async () => {
+    const options = {
+      echoUserInput: true,
+      ...(detached ? { steeringReply: true, finishSteeringReply: true } : {}),
+    };
+    await shell.startManagedCodex(options);
     const configure = (completeMessengerAfterSteer = false) =>
-      shell.configure({
-        codex: {
-          echoUserInput: true,
-          ...(detached
-            ? { steeringReply: true, finishSteeringReply: true }
-            : {
-                managedMessengerTrust: "trusted",
-                completeMessengerAfterSteer,
-              }),
-        },
-      });
-    if (detached) await configure();
-    else {
-      await shell.stop();
-      const profile = path.join(
-        shell.temporary,
-        "invented-image-paste-profile",
-      );
-      await mkdir(profile);
-      shell.environment.CODEX_HOME = profile;
-      await configure();
-      await shell.start();
-      await shell.installManagedCodex(profile);
-    }
+      shell.configureManagedCodex({ ...options, completeMessengerAfterSteer });
     const owner = new LocalProviderOwner(shell.data);
     try {
       if (detached)
@@ -5712,9 +5694,8 @@ for (const detached of [false, true]) {
         ? "First image [hold]"
         : "[messenger-final-then-steer] First image";
       await paste(firstPrompt);
-      await expect(transcript(chat)).toContainText(
-        detached ? "STREAM First image" : "Initial result",
-      );
+      if (detached) await expectHiddenNativeReply(chat, "STREAM First image");
+      else await expect(transcript(chat)).toContainText("Initial result");
       await paste("Live image");
       if (!detached) {
         await expect
@@ -5727,11 +5708,15 @@ for (const detached of [false, true]) {
           .toBe(2);
         await configure(true);
       }
-      await expect(transcript(chat)).toContainText(
-        detached
-          ? "Export verified. The file is ready."
-          : "Result covering the follow-up",
-      );
+      if (detached)
+        await expectHiddenNativeReply(
+          chat,
+          "Export verified. The file is ready.",
+        );
+      else
+        await expect(transcript(chat)).toContainText(
+          "Result covering the follow-up",
+        );
       await expect.poll(() => status(chat.id)).toBe("ready");
       const saved = await inspectQueuedChat(chat.id);
       expect(saved.turns).toHaveLength(1);
@@ -5767,7 +5752,8 @@ for (const detached of [false, true]) {
         await shell.send(chat.id, "[crash] in the same detached chat");
         await expect.poll(() => status(chat.id)).toBe("failed");
         await shell.send(chat.id, "Explicit recovery after failure");
-        await expect(transcript(chat)).toContainText(
+        await expectHiddenNativeReply(
+          chat,
           "DONE Explicit recovery after failure",
         );
         await expect.poll(() => status(chat.id)).toBe("ready");
@@ -5799,7 +5785,7 @@ for (const detached of [false, true]) {
     const retryFinal = detached
       ? "DONE Saved retry draft"
       : "Invented result after recovering the saved image";
-    if (detached) await shell.configure({ codex: historyOptions });
+    if (detached) await shell.startManagedCodex(historyOptions);
     else
       await shell.startManagedCodex({
         ...historyOptions,
@@ -5868,7 +5854,8 @@ for (const detached of [false, true]) {
       expect(await shell.prompts()).toHaveLength(2);
 
       await composer().press(`${modifier}+Enter`);
-      await expect(transcript(chat)).toContainText(retryFinal);
+      if (detached) await expectHiddenNativeReply(chat, retryFinal);
+      else await expect(transcript(chat)).toContainText(retryFinal);
       await expect(composer()).toHaveValue("");
       await expect.poll(() => status(chat.id)).toBe("ready");
       const resumed = await inspectQueuedChat(chat.id);
