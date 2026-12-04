@@ -2877,6 +2877,32 @@ test("Claude Messenger work row keeps Bash arguments in Calls", async ({}, info)
     await writeFile(path.join(app.folders[0], "invented-finish"), "");
     await expect.poll(async () => (await chat())?.status).toBe("ready");
     await expect(row).toHaveCount(0);
+    const transcript = () => app.page.locator(".transcript");
+    await expect(
+      transcript().locator(".tool-activity, .turn-activity"),
+    ).toHaveCount(0);
+    const saved = await chat();
+    expect(saved?.tools).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          details: expect.objectContaining({
+            kind: "Bash",
+            input: expect.objectContaining({ command }),
+          }),
+        }),
+      ]),
+    );
+    await app.stop();
+    await app.start();
+    await app.cli("conversation", "show", "--id", saved!.id);
+    await expect.poll(async () => (await chat())?.status).toBe("ready");
+    await expect(transcript().getByText(prompt, { exact: true })).toBeVisible();
+    await expect(
+      transcript().locator(".tool-activity, .turn-activity"),
+    ).toHaveCount(0);
+    await app.page.screenshot({
+      path: info.outputPath("claude-reopened-without-call-disclosure.png"),
+    });
   } finally {
     try {
       await app.cleanup();

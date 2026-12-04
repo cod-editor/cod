@@ -2768,13 +2768,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   await expect(reportTool()).toHaveCount(0);
   const work = pane().getByRole("status", { name: "Turn activity" });
   await expect(work).toHaveText("Working");
-  const calls = pane().getByRole("button", { name: "Calls 1", exact: true });
-  await calls.press("Enter");
-  await expect(
-    pane().getByRole("list", { name: "Current calls" }),
-  ).toContainText(/mcp tool call/i);
-  await shell.page.keyboard.press("Escape");
-  await expect(calls).toBeFocused();
+  await expect(pane().locator(".chat-work-calls-trigger")).toHaveCount(0);
   await expect(
     pane().getByRole("button", { name: "Stop", exact: true }),
   ).toBeVisible();
@@ -2824,9 +2818,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   ).toBeVisible();
   await pane().getByRole("button", { name: "Deny", exact: true }).click();
   await expect.poll(() => status(chat.id)).toBe("ready");
-  await expect(transcript(chat).locator(".tool-activity")).toContainText(
-    "Run echo",
-  );
+  await expect(transcript(chat).locator(".tool-activity")).toHaveCount(0);
   await shell.send(chat.id, rejectedPrompt);
   await expect.poll(() => status(chat.id)).toBe("ready");
   await expect(reportTool()).toContainText(/mcp tool call · failed/i);
@@ -3023,26 +3015,24 @@ test("The plugin closes only its target Review, preserves comments and leaves ch
   await shell.cli("conversation", "interrupt", "--id", chat.id);
 });
 
-test("Routine collaboration stays in ordered activity details through completion and reopen", async ({}, info) => {
+test("Routine collaboration stays in Work while failures remain readable through reopen", async ({}, info) => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Invented collaboration workspace");
   const chat = await shell.newChat(workspace, "codex");
   const pane = () => shell.pane(chat.paneId);
   const activity = () => transcript(chat).locator("details.turn-activity");
-  const summary = () => activity().locator(":scope > summary");
-  const calls = () => activity().locator(":scope > .tool-activity > summary");
-  const call = (name: string) =>
-    activity()
-      .locator(":scope > .tool-activity")
+  const failed = () =>
+    transcript(chat)
+      .locator(".tool-activity")
       .filter({
-        has: shell.page.getByText(name, { exact: true }),
+        has: shell.page.getByText("sendInput · failed", { exact: true }),
       });
 
   await shell.send(chat.id, "[collab-details] Coordinate invented work");
   await expect.poll(() => status(chat.id)).toBe("working");
   const work = () => pane().getByRole("list", { name: "Current calls" });
-  await expect(summary()).toHaveCount(0);
-  await pane().getByRole("button", { name: "Calls 2", exact: true }).click();
+  await expect(activity()).toHaveCount(0);
+  await pane().getByRole("button", { name: "sendInput", exact: true }).click();
   await expect(work().locator("li")).toHaveText(["spawnAgent", "sendInput"]);
   await shell.page.keyboard.press("Escape");
   await expect(
@@ -3054,27 +3044,16 @@ test("Routine collaboration stays in ordered activity details through completion
   });
 
   await shell.configureManagedCodex({ showMixedCollaboration: true });
-  await expect(summary()).toHaveCount(0);
-  const failed = transcript(chat)
-    .locator(".tool-activity")
-    .filter({
-      has: shell.page.getByText("sendInput · failed", { exact: true }),
-    });
-  await pane().getByRole("button", { name: "Calls 3", exact: true }).click();
-  await expect(work().locator("li")).toHaveText([
-    "spawnAgent",
-    "echo invented ordinary tool",
-    "wait",
-  ]);
-  await shell.page.keyboard.press("Escape");
-  await failed.locator("summary").click();
-  await expect(failed.locator("pre")).toContainText(
+  await expect(activity()).toHaveCount(0);
+  await expect(pane().locator(".chat-work-calls-trigger")).toHaveCount(0);
+  await failed().locator("summary").click();
+  await expect(failed().locator("pre")).toContainText(
     "Invented agent call rejected",
   );
   await pane().screenshot({
     path: info.outputPath("active-collaboration-expanded.png"),
   });
-  await failed.locator("summary").click();
+  await failed().locator("summary").click();
 
   await shell.configureManagedCodex({
     showMixedCollaboration: true,
@@ -3085,26 +3064,27 @@ test("Routine collaboration stays in ordered activity details through completion
   await expect(
     transcript(chat).getByText("Invented final reply"),
   ).toBeVisible();
-  await expect(summary()).not.toContainText(/spawnAgent|sendInput|wait/);
-  await expect(calls().first()).toBeHidden();
+  await expect(activity()).toHaveCount(0);
+  await expect(failed()).toBeVisible();
+  const original = (await inspectQueuedChat(chat.id)).tools;
+  expect(original).toHaveLength(4);
   await shell.stop();
   await shell.start();
   await shell.cli("conversation", "show", "--id", chat.id);
   await expect(
     transcript(chat).getByText("Invented final reply"),
   ).toBeVisible();
-  await expect(calls()).toHaveText([
-    "spawnAgent",
-    "sendInput · failed",
-    "Run echo",
-    "wait",
-  ]);
-  await expect(calls().first()).toBeHidden();
-  await summary().click();
-  await call("sendInput · failed").locator("summary").click();
-  await expect(call("sendInput · failed").locator("pre")).toContainText(
+  await expect(activity()).toHaveCount(0);
+  await expect(transcript(chat).locator(".tool-activity")).toHaveCount(1);
+  await failed().locator("summary").click();
+  await expect(failed().locator("pre")).toContainText(
     "Invented agent call rejected",
   );
+  expect(
+    (await inspectQueuedChat(chat.id)).tools.map(({ id }) =>
+      id.split("/").at(-1),
+    ),
+  ).toEqual(original.map(({ id }) => id.split("/").at(-1)));
 });
 
 test("Markdown file links resolve encoded Unicode without changing literal paths", async ({}, info) => {
@@ -3404,7 +3384,7 @@ test("Assistant visualization links open sandboxed HTML beside the chat", async 
   ).toHaveValue(/interactive%20card\.html$/);
 });
 
-test("Collapsed tool history does not materialize output until expanded", async () => {
+test("Codex retains large routine tool history without materializing transcript tools", async () => {
   await shell.configure({ codex: { reasoningOptions: true } });
   const workspace = await shell.create("Long tool history");
   const chat = await shell.newChat(workspace, "codex");
@@ -3446,18 +3426,15 @@ test("Collapsed tool history does not materialize output until expanded", async 
     )
     .toBe(400);
   const pane = shell.pane(chat.paneId);
-  await expect(pane.locator(".tool-activity")).toHaveCount(60);
-  await expect(pane.locator(".tool-activity pre")).toHaveCount(0);
+  await expect(pane.locator(".tool-activity, .turn-activity")).toHaveCount(0);
   await transcript(chat).press("Home");
-  await expect(pane.locator(".tool-activity")).toHaveCount(120);
-  await expect(pane.locator(".tool-activity pre")).toHaveCount(0);
-  await expandActivity(pane);
-  const tool = pane.locator(".tool-activity").first();
-  await tool.locator("summary").click();
-  await expect(tool.locator("pre")).toContainText("invented-output");
-  await expect(pane.locator(".tool-activity pre")).toHaveCount(1);
-  await tool.locator("summary").click();
-  await expect(pane.locator(".tool-activity pre")).toHaveCount(0);
+  await expect(pane.locator(".tool-activity, .turn-activity")).toHaveCount(0);
+  const stored = await inspectQueuedChat(chat.id);
+  expect(stored.tools).toHaveLength(400);
+  expect(stored.tools[0].details).toMatchObject({
+    command: "echo invented",
+    aggregatedOutput: "invented-output ".repeat(100),
+  });
 });
 
 test("Failed opening cannot leave stale composer handlers when a pane is reused", async () => {
@@ -3598,9 +3575,11 @@ for (const provider of ["codex", "kimi"] as Provider[]) {
     else await expect(transcript(chat)).toContainText("DONE unique-ui-turn");
     await expect(transcript(chat)).not.toContainText("FOREIGN_OUTPUT");
     expect((await shell.inspect(chat.id)).tools.length).toBeGreaterThan(0);
-    await expandActivity(pane);
-    await pane.locator(".tool-activity").first().locator("summary").click();
-    await expect(pane.getByText(/invented-tool/).first()).toBeVisible();
+    if (provider === "kimi") {
+      await expandActivity(pane);
+      await pane.locator(".tool-activity").first().locator("summary").click();
+      await expect(pane.getByText(/invented-tool/).first()).toBeVisible();
+    } else await expect(pane.locator(".tool-activity")).toHaveCount(0);
   });
 }
 
@@ -4978,18 +4957,18 @@ for (const provider of ["codex", "kimi"] as Provider[]) {
     expect(restored.tools.length).toBeGreaterThanOrEqual(2);
     await expect(transcript(attached)).toContainText(prompt);
     await expect(transcript(attached)).toContainText(`DONE ${prompt}`);
-    await expandActivity(shell.pane(attached.paneId));
-    const historyTool = shell
-      .pane(attached.paneId)
-      .locator(".tool-activity")
-      .first();
-    if (await historyTool.count()) await historyTool.locator("summary").click();
-    await expect(
-      shell
-        .pane(attached.paneId)
-        .getByText(/invented-tool/)
-        .first(),
-    ).toBeVisible();
+    const attachedPane = shell.pane(attached.paneId);
+    if (provider === "kimi") {
+      await expandActivity(attachedPane);
+      await attachedPane
+        .locator(".tool-activity")
+        .first()
+        .locator("summary")
+        .click();
+      await expect(
+        attachedPane.getByText(/invented-tool/).first(),
+      ).toBeVisible();
+    } else await expect(attachedPane.locator(".tool-activity")).toHaveCount(0);
     expect(await shell.prompts()).toEqual(sentBefore);
   });
 }
@@ -5169,9 +5148,6 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
   expect(
     live.messages.filter((message) => message.role === "assistant"),
   ).toHaveLength(2);
-  await expandActivity(shell.pane(chat.paneId));
-  const liveTool = shell.pane(chat.paneId).locator(".tool-activity").first();
-  if (await liveTool.count()) await liveTool.locator("summary").click();
   const ordered = await shell.cli<ConversationState>(
     "conversation",
     "inspect",
@@ -5184,8 +5160,12 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
   expect(ordered.tools[0].order).toBeLessThan(
     ordered.messages.find((m) => m.text.includes(`DONE ${original}`))!.order,
   );
-  await expect(transcript(chat).locator(".turn-activity")).toHaveCount(1);
-  await expect(liveTool).toContainText("invented-tool");
+  await expect(
+    transcript(chat).locator(".tool-activity, .turn-activity"),
+  ).toHaveCount(0);
+  expect(ordered.tools[0].details).toMatchObject({
+    command: "echo invented-tool",
+  });
   await shell.stop();
   await shell.configureManagedCodex({ pagedHistory: true, historyPageSize: 1 });
   await shell.start();
@@ -5197,7 +5177,9 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
     .map((message) => message.text)
     .join("\n");
   expect(assistant.split(`DONE ${original}`).length - 1).toBe(1);
-  await expandActivity(shell.pane(chat.paneId));
+  await expect(
+    transcript(chat).locator(".tool-activity, .turn-activity"),
+  ).toHaveCount(0);
   const rendered = await transcript(chat).innerText();
   expect(rendered).not.toContain(`DONE ${original}`);
   expect(rendered.indexOf(original)).toBeLessThan(
@@ -5435,11 +5417,16 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
       (record) => record.message?.method === "thread/items/read",
     ),
   ).toHaveLength(0);
-  await expandActivity(pane);
-  await pane.locator(".tool-activity > summary").click();
-  await expect(pane.locator(".tool-activity pre")).toContainText(
-    "Earlier output loaded on expansion",
+  await expect(pane.locator(".tool-activity")).toHaveCount(0);
+  const [{ id: toolId }] = (await inspectQueuedChat(chat.id)).tools;
+  await shell.page.evaluate(
+    ({ id, toolId }) =>
+      window.cod.invoke({ op: "conversation.history-output", id, toolId }),
+    { id: chat.id, toolId },
   );
+  expect((await inspectQueuedChat(chat.id)).tools[0].details).toMatchObject({
+    aggregatedOutput: "Earlier output loaded on expansion",
+  });
   await view.press("Home");
   await expect(pane.locator(".history-feedback")).toHaveCount(0);
   expect(
@@ -6603,7 +6590,8 @@ test("A recovered detached Codex shows its actual assistant time and one current
         .filter({
           hasText: `STREAM ${prompt}`,
         });
-    const calls = () => transcript(chat).locator(".turn-activity");
+    const calls = () =>
+      transcript(chat).locator(".tool-activity, .turn-activity");
     const inspect = () =>
       shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
     const firstAt = Date.now();
@@ -6656,7 +6644,17 @@ test("A recovered detached Codex shows its actual assistant time and one current
     await expect(activeCommand()).toBeFocused();
     await pane().getByRole("button", { name: "Stop", exact: true }).click();
     await expect.poll(() => status(chat.id)).toBe("ready");
-    await expect(calls()).toHaveCount(1);
+    await expect(calls()).toHaveCount(0);
+    await expect(transcript(chat)).toContainText("Turn interrupted.");
+    expect((await inspect()).tools).toHaveLength(1);
+    await shell.stop();
+    await shell.start();
+    await shell.cli("conversation", "show", "--id", chat.id);
+    await expect(calls()).toHaveCount(0);
+    await expect(assistant().locator("time")).toHaveAttribute(
+      "datetime",
+      message!.postedAt!,
+    );
 
     await shell.configure({
       codex: { latencyChunks: 4, pauseLatencyAfter: 0 },
@@ -6668,9 +6666,9 @@ test("A recovered detached Codex shows its actual assistant time and one current
     await shell.page.screenshot({
       path: info.outputPath("detached-chat-thinking.png"),
     });
-    await expect(
-      work().getByRole("button", { name: "Calls", exact: true }),
-    ).toHaveCount(0);
+    await expect(work().locator(".chat-work-calls-trigger")).toHaveCount(0);
+    await expect(calls()).toHaveCount(0);
+    await expect(transcript(chat)).toContainText("Turn interrupted.");
     await expect(input()).toHaveValue(draft);
     await pane().getByRole("button", { name: "Stop", exact: true }).click();
     await expect.poll(() => status(chat.id)).toBe("ready");
@@ -7993,12 +7991,21 @@ test("Codex tool result CLI targets an idle chat, preserves its draft and restor
   await expect(composer()).toHaveValue("Keep this draft");
   await expect(transcript(chat)).toContainText(final);
   await expect(transcript(chat)).not.toContainText("Tool result received.");
-  await expect(item()).toHaveCount(1);
-  await expect(item()).toHaveAttribute("data-tool-phase", "completed");
-  await expandActivity(pane());
-  await item().locator(":scope > summary").click();
-  await expect(item().locator("pre")).toHaveText(output);
+  await expect(item()).toHaveCount(0);
   const saved = await inspectQueuedChat(chat.id);
+  expect(saved.tools).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        phase: "completed",
+        details: expect.objectContaining({
+          type: "functionCallOutput",
+          namespace: "fixture",
+          name: "file_check",
+          output,
+        }),
+      }),
+    ]),
+  );
   expect(saved.messages.map((message) => message.role)).toEqual(["assistant"]);
   const turn = saved.turns?.at(-1);
   expect(turn?.messengerCompletion).toEqual({
@@ -8021,12 +8028,16 @@ test("Codex tool result CLI targets an idle chat, preserves its draft and restor
   await shell.stop();
   await shell.start();
   await shell.cli("conversation", "show", "--id", chat.id);
-  await expect(item()).toHaveCount(1);
-  await expect(item()).toHaveAttribute(
-    "data-tool-id",
-    `codex/${chat.nativeId}/turn-1/result-turn-1-0`,
+  await expect(item()).toHaveCount(0);
+  expect((await inspectQueuedChat(chat.id)).tools).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: `codex/${chat.nativeId}/turn-1/result-turn-1-0`,
+        phase: "completed",
+        details: expect.objectContaining({ output }),
+      }),
+    ]),
   );
-  await expect(item()).toHaveAttribute("data-tool-phase", "completed");
   await expect(composer()).toHaveValue("Keep this draft");
   await expect(transcript(chat)).toContainText(final);
   expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
