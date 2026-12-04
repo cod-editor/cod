@@ -1785,7 +1785,12 @@ test("Install and restart uses its own title bar action and keeps an explicit in
     });
     await expect(fallback).toBeFocused();
     const status = app.page.locator("#status");
-    await expect(status).toHaveText("Applications is not writable.");
+    await expect(status).toHaveText(
+      "Quit Cod first. Applications is not writable.",
+    );
+    await expect(
+      app.page.getByRole("button", { name: "Overview" }),
+    ).toBeVisible();
     await expect(fallback).toHaveAttribute(
       "title",
       /Applications is not writable\.\nQuit Cod before replacing it\./,
@@ -1799,7 +1804,9 @@ test("Install and restart uses its own title bar action and keeps an explicit in
       path: info.outputPath("release-install-fallback.png"),
     });
     await fallback.press("Enter");
-    await expect(app.page.locator("#status")).toHaveText("Quit Cod first.");
+    await expect(status).toHaveText(
+      "Quit Cod first. Applications is not writable.",
+    );
   } finally {
     await app.cleanup();
   }
