@@ -229,12 +229,12 @@ try {
   const backup = path.join(applications, stagedNames[0], "Cod.app");
   assert.equal(await appVersion(backup), "1.0.0");
   await run("/usr/bin/codesign", ["--verify", "--strict", installed]);
-  await run("/usr/bin/xattr", ["-p", "com.apple.quarantine", installed]);
-  await run("/usr/bin/xattr", [
-    "-p",
-    "com.apple.quarantine",
-    binary(installed),
-  ]);
+  await assert.rejects(
+    run("/usr/bin/xattr", ["-p", "com.apple.quarantine", installed]),
+  );
+  await assert.rejects(
+    run("/usr/bin/xattr", ["-p", "com.apple.quarantine", binary(installed)]),
+  );
   assert.equal(JSON.parse(await readFile(receipt, "utf8")).version, "2.0.0");
   await assert.rejects(run(helper, ["complete", storage, installed, "1.0.0"]));
   assert.equal(await appVersion(backup), "1.0.0");

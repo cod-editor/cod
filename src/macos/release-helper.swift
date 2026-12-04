@@ -187,6 +187,18 @@ private func stageApp(image: URL, installed: URL, version: String) throws -> Ins
         }
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedApp.path],
                 failure: "The staged copy of Cod failed signature verification.")
+        // The downloaded image is quarantined before it is mounted, and the
+        // candidate is verified above before it can replace the installed app.
+        // Do not carry that quarantine onto the installed bundle: an ad-hoc
+        // signed Cod build is otherwise launched through App Translocation,
+        // changing its executable path and invalidating Keychain and managed
+        // agent-hook identities on every launch.
+        try run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", stagedApp.path],
+                failure: "Could not make the verified Cod update launch from Applications.")
+        guard !hasQuarantine(stagedApp),
+              !hasQuarantine(stagedApp.appendingPathComponent("Contents/MacOS/Cod")) else {
+            throw UpdateError("The verified Cod update remained quarantined.")
+        }
         let candidate = try FileIdentity(stagedApp)
         guard previous.device == candidate.device else {
             throw UpdateError("The update could not be staged on the installed app’s volume.")
