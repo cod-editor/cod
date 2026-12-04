@@ -14,9 +14,18 @@ import {
 import os from "node:os";
 import path from "node:path";
 import {
+  packageDirectoryName,
   publishPackage,
   pruneOlderPackages,
 } from "../../scripts/release-retention.mjs";
+
+test("generated macOS package directories are hidden from Spotlight", () => {
+  assert.equal(
+    packageDirectoryName("darwin", "arm64", 200),
+    "cod-darwin-arm64-200.noindex",
+  );
+  assert.equal(packageDirectoryName("linux", "x64", 200), "cod-linux-x64-200");
+});
 
 test("successful publication prunes only older generated packages of the same target", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "cod-retention-"));
@@ -39,7 +48,7 @@ test("successful publication prunes only older generated packages of the same ta
     await mkdir(output);
     await publishPackage(
       output,
-      path.join(root, "cod-darwin-arm64-200"),
+      path.join(root, "cod-darwin-arm64-200.noindex"),
       async (staged) => {
         assert.ok((await readdir(root)).includes("cod-darwin-arm64-100"));
         await writeFile(path.join(staged, "signed"), "yes");
@@ -53,7 +62,7 @@ test("successful publication prunes only older generated packages of the same ta
         ".cod-stage-current",
         "notes.txt",
         "cod-darwin-arm64-99",
-        "cod-darwin-arm64-200",
+        "cod-darwin-arm64-200.noindex",
       ].sort(),
     );
     await assert.rejects(pruneOlderPackages(path.join(root, "missing")));
@@ -75,7 +84,7 @@ test("failed signing leaves the previous package and unrelated staging intact", 
     await assert.rejects(
       publishPackage(
         path.join(root, ".cod-stage-current"),
-        path.join(root, "cod-darwin-arm64-200"),
+        path.join(root, "cod-darwin-arm64-200.noindex"),
         async () => {
           throw new Error("signing failed");
         },
@@ -86,7 +95,7 @@ test("failed signing leaves the previous package and unrelated staging intact", 
     await assert.rejects(
       publishPackage(
         path.join(root, "missing-output"),
-        path.join(root, "cod-darwin-arm64-200"),
+        path.join(root, "cod-darwin-arm64-200.noindex"),
       ),
     );
     assert.deepEqual(await readdir(root), before);
@@ -99,7 +108,7 @@ test("running packages survive pruning until exit and unknown detection preserve
   const root = await mkdtemp(path.join(os.tmpdir(), "cod-retention-running-"));
   try {
     const old = path.join(root, "cod-darwin-arm64-100");
-    const latest = path.join(root, "cod-darwin-arm64-200");
+    const latest = path.join(root, "cod-darwin-arm64-200.noindex");
     await mkdir(old);
     await mkdir(latest);
     const executable = path.join(old, "Cod.app/Contents/MacOS/Cod");
@@ -134,7 +143,7 @@ test(
     let child;
     try {
       const old = path.join(root, "cod-darwin-arm64-100");
-      const latest = path.join(root, "cod-darwin-arm64-200");
+      const latest = path.join(root, "cod-darwin-arm64-200.noindex");
       await mkdir(old);
       await mkdir(latest);
       const executable = path.join(old, "fixture runner");
