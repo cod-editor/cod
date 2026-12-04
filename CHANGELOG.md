@@ -5,7 +5,6 @@
 ### Bug Fixes
 
 - On macOS, Cod now identifies temporary app locations before they cause recurring Keychain prompts or install a managed agent hook that breaks on the next launch. The recovery message directs you to install Cod in Applications first. ([#713](https://github.com/cod-editor/cod/issues/713))
-- macOS releases now keep the same Developer ID identity across updates and carry an Apple notarization ticket, preventing updates from repeatedly asking for Keychain access or reopening from a temporary app location. ([#713](https://github.com/cod-editor/cod/issues/713))
 
 ## 0.1.8
 

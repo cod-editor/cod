@@ -8,7 +8,6 @@ import {
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { stableDeveloperIdSignature } from "../../../scripts/macos-signature.mjs";
 
 const execute = promisify(execFile);
 const artifact = path.resolve(process.argv[2] ?? "");
@@ -17,17 +16,6 @@ if (!process.argv[2] || process.platform !== "darwin")
 const bundle = path.join(artifact, "Cod.app");
 const app = path.join(bundle, "Contents/Resources/app");
 await execute("codesign", ["--verify", "--deep", "--strict", bundle]);
-const { stderr: signature } = await execute("codesign", [
-  "-d",
-  "-r-",
-  "--verbose=4",
-  bundle,
-]);
-const developerId = process.env.COD_EXPECT_DEVELOPER_ID === "1";
-if (developerId && !stableDeveloperIdSignature(signature))
-  throw new Error(
-    "Packaged macOS app lacks a stable hardened Developer ID identity",
-  );
 const { stdout: plistJson } = await execute("plutil", [
   "-convert",
   "json",
@@ -151,9 +139,7 @@ console.log(
   JSON.stringify(
     {
       artifact,
-      signature: developerId
-        ? "PASS stable hardened Developer ID signature"
-        : "PASS local ad-hoc codesign --verify --deep --strict",
+      signature: "PASS local ad-hoc codesign --verify --deep --strict",
       cli: "PASS real packaged Electron-as-Node CLI help",
       updateHelper: "PASS packaged native update helper signature",
       pty: "PASS packaged native PTY with three TTY descriptors",
@@ -164,9 +150,7 @@ console.log(
         ? { releaseNotes: "PASS exact tagged changelog section" }
         : {}),
       macOSGui: "BLOCKED: active desktop must not be used",
-      notarization: developerId
-        ? "PENDING: disk image must pass Apple notarization and stapling"
-        : "NOT_PERFORMED",
+      notarization: "NOT_PERFORMED",
     },
     null,
     2,

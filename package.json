@@ -31,7 +31,6 @@
     "test:unit": "node --test --test-timeout=60000 \"tests/**/*.test.{ts,mjs,js}\""
   },
   "devDependencies": {
-    "@electron/osx-sign": "^2.7.2",
     "@playwright/test": "^1.64.1",
     "@types/node": "^26.6.6",
     "electron": "^45.2.2",
