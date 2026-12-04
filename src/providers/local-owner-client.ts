@@ -183,6 +183,7 @@ export class LocalProviderOwner {
     nativeId: string,
     cursor: LocalOwnerCursor,
     onEvent: OwnerEvent,
+    onReady?: (state: LocalOwnerState, through: number) => void,
   ) {
     try {
       const socket = await localOwnerSocket(this.profile, cursor.build);
@@ -194,6 +195,7 @@ export class LocalProviderOwner {
         cursor,
         onEvent,
         nativeId,
+        onReady,
       );
     } catch (error) {
       if (
@@ -289,6 +291,7 @@ export class DetachedProviderAdapter implements ProviderAdapter {
     cursor: LocalOwnerCursor,
     onEvent: OwnerEvent,
     nativeId?: string,
+    onReady?: (state: LocalOwnerState, through: number) => void,
   ): Promise<DetachedProviderAdapter> {
     const controller = new DetachedProviderAdapter(socket, id, provider, {
       ...cursor,
@@ -296,11 +299,14 @@ export class DetachedProviderAdapter implements ProviderAdapter {
     controller.listeners.add((event, at) =>
       onEvent(event, { ...controller.cursor }, at),
     );
-    await controller.watch(nativeId);
+    await controller.watch(nativeId, onReady);
     return controller;
   }
 
-  private watch(nativeId?: string): Promise<void> {
+  private watch(
+    nativeId?: string,
+    onReady?: (state: LocalOwnerState, through: number) => void,
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
       const connection = connect(this.socket);
       this.watched = connection;
@@ -376,6 +382,7 @@ export class DetachedProviderAdapter implements ProviderAdapter {
               return connection.destroy();
             through = frame.through;
             this.state = frame.state;
+            onReady?.(this.state, through);
           } else if (
             frame.type === "event" &&
             through !== undefined &&

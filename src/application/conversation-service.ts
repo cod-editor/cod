@@ -4701,6 +4701,39 @@ export class ConversationApplicationService {
                 conversation.detachedOwner = recovered;
                 this.providerEvent(conversation.id, event, at);
               },
+              ({ activeTurnId }, through) => {
+                if (
+                  !this.isCurrent(conversation) ||
+                  !turn?.messengerOutput ||
+                  !turn.finishedAt ||
+                  turn.outcome !== "failed" ||
+                  !activeTurnId
+                )
+                  return;
+                const receipt = this.detached?.owner.readInitialInput(
+                  conversation.id,
+                  cursor.generation,
+                );
+                if (
+                  receipt?.turnId !== turn.id ||
+                  receipt.nativeId !== conversation.nativeId ||
+                  receipt.nativeTurnId !== activeTurnId ||
+                  receipt.sequence > through ||
+                  !conversation.messages.some(
+                    ({ id, turnId, role }) =>
+                      id === receipt.inputId &&
+                      turnId === turn.id &&
+                      role === "user",
+                  )
+                )
+                  return;
+                // The exact accepted turn is still live. Recover its clock
+                // before replay so native text stays in that managed turn.
+                delete turn.finishedAt;
+                delete turn.outcome;
+                this.trackDetachedTurn(conversation);
+                this.store.scheduleConversationCheckpoint(conversation.id);
+              },
             );
             this.controllers.set(conversation.id, adapter);
             await this.restoreDetachedPlainPosts(

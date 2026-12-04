@@ -1678,7 +1678,37 @@ function receive(message, external = false) {
         return;
       }
       notify("item/completed", { threadId: nativeId, turnId, item });
-      complete();
+      const final = configuration().latencyMessengerFinal;
+      if (!final) {
+        complete();
+        return;
+      }
+      const callId = randomUUID();
+      const tool = {
+        id: callId,
+        type: "mcpToolCall",
+        server: "cod_messenger",
+        tool: "send_message",
+      };
+      notify("item/started", { threadId: nativeId, turnId, item: tool });
+      void messengerCall(nativeId, callId, { text: final, final: true }).then(
+        (answer) => {
+          notify("item/completed", {
+            threadId: nativeId,
+            turnId,
+            item: {
+              ...tool,
+              status: "completed",
+              result: { content: answer.content },
+            },
+          });
+          complete();
+        },
+        (error) => {
+          record("messenger-test-error", { message: error.message });
+          complete();
+        },
+      );
     };
     let step = 0;
     const tick = () => {

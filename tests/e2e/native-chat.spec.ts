@@ -4381,7 +4381,14 @@ for (const output of ["streaming", "quiet"] as const) {
       const restored = await inspect(chat.id);
       expect(restored.status).toBe("working");
       expect(restored.error).toBeUndefined();
-      expect(restored.turns?.at(-1)).toEqual(interrupted);
+      const activeTurn = restored.turns?.at(-1);
+      expect(activeTurn).toMatchObject({
+        id: interrupted.id,
+        acceptedInputId: interrupted.acceptedInputId,
+        messengerOutput: true,
+      });
+      expect(activeTurn?.finishedAt).toBeUndefined();
+      expect(activeTurn?.outcome).toBeUndefined();
       expect(restored.nativeId).toBe(original.nativeId);
       expect(restored.detachedOwner?.generation).toBe(
         original.detachedOwner?.generation,
@@ -4398,9 +4405,24 @@ for (const output of ["streaming", "quiet"] as const) {
       expect(inspection.nativeId).toBe(original.nativeId);
       expect(await shell.prompts()).toEqual(starts);
 
-      await shell.configureManagedCodex({ latencyChunks: 4 });
+      const final =
+        "The previously quiet Codex turn finished through Cod messaging.";
+      await shell.configureManagedCodex({
+        latencyChunks: 4,
+        latencyMessengerFinal: final,
+      });
       await expectHiddenNativeReply(chat, /inventedstream-4/);
+      await expect(transcript(chat)).toContainText(final);
       await expect.poll(() => status(chat.id)).toBe("ready");
+      const recoveredTurn = (await inspect(chat.id)).turns?.at(-1);
+      expect(recoveredTurn).toMatchObject({
+        id: interrupted.id,
+        outcome: "completed",
+        messengerCompletion: {
+          inputId: interrupted.acceptedInputId,
+          state: "covered",
+        },
+      });
       expect(
         text(await shell.inspect(chat.id)).match(/inventedstream-[1-4]-/g),
       ).toHaveLength(4);
