@@ -579,8 +579,17 @@ export class DetachedProviderAdapter implements ProviderAdapter {
   findSteeredItem(turnId: string, clientId: string) {
     return this.call("findSteeredItem", turnId, clientId);
   }
-  sendToolResult(result: ToolResult, requireDispatchedTurn: boolean) {
-    return this.call("sendToolResult", result, requireDispatchedTurn);
+  sendToolResult(
+    result: ToolResult,
+    requireDispatchedTurn: boolean,
+    managedInputId?: string,
+  ) {
+    return this.call(
+      "sendToolResult",
+      result,
+      requireDispatchedTurn,
+      managedInputId,
+    );
   }
   async answerMessenger(messageId: string, answer: unknown): Promise<void> {
     if (this.watchRecovery) await this.watchRecovery;

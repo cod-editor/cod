@@ -240,6 +240,7 @@ export interface ProviderAdapter {
   sendToolResult(
     result: ToolResult,
     requireDispatchedTurn: boolean,
+    managedInputId?: string,
   ): Promise<string>;
   permission(requestId: string, optionId: string): Promise<void>;
   cancel(): Promise<void>;

@@ -8378,6 +8378,78 @@ test("Codex tool result CLI targets an idle chat, preserves its draft and restor
   expect(await shell.prompts()).toHaveLength(1);
 });
 
+test("An idle detached Codex tool result uses one managed turn and preserves the draft", async () => {
+  await shell.startManagedCodex({ probeManagedIdleToolFinal: true });
+  const owner = new LocalProviderOwner(shell.data);
+  try {
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented detached tool result");
+    const chat = await shell.newChat(workspace, "codex");
+    const draft = "Keep the separate draft";
+    const output = "Invented detached background result";
+    const final = "Invented explicit tool result conclusion";
+    const composer = () =>
+      shell
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    await composer().fill(draft);
+    await expect
+      .poll(() =>
+        readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
+      )
+      .toContain(draft);
+    await shell.cli(
+      "conversation",
+      "send-tool-result",
+      "--id",
+      chat.id,
+      "--name",
+      "file_check",
+      "--namespace",
+      "fixture",
+      "--output",
+      output,
+    );
+    await expect(transcript(chat)).toContainText(final);
+    await expect(transcript(chat)).not.toContainText("Tool result received.");
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    const saved = await inspectQueuedChat(chat.id);
+    expect(saved.turns).toHaveLength(1);
+    const turn = saved.turns![0];
+    expect(turn).toMatchObject({
+      messengerOutput: true,
+      acceptedInputId: turn.id,
+      messengerCompletion: { inputId: turn.id, state: "covered" },
+    });
+    const starts = await shell.prompts();
+    expect(starts).toHaveLength(1);
+    expect(starts[0].message?.params).toMatchObject({
+      threadId: chat.nativeId,
+      input: [],
+      toolOutput: {
+        name: "file_check",
+        namespace: "fixture",
+        output,
+        retain: true,
+      },
+    });
+    await shell.stop();
+    await shell.start();
+    await expect(transcript(chat)).toContainText(final);
+    await expect(composer()).toHaveValue(draft);
+    expect((await inspectQueuedChat(chat.id)).turns?.[0]?.id).toBe(turn.id);
+    expect(await shell.prompts()).toEqual(starts);
+  } finally {
+    await shell.stop();
+    await owner.stop();
+  }
+});
+
 test("Both ordinary Codex send shortcuts steer the same live turn and keep the existing queue", async () => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Steering fixture");

@@ -1118,9 +1118,26 @@ function receive(message, external = false) {
           record("probe-idle-tool-stop", {
             decision: first.decision ?? "allow",
           });
-          await messengerCall(nativeId, randomUUID(), {
+          const callId = randomUUID();
+          const item = {
+            id: callId,
+            type: "mcpToolCall",
+            server: "cod_messenger",
+            tool: "send_message",
+          };
+          notify("item/started", { threadId: nativeId, turnId, item });
+          const answer = await messengerCall(nativeId, callId, {
             text: "Invented explicit tool result conclusion",
             final: true,
+          });
+          notify("item/completed", {
+            threadId: nativeId,
+            turnId,
+            item: {
+              ...item,
+              status: "completed",
+              result: { content: answer.content },
+            },
           });
           const second = messengerStop(nativeId, turnId, true);
           record("probe-idle-tool-stop", {

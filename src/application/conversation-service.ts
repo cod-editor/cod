@@ -525,8 +525,8 @@ export class ConversationApplicationService {
     conversation: ConversationState,
     acceptedInputId?: string,
     messengerOutput = false,
+    id = randomUUID(),
   ): string {
-    const id = randomUUID();
     (conversation.turns ??= []).push({
       id,
       ...(acceptedInputId && { acceptedInputId }),
@@ -1574,8 +1574,7 @@ export class ConversationApplicationService {
       this.runtime === "desktop" &&
       adapter.provider === "codex" &&
       adapter instanceof DetachedProviderAdapter &&
-      !adapter.managedMessaging &&
-      adapter.messengerToolStatus === undefined
+      !adapter.managedMessaging
     );
   }
 
@@ -3296,18 +3295,22 @@ export class ConversationApplicationService {
           throw new Error(
             "The conversation changed while preparing the tool result",
           );
-        if (!(adapter instanceof NativeAdapter))
-          throw new Error(
-            "An idle detached Codex chat cannot receive a tool result yet. The tool result was not sent.",
+        const inputId = randomUUID();
+        if (adapter instanceof DetachedProviderAdapter) {
+          // A native tool result has no user message. Use its preflight ID for
+          // both the application turn and the root-authorized owner input.
+          this.beginTurn(conversation, inputId, true, inputId);
+          await this.checkpointDetachedInput(
+            conversation,
+            adapter,
+            inputId,
+            inputId,
           );
+        }
         return {
           id,
           status: "accepted",
-          nativeTurnId: await adapter.sendToolResult(
-            result,
-            false,
-            randomUUID(),
-          ),
+          nativeTurnId: await adapter.sendToolResult(result, false, inputId),
         };
       }
       const nativeTurnId = await adapter.sendToolResult(
@@ -3471,16 +3474,25 @@ export class ConversationApplicationService {
       return;
     }
     switch (event.type) {
-      case "turn-started":
-        this.beginTurn(
-          conversation,
-          event.managedInputId,
-          Boolean(event.managedInputId),
-        );
+      case "turn-started": {
+        const turn = conversation.turns?.at(-1);
+        if (
+          !event.managedInputId ||
+          !conversation.detachedOwner ||
+          turn?.id !== event.managedInputId ||
+          turn.acceptedInputId !== event.managedInputId ||
+          turn.finishedAt
+        )
+          this.beginTurn(
+            conversation,
+            event.managedInputId,
+            Boolean(event.managedInputId),
+          );
         this.activeTurns.add(id);
         this.externalTurns.add(id);
         conversation.error = undefined;
         break;
+      }
       case "state": {
         const clock = this.turnClocks.get(id);
         const turn = conversation.turns?.find((turn) => turn.id === clock?.id);

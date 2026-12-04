@@ -51,6 +51,7 @@ class OwnedChat {
   private messenger?: DetachedMessenger;
   private preparedMessengerSession?: string;
   private sendingManagedTurn = false;
+  private managedToolResult?: string;
   constructor(
     readonly adapter: ProviderAdapter,
     private readonly profile: string,
@@ -59,6 +60,16 @@ class OwnedChat {
   ) {
     adapter.subscribe((event) => {
       if (event.type === "diagnostic") return;
+      if (
+        event.type === "turn-started" &&
+        event.managedInputId &&
+        event.managedInputId === this.managedToolResult
+      ) {
+        this.messenger?.accept({
+          inputId: event.managedInputId,
+          turnId: event.managedInputId,
+        });
+      }
       try {
         let detachedStop;
         try {
@@ -174,9 +185,12 @@ class OwnedChat {
         argument === null ? undefined : argument,
       );
       const submission = object(args[3]);
-      const inputId = submission.id;
-      const turnId = submission.turnId;
-      if (method === "send" && this.managedMessaging) {
+      const idleToolResult = method === "sendToolResult" && args[1] === false;
+      const inputId = idleToolResult ? args[2] : submission.id;
+      const turnId = idleToolResult ? inputId : submission.turnId;
+      const managedSend =
+        this.managedMessaging && (method === "send" || idleToolResult);
+      if (managedSend) {
         const session = this.preparedMessengerSession;
         this.preparedMessengerSession = undefined;
         if (
@@ -217,10 +231,11 @@ class OwnedChat {
       const steer =
         method === "steer" && typeof args[2] === "string" ? args[2] : undefined;
       if (steer) this.messenger?.expectSteer(steer);
-      const managedSend = method === "send" && this.managedMessaging;
       if (managedSend) {
         this.sendingManagedTurn = true;
         this.messenger?.beginManagedTurn();
+        if (idleToolResult && typeof inputId === "string")
+          this.managedToolResult = inputId;
       }
       let value;
       try {
@@ -235,7 +250,10 @@ class OwnedChat {
         if (steer) this.messenger?.discardSteer(steer);
         throw error;
       } finally {
-        if (managedSend) this.sendingManagedTurn = false;
+        if (managedSend) {
+          this.managedToolResult = undefined;
+          this.sendingManagedTurn = false;
+        }
       }
       if (steer && value !== "accepted" && value !== "uncertain")
         this.messenger?.discardSteer(steer);
