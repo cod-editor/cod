@@ -108,6 +108,18 @@ test("local credentials refuse changed or missing keys and recover only as a mat
     (await recovered.environment({})).ANTHROPIC_AUTH_TOKEN,
     "invented-recovery-token",
   );
+  const externallyEdited = Buffer.concat([
+    localCredentialPrefix,
+    randomBytes(64),
+  ]);
+  await writeFile(ciphertext, externallyEdited, { mode: 0o600 });
+  assert.equal((await recovered.command({ action: "status" })).kind, "locked");
+  assert.deepEqual(await readFile(ciphertext), externallyEdited);
+  await copyFile(ciphertextBackup, ciphertext);
+  assert.equal(
+    (await recovered.environment({})).ANTHROPIC_AUTH_TOKEN,
+    "invented-recovery-token",
+  );
 
   const realKey = `${key}.real`;
   await rename(key, realKey);
