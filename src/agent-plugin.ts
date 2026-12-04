@@ -21,6 +21,8 @@ import {
   readIntegrationAsset,
   runnerCommand,
   safeAncestors,
+  hasUnstableMacApplicationPath,
+  unstableMacApplicationRecovery,
   type Manifest,
 } from "./agent-plugin-receipt.ts";
 
@@ -30,6 +32,7 @@ export interface IntegrationOptions {
   profilePath: string;
   bundleRoot?: string;
   nodePath?: string;
+  platform?: NodeJS.Platform;
   expectedLinkedTargetHash?: string;
 }
 type ManagedHook = {
@@ -257,6 +260,13 @@ async function planIntegration(
     throw new Error("Unsupported provider");
   if (!path.isAbsolute(options.profilePath))
     throw new Error("Provider profile path must be absolute");
+  if (
+    hasUnstableMacApplicationPath(
+      options.nodePath ?? process.execPath,
+      options.platform,
+    )
+  )
+    throw new Error(unstableMacApplicationRecovery);
   const profilePath = path.resolve(options.profilePath);
   await safeAncestors(profilePath);
   const configPath = path.join(
@@ -617,6 +627,7 @@ export async function discoverIntegrationProfiles(
     env?: NodeJS.ProcessEnv;
     bundleRoot?: string;
     nodePath?: string;
+    platform?: NodeJS.Platform;
   } = {},
 ) {
   const home = options.home ?? os.homedir();
@@ -639,6 +650,7 @@ export async function discoverIntegrationProfiles(
           profilePath,
           bundleRoot: options.bundleRoot,
           nodePath: options.nodePath,
+          platform: options.platform,
         });
         return {
           provider,

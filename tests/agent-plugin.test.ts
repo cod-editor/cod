@@ -26,6 +26,29 @@ import {
   discoverIntegrationProfiles,
 } from "../src/agent-plugin.ts";
 
+test("temporary macOS bundles cannot install ephemeral managed hooks", async () => {
+  const profilePath = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "cod-plugin-translocated-")),
+  );
+  try {
+    const options = {
+      provider: "codex" as const,
+      profilePath,
+      bundleRoot: process.cwd(),
+      platform: "darwin" as const,
+      nodePath:
+        "/private/var/folders/example/AppTranslocation/ABC/d/Cod.app/Contents/MacOS/Cod",
+    };
+    await assert.rejects(
+      inspectIntegration(options),
+      /move Cod\.app to Applications/,
+    );
+    assert.deepEqual(await readdir(profilePath), []);
+  } finally {
+    await rm(profilePath, { recursive: true, force: true });
+  }
+});
+
 for (const provider of ["codex", "claude", "kimi"] as const) {
   test(`${provider}: explicit preview, preserving settings, backups, idempotence and edited-hook rejection`, async () => {
     const profilePath = await realpath(
