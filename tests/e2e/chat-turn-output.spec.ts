@@ -1,11 +1,7 @@
 import type { ConversationState } from "../../src/types";
-import {
-  readWorkspaceState,
-  writeWorkspaceState,
-} from "../support/workspace-state";
 import { test, expect } from "@playwright/test";
 import path from "node:path";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { ChatApp } from "./helpers/chat-fixture/harness";
 
 let shell: ChatApp;
@@ -50,26 +46,34 @@ test("Saved Kimi completion retains its last text outside collapsed tools even w
 
 test("Opening an older empty Kimi completion does not invent a reply", async () => {
   const workspace = await shell.create("Missing reply");
-  const chat = await shell.newChat(workspace, "kimi");
-  await shell.stop();
-  const state = readWorkspaceState(shell.data);
-  const saved = state.conversations.find((item) => item.id === chat.id)!;
-  const at = "2026-01-01T10:00:00.000Z";
-  const turn = "invented-empty-kimi-turn";
-  saved.messages = [
-    {
-      id: "invented-kimi-user-message",
-      role: "user",
-      text: "Invented status question",
-      order: 1,
-      turnId: turn,
-    },
-  ];
-  saved.turns = [
-    { id: turn, startedAt: at, finishedAt: at, outcome: "completed" },
-  ];
-  writeWorkspaceState(shell.data, state);
-  await shell.start();
+  const nativeId = "invented-empty-kimi-completion";
+  const directory = shell.recording + ".sessions";
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    path.join(directory, nativeId + ".json"),
+    JSON.stringify([
+      {
+        items: [
+          {
+            type: "userMessage",
+            content: [{ type: "text", text: "Invented status question" }],
+          },
+        ],
+      },
+    ]),
+  );
+  const chat = await shell.cli<{ paneId: string }>(
+    "conversation",
+    "resume",
+    "--workspace",
+    workspace,
+    "--provider",
+    "kimi",
+    "--cwd",
+    shell.folders[0],
+    "--native-id",
+    nativeId,
+  );
   const transcript = shell
     .pane(chat.paneId)
     .getByRole("region", { name: "Conversation transcript" });
