@@ -1,7 +1,8 @@
 import { constants } from "node:fs";
-import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { localCredentialPrefix } from "./local-credential-crypto.ts";
 
 export type ClaudeApiStatus =
   | { kind: "native" | "unavailable" }
@@ -19,7 +20,8 @@ export type ClaudeApiCrypto = {
 };
 
 type ClaudeApiRoute = { endpoint: string; token: string };
-type ClaudeApiStorage = "keychain" | "linux-keyring" | "disabled-linux-keyring";
+type ClaudeApiStorage =
+  "keychain" | "local-file" | "linux-keyring" | "disabled-linux-keyring";
 const maxCiphertextBytes = 64 * 1024;
 const unavailable = "Secure Claude API storage is unavailable on this device.";
 const keychainRecovery =
@@ -81,9 +83,10 @@ export class ClaudeApiSettings {
   }
 
   private get storageRecovery(): string {
-    return this.storage === "keychain"
-      ? keychainRecovery
-      : "Unlock the system keyring and restart Cod to use saved authentication.";
+    if (this.storage === "keychain") return keychainRecovery;
+    if (this.storage === "local-file")
+      return "Restore claude-api.key and claude-api.enc from the same backup, or remove and re-enter the saved Claude API authentication.";
+    return "Unlock the system keyring and restart Cod to use saved authentication.";
   }
 
   private async encryptionAvailable(): Promise<boolean> {
@@ -96,6 +99,10 @@ export class ClaudeApiSettings {
 
   private protectedCiphertext(bytes: Buffer): boolean {
     if (this.storage === "keychain") return true;
+    if (this.storage === "local-file")
+      return bytes
+        .subarray(0, localCredentialPrefix.length)
+        .equals(localCredentialPrefix);
     // Electron 45's async availability includes Chromium's known-key POSIX
     // fallback (v10). Only the actual wallet/Secret Service (v11) and portal
     // (v12) outputs attest that a protected key was selected.
@@ -114,7 +121,9 @@ export class ClaudeApiSettings {
   }
 
   private async emptyStatus(): Promise<ClaudeApiStatus> {
-    return this.storage === "keychain" || (await this.linuxKeyringReady())
+    return this.storage === "keychain" ||
+      this.storage === "local-file" ||
+      (await this.linuxKeyringReady())
       ? { kind: "native" }
       : { kind: "unavailable" };
   }
@@ -208,10 +217,13 @@ export class ClaudeApiSettings {
           }
         case "save": {
           const route = parseRoute(request);
-          if (this.storage !== "keychain" && !(await this.linuxKeyringReady()))
+          if (
+            !["keychain", "local-file"].includes(this.storage) &&
+            !(await this.linuxKeyringReady())
+          )
             throw new Error(unavailable);
           if (
-            this.storage === "keychain" &&
+            ["keychain", "local-file"].includes(this.storage) &&
             !(await this.encryptionAvailable())
           )
             throw new Error(this.storageRecovery);
@@ -226,8 +238,24 @@ export class ClaudeApiSettings {
             if (bytes.length < 1 || bytes.length > maxCiphertextBytes)
               throw new Error();
             await mkdir(this.root, { recursive: true, mode: 0o700 });
-            await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+            const output = await open(
+              temporary,
+              constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+              0o600,
+            );
+            try {
+              await output.writeFile(bytes);
+              await output.sync();
+            } finally {
+              await output.close();
+            }
             await rename(temporary, this.file);
+            const directory = await open(this.root, constants.O_RDONLY);
+            try {
+              await directory.sync();
+            } finally {
+              await directory.close();
+            }
           } catch {
             throw new Error("Could not save Claude API authentication.");
           } finally {

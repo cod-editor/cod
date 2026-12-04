@@ -5,6 +5,7 @@
 ### Bug Fixes
 
 - On macOS, Cod now identifies temporary app locations before they cause recurring Keychain prompts or install a managed agent hook that breaks on the next launch. The recovery message directs you to install Cod in Applications first. ([#713](https://github.com/cod-editor/cod/issues/713))
+- On macOS, saved Claude API authentication uses a private local key that survives Cod updates without Keychain prompts. Back up `claude-api.key` together with `claude-api.enc`; Cod refuses to replace a missing or changed key. ([#719](https://github.com/cod-editor/cod/issues/719))
 
 ## 0.1.8
 

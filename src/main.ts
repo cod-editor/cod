@@ -53,6 +53,7 @@ import {
   ClaudeApiSettings,
   type ClaudeApiRequest,
 } from "./application/claude-api-settings";
+import { LocalCredentialCrypto } from "./application/local-credential-crypto";
 import { desktopWorkspaceOperations } from "./command-catalog";
 import { BrowserApplicationService } from "./application/browser-service";
 import { startCommandSocket } from "./application/command-socket";
@@ -1082,15 +1083,20 @@ async function start(): Promise<void> {
     const linux = process.platform === "linux";
     const claudeApi = new ClaudeApiSettings(
       dataDirectory,
-      (linux || process.platform === "darwin") &&
-        !app.commandLine.hasSwitch("use-mock-keychain")
-        ? safeStorage
-        : undefined,
+      linux
+        ? app.commandLine.hasSwitch("use-mock-keychain")
+          ? undefined
+          : safeStorage
+        : process.platform === "darwin"
+          ? new LocalCredentialCrypto(dataDirectory)
+          : undefined,
       linux
         ? app.commandLine.getSwitchValue("password-store") === "basic"
           ? "disabled-linux-keyring"
           : "linux-keyring"
-        : "keychain",
+        : process.platform === "darwin"
+          ? "local-file"
+          : "keychain",
     );
     operations = new ApplicationOperations(
       dataDirectory,

@@ -2296,12 +2296,9 @@ test("Claude composer picks native model and effort without sending, then restor
 test("Claude API authentication survives a desktop restart without exposing the token", async ({}, info) => {
   const linux = process.platform === "linux";
   test.skip(
-    !(
-      (process.platform === "darwin" &&
-        process.env.COD_VERIFY_MACOS_KEYCHAIN === "1") ||
-      (linux && process.env.COD_VERIFY_LINUX_KEYRING === "1")
-    ),
-    "Needs a disposable system keyring and a Playwright loader without its mock keyring switches",
+    process.platform !== "darwin" &&
+      !(linux && process.env.COD_VERIFY_LINUX_KEYRING === "1"),
+    "Linux needs a disposable system keyring and a Playwright loader without its mock keyring switches",
   );
   test.setTimeout(90_000);
   const app = new WorkspaceApp();
@@ -2347,6 +2344,7 @@ test("Claude API authentication survives a desktop restart without exposing the 
     });
     await app.start();
     const assertRealKeyring = async () => {
+      if (!linux) return;
       expect(
         await app.app!.evaluate(({ app }) => [
           app.commandLine.hasSwitch("use-mock-keychain"),
