@@ -12,6 +12,7 @@ Codex chats recover managed messaging without losing a saved draft when an open 
 
 ### Bug Fixes
 
+- macOS updates now reopen from the stable Applications path, so Keychain access and managed agent hooks no longer reset across launches. ([#713](https://github.com/cod-editor/cod/issues/713))
 - Codex chats recover automatically when an already-open native thread has an outdated messaging Stop hook snapshot. The saved draft and attachments stay in the composer, and retry sends the message once without restarting Cod. ([#709](https://github.com/cod-editor/cod/issues/709))
 
 ## 0.1.7
