@@ -64,7 +64,12 @@ export type LocalOwnerFrame =
 
 export type LocalOwnerReply =
   | { ok: true; value: unknown; state: LocalOwnerState; through: number }
-  | { ok: false; message: string; optionCode?: ProviderOptionError["code"] };
+  | {
+      ok: false;
+      message: string;
+      optionCode?: ProviderOptionError["code"];
+      messengerStale?: boolean;
+    };
 
 export function localOwnerDirectory(profile: string): string {
   const key = createHash("sha256")

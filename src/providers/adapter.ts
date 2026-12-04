@@ -10,6 +10,7 @@ import { CodexBackground } from "./codex-background.ts";
 import { listCodexChildren } from "./codex-children.ts";
 import {
   codexMessengerReadiness,
+  StaleCodexMessengerStopError,
   type ManagedCodexStop,
   type CodexMessengerReadiness,
 } from "./codex-messenger-readiness.ts";
@@ -669,7 +670,31 @@ export class NativeAdapter implements ProviderAdapter {
     ]);
     if (this.rpc !== rpc || this.id !== id || this.cwd !== cwd || this.closed)
       return "tool-unavailable";
-    return codexMessengerReadiness(config, inventory, hooks, cwd, mcp, stop);
+    const readiness = codexMessengerReadiness(
+      config,
+      inventory,
+      hooks,
+      cwd,
+      mcp,
+      stop,
+    );
+    if (readiness !== "stop-unavailable") return readiness;
+    const currentHooks = await rpc
+      .request("hooks/list", { cwds: [cwd] }, 2_000, "read-only")
+      .catch(() => undefined);
+    if (this.rpc !== rpc || this.id !== id || this.cwd !== cwd || this.closed)
+      return "tool-unavailable";
+    const current = codexMessengerReadiness(
+      config,
+      inventory,
+      currentHooks,
+      cwd,
+      mcp,
+      stop,
+    );
+    return current === "ready" || current === "stop-untrusted"
+      ? "stop-stale"
+      : readiness;
   }
 
   async ensureMessengerReady(): Promise<void> {
@@ -684,6 +709,10 @@ export class NativeAdapter implements ProviderAdapter {
     }
     this.messengerToolStatus =
       readiness === "stop-unavailable" ? "setup-required" : "unavailable";
+    if (readiness === "stop-stale")
+      throw new StaleCodexMessengerStopError(
+        "The Codex thread has an outdated messaging hook snapshot",
+      );
     if (readiness === "stop-untrusted")
       throw new Error(
         "Review and trust the Cod messaging Stop hook in Codex. Your message was not sent.",

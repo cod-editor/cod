@@ -20,6 +20,7 @@ import {
 import { readDetachedFinal, readDetachedQuestion } from "./detached-messenger";
 import { readDetachedInputReceipt } from "./detached-input-receipt";
 import { ProviderOptionError } from "./option-error";
+import { StaleCodexMessengerStopError } from "./codex-messenger-readiness";
 import type {
   DraftOptionChange,
   ImageAttachment,
@@ -468,6 +469,8 @@ export class DetachedProviderAdapter implements ProviderAdapter {
     if (!reply.ok) {
       if (reply.optionCode)
         throw new ProviderOptionError(reply.optionCode, reply.message);
+      if (reply.messengerStale)
+        throw new StaleCodexMessengerStopError(reply.message);
       throw new Error(reply.message);
     }
     await this.waitForEvents(reply.through);

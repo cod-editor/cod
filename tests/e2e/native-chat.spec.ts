@@ -229,6 +229,108 @@ test("Default managed Codex first run recovers the draft after reviewed setup", 
   expect(await shell.prompts()).toHaveLength(1);
 });
 
+test("Managed Codex reloads a stale thread hook snapshot before retrying the saved draft", async () => {
+  await shell.stop();
+  const profile = path.join(shell.temporary, "managed-codex-stale-hook");
+  await mkdir(profile);
+  shell.environment.CODEX_HOME = profile;
+  const prompt = "[messenger-media-fixture] Invented stale hook draft";
+  const draft = `${prompt}[Image 1]`;
+  const nativePrompt = `${draft}[Image 1]`;
+  const next = "[messenger-media-fixture] Invented action after restart";
+  await shell.configure({
+    codex: {
+      managedMessengerTrust: false,
+      managedMessengerSnapshot: true,
+      messengerExplicitOnly: true,
+      messengerMedia: {
+        [nativePrompt]: { text: "Recovered stale hook draft.", final: true },
+        [next]: { text: "Action after restart succeeded.", final: true },
+      },
+    },
+  });
+  await shell.start();
+  await shell.cli(
+    "settings",
+    "update",
+    "--values",
+    '{"chat.detachedSessions":true}',
+  );
+  const workspace = await shell.create("Invented stale hook recovery");
+  const chat = await shell.newChat(workspace, "codex");
+  const inspect = () =>
+    shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+  const original = await inspect();
+  const pane = () => shell.pane(chat.paneId);
+  const composer = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  await composer().fill(prompt);
+  await composer().evaluate((input) => {
+    const data = new DataTransfer();
+    const png = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=",
+      ),
+      (value) => value.charCodeAt(0),
+    );
+    data.items.add(new File([png], "invented.png", { type: "image/png" }));
+    input.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true }),
+    );
+  });
+  await expect(composer()).toHaveValue(draft);
+  await expect(pane().locator(".composer-images img")).toHaveCount(1);
+  await composer().press("Enter");
+  await expect(pane()).toContainText("Review the managed Codex integration");
+  await expect(composer()).toHaveValue(draft);
+  expect((await inspect()).turns ?? []).toHaveLength(0);
+  expect(await shell.prompts()).toHaveLength(0);
+
+  await shell.installManagedCodex(profile);
+  await shell.configureManagedCodex({
+    managedMessengerSnapshot: true,
+    messengerExplicitOnly: true,
+    messengerMedia: {
+      [nativePrompt]: { text: "Recovered stale hook draft.", final: true },
+      [next]: { text: "Action after restart succeeded.", final: true },
+    },
+  });
+  await composer().press("Enter");
+  await expect.poll(async () => (await shell.prompts()).length).toBe(1);
+  expect((await shell.prompts())[0].message?.params?.input).toEqual([
+    { type: "text", text: draft },
+    { type: "text", text: "[Image 1]" },
+    expect.objectContaining({ type: "image" }),
+  ]);
+  await expect(transcript(chat)).toContainText("Recovered stale hook draft.");
+  await expect(composer()).toHaveValue("");
+  const recovered = await inspect();
+  expect(recovered.nativeId).toBe(original.nativeId);
+  expect(
+    recovered.messages
+      .filter(({ role }) => role === "user")
+      .map(({ text, images }) => ({ text, images: images?.length ?? 0 })),
+  ).toEqual([{ text: draft, images: 1 }]);
+  expect(await shell.prompts()).toHaveLength(1);
+
+  await shell.stop();
+  await shell.start();
+  await expect(transcript(chat)).toContainText("Recovered stale hook draft.");
+  await composer().fill(next);
+  await composer().press("Enter");
+  await expect(transcript(chat)).toContainText(
+    "Action after restart succeeded.",
+  );
+  const saved = await inspect();
+  expect(saved.nativeId).toBe(original.nativeId);
+  expect(
+    saved.messages
+      .filter(({ role }) => role === "user")
+      .map(({ text }) => text),
+  ).toEqual([draft, next]);
+  expect(await shell.prompts()).toHaveLength(2);
+});
+
 test("Fresh detached Codex keeps the same draft and thread until managed messaging is ready", async () => {
   const owner = new LocalProviderOwner(shell.data);
   try {

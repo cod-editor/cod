@@ -44,6 +44,7 @@ let active;
 let sequence = 0;
 let history = [];
 let selectedModel = "fixture-model";
+let managedMessengerTrustSnapshot;
 const kimiConfigOptions = () => [
   {
     id: "model",
@@ -441,6 +442,13 @@ function receive(message, external = false) {
     }
     if (message.method === "hooks/list") {
       const profile = process.env.CODEX_HOME;
+      const threadRequest = params.threadId === nativeId;
+      const cwdRequest =
+        Array.isArray(params.cwds) && params.cwds.includes(process.cwd());
+      const listed =
+        !threadRequest || !configuration().managedMessengerSnapshot
+          ? managedTrust
+          : managedMessengerTrustSnapshot;
       const manifest = JSON.parse(
         readFileSync(
           path.join(profile, "cod-integration/manifest.json"),
@@ -449,24 +457,26 @@ function receive(message, external = false) {
       );
       reply(message, {
         data:
-          params.threadId === nativeId
+          threadRequest || cwdRequest
             ? [
                 {
                   cwd: process.cwd(),
                   errors: [],
-                  hooks: [
-                    {
-                      eventName: "stop",
-                      handlerType: "command",
-                      command: manifest.stopCommand,
-                      sourcePath: path.join(profile, "hooks.json"),
-                      matcher: null,
-                      async: false,
-                      enabled: true,
-                      trustStatus: managedTrust,
-                      currentHash: "sha256:" + "a".repeat(64),
-                    },
-                  ],
+                  hooks: listed
+                    ? [
+                        {
+                          eventName: "stop",
+                          handlerType: "command",
+                          command: manifest.stopCommand,
+                          sourcePath: path.join(profile, "hooks.json"),
+                          matcher: null,
+                          async: false,
+                          enabled: true,
+                          trustStatus: listed,
+                          currentHash: "sha256:" + "a".repeat(64),
+                        },
+                      ]
+                    : [],
                 },
               ]
             : [],
@@ -744,6 +754,7 @@ function receive(message, external = false) {
       params.threadId ??
       params.sessionId ??
       (portable() ? randomUUID() : `${provider}-fixture-${randomUUID()}`);
+    managedMessengerTrustSnapshot = configuration().managedMessengerTrust;
     if (
       message.method === "thread/resume" &&
       configuration().heldNativeId === nativeId
