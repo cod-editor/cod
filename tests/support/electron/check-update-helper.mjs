@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import {
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -13,7 +14,10 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { macReleaseDesktop } from "../../../src/release-update-macos.ts";
+import {
+  macReleaseDesktop,
+  macReleaseRestart,
+} from "../../../src/release-update-macos.ts";
 
 const exec = promisify(execFile);
 
@@ -63,7 +67,8 @@ const installed = path.join(applications, "Cod.app");
 const imageRoot = path.join(directory, "image");
 const storage = path.join(directory, "release-updates");
 const receipt = path.join(storage, "install-transaction.json");
-const image = path.join(directory, "CodFixture.dmg");
+const cache = path.join(storage, "v2.0.0-fixture");
+const image = path.join(cache, "CodFixture.dmg");
 const helper = path.join(directory, "update-helper");
 const binary = (bundle) => path.join(bundle, "Contents/MacOS/Cod");
 const manifest = (bundle) =>
@@ -114,6 +119,7 @@ async function createBundle(bundle, source, version) {
 
 try {
   await mkdir(storage, { mode: 0o700 });
+  await mkdir(cache);
   const source = path.join(directory, "fixture.c");
   await writeFile(source, "int main(void) { return 0; }\n");
   await createBundle(installed, source, "1.0.0");
@@ -127,6 +133,12 @@ try {
     "-o",
     helper,
   ]);
+  const installedHelper = path.join(
+    path.dirname(binary(installed)),
+    "cod-update-helper",
+  );
+  await copyFile(helper, installedHelper);
+  await chmod(installedHelper, 0o700);
   await run("/usr/bin/hdiutil", [
     "create",
     "-volname",
@@ -143,7 +155,13 @@ try {
     throw new Error("The fixture must not open a desktop app or disk image.");
   }).quarantine(image, "https://example.invalid/cod-update-fixture.dmg");
 
-  await handoff("cancel");
+  const installer = await macReleaseRestart(binary(installed), directory);
+  assert(installer);
+  const restart = await installer.prepare(image, "1.0.0", "2.0.0");
+  assert.equal(await appVersion(installed), "1.0.0");
+  assert.equal((await staged()).length, 1);
+  restart.cancel();
+  await waitFor(async () => (await staged()).length === 0);
   assert.equal(await appVersion(installed), "1.0.0");
   assert.deepEqual(await staged(), []);
 
@@ -185,7 +203,7 @@ try {
       "2.0.0",
       damagedImage,
     ]),
-    /Could not prepare the verified update/,
+    /Could not copy Cod from the verified disk image/,
   );
   assert.equal(await appVersion(installed), "1.0.0");
   assert.deepEqual(await staged(), []);

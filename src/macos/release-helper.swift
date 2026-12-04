@@ -80,7 +80,7 @@ private struct InstallTransaction: Codable {
     }
 }
 
-private func run(_ program: String, _ arguments: [String]) throws {
+private func run(_ program: String, _ arguments: [String], failure: String) throws {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: program)
     process.arguments = arguments
@@ -90,7 +90,7 @@ private func run(_ program: String, _ arguments: [String]) throws {
     try process.run()
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
-        throw UpdateError("Could not prepare the verified update.")
+        throw UpdateError(failure)
     }
 }
 
@@ -169,13 +169,15 @@ private func stageApp(image: URL, installed: URL, version: String) throws -> Ins
     var mounted = false
     do {
         try manager.createDirectory(at: mount, withIntermediateDirectories: false)
-        try run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount.path, image.path])
+        try run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount.path, image.path],
+                failure: "Could not mount the verified update disk image.")
         mounted = (try? FileIdentity(mount).device) != previous.device
         guard mounted else {
             throw UpdateError("The verified disk image could not be mounted in its staging directory.")
         }
-        try run("/usr/bin/ditto", ["--qtn", mount.appendingPathComponent("Cod.app").path, stagedApp.path])
-        try run("/usr/bin/hdiutil", ["detach", mount.path])
+        try run("/usr/bin/ditto", ["--qtn", mount.appendingPathComponent("Cod.app").path, stagedApp.path],
+                failure: "Could not copy Cod from the verified disk image.")
+        try run("/usr/bin/hdiutil", ["detach", mount.path], failure: "Could not eject the update disk image.")
         mounted = false
         try manager.removeItem(at: mount)
         guard try bundleVersion(stagedApp) == version,
@@ -183,7 +185,8 @@ private func stageApp(image: URL, installed: URL, version: String) throws -> Ins
               hasQuarantine(stagedApp.appendingPathComponent("Contents/MacOS/Cod")) else {
             throw UpdateError("The verified app could not be staged with its download metadata intact.")
         }
-        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedApp.path])
+        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedApp.path],
+                failure: "The staged copy of Cod failed signature verification.")
         let candidate = try FileIdentity(stagedApp)
         guard previous.device == candidate.device else {
             throw UpdateError("The update could not be staged on the installed app’s volume.")
@@ -193,7 +196,8 @@ private func stageApp(image: URL, installed: URL, version: String) throws -> Ins
     } catch {
         let mountDevice = try? FileIdentity(mount).device
         if mounted || (mountDevice != nil && mountDevice != previous.device) {
-            mounted = (try? run("/usr/bin/hdiutil", ["detach", mount.path])) == nil
+            mounted = (try? run("/usr/bin/hdiutil", ["detach", mount.path],
+                                failure: "Could not eject the update disk image.")) == nil
         }
         if !mounted { try? manager.removeItem(at: staging) }
         throw error

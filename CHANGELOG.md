@@ -1,5 +1,11 @@
 # Cod changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- **Install & restart** stages eligible macOS updates. If automatic preparation fails, Cod explains why and shows when to quit before replacing the app manually. ([#689](https://github.com/cod-editor/cod/issues/689))
+
 ## 0.1.6
 
 Chat with Codex and Claude Code while they work, review changes side by side, and open more of your files and tools in connected Linux workspaces.

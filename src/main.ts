@@ -153,7 +153,7 @@ let releaseUpdate: ReleaseUpdate | undefined;
 let releaseNotice: ReleaseUpdateNotice | null = null;
 let releaseInstaller: ReleaseInstaller | undefined;
 let restartInstaller: Awaited<ReturnType<typeof macReleaseRestart>>;
-let restartFallback: string | undefined;
+let restartFallback: { version: string; reason: string } | undefined;
 let releaseRestart: ReleaseRestart | undefined;
 let releaseStop: AbortSignal | undefined;
 let releaseWork: Promise<void> | undefined;
@@ -161,13 +161,17 @@ let acknowledgeReleaseStartup: (() => Promise<void>) | undefined;
 function publishReleaseNotice(
   status: ReleaseUpdateNotice["status"] = "available",
 ) {
-  const restarts =
-    !!restartInstaller && releaseUpdate?.version !== restartFallback;
+  const preparationFailure =
+    releaseUpdate?.version === restartFallback?.version
+      ? restartFallback?.reason
+      : undefined;
+  const restarts = !!restartInstaller && !preparationFailure;
   releaseNotice = releaseUpdate
     ? {
         version: releaseUpdate.version,
         status,
         ...(restarts ? { restarts } : {}),
+        ...(preparationFailure ? { preparationFailure } : {}),
       }
     : null;
   mainWindow?.webContents.send("cod:release-update", releaseNotice);
@@ -186,12 +190,38 @@ function openReleaseUpdate(): Promise<void> | undefined {
   if (!update.sha256)
     return shell.openExternal(releaseImage(update.version).releaseUrl);
   if (releaseWork) return releaseWork;
+  const previousStatus = releaseNotice?.status ?? "available";
   publishReleaseNotice("downloading");
   const restart = restartInstaller;
   releaseWork = (async () => {
     let status: ReleaseUpdateNotice["status"] = "retry";
     try {
-      if (!restart || restartFallback === update.version) {
+      const fallback =
+        restartFallback?.version === update.version
+          ? restartFallback
+          : undefined;
+      if (!restart || fallback) {
+        const options: Electron.MessageBoxOptions = {
+          type: "info",
+          title: "Install Cod manually",
+          message: `Install Cod ${update.version} manually`,
+          detail: [
+            fallback?.reason,
+            "Quit Cod before dragging the app from the installer to Applications.",
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+          buttons: ["Cancel", "Open installer"],
+          defaultId: 0,
+          cancelId: 0,
+        };
+        const { response } = await (mainWindow
+          ? dialog.showMessageBox(mainWindow, options)
+          : dialog.showMessageBox(options));
+        if (response !== 1) {
+          publishReleaseNotice(previousStatus);
+          return;
+        }
         await installer.open(update, signal);
         publishReleaseNotice("ready");
         return;
@@ -205,7 +235,13 @@ function openReleaseUpdate(): Promise<void> | undefined {
           update.version,
         );
       } catch (error) {
-        restartFallback = update.version;
+        restartFallback = {
+          version: update.version,
+          reason:
+            error instanceof Error && error.message.trim()
+              ? error.message.trim()
+              : "Could not prepare the update for automatic installation.",
+        };
         status = "ready";
         throw error;
       }

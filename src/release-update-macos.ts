@@ -194,7 +194,7 @@ export async function macReleaseRestart(executable: string, home: string) {
       const storage = path.dirname(path.dirname(image));
       const child = spawn(
         helper,
-        ["install", storage, bundle, version, image],
+        ["install", storage, bundle, current, version, image],
         {
           detached: true,
           stdio: ["pipe", "pipe", "pipe"],

@@ -108,9 +108,8 @@ downloadUpdate.onclick = async () => {
     if (status !== "manual" && !restarts) setStatus("Quit Cod first.");
   } catch {
     setStatus(
-      restarts && !releaseNotice?.restarts
-        ? "Direct install unavailable."
-        : "Could not prepare the update. Try again.",
+      releaseNotice?.preparationFailure ??
+        "Could not prepare the update. Try again.",
     );
   } finally {
     activatingUpdate = false;
@@ -157,7 +156,10 @@ window.cod.onReleaseUpdate((notice) => {
   const busy = String(status === "downloading");
   downloadUpdate.setAttribute("aria-disabled", busy);
   downloadUpdate.setAttribute("aria-busy", busy);
-  downloadUpdate.title = title;
+  downloadUpdate.title =
+    notice.preparationFailure && status !== "downloading"
+      ? `${title}\n${notice.preparationFailure}\nQuit Cod before replacing it.`
+      : title;
 });
 const navigation = createWorkspaceNavigation(() => state, invoke, {
   folderDialog: (workspace, restoreFocus) =>

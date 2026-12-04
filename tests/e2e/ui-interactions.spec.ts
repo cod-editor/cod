@@ -1734,11 +1734,16 @@ test("Install and restart uses its own title bar action and keeps an explicit in
     await app.app!.evaluate(({ BrowserWindow, ipcMain }) => {
       const window = BrowserWindow.getAllWindows()[0];
       let activation = 0;
-      const publish = (status: string, restarts = true) =>
+      const publish = (
+        status: string,
+        restarts = true,
+        preparationFailure?: string,
+      ) =>
         window.webContents.send("cod:release-update", {
           version: "0.1.1",
           status,
           restarts,
+          preparationFailure,
         });
       ipcMain.removeHandler("cod:release-update-open");
       ipcMain.handle("cod:release-update-open", async () => {
@@ -1747,7 +1752,7 @@ test("Install and restart uses its own title bar action and keeps an explicit in
           // The user canceled the ordinary quit confirmation.
           publish("ready");
         } else if (activation === 2) {
-          publish("ready", false);
+          publish("ready", false, "Applications is not writable.");
           throw new Error("Invented replacement permission denial");
         }
       });
@@ -1780,7 +1785,11 @@ test("Install and restart uses its own title bar action and keeps an explicit in
     });
     await expect(fallback).toBeFocused();
     const status = app.page.locator("#status");
-    await expect(status).toHaveText("Direct install unavailable.");
+    await expect(status).toHaveText("Applications is not writable.");
+    await expect(fallback).toHaveAttribute(
+      "title",
+      /Applications is not writable\.\nQuit Cod before replacing it\./,
+    );
     expect(
       await status.evaluate(
         (element) => element.scrollWidth <= element.clientWidth,
