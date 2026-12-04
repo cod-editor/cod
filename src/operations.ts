@@ -38,6 +38,7 @@ import type {
   BrowserState,
   BrowserLayout,
   BrowserModalCover,
+  ShellMenuAnchor,
   ShellMenuAppearance,
   ShellMenuItem,
   OperationRequest,
@@ -262,7 +263,7 @@ export class ApplicationOperations {
     this.browsers.clearBrowserPresentation();
   }
   browserShellMenu(
-    anchor: { x: number; y: number },
+    anchor: ShellMenuAnchor,
     items: ShellMenuItem[],
     appearance: ShellMenuAppearance,
   ): Promise<number | null> {

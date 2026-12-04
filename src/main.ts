@@ -66,6 +66,7 @@ import type {
   AppState,
   BrowserLayout,
   BrowserModalCover,
+  ShellMenuAnchor,
   ShellMenuAppearance,
   ShellMenuItem,
   OperationRequest,
@@ -1390,7 +1391,7 @@ async function start(): Promise<void> {
       "cod:shell-menu",
       (
         event,
-        anchor: { x: number; y: number },
+        anchor: ShellMenuAnchor,
         items: ShellMenuItem[],
         appearance?: ShellMenuAppearance,
       ) => {
@@ -1403,6 +1404,7 @@ async function start(): Promise<void> {
           !anchor ||
           !Number.isFinite(anchor.x) ||
           !Number.isFinite(anchor.y) ||
+          (anchor.top !== undefined && !Number.isFinite(anchor.top)) ||
           !Array.isArray(items) ||
           items.length > 128 ||
           !items.every(
@@ -1436,8 +1438,13 @@ async function start(): Promise<void> {
         )
           return null;
         activeShellMenu?.closePopup(window);
-        if (appearance)
-          return operations.browserShellMenu({ x, y }, items, appearance);
+        if (appearance) {
+          const top =
+            anchor.top === undefined
+              ? undefined
+              : Math.round(Math.max(0, Math.min(y, anchor.top)));
+          return operations.browserShellMenu({ x, y, top }, items, appearance);
+        }
         return new Promise<number | null>((resolve) => {
           const menu = Menu.buildFromTemplate(
             items.map((item, index) =>

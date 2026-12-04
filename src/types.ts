@@ -101,6 +101,8 @@ export interface BrowserLayout {
 
 export type BrowserModalCover = { kind: "shell-modal"; opening: number };
 
+export type ShellMenuAnchor = { x: number; y: number; top?: number };
+
 export type ShellMenuItem = {
   label: string;
   shortcut: string;
@@ -467,7 +469,7 @@ export interface CodBridge {
     callback: (revision: number, restore: boolean) => void,
   ): void;
   shellMenu(
-    anchor: { x: number; y: number },
+    anchor: ShellMenuAnchor,
     items: ShellMenuItem[],
     appearance?: ShellMenuAppearance,
   ): Promise<number | null>;

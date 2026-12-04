@@ -4,7 +4,11 @@ import type { SuggestionPaint } from "./address-suggestion-types";
 import type { DownloadPopup, DownloadRow } from "./download-presentation";
 import { createDownloadPanel } from "../ui/browser-downloads";
 import { menu } from "../ui-kit/menu";
-import type { ShellMenuAppearance, ShellMenuItem } from "../types";
+import type {
+  ShellMenuAnchor,
+  ShellMenuAppearance,
+  ShellMenuItem,
+} from "../types";
 
 window.addEventListener("DOMContentLoaded", () => {
   const list = document.querySelector<HTMLElement>(".browser-suggestions")!;
@@ -47,7 +51,7 @@ window.addEventListener("DOMContentLoaded", () => {
         appearance,
       }: {
         revision: number;
-        anchor: { x: number; y: number };
+        anchor: ShellMenuAnchor;
         items: ShellMenuItem[];
         appearance: ShellMenuAppearance;
       },

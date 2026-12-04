@@ -1,5 +1,6 @@
 import { shortcutHint } from "./primitives";
 import { icon } from "./icons";
+import type { ShellMenuAnchor } from "../types";
 let menuSequence = 0;
 let currentMenu: HTMLDialogElement | undefined;
 let releaseMenuTrigger: (() => void) | undefined;
@@ -14,7 +15,7 @@ export type MenuAction = {
   key?: "Enter" | "Space" | "Delete";
 } | null;
 export function menu(
-  anchor: HTMLElement | { x: number; y: number },
+  anchor: HTMLElement | ShellMenuAnchor,
   items: MenuAction[],
   options: {
     restoreFocus?: () => void;
@@ -98,16 +99,16 @@ export function menu(
     dialog.append(button);
   }
   const place = () => {
-    const rect =
-      anchor instanceof HTMLElement
-        ? anchor.getBoundingClientRect()
-        : undefined;
-    const x = rect ? rect.left : (anchor as { x: number; y: number }).x,
-      y = rect ? rect.bottom : (anchor as { x: number; y: number }).y;
+    let point: ShellMenuAnchor;
+    if (anchor instanceof HTMLElement) {
+      const { left, bottom, top } = anchor.getBoundingClientRect();
+      point = { x: left, y: bottom, top };
+    } else point = anchor;
+    const { x, y, top: anchorTop } = point;
     dialog.style.left = `${Math.max(4, Math.min(x, innerWidth - dialog.offsetWidth - 4))}px`;
     const top =
-      y + dialog.offsetHeight > innerHeight - 4 && rect
-        ? rect.top - dialog.offsetHeight
+      y + dialog.offsetHeight > innerHeight - 4 && anchorTop !== undefined
+        ? anchorTop - dialog.offsetHeight
         : y;
     dialog.style.top = `${Math.max(4, Math.min(top, innerHeight - dialog.offsetHeight - 4))}px`;
   };
