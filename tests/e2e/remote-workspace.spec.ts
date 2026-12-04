@@ -5426,15 +5426,19 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
       "--path",
       folder,
     );
-    const ordinary = await linux.newChat(workspace, "codex");
-    await linux.send(ordinary.id, "An invented unmanaged host prompt");
-    await expect
-      .poll(async () => (await inspect(ordinary.id)).status)
-      .toBe("ready");
-    expect(
-      (await inspect(ordinary.id)).turns?.at(-1)?.messengerOutput,
-    ).toBeUndefined();
-    expect(await linux.prompts()).toHaveLength(1);
+    const chat = await linux.newChat(workspace, "codex");
+    const missing = await linux.raw(
+      "conversation",
+      "send",
+      "--id",
+      chat.id,
+      "--text",
+      prompt,
+    );
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("Review the managed Codex integration");
+    expect((await inspect(chat.id)).turns ?? []).toHaveLength(0);
+    expect(await linux.prompts()).toHaveLength(0);
 
     const integration = ["--provider", "codex", "--profile-path", profile];
     const preview = await linux.cli<{ previewHash: string }>(
@@ -5452,7 +5456,6 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
     const runner = path.join(profile, "cod-integration/status-hook.mjs");
     const bytes = await readFile(runner);
     await configure("untrusted");
-    const chat = await linux.newChat(workspace, "codex");
     const key = path.join(desktop.temporary, "invented-host-messenger-key");
     execFileSync("/usr/bin/ssh-keygen", [
       "-q",
@@ -5507,7 +5510,7 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
       "Review and trust the Cod messaging Stop hook in Codex.",
     );
     await expect(composer()).toHaveValue(prompt);
-    expect(await linux.prompts()).toHaveLength(1);
+    expect(await linux.prompts()).toHaveLength(0);
     expect((await inspect(chat.id)).turns ?? []).toHaveLength(0);
 
     await writeFile(
@@ -5519,7 +5522,7 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
       "Review the managed Codex integration to make the messaging Stop hook available.",
     );
     await expect(composer()).toHaveValue(prompt);
-    expect(await linux.prompts()).toHaveLength(1);
+    expect(await linux.prompts()).toHaveLength(0);
     await writeFile(runner, bytes);
 
     await expect
@@ -5570,7 +5573,7 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
         ({ event }) => event === "messenger-stop-decision",
       ),
     ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
-    expect(await linux.prompts()).toHaveLength(2);
+    expect(await linux.prompts()).toHaveLength(1);
     expect(await desktop.prompts()).toHaveLength(0);
   } finally {
     await desktop.cleanup();
