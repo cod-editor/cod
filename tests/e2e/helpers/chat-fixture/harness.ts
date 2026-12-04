@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createKimiAdapter } from "../../../../src/providers/index";
 import { WorkspaceApp } from "../workspace-app";
 import { readProtocolRecords, type Provider } from "./protocol-records";
 
 export type { Provider } from "./protocol-records";
+
+// Kimi retains history and native CLI support while in-app turns are paused.
+export const interactiveProviders: readonly Provider[] = ["codex"];
 
 export const messengerChart = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAHgAAAAqCAIAAAD3QAh5AAAAjElEQVR4nO3QwQ1AUBQAQb24iw6IMhShCvXoxEVFzq6C//4zyRawmaYfZ31QU/zgJ4EGnasLdNsNejDQoHMFGnSuQAeDnta9VMWNQNcUaNCgQYOOG2jQoKNBL8cWMNCgQYMGDRo0aNA3oasINGjQoEHHDXQwaIGuI9CgcwUadK5Al4bWe4EGnSvQH3UCk5Zwu0tDTP0AAAAASUVORK5CYII=",
@@ -57,6 +61,34 @@ export class ChatApp extends WorkspaceApp {
       provider,
       "--cwd",
       this.folders[0],
+    );
+  }
+  async reopenRecordedKimi(workspace: string, prompts: string[]) {
+    const cwd = this.folders[0];
+    const adapter = createKimiAdapter({
+      cwd,
+      executable: process.execPath,
+      args: JSON.parse(this.environment.COD_KIMI_ARGS),
+      env: this.environment,
+    });
+    let nativeId: string;
+    try {
+      nativeId = (await adapter.create()).nativeId;
+      for (const prompt of prompts) await adapter.send(prompt);
+    } finally {
+      await adapter.dispose();
+    }
+    return this.cli<{ id: string; paneId: string; nativeId: string }>(
+      "conversation",
+      "resume",
+      "--workspace",
+      workspace,
+      "--provider",
+      "kimi",
+      "--cwd",
+      cwd,
+      "--native-id",
+      nativeId,
     );
   }
   send(id: string, text: string) {

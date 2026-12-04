@@ -790,7 +790,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
   }
 });
 
-test("An installed Linux workspace discovers, starts and resumes Kimi from the desktop", async ({}, info) => {
+test("An installed Linux workspace opens saved Kimi history with in-app messages paused", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(90_000);
   const desktop = new ChatApp();
@@ -905,7 +905,10 @@ test("An installed Linux workspace discovers, starts and resumes Kimi from the d
     await expect(button("Kimi")).toBeDisabled();
     const missing =
       /Kimi on "invented-linux" needs an executable available to the workspace host service/;
-    await expect(button("Kimi")).toHaveAttribute("title", missing);
+    await expect(button("Kimi")).toHaveAttribute(
+      "title",
+      /^New messages to Kimi are paused in Cod/,
+    );
     await desktop.page.screenshot({
       path: info.outputPath("kimi-linux-missing.png"),
     });
@@ -934,46 +937,18 @@ test("An installed Linux workspace discovers, starts and resumes Kimi from the d
 
     await restart("ready");
     await button("Provider").click();
-    await expect(button("Kimi")).toBeEnabled();
+    await expect(button("Kimi")).toBeDisabled();
+    await expect(button("Kimi")).toHaveAttribute(
+      "title",
+      /^New messages to Kimi are paused in Cod/,
+    );
     await desktop.page.screenshot({
       path: info.outputPath("kimi-linux-ready.png"),
     });
-    await button("Kimi").click();
-    const first = "Approve the invented Kimi action [approve]";
-    await send(first);
-    await expect(
-      desktop.page.getByText("Pair this desktop to respond to the approval."),
-    ).toBeVisible();
-    await expect(button("Allow once")).toHaveCount(0);
-    const chat = (await linux.cli<AppState>("state")).conversations.find(
-      ({ provider }) => provider === "kimi",
-    )!;
-    expect(chat.workspaceId).toBe(workspace);
+    await desktop.page.keyboard.press("Escape");
+    const first = "An invented saved Kimi question";
+    const chat = await linux.reopenRecordedKimi(workspace, [first]);
     expect(chat.nativeId).toBeTruthy();
-    const key = path.join(desktop.temporary, "invented-kimi-approval-key");
-    execFileSync("/usr/bin/ssh-keygen", [
-      "-q",
-      "-N",
-      "",
-      "-t",
-      "ed25519",
-      "-f",
-      key,
-    ]);
-    await writeFile(
-      path.join(linux.data, "desktop-signers"),
-      'cod-desktop namespaces="cod-review" ' +
-        (await readFile(key + ".pub", "utf8")),
-      { mode: 0o600 },
-    );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
-    await button("Allow once").click();
-    await expect(desktop.page.locator(".transcript")).toContainText(
-      "ALLOWED " + first,
-    );
-    await expect
-      .poll(async () => (await linux.inspect(chat.id)).status)
-      .toBe("ready");
     await linux.configure({
       kimi: {
         sessions: [
@@ -986,11 +961,29 @@ test("An installed Linux workspace discovers, starts and resumes Kimi from the d
       },
     });
 
-    await restart("missing-cli");
+    const openSaved = async () => {
+      await desktop.command("Open existing native session");
+      await picker()
+        .getByRole("combobox", { name: "Provider" })
+        .selectOption("kimi");
+      await picker()
+        .getByRole("textbox", { name: "Filter sessions" })
+        .fill(chat.nativeId);
+      await picker()
+        .getByRole("button", { name: /Invented saved Kimi chat/ })
+        .click();
+      await expect(composer()).toBeFocused();
+    };
+    await openSaved();
+    await expect(desktop.page.locator(".transcript")).toContainText(
+      "DONE " + first,
+    );
     await expect(
       desktop.page.getByRole("status", { name: "Conversation status" }),
-    ).toHaveText(missing);
-    const second = "Continue the same invented Kimi chat";
+    ).toContainText("Use Kimi on the Linux host to continue.");
+    expect(await linux.prompts()).toHaveLength(1);
+    const second = "Retain the next invented Kimi draft";
+    await restart("missing-cli");
     await send(second);
     await expect(composer()).toHaveValue(second);
     expect(await linux.prompts()).toHaveLength(1);
@@ -1006,35 +999,27 @@ test("An installed Linux workspace discovers, starts and resumes Kimi from the d
     await expect(picker().locator("option[value=kimi]")).toBeDisabled();
     await desktop.page.keyboard.press("Escape");
     await restart("ready");
-    await desktop.command("Open existing native session");
-    await picker()
-      .getByRole("combobox", { name: "Provider" })
-      .selectOption("kimi");
-    await picker()
-      .getByRole("textbox", { name: "Filter sessions" })
-      .fill(chat.nativeId);
-    await picker()
-      .getByRole("button", { name: /Invented saved Kimi chat/ })
-      .click();
-    await expect(composer()).toBeFocused();
-    expect(await linux.prompts()).toHaveLength(1);
+    await openSaved();
+    await expect(desktop.page.locator(".transcript")).toContainText(
+      "DONE " + first,
+    );
     await expect(composer()).toHaveValue(second);
     await composer().press(`${modifier}+Enter`);
-    await expect(desktop.page.locator(".transcript")).toContainText(
-      "DONE " + second,
+    await expect(composer()).toHaveValue(second);
+    const rejection = await linux.raw(
+      "conversation",
+      "send",
+      "--id",
+      chat.id,
+      "--text",
+      second,
     );
-    await expect
-      .poll(async () => (await linux.inspect(chat.id)).status)
-      .toBe("ready");
+    expect(rejection.code).not.toBe(0);
+    expect(rejection.stderr).toContain(
+      "New messages to Kimi are paused in Cod.",
+    );
     expect((await linux.inspect(chat.id)).nativeId).toBe(chat.nativeId);
-    expect(
-      (await linux.records()).filter(
-        ({ message }) =>
-          message?.method === "session/load" &&
-          message.params?.sessionId === chat.nativeId,
-      ),
-    ).toHaveLength(1);
-    expect(await linux.prompts()).toHaveLength(2);
+    expect(await linux.prompts()).toHaveLength(1);
     expect(await desktop.prompts()).toHaveLength(0);
   } finally {
     await desktop.cleanup();

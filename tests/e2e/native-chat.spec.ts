@@ -40,6 +40,7 @@ import { createConnection } from "node:net";
 import { invokeCommand } from "../../src/command-client";
 import {
   ChatApp,
+  interactiveProviders,
   messengerChart,
   type Chat,
   type Provider,
@@ -3547,7 +3548,7 @@ test("Failed opening cannot leave stale composer handlers when a pane is reused"
     .toBe(true);
 });
 
-for (const provider of ["codex", "kimi"] as Provider[]) {
+for (const provider of interactiveProviders) {
   test(`Chat AC1 ${provider}: UI creates native conversation and streams assistant/tool activity`, async () => {
     if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} UI task`);
@@ -3614,11 +3615,11 @@ test("Chat AC2 routes background streams and permissions without stealing foregr
   await shell.startManagedCodex();
   const firstWorkspace = await shell.create("Background Codex");
   const codex = await shell.newChat(firstWorkspace, "codex");
-  const secondWorkspace = await shell.create("Foreground Kimi");
-  const kimi = await shell.newChat(secondWorkspace, "kimi");
+  const secondWorkspace = await shell.create("Foreground Codex");
+  const foregroundChat = await shell.newChat(secondWorkspace, "codex");
   const foreground = await shell.workspace(secondWorkspace);
   const draft = shell
-    .pane(kimi.paneId)
+    .pane(foregroundChat.paneId)
     .getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Unsent composer draft");
   for (let index = 0; index < 5; index++) await draft.press("ArrowLeft");
@@ -3629,12 +3630,12 @@ test("Chat AC2 routes background streams and permissions without stealing foregr
   }));
   await Promise.all([
     shell.send(codex.id, "[approve] background-only"),
-    shell.send(kimi.id, "[approve] foreground-only"),
+    shell.send(foregroundChat.id, "[approve] foreground-only"),
   ]);
   await expect.poll(() => status(codex.id)).toBe("waiting");
-  await expect.poll(() => status(kimi.id)).toBe("waiting");
+  await expect.poll(() => status(foregroundChat.id)).toBe("waiting");
   const first = await shell.inspect(codex.id),
-    second = await shell.inspect(kimi.id);
+    second = await shell.inspect(foregroundChat.id);
   expect(text(first)).toContain("background-only");
   expect(text(first)).not.toContain("foreground-only");
   expect(text(second)).toContain("foreground-only");
@@ -3653,7 +3654,7 @@ test("Chat AC2 routes background streams and permissions without stealing foregr
   expect((await shell.workspace(secondWorkspace)).activePaneId).toBe(
     foreground.activePaneId,
   );
-  // Both adapters may use permission-1; conversation identity must disambiguate it.
+  // Both sessions may use permission-1; conversation identity must disambiguate it.
   const permission = first.pendingPermissions[0];
   const deny = permission.options.find((option) => option.label === "Deny")!;
   await shell.cli(
@@ -3667,17 +3668,18 @@ test("Chat AC2 routes background streams and permissions without stealing foregr
     deny.id,
   );
   await expect.poll(() => status(codex.id)).toBe("ready");
-  expect((await shell.inspect(kimi.id)).pendingPermissions).toEqual(
+  expect((await shell.inspect(foregroundChat.id)).pendingPermissions).toEqual(
     second.pendingPermissions,
   );
   expect((await shell.state()).activeWorkspaceId).toBe(secondWorkspace);
-  await expect(transcript(kimi)).not.toContainText("background-only");
+  await expect(transcript(foregroundChat)).not.toContainText("background-only");
   await shell
-    .pane(kimi.paneId)
+    .pane(foregroundChat.paneId)
     .getByRole("button", { name: "Allow once", exact: true })
     .click();
-  await expect.poll(() => status(kimi.id)).toBe("ready");
-  await expect(transcript(kimi)).toContainText(
+  await expect.poll(() => status(foregroundChat.id)).toBe("ready");
+  await expectHiddenNativeReply(
+    foregroundChat,
     "ALLOWED [approve] foreground-only",
   );
   expect(text(await shell.inspect(codex.id))).toContain(
@@ -3685,7 +3687,7 @@ test("Chat AC2 routes background streams and permissions without stealing foregr
   );
 });
 
-for (const provider of ["codex", "kimi"] as Provider[]) {
+for (const provider of interactiveProviders) {
   test(`Chat AC3/AC5 ${provider}: keyboard approvals, interruption and crash recovery`, async () => {
     if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} controls`);
@@ -4777,42 +4779,7 @@ test("Detached local chat keeps an approval through restart, with Cancel and Sto
   }
 });
 
-test("Detached local chat falls back to explicit native resume if its owner is gone", async () => {
-  const owner = new LocalProviderOwner(shell.data);
-  try {
-    const workspace = await shell.create("Detached owner loss fixture");
-    await shell.cli(
-      "settings",
-      "update",
-      "--values",
-      '{"chat.detachedSessions":true}',
-    );
-    const chat = await shell.newChat(workspace, "kimi");
-    await shell.send(chat.id, "[hold] owner can be lost");
-    await expect(transcript(chat)).toContainText(
-      "STREAM [hold] owner can be lost",
-    );
-    const prompts = await shell.prompts();
-    await shell.quitWithChoice("Leave Running");
-    await owner.stop();
-
-    await shell.start();
-    const recovered = await shell.inspect(chat.id);
-    expect(recovered.status).toBe("failed");
-    expect(recovered.nativeId).toBe(chat.nativeId);
-    expect(text(recovered)).toContain("Detached session owner stopped");
-    expect(await shell.prompts()).toEqual(prompts);
-    await shell.send(chat.id, "resume saved detached session");
-    await expect(transcript(chat)).toContainText(
-      "DONE resume saved detached session",
-    );
-    expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
-  } finally {
-    await owner.stop();
-  }
-});
-
-for (const provider of ["codex", "kimi"] as Provider[]) {
+for (const provider of interactiveProviders) {
   test(`Chat AC4 ${provider}: restart preserves native identity without replaying inference`, async () => {
     if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`${provider} restart`);
@@ -5084,8 +5051,9 @@ test("Chat failure isolation: slow failed create/resume retains another conversa
 });
 
 test("Chat close race: workspace removal cancels a pending resumed controller before inference", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("Pending controller close");
-  const chat = await shell.newChat(workspace, "kimi");
+  const chat = await shell.newChat(workspace, "codex");
   await shell.send(chat.id, "before-close-race");
   await expect.poll(() => status(chat.id)).toBe("ready");
   // Keep target background so UI model discovery cannot preinitialize it.
@@ -5095,8 +5063,8 @@ test("Chat close race: workspace removal cancels a pending resumed controller be
   // Every PATH candidate is invented; the final executable is our Node fixture.
   const bin = path.join(shell.temporary, "fixture-bin");
   await mkdir(bin);
-  await symlink(process.execPath, path.join(bin, "kimi"));
-  delete shell.environment.COD_KIMI_EXECUTABLE;
+  await symlink(process.execPath, path.join(bin, "codex"));
+  delete shell.environment.COD_CODEX_EXECUTABLE;
   shell.environment.PATH = [
     ...Array.from({ length: 1024 }, (_, index) =>
       path.join(shell.temporary, `absent-${index}`),
@@ -5159,9 +5127,7 @@ test("Chat close race: workspace removal cancels a pending resumed controller be
     await shell.page.waitForTimeout(300);
     const subsequent = (await shell.records()).slice(baseline);
     expect(
-      subsequent.filter(
-        (record) => record.message?.method === "session/prompt",
-      ),
+      subsequent.filter((record) => record.message?.method === "turn/start"),
     ).toHaveLength(0);
     for (const record of subsequent.filter(
       (record) => record.event === "started",
@@ -6102,8 +6068,12 @@ for (const provider of ["codex", "kimi"] as const) {
   test(`Chat removal ${provider}: keyboard action removes workspace membership, undo restores draft and native resume keeps history`, async ({}, info) => {
     if (provider === "codex") await shell.startManagedCodex();
     const workspace = await shell.create(`Remove ${provider} task`);
-    const chat = await shell.newChat(workspace, provider);
-    await shell.send(chat.id, "Invented retained native history");
+    const history = "Invented retained native history";
+    const chat =
+      provider === "kimi"
+        ? await shell.reopenRecordedKimi(workspace, [history])
+        : await shell.newChat(workspace, provider);
+    if (provider === "codex") await shell.send(chat.id, history);
     await expect.poll(() => status(chat.id)).toBe("ready");
     const nativeFile = path.join(
       shell.recording + ".sessions",
@@ -6217,6 +6187,22 @@ for (const provider of ["codex", "kimi"] as const) {
     await shell.page.screenshot({
       path: info.outputPath(`${provider}-removed-session-native-resume.png`),
     });
+    if (provider === "kimi") {
+      const result = await shell.raw(
+        "conversation",
+        "send",
+        "--id",
+        resumed.id,
+        "--text",
+        "Continue the same native history",
+      );
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain(
+        "New messages to Kimi are paused in Cod.",
+      );
+      expect(await shell.prompts()).toHaveLength(promptCount);
+      return;
+    }
     await shell.send(resumed.id, "Continue the same native history");
     await expect.poll(() => status(resumed.id)).toBe("ready");
     expect((await shell.inspect(resumed.id)).nativeId).toBe(chat.nativeId);
@@ -8867,49 +8853,24 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   expect(await shell.prompts()).toHaveLength(2);
 });
 
-test("Kimi ordinary transcript holds its order around repeated sends", async () => {
+test("Kimi saved transcript retains repeated messages in native order after reopening", async () => {
   const workspace = await shell.create("Invented Kimi post replay");
-  const chat = await shell.newChat(workspace, "kimi");
-  const repeated = "Two separate Kimi sends with the same text";
+  const repeated = "Repeated native Kimi prompt";
   const between = "Unique post in the middle";
-  for (const prompt of [repeated, between, repeated]) {
-    await shell.send(chat.id, prompt);
-    await expect.poll(() => status(chat.id)).toBe("ready");
-  }
+  const chat = await shell.reopenRecordedKimi(workspace, [
+    repeated,
+    between,
+    repeated,
+  ]);
+  const prompts = await shell.prompts();
   await shell.stop();
   await shell.start();
   await shell.cli("conversation", "show", "--id", chat.id);
-  const next = "New Kimi send to force native resume";
-  await shell.send(chat.id, next);
-  await expect.poll(() => status(chat.id)).toBe("ready");
   await expect(
     transcript(chat).locator(".chat-message.user .message-text"),
-  ).toHaveText([repeated, between, repeated, next]);
-});
-
-test("Ordinary Kimi ACP send visibly queues when the provider cannot steer", async () => {
-  const workspace = await shell.create("Kimi steering fixture");
-  const chat = await shell.newChat(workspace, "kimi");
-  const composer = shell
-    .pane(chat.paneId)
-    .getByRole("textbox", { name: "Message", exact: true });
-  await shell.send(chat.id, "Original task [hold]");
-  await expect
-    .poll(() => textFromInspection(chat.id))
-    .toContain("STREAM Original task [hold]");
-  await composer.fill("Retain this draft");
-  await composer.press("Enter");
-  await expect(
-    shell.pane(chat.paneId).getByLabel("Queued messages"),
-  ).toContainText("Retain this draft");
-  await expect(composer).toHaveValue("");
-  await expect(composer).toBeFocused();
-  expect(
-    (await shell.records()).filter(
-      (row) => row.message?.method === "turn/steer",
-    ),
-  ).toHaveLength(0);
-  expect(await shell.prompts()).toHaveLength(1);
+  ).toHaveText([repeated, between, repeated]);
+  expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+  expect(await shell.prompts()).toEqual(prompts);
 });
 
 test("Codex tool result CLI joins a busy turn and leaves the human message queued", async () => {
@@ -10035,9 +9996,9 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
 });
 
 test("Enter sends chat, Shift Enter inserts a line and IME and model controls do not send", async () => {
-  await shell.configure({ kimi: { options: true, multipleModels: true } });
+  await shell.startManagedCodex({ options: true, multipleModels: true });
   const workspace = await shell.create("Chat Enter behavior");
-  const chat = await shell.newChat(workspace, "kimi");
+  const chat = await shell.newChat(workspace, "codex");
   const host = shell.pane(chat.paneId);
   const input = host.getByRole("textbox", { name: "Message", exact: true });
   await input.fill("First line");
@@ -10086,7 +10047,7 @@ test("Enter sends chat, Shift Enter inserts a line and IME and model controls do
   await expect(transcript(chat)).toContainText("First line\nSecond line");
 });
 
-for (const provider of ["codex", "kimi"] as const) {
+for (const provider of interactiveProviders) {
   test(`Busy ${provider} chat queues messages, edits in place and cancels without losing the next draft`, async () => {
     if (provider === "codex")
       await shell.startManagedCodex({ steering: "unsupported" });

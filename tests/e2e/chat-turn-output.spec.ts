@@ -18,11 +18,12 @@ test.afterEach(async () => {
   await shell?.cleanup();
 });
 
-test("Kimi completion retains its last text outside collapsed tools even when cleanup tools follow", async () => {
+test("Saved Kimi completion retains its last text outside collapsed tools even when cleanup tools follow", async () => {
   await shell.configure({ kimi: { noFinalReply: true } });
   const workspace = await shell.create("Visible reply");
-  const chat = await shell.newChat(workspace, "kimi");
-  await shell.send(chat.id, "Invented progress summary");
+  const chat = await shell.reopenRecordedKimi(workspace, [
+    "Invented progress summary",
+  ]);
   await expect
     .poll(async () => (await shell.inspect(chat.id)).status)
     .toBe("ready");
@@ -47,34 +48,38 @@ test("Kimi completion retains its last text outside collapsed tools even when cl
   ).toContainText("STREAM Invented progress summary");
 });
 
-test("Kimi empty completion shows a provider error without adding a reply to old turns", async () => {
-  await shell.configure({ kimi: { emptyReply: true } });
+test("Opening an older empty Kimi completion does not invent a reply", async () => {
   const workspace = await shell.create("Missing reply");
   const chat = await shell.newChat(workspace, "kimi");
-  await shell.send(chat.id, "Invented status question");
-  await expect
-    .poll(async () => (await shell.inspect(chat.id)).status)
-    .toBe("failed");
-  await expect(
-    shell
-      .pane(chat.paneId)
-      .getByRole("status", { name: "Conversation status", exact: true }),
-  ).toContainText("Kimi returned no response");
   await shell.stop();
-  // Reproduce a completion saved by older Cod builds, which trusted end_turn.
   const state = readWorkspaceState(shell.data);
   const saved = state.conversations.find((item) => item.id === chat.id)!;
-  saved.status = "ready";
-  saved.error = undefined;
-  saved.messages = saved.messages.filter((message) => message.role === "user");
-  saved.turns!.at(-1)!.outcome = "completed";
+  const at = "2026-01-01T10:00:00.000Z";
+  const turn = "invented-empty-kimi-turn";
+  saved.messages = [
+    {
+      id: "invented-kimi-user-message",
+      role: "user",
+      text: "Invented status question",
+      order: 1,
+      turnId: turn,
+    },
+  ];
+  saved.turns = [
+    { id: turn, startedAt: at, finishedAt: at, outcome: "completed" },
+  ];
   writeWorkspaceState(shell.data, state);
   await shell.start();
+  const transcript = shell
+    .pane(chat.paneId)
+    .getByRole("region", { name: "Conversation transcript" });
+  await expect(transcript).toContainText("Invented status question");
   await expect(
-    shell
-      .pane(chat.paneId)
-      .getByText("Agent finished without a text reply.", { exact: true }),
+    transcript.getByText("Agent finished without a text reply.", {
+      exact: true,
+    }),
   ).toHaveCount(0);
+  expect(await shell.prompts()).toHaveLength(0);
 });
 
 test("Managed Codex streaming keeps existing Markdown and composer state without showing raw output", async () => {
