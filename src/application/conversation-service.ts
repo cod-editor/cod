@@ -2361,12 +2361,15 @@ export class ConversationApplicationService {
       const detachedCodexOwner =
         conversation.provider === "codex" &&
         adapter instanceof DetachedProviderAdapter;
+      const managedDetached =
+        detachedCodexOwner && adapter.messengerToolStatus === "ready";
       // A settled post may affect replay order only when the conversation owner
       // can identify its native input independently of the prompt text.
       const assignPost =
         !questionId &&
         (showPendingPost ||
           canIdentifyCodexInput ||
+          managedDetached ||
           conversation.provider === "claude");
       const post = fromQueue
         ? conversation.queuedMessages?.find(
@@ -2393,8 +2396,6 @@ export class ConversationApplicationService {
         order: post?.order ?? this.nextOrder(conversation),
       };
       conversation.messages.push(userMessage);
-      const managedDetached =
-        detachedCodexOwner && adapter.messengerToolStatus === "ready";
       if (managedDetached)
         await this.checkpointDetachedInput(
           conversation,

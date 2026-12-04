@@ -285,6 +285,25 @@ test("Fresh detached Codex keeps the same draft and thread until managed messagi
     const sent = await inspect();
     expect(sent.nativeId).toBe(chat.nativeId);
     expect(sent.turns?.at(-1)?.messengerOutput).toBe(true);
+    const savedPost = sent.messages.find(
+      ({ role, text }) => role === "user" && text === draft,
+    )?.post;
+    expect(savedPost?.postedAt).toEqual(expect.any(String));
+    const post = () =>
+      transcript(chat).locator(".chat-message.user").filter({ hasText: draft });
+    await expect(post()).toHaveAttribute("data-message-id", savedPost!.id);
+    await expect(post().locator("time")).toHaveAttribute(
+      "datetime",
+      savedPost!.postedAt,
+    );
+    await shell.stop();
+    await shell.start();
+    await expect(post()).toHaveCount(1);
+    await expect(post()).toHaveAttribute("data-message-id", savedPost!.id);
+    await expect(post().locator("time")).toHaveAttribute(
+      "datetime",
+      savedPost!.postedAt,
+    );
     expect(await shell.prompts()).toHaveLength(1);
   } finally {
     await shell.stop();
