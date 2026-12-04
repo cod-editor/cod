@@ -310,6 +310,7 @@ for (const choice of ["Keep my message", "Use saved version"])
   });
 
 test("CLI updates an already open new-chat draft including its provider", async () => {
+  await shell.startManagedCodex();
   const workspace = await shell.create("New draft fixture");
   const opened = await shell.cli<{ paneId: string }>(
     "conversation",
@@ -341,13 +342,51 @@ test("CLI updates an already open new-chat draft including its provider", async 
     shell.pane(opened.paneId).locator(".composer-images img"),
   ).toHaveCount(1);
   await input.press("Enter");
+  await expect(shell.pane(opened.paneId).getByRole("status")).toHaveText(
+    "New messages to Kimi are paused in Cod.",
+  );
+  await expect(input).toHaveValue("Draft for Kimi [Image 1]");
+  expect((await shell.cli<AppState>("state")).conversations).toEqual([]);
+  expect(await shell.prompts()).toHaveLength(0);
+
+  await shell.cli(
+    "conversation",
+    "composer",
+    "--workspace",
+    workspace,
+    "--pane-id",
+    opened.paneId,
+    "--text",
+    "Draft for Codex [Image 1]",
+    "--provider",
+    "codex",
+  );
+  await expect(input).toHaveValue("Draft for Codex [Image 1]");
+  await expect(input).toHaveAttribute("placeholder", "Message Codex...");
+  await expect(
+    shell.pane(opened.paneId).locator(".composer-images img"),
+  ).toHaveCount(1);
+  await input.press("Enter");
   await expect
     .poll(async () =>
       (await shell.cli<AppState>("state")).conversations
         .filter((c) => c.workspaceId === workspace)
         .map((c) => c.provider),
     )
-    .toEqual(["kimi"]);
+    .toEqual(["codex"]);
+  await expect
+    .poll(() => shell.prompts())
+    .toMatchObject([
+      {
+        message: {
+          params: {
+            input: expect.arrayContaining([
+              expect.objectContaining({ type: "image" }),
+            ]),
+          },
+        },
+      },
+    ]);
 });
 
 test("A delayed snapshot cannot roll back a single composer's acknowledged draft", async () => {
