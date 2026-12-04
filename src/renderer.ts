@@ -105,13 +105,11 @@ downloadUpdate.onclick = async () => {
   const { restarts, status } = releaseNotice;
   try {
     await window.cod.openReleaseUpdate();
-    if (status !== "manual" && !restarts) setStatus("Quit Cod first.");
+    if (status !== "manual" && !restarts && !releaseNotice?.preparationFailure)
+      setStatus("Quit Cod first.");
   } catch {
-    setStatus(
-      restarts && !releaseNotice?.restarts
-        ? "Direct install unavailable."
-        : "Could not prepare the update. Try again.",
-    );
+    if (!releaseNotice?.preparationFailure)
+      setStatus("Could not prepare the update. Try again.");
   } finally {
     activatingUpdate = false;
   }
@@ -120,7 +118,15 @@ downloadUpdate.classList.add("release-update", "compact-text");
 downloadUpdate.hidden = true;
 document.querySelector("#pane-visibility")!.prepend(downloadUpdate);
 window.cod.onReleaseUpdate((notice) => {
+  if (
+    notice?.preparationFailure &&
+    notice.preparationFailure !== releaseNotice?.preparationFailure
+  ) {
+    window.clearTimeout(statusTimeout);
+    statusTimeout = undefined;
+  }
   releaseNotice = notice;
+  if (statusTimeout === undefined) renderStatus();
   downloadUpdate.hidden = !notice;
   if (!notice) return;
   const { status, version } = notice;
@@ -157,7 +163,10 @@ window.cod.onReleaseUpdate((notice) => {
   const busy = String(status === "downloading");
   downloadUpdate.setAttribute("aria-disabled", busy);
   downloadUpdate.setAttribute("aria-busy", busy);
-  downloadUpdate.title = title;
+  downloadUpdate.title =
+    notice.preparationFailure && status !== "downloading"
+      ? `${title}\n${notice.preparationFailure}\nQuit Cod before replacing it.`
+      : title;
 });
 const navigation = createWorkspaceNavigation(() => state, invoke, {
   folderDialog: (workspace, restoreFocus) =>
@@ -255,14 +264,19 @@ function activeWorkspace(): WorkspaceState | undefined {
 }
 
 let statusTimeout: number | undefined;
+function renderStatus(message = "", keepOverview = false): void {
+  const reason = releaseNotice?.preparationFailure;
+  const fallback = reason ? `Quit before replacing Cod. ${reason}` : "";
+  status.classList.toggle("with-overview", message ? keepOverview : !!fallback);
+  status.textContent = message || fallback;
+  status.title = message || fallback;
+}
 function setStatus(message: string, { keepOverview = false } = {}): void {
   window.clearTimeout(statusTimeout);
-  status.classList.toggle("with-overview", keepOverview);
-  status.textContent = message;
-  status.title = message;
+  renderStatus(message, keepOverview);
   statusTimeout = window.setTimeout(() => {
-    status.textContent = "";
-    status.title = "";
+    statusTimeout = undefined;
+    renderStatus();
   }, 5000);
 }
 
