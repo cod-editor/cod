@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { createServer } from "node:http";
 import {
   copyFile,
   cp,
@@ -10,6 +11,55 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { WorkspaceApp, modifier } from "./helpers/workspace-app";
+
+test("Electron release networking bypasses Node DNS and honors abort", async () => {
+  const server = createServer((request, response) => {
+    if (request.url === "/feed") {
+      response.setHeader("content-type", "application/json");
+      response.end("[]");
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw new Error("Release network fixture unavailable");
+  const shell = new WorkspaceApp();
+  await shell.prepare();
+  try {
+    await shell.start();
+    const result = await shell.app!.evaluate(async ({ net }, origin) => {
+      const dns = process.getBuiltinModule(
+        "node:dns",
+      ) as typeof import("node:dns");
+      const original = dns.lookup;
+      dns.lookup = (() => {
+        throw new Error("Node DNS must not serve the release request");
+      }) as unknown as typeof dns.lookup;
+      try {
+        const response = await net.fetch(origin + "/feed");
+        const feed = await response.json();
+        const stop = new AbortController();
+        const pending = net
+          .fetch(origin + "/held", { signal: stop.signal })
+          .then(
+            () => "resolved",
+            (error: Error) => error.name,
+          );
+        stop.abort();
+        return { feed, aborted: await pending };
+      } finally {
+        dns.lookup = original;
+      }
+    }, `http://localhost:${address.port}`);
+    expect(result).toEqual({ feed: [], aborted: "AbortError" });
+  } finally {
+    await shell.cleanup();
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
 
 test("installed release notes open once per version and restore normally", async ({}, testInfo) => {
   test.skip(process.platform !== "linux", "Isolated Linux package fixture");

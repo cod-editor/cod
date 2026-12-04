@@ -216,7 +216,7 @@ export function pollReleaseUpdates(
 export async function checkForReleaseUpdate(
   currentTag: string,
   stop: AbortSignal,
-  request = fetch,
+  request: (url: string, options: RequestInit) => Promise<Response>,
 ): Promise<ReleaseUpdate | undefined> {
   const response = await request(releasesUrl, {
     headers: { Accept: "application/vnd.github+json" },
