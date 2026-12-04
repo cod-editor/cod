@@ -12,7 +12,13 @@ export type ManagedCodexStop = {
 };
 
 export type CodexMessengerReadiness =
-  "ready" | "tool-unavailable" | "stop-unavailable" | "stop-untrusted";
+  | "ready"
+  | "tool-unavailable"
+  | "stop-unavailable"
+  | "stop-untrusted"
+  | "stop-stale";
+
+export class StaleCodexMessengerStopError extends Error {}
 
 const exactList = (value: unknown, expected: readonly string[]) =>
   Array.isArray(value) &&

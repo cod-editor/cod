@@ -19,6 +19,7 @@ import os from "node:os";
 import { inspectManagedCodexMessaging } from "../agent-plugin-receipt";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NativeAdapter } from "../providers/adapter";
+import { StaleCodexMessengerStopError } from "../providers/codex-messenger-readiness";
 import { ProviderOptionError } from "../providers/option-error";
 import { ClaudeAdapter } from "../providers/claude-adapter";
 import {
@@ -584,21 +585,38 @@ export class ConversationApplicationService {
     if (!this.externalTurns.has(id)) this.activeTurns.delete(id);
     this.scheduleQueue(id);
   }
-  private async ensureMessengerReady(adapter: ProviderAdapter): Promise<void> {
-    const status = adapter.messengerToolStatus;
+  private async ensureMessengerReady(
+    conversation: ConversationState,
+    adapter: ProviderAdapter,
+  ): Promise<ProviderAdapter> {
+    let current = adapter;
+    const status = current.messengerToolStatus;
     try {
-      await adapter.ensureMessengerReady?.();
+      try {
+        await current.ensureMessengerReady?.();
+      } catch (error) {
+        if (!(error instanceof StaleCodexMessengerStopError)) throw error;
+        if (this.controllers.get(conversation.id) !== current)
+          throw new Error("Conversation controller changed before recovery");
+        this.controllers.delete(conversation.id);
+        await current.dispose();
+        delete conversation.detachedOwner;
+        this.assertCurrent(conversation);
+        current = await this.ensureController(conversation, true);
+        await current.ensureMessengerReady?.();
+      }
       if (
         this.runtime !== undefined &&
-        adapter.provider !== "kimi" &&
-        adapter.messengerToolStatus !== "ready"
+        current.provider !== "kimi" &&
+        current.messengerToolStatus !== "ready"
       )
         throw new Error(
           "Cod messaging is unavailable. Your message was not sent.",
         );
     } finally {
-      if (adapter.messengerToolStatus !== status) this.store.notify();
+      if (current.messengerToolStatus !== status) this.store.notify();
     }
+    return current;
   }
 
   private assertCanSend(conversation: ConversationState): void {
@@ -609,7 +627,7 @@ export class ConversationApplicationService {
   async ensureReady(conversation: ConversationState): Promise<void> {
     this.assertCanSend(conversation);
     const adapter = await this.ensureController(conversation, true);
-    await this.ensureMessengerReady(adapter);
+    await this.ensureMessengerReady(conversation, adapter);
     this.assertCurrent(conversation);
   }
   private assertReservedDispatch(
@@ -2341,12 +2359,12 @@ export class ConversationApplicationService {
                 : undefined),
           )
         : undefined;
-      const adapter = await this.applyClaudePermissionPreference(
+      let adapter = await this.applyClaudePermissionPreference(
         conversation,
         await this.ensureController(conversation, true),
         trustedUi && !fromQueue && !questionId,
       );
-      await this.ensureMessengerReady(adapter);
+      adapter = await this.ensureMessengerReady(conversation, adapter);
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
       if (fromQueue && conversation.pendingPermissions.length)
@@ -3278,7 +3296,7 @@ export class ConversationApplicationService {
       this.assertCurrent(conversation);
       const managedIdleResult =
         this.runtime !== undefined && !this.activeTurns.has(id);
-      const adapter = await this.ensureController(
+      let adapter = await this.ensureController(
         conversation,
         managedIdleResult,
       );
@@ -3286,7 +3304,7 @@ export class ConversationApplicationService {
       const result = { name, namespace, output };
       const active = this.activeTurns.has(id);
       if (managedIdleResult && !active && !adapter.activeTurnIdentity()) {
-        await this.ensureMessengerReady(adapter);
+        adapter = await this.ensureMessengerReady(conversation, adapter);
         this.assertCurrent(conversation);
         if (
           this.controllers.get(id) !== adapter ||

@@ -20,6 +20,7 @@ import {
 } from "./messenger";
 import { createCodexAdapter, createKimiAdapter } from "./providers";
 import { ProviderOptionError } from "./providers/option-error";
+import { StaleCodexMessengerStopError } from "./providers/codex-messenger-readiness";
 import type { ProviderAdapter, ProviderEvent } from "./providers/types";
 import {
   localOwnerSocket,
@@ -264,6 +265,9 @@ class OwnedChat {
         message: error instanceof Error ? error.message : String(error),
         ...(error instanceof ProviderOptionError
           ? { optionCode: error.code }
+          : {}),
+        ...(error instanceof StaleCodexMessengerStopError
+          ? { messengerStale: true }
           : {}),
       };
     }

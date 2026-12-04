@@ -1,5 +1,11 @@
 # Cod changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Codex chats recover automatically when an already-open native thread has an outdated messaging Stop hook snapshot. The saved draft and attachments stay in the composer, and retry sends the message once without restarting Cod. ([#709](https://github.com/cod-editor/cod/issues/709))
+
 ## 0.1.7
 
 Cod exits cleanly after closing its window, while chat and update workflows keep their saved state and provider choices.
