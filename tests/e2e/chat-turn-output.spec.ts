@@ -200,15 +200,8 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
       item.text.includes(text),
     );
   const activity = transcript.locator(":scope > details.turn-activity");
-  const original = activity.filter({
-    has: shell.page.locator('[title="echo invented-tool"]'),
-  });
-  const before = activity.filter({
-    has: shell.page.locator('[title="echo before-follow-up-reply"]'),
-  });
-  const after = activity.filter({
-    has: shell.page.locator('[title="node examples/export.mjs"]'),
-  });
+  const trigger = pane.locator(".chat-work-calls-trigger");
+  const calls = pane.getByRole("list", { name: "Current calls" });
   const inspectOrder = (view = transcript) =>
     view.evaluate((element) =>
       [...element.children].map((node) =>
@@ -232,8 +225,8 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   };
 
   await shell.send(chat.id, "Run the demo export [hold]");
-  await expect(original).toBeAttached();
-  await expect(original).not.toHaveAttribute("open", "");
+  await expect(trigger).toHaveText("echo");
+  await expect(activity).toHaveCount(0);
   await expect(progress).toHaveText(/^Working/);
   await input.fill(user);
   await input.press("Enter");
@@ -242,24 +235,20 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   await expect.poll(() => nativeContains(partial)).toBe(true);
   await expect(transcript).not.toContainText(partial);
   await expect(progress).toHaveCount(1);
-  await expect(original).not.toHaveAttribute("open", "");
-  await expect(before).not.toHaveAttribute("open", "");
-  await expectOrder([
-    "Run the demo export [hold]",
-    "echo invented-tool",
-    user,
-    "echo before-follow-up-reply",
-  ]);
+  await expect(activity).toHaveCount(0);
+  await expectOrder(["Run the demo export [hold]", user]);
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("");
   await shell.page.screenshot({
     path: info.outputPath("accepted-follow-up.png"),
   });
 
-  const originalSummary = original.locator(":scope > summary");
-  await originalSummary.press("Enter");
-  await expect(original).toHaveAttribute("open", "");
-  await expect(originalSummary).toBeFocused();
+  await trigger.press("Enter");
+  await expect(calls.locator("li")).toHaveText([
+    "echo invented-tool",
+    "echo before-follow-up-reply",
+  ]);
+  await expect(trigger).toBeFocused();
   await input.fill("Invented unsent draft");
   await input.press("End");
   await shell.configure({
@@ -273,10 +262,9 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   await expect(transcript).not.toContainText(
     "Inspecting the generated sample.",
   );
-  await expect(after).not.toHaveAttribute("open", "");
-  await expect(original).toHaveAttribute("open", "");
-  await expectOrder([
-    user,
+  await expect(activity).toHaveCount(0);
+  await expect(calls.locator("li")).toHaveText([
+    "echo invented-tool",
     "echo before-follow-up-reply",
     "node examples/export.mjs",
   ]);
@@ -294,8 +282,9 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   await userPost.evaluate((node) =>
     Object.assign(window, { fixtureFollowUp: node }),
   );
-  await originalSummary.press("Enter");
-  await expect(original).not.toHaveAttribute("open", "");
+  await trigger.press("Enter");
+  await expect(calls).toHaveCount(0);
+  await expect(trigger).toBeFocused();
   await input.focus();
 
   await shell.page.setViewportSize({ width: 420, height: 650 });
@@ -320,7 +309,11 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
     ),
   ).toBe(true);
   await expect(progress).toHaveCount(0);
+  await expect(trigger).toHaveCount(0);
+  await expect(activity).toHaveCount(2);
   await expectOrder([
+    "Run the demo export [hold]",
+    "echo invented-tool",
     user,
     "echo before-follow-up-reply",
     "node examples/export.mjs",
