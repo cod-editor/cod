@@ -45,6 +45,7 @@ export type WorkspaceHostFrame =
       providers?: HostProviders;
       explicitChatTurns?: true;
       replaceBrowserLauncher?: true;
+      workspacePins?: true;
     }
   | { type: "terminal"; value: TerminalUiEvent }
   | ({ type: "browser-presentation"; id: string; workspace: string } & (
@@ -111,5 +112,6 @@ export interface RemoteWorkspaceView {
   reviewAccess: boolean;
   ids: string[];
   providers: HostProviders;
+  workspacePins?: true;
   chatReady?: boolean;
 }

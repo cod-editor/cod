@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Improvements
+
+- Overview puts pinned workspaces first and orders each group by when you last switched to a workspace. Pin and unpin local and connected Linux workspaces from their Overview menu. ([#742](https://github.com/cod-editor/cod/issues/742))
+
 ### Bug Fixes
 
 - Clicking outside command, agent, or shell history in a chat closes the popup without blocking the clicked control. ([#733](https://github.com/cod-editor/cod/issues/733))

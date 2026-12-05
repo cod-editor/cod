@@ -42,6 +42,7 @@ export const commands = {
   "workspace.reopen": ["id?"],
   "workspace.rename": ["id", "name"],
   "workspace.focus": ["id"],
+  "workspace.pin": ["id", "pinned"],
   "workspace.add-folder": ["id", "path"],
   "workspace.remove-folder": ["id", "path"],
   "workspace.settings": ["id", "settings"],

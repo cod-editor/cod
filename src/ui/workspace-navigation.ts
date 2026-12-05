@@ -201,6 +201,14 @@ export function createWorkspaceNavigation(
         },
       ];
     const workspace = state.workspaces.find((w) => w.id === item.workspaceId)!;
+    const host = state.remoteWorkspace;
+    const pinUnavailable = host?.ids.includes(workspace.id)
+      ? !host.connected
+        ? "Reconnect to the Linux workspace"
+        : !host.workspacePins
+          ? "Update the Linux workspace host to pin workspaces"
+          : undefined
+      : undefined;
     const rename = () => handlers.rename(item);
     const open = () => handlers.open(item);
     if (item.kind === "workspace")
@@ -212,6 +220,17 @@ export function createWorkspaceNavigation(
           run: () => handlers.newConversation(item.workspaceId),
         },
         { label: "Rename workspace", command: "workspace.rename", run: rename },
+        {
+          label: workspace.pinned ? "Unpin workspace" : "Pin workspace",
+          disabled: !!pinUnavailable,
+          title: pinUnavailable,
+          run: async () => {
+            await invoke("workspace.pin", {
+              id: workspace.id,
+              pinned: !workspace.pinned,
+            });
+          },
+        },
         {
           label: "Add folder...",
           command: "folders.add",

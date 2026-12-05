@@ -446,6 +446,7 @@ async function main(): Promise<void> {
           providers,
           explicitChatTurns: true,
           replaceBrowserLauncher: true,
+          workspacePins: true,
         } satisfies WorkspaceHostFrame) + "\n",
       );
       if (request.review === true) {
