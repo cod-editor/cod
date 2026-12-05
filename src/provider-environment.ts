@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process";
 import { homedir, userInfo } from "node:os";
-import { basename, isAbsolute } from "node:path";
+import {
+  basename,
+  delimiter,
+  isAbsolute,
+  resolve as resolvePath,
+} from "node:path";
 import type { Readable } from "node:stream";
 
 let loginPath: Promise<string | undefined> | undefined;
@@ -20,6 +25,7 @@ async function readLoginPath(): Promise<string | undefined> {
     // Read only PATH, on its own descriptor and outside the project directory.
     const child = spawn(shell, ["-i", "-l", "-c", printPath], {
       cwd: home,
+      detached: true,
       env: {
         HOME: home,
         SHELL: shell,
@@ -40,7 +46,13 @@ async function readLoginPath(): Promise<string | undefined> {
       resolve(result);
     };
     const stop = () => {
-      child.kill("SIGKILL");
+      if (child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // The probe may already have exited.
+        }
+      }
       finish();
     };
     const timeout = setTimeout(stop, 2_000);
@@ -51,9 +63,19 @@ async function readLoginPath(): Promise<string | undefined> {
     });
     output.on("error", () => finish());
     child.on("error", () => finish());
-    child.on("close", (code) =>
-      finish(code === 0 && value ? value : undefined),
-    );
+    child.on("close", (code) => {
+      if (code !== 0 || !value) return finish();
+      // Relative and empty PATH entries refer to the shell's home directory,
+      // never to the workspace from which a provider will run tools.
+      finish(
+        value
+          .split(delimiter)
+          .map((directory) =>
+            isAbsolute(directory) ? directory : resolvePath(home, directory),
+          )
+          .join(delimiter),
+      );
+    });
   });
 }
 
