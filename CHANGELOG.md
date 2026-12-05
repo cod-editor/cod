@@ -1,13 +1,19 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.10
 
-### Bug Fixes
+Cod brings more workspace actions to connected Linux hosts and can recover an unsent chat through a staged host update. The macOS download now includes a verified SHA-256 checksum.
 
-- Connected Linux chats show when a host update is needed before sending. Review and activate a staged update from Cod when the host is idle, then reconnect with the saved draft. ([#726](https://github.com/cod-editor/cod/issues/726))
+### Linux workspaces
 
-- Stable and preview macOS releases include a verified SHA-256 checksum alongside the disk image. ([#724](https://github.com/cod-editor/cod/issues/724))
-- Connected Linux workspaces support opening blank browser tabs and using Session info, Continue in CLI, Return to chat, Remove from workspace, and same-host chat moves from Cod. ([#728](https://github.com/cod-editor/cod/issues/728), [#727](https://github.com/cod-editor/cod/issues/727))
+- Open blank browser tabs and use **Session info**, **Continue in CLI**, **Return to chat**, **Remove from workspace**, and same-host chat moves in connected Linux workspaces. ([#728](https://github.com/cod-editor/cod/issues/728), [#727](https://github.com/cod-editor/cod/issues/727))
+- When a chat needs a newer host, Cod keeps your draft while you review the staged update, restart the idle host, and reconnect. ([#726](https://github.com/cod-editor/cod/issues/726))
+
+  To stage an update, build the updated source and rerun the installer on Linux. In the connected chat, choose **Review host update**, then **Restart host and reconnect** when the host is idle. Profiles that still use legacy JSON need a backed-up one-time conversion before staging. [Linux workspace host instructions](https://github.com/cod-editor/cod/blob/v0.1.10/README.md#linux-workspace-host)
+
+### macOS downloads
+
+- Stable and preview releases include a verified SHA-256 checksum alongside the disk image. ([#724](https://github.com/cod-editor/cod/issues/724))
 
 ## 0.1.9
 
