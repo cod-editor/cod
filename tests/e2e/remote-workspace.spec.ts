@@ -2584,9 +2584,19 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
   const context = (runtime: ChatApp, id: string) =>
     runtime.cli<{
       location: string;
-      workspace: { id: string; folders: string[] };
+      workspace: { id: string; name: string; folders: string[] };
       conversation: { nativeId: string; cwd: string };
     }>("context", "--conversation", id);
+  const move = (id: string, workspace: string) => [
+    "conversation",
+    "move",
+    "--id",
+    id,
+    "--workspace",
+    workspace,
+    "--follow",
+    "false",
+  ];
   const focusWorkspace = async (name: string) => {
     await desktop.overview();
     await desktop.row(name).click();
@@ -2790,6 +2800,82 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
         expect.objectContaining({ text: "Invented desktop task request" }),
       ]),
     });
+
+    const help = await desktop.raw("--help");
+    expect(help).toMatchObject({ code: 0, stderr: "" });
+    expect(help.stdout).toMatch(
+      /conversation move --id ID --workspace WORKSPACE \[--follow VALUE\]\n    Move a chat between workspaces on the same host\. Its cwd and native session stay the same\.\n    The receipt includes destination folders\..*\n    to a paired Linux host, see conversation transfer\./,
+    );
+
+    const folders = Array.from({ length: 10 }, (_, index) =>
+      path.join(desktop.folders[0], `intake-${index}`),
+    );
+    await Promise.all(folders.map((folder) => mkdir(folder)));
+    const localDestination = await desktop.cli<{ id: string }>(
+      ...prepare("local", "Local delivery", folders),
+    );
+    await focusWorkspace("Desktop intake");
+    const localMoved = await desktop.cli<
+      Record<string, unknown> & { next: string[] }
+    >(...move(origin.id, localDestination.id));
+    expect(localMoved).toEqual({
+      id: origin.id,
+      workspaceId: localDestination.id,
+      paneId: origin.paneId,
+      nativeId: origin.nativeId,
+      cwd: desktop.folders[0],
+      followed: false,
+      workspace: {
+        id: localDestination.id,
+        name: "Local delivery",
+        folders: folders.slice(0, 8),
+      },
+      omittedFolderCount: 2,
+      next: ["codctl", "context", "--conversation", origin.id],
+    });
+    expect(await desktop.cli(...localMoved.next.slice(1))).toMatchObject({
+      location: "local",
+      workspace: { id: localDestination.id, name: "Local delivery", folders },
+      conversation: { nativeId: origin.nativeId, cwd: desktop.folders[0] },
+    });
+    expect(await desktop.cli(...move(origin.id, localDestination.id))).toEqual(
+      localMoved,
+    );
+    await expect(header()).toHaveText("Desktop intake");
+
+    const forbidden = await desktop.raw(
+      ...move(hosted.id, localDestination.id),
+    );
+    expect(forbidden).toMatchObject({ code: 1, stdout: "" });
+    expect(JSON.parse(forbidden.stderr)).toEqual({
+      error: "Choose a destination on the same host as the conversation",
+    });
+    const hostMoved = await desktop.cli(...move(hosted.id, prepared.id));
+    const hostContext = await context(desktop, hosted.id);
+    expect(hostContext).toMatchObject({
+      location: "linux",
+      workspace: {
+        id: prepared.id,
+        name: "Linux task",
+        folders: remoteFolders,
+      },
+      conversation: { nativeId: hosted.nativeId, cwd: linux.folders[0] },
+    });
+    expect(hostMoved).toEqual({
+      id: hosted.id,
+      workspaceId: prepared.id,
+      paneId: hosted.paneId,
+      nativeId: hosted.nativeId,
+      cwd: linux.folders[0],
+      followed: false,
+      workspace: {
+        id: prepared.id,
+        name: "Linux task",
+        folders: remoteFolders,
+      },
+    });
+    expect(await linux.cli(...move(hosted.id, prepared.id))).toEqual(hostMoved);
+    await expect(header()).toHaveText("Desktop intake");
   } finally {
     try {
       await desktop.cleanup();

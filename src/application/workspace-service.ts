@@ -48,6 +48,17 @@ async function directory(folder: string): Promise<string> {
   return resolved;
 }
 
+export function workspaceContext(
+  workspace: WorkspaceState,
+  folderLimit?: number,
+) {
+  return {
+    id: workspace.id,
+    name: workspace.name,
+    folders: workspace.folders.slice(0, folderLimit),
+  };
+}
+
 export class WorkspaceApplicationService {
   constructor(
     private readonly store: ApplicationStateStore,
@@ -791,7 +802,7 @@ export class WorkspaceApplicationService {
     return { groupId: group.id, paneId: group.activePaneId };
   }
 
-  async moveConversation(request: OperationRequest): Promise<unknown> {
+  async moveConversation(request: OperationRequest) {
     const conversation = this.store.conversation(requiredString(request, "id"));
     if (conversation.transfer)
       throw new Error("Resolve the pending move to Linux first");
@@ -815,9 +826,10 @@ export class WorkspaceApplicationService {
         ? this.store.data.activeWorkspaceId === source.id &&
           source.activePaneId === conversation.paneId
         : request.follow === true || request.follow === "true";
-    if (source.id === destination.id) {
-      if (follow)
-        await this.handle({ op: "conversation.show", id: conversation.id });
+    const receipt = () => {
+      const workspace = workspaceContext(destination, 8);
+      const omittedFolderCount =
+        destination.folders.length - workspace.folders.length;
       return {
         id: conversation.id,
         workspaceId: destination.id,
@@ -825,7 +837,17 @@ export class WorkspaceApplicationService {
         nativeId: conversation.nativeId,
         cwd: conversation.cwd,
         followed: follow,
+        workspace,
+        ...(omittedFolderCount > 0 && {
+          omittedFolderCount,
+          next: ["codctl", "context", "--conversation", conversation.id],
+        }),
       };
+    };
+    if (source.id === destination.id) {
+      if (follow)
+        await this.handle({ op: "conversation.show", id: conversation.id });
+      return receipt();
     }
     try {
       return await this.store.change(async () => {
@@ -913,14 +935,7 @@ export class WorkspaceApplicationService {
         normalizeGroups(source);
         normalizeGroups(destination);
         await this.reviews.relocateOrigin(conversation.id, destination.id);
-        return {
-          id: conversation.id,
-          workspaceId: destination.id,
-          paneId: conversation.paneId,
-          nativeId: conversation.nativeId,
-          cwd: conversation.cwd,
-          followed: follow,
-        };
+        return receipt();
       });
     } catch (error) {
       // Review and workspace snapshots are separate files; reconcile after rollback
