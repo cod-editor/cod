@@ -1,5 +1,11 @@
 # Cod changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Follow-ups accepted by a detached Codex session stay in the chat with their send time while Cod waits for the provider to echo them. ([#735](https://github.com/cod-editor/cod/issues/735))
+
 ## 0.1.10
 
 Cod brings more workspace actions to connected Linux hosts and can recover an unsent chat through a staged host update. The macOS download now includes a verified SHA-256 checksum.
