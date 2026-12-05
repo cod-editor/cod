@@ -1025,26 +1025,45 @@ test("Explicit agent messages stay visible with calls only in current work", asy
     expect(
       approvalTurn.elapsedMs! - approvalTurn.durationMs!,
     ).toBeGreaterThanOrEqual(150);
-    await app.configureManagedCodex({ extraTools: 1, failExtraTool: true });
-    await composer.fill("Show a recoverable tool failure.");
+    const failedCommand = "set -e; false";
+    const recovered = "The fixture check recovered.";
+    await app.configureManagedCodex({
+      extraTools: 1,
+      failExtraTool: true,
+      toolCommands: [failedCommand],
+      messengerActivityFinal: recovered,
+      finalDelayMs: 4000,
+    });
+    await composer.fill("Recover from the invented command failure.");
     await composer.press(`${modifier}+Enter`);
-    const failure = app.page
-      .locator(".tool-activity")
-      .filter({ has: app.page.locator('summary[title*="invented-extra-0"]') })
-      .last();
+    const failedRows = transcript.locator(".tool-activity").filter({
+      has: transcript.getByText("Run set · failed", { exact: true }),
+    });
+    await expect(command).toBeVisible();
+    await command.click();
+    const failedCall = calls.getByRole("listitem").filter({
+      hasText: failedCommand,
+    });
+    await expect(failedCall).toContainText("failed");
+    await expect(failedCall.locator("pre")).toContainText(
+      "Invented tool failed",
+    );
+    await expect(failedRows).toHaveCount(0);
+    await app.page.screenshot({
+      path: info.outputPath("active-command-failure-history.png"),
+    });
+    await expect(
+      transcript.getByText(recovered, { exact: true }),
+    ).toBeVisible();
     await expect
       .poll(async () => (await app.inspect(conversationId)).status)
       .toBe("ready");
-    await expect(failure.locator(":scope > summary")).toContainText("failed");
-    await expect(failure).not.toHaveAttribute("data-action-required", "true");
+    await expect(calls).toHaveCount(0);
     await expect(groups).toHaveCount(0);
-    await expect(failure).toBeVisible();
-    await failure.scrollIntoViewIfNeeded();
     await app.page.screenshot({
-      path: info.outputPath("completed-tool-error.png"),
+      path: info.outputPath("completed-command-failure-feed.png"),
     });
-    await failure.locator(":scope > summary").click();
-    await expect(failure.locator("pre")).toContainText("Invented tool failed");
+    await expect(failedRows).toHaveCount(0);
     await app.send(conversationId, "[hold] Cancel this observed turn");
     await expect
       .poll(async () => (await app.inspect(conversationId)).status)
@@ -1108,6 +1127,14 @@ test("Explicit agent messages stay visible with calls only in current work", asy
     );
     expect(observed.turns!.at(-1)!.outcome).toBe("failed");
     const knownTurns = observed.turns;
+    const storedFailure = observed.tools.find(
+      ({ details }) =>
+        (details as { command?: string } | null)?.command === failedCommand,
+    );
+    expect(storedFailure?.details).toMatchObject({
+      status: "failed",
+      aggregatedOutput: "Invented tool failed: fixture permission denied",
+    });
     await app.stop();
     await app.start();
     await app.cli("conversation", "show", "--id", conversationId);
@@ -1119,22 +1146,25 @@ test("Explicit agent messages stay visible with calls only in current work", asy
     });
     await expect(reopenedInstruction).toBeVisible();
     await expect(reopened.locator(".turn-activity")).toHaveCount(0);
-    await expect(reopened.getByText(/Run echo · failed/).first()).toBeVisible();
+    await expect(
+      reopened.getByText("Run set · failed", { exact: true }),
+    ).toHaveCount(0);
+    await expect(reopened.getByText(recovered, { exact: true })).toBeVisible();
     await expect(reopened.getByText(reply, { exact: true })).toBeVisible();
     await reopenedInstruction.scrollIntoViewIfNeeded();
     await app.page.screenshot({
       path: info.outputPath("reopened-in-turn-activity.png"),
     });
-    expect(
-      (
-        await app.cli<import("../../src/types").ConversationState>(
-          "conversation",
-          "inspect",
-          "--id",
-          conversationId,
-        )
-      ).turns,
-    ).toEqual(knownTurns);
+    const restored = await app.cli<import("../../src/types").ConversationState>(
+      "conversation",
+      "inspect",
+      "--id",
+      conversationId,
+    );
+    expect(restored.turns).toEqual(knownTurns);
+    expect(restored.tools.find(({ id }) => id === storedFailure!.id)).toEqual(
+      storedFailure,
+    );
   } finally {
     await app.cleanup();
   }

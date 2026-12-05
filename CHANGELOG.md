@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- Failed shell commands stay out of the Codex message feed. Their output remains available in current call details while the agent is working. ([#734](https://github.com/cod-editor/cod/issues/734))
+
 ## 0.1.10
 
 Cod brings more workspace actions to connected Linux hosts and can recover an unsent chat through a staged host update. The macOS download now includes a verified SHA-256 checksum.
