@@ -14,7 +14,7 @@ import { createConnection } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
-import type { AppState } from "../../src/types";
+import type { AppState, ConversationState } from "../../src/types";
 import { modifier, WorkspaceApp } from "./helpers/workspace-app";
 import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
 import { ChatApp, messengerChart } from "./helpers/chat-fixture/harness";
@@ -3701,5 +3701,117 @@ test("Claude draft discovery failures stay scoped across provider switches and a
   } finally {
     await app.cleanup();
     await loopback.close();
+  }
+});
+
+test("Claude restores slash prompts and the generated tab title after reopening", async ({}, info) => {
+  test.setTimeout(75_000);
+  const app = new ChatApp();
+  const skill = "invented-history-check";
+  const bare = `/${skill}`;
+  const withArgs = `${bare} invented-arguments`;
+  const literal =
+    "<command-message>literal-fixture</command-message>\n<command-name>/literal-fixture</command-name>";
+  const followup = "An invented message after reopening";
+  const model = await loopbackModel(
+    "Bearer invented-explicit-token",
+    undefined,
+    undefined,
+    undefined,
+    new Map([
+      ["invented-arguments", { text: "Command with arguments", final: true }],
+      [
+        "Invented historical skill instructions",
+        { text: "Bare command", final: true },
+      ],
+      ["literal-fixture", { text: "Literal example", final: true }],
+      [followup, { text: "Resumed reply", final: true }],
+    ]),
+  );
+  try {
+    await prepareOrdinaryClaude(app, model.endpoint);
+    const cwd = await realpath(app.folders[0]);
+    const profile = app.environment.CLAUDE_CONFIG_DIR;
+    await mkdir(profile);
+    await writeFile(
+      path.join(profile, ".claude.json"),
+      JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } } }),
+      { mode: 0o600 },
+    );
+    const directory = path.join(cwd, ".claude", "skills", skill);
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      path.join(directory, "SKILL.md"),
+      `---\nname: ${skill}\ndescription: An invented project check\n---\n\nInvented historical skill instructions\n`,
+    );
+    await app.start();
+    const workspace = await app.create("Invented command history");
+    const chat = await app.cli<{
+      id: string;
+      nativeId: string;
+      paneId: string;
+    }>(
+      "conversation",
+      "create",
+      "--workspace",
+      workspace,
+      "--provider",
+      "claude",
+      "--cwd",
+      cwd,
+    );
+    await app.cli("conversation", "show", "--id", chat.id);
+    const pane = () => app.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const readback = () =>
+      app.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const users = async () =>
+      (await readback()).messages.filter(({ role }) => role === "user");
+    const send = async (text: string, reply: string) => {
+      await composer().fill(text);
+      await composer().press(`${modifier}+Enter`);
+      await expect(pane().getByText(reply, { exact: true })).toBeVisible();
+      await expect.poll(async () => (await readback()).status).toBe("ready");
+    };
+    await send(withArgs, "Command with arguments");
+    await send(bare, "Bare command");
+    await send(literal, "Literal example");
+    const original = await users();
+    expect(original.map(({ text }) => text)).toEqual([withArgs, bare, literal]);
+    const requests = model.requests;
+    await app.stop();
+    await app.start();
+    await app.cli("conversation", "show", "--id", chat.id);
+    await expect.poll(async () => (await readback()).status).toBe("ready");
+    await expect(
+      pane().locator(".chat-message.user .message-text").first(),
+    ).toHaveText(withArgs);
+    await expect(
+      pane().locator(".chat-message.user .message-text").nth(1),
+    ).toHaveText(bare);
+    await expect(
+      pane().getByRole("tab", { name: withArgs, exact: true }),
+    ).toBeVisible();
+    expect(await users()).toEqual(original);
+    expect((await readback()).nativeId).toBe(chat.nativeId);
+    expect(model.requests).toBe(requests);
+    await app.page.screenshot({
+      path: info.outputPath("claude-skill-restored-title.png"),
+    });
+    await send(followup, "Resumed reply");
+    expect((await readback()).nativeId).toBe(chat.nativeId);
+    expect((await users()).map(({ text }) => text)).toEqual([
+      withArgs,
+      bare,
+      literal,
+      followup,
+    ]);
+  } finally {
+    try {
+      await app.cleanup();
+    } finally {
+      await model.close();
+    }
   }
 });

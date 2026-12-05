@@ -33,6 +33,16 @@ export function structuredMessageLabel(
 }
 export const trailingImageMarker = /\[Image (\d+)\]$/;
 
+export function claudeNativeCommandText(value: string): string {
+  const command =
+    /^<command-message>([\w.:-]+)<\/command-message>\r?\n<command-name>(\/\1)<\/command-name>(?:\r?\n<command-args>([\s\S]*)<\/command-args>)?$/.exec(
+      value,
+    );
+  if (!command || command[0] !== value) return value;
+  const [, , name, args] = command;
+  return args ? `${name} ${args}` : name;
+}
+
 export function claudePromptText(
   text: string,
   images: readonly Pick<ImageAttachment, "reference">[] = [],

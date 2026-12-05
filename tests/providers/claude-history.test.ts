@@ -135,3 +135,44 @@ test("Claude display omits only trailing attachment labels known to the rendered
     "Reference [Image 1]",
   );
 });
+
+test("Claude replay restores native slash commands without changing quoted tags", () => {
+  const nativeId = "c18a585d-5f87-4fd8-b084-31242bcb669d";
+  const bare =
+    "<command-message>invented:skill</command-message>\n<command-name>/invented:skill</command-name>";
+  const args = "first  second\n third";
+  const command = `${bare}\n<command-args>${args}</command-args>`;
+  const unrelated = bare.replace("/invented:skill", "/different");
+  const staged = emptyHistory();
+  stageClaudeHistory(
+    staged,
+    [
+      ["args", "user", command],
+      ["bare", "user", bare],
+      ["literal", "user", [{ type: "text", text: command }]],
+      ["unrelated", "user", unrelated],
+      ["prefix", "user", `Example:\n${command}`],
+      ["assistant", "assistant", command],
+    ].map(([uuid, role, content]) => ({
+      session_id: nativeId,
+      uuid,
+      message: { role, content },
+    })),
+    nativeId,
+  );
+  assert.deepEqual(
+    staged.messages.map(({ id, text, order }) => [
+      id.split("/").at(-1),
+      text,
+      order,
+    ]),
+    [
+      ["args", `/invented:skill ${args}`, 0],
+      ["bare", "/invented:skill", 1],
+      ["literal", command, 2],
+      ["unrelated", unrelated, 3],
+      ["prefix", `Example:\n${command}`, 4],
+      ["assistant", command, 5],
+    ],
+  );
+});

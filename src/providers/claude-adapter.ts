@@ -18,7 +18,11 @@ import {
 import { ProviderOptionError } from "./option-error.ts";
 import { claudeModelName } from "./claude-model-label.ts";
 import { emptyHistory, stageClaudeHistory } from "../conversation-history.ts";
-import { claudePromptText, trailingImageMarker } from "../message-label.ts";
+import {
+  claudeNativeCommandText,
+  claudePromptText,
+  trailingImageMarker,
+} from "../message-label.ts";
 import { messengerServerName, messengerToolName } from "../messenger.ts";
 import type {
   AdapterOptions,
@@ -298,9 +302,16 @@ export class ClaudeAdapter implements ProviderAdapter {
     return Promise.all(
       sessions.map(async (item) => {
         let preview = item.firstPrompt;
-        if (preview && trailingImageMarker.test(preview.trimEnd())) {
-          // Only inspect the first native row for a possible attachment label.
-          // Preserve titled or concurrently changed sessions if it cannot be verified.
+        let summary = item.summary;
+        const command = preview && claudeNativeCommandText(preview);
+        const commandSummary = claudeNativeCommandText(summary);
+        if (
+          command !== preview ||
+          commandSummary !== summary ||
+          (preview && trailingImageMarker.test(preview.trimEnd()))
+        ) {
+          // Check the native history before interpreting either an attachment
+          // label or an envelope that might have been quoted by the user.
           const rows = await readClaudeMessages(
             item.cwd,
             item.sessionId,
@@ -309,8 +320,11 @@ export class ClaudeAdapter implements ProviderAdapter {
           const history = emptyHistory();
           stageClaudeHistory(history, rows, item.sessionId);
           const first = history.messages[0];
-          if (first?.role === "user" && first.text.trim() === preview.trim())
-            preview = claudePromptText(preview, first.images) || undefined;
+          if (first?.role === "user") {
+            if (command && first.text.trim() === command.trim())
+              preview = claudePromptText(command, first.images) || undefined;
+            if (first.text === commandSummary) summary = commandSummary;
+          }
         }
         return {
           provider: this.provider,
@@ -319,7 +333,7 @@ export class ClaudeAdapter implements ProviderAdapter {
           metadata: {
             title:
               item.customTitle ??
-              (item.summary === item.firstPrompt ? preview : item.summary),
+              (item.summary === item.firstPrompt ? preview : summary),
             preview,
             updatedAt: item.lastModified,
           },
