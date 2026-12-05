@@ -92,8 +92,9 @@ export async function messengerCall(threadId, callId, args, environment) {
     const { description } = listing.result.tools[0];
     if (
       description !== initialization.result.instructions ||
-      !description.includes("asynchronous work chat") ||
+      !description.includes("asynchronous work chat with a person") ||
       !description.includes("Work independently as long as practical") ||
+      !description.includes("Before sending") ||
       !description.includes("Skip routine progress") ||
       !description.includes("final=true") ||
       !description.includes("A message with a question must omit final")
