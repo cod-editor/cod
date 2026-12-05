@@ -4,6 +4,8 @@
 
 ### Bug Fixes
 
+- Connected Linux chats show when a host update is needed before sending. Review and activate a staged update from Cod when the host is idle, then reconnect with the saved draft. ([#726](https://github.com/cod-editor/cod/issues/726))
+
 - Stable and preview macOS releases include a verified SHA-256 checksum alongside the disk image. ([#724](https://github.com/cod-editor/cod/issues/724))
 - Connected Linux workspaces support opening blank browser tabs and using Session info, Continue in CLI, Return to chat, Remove from workspace, and same-host chat moves from Cod. ([#728](https://github.com/cod-editor/cod/issues/728), [#727](https://github.com/cod-editor/cod/issues/727))
 

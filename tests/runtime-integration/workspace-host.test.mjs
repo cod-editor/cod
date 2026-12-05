@@ -63,6 +63,17 @@ test(
       await assert.rejects(install(), /needs systemd lingering/);
       await assert.rejects(stat(launcher), { code: "ENOENT" });
       await writeFile(path.join(home, "linger"), "yes\n");
+      const legacy = path.join(path.dirname(socketPath), "state.json");
+      await mkdir(path.dirname(socketPath), { recursive: true, mode: 0o700 });
+      const legacyContents = JSON.stringify({
+        workspaces: [{ id: "invented" }],
+      });
+      await writeFile(legacy, legacyContents, { mode: 0o600 });
+      await assert.rejects(install(), /still uses JSON state/);
+      assert.equal(await readFile(legacy, "utf8"), legacyContents);
+      await assert.rejects(stat(launcher), { code: "ENOENT" });
+      await assert.rejects(stat(activePid), { code: "ENOENT" });
+      await unlink(legacy);
       const unrelated = "[Service]\nExecStart=/bin/false\n";
       await mkdir(path.dirname(service), { recursive: true });
       await writeFile(service, unrelated);
@@ -79,13 +90,17 @@ test(
         await readFile(service, "utf8"),
         /cod-workspace-host" serve/,
       );
+      const build = JSON.parse(await readFile("dist/build-info.json", "utf8"));
       assert.deepEqual(
         JSON.parse((await execute(launcher, ["endpoint"], { env })).stdout),
-        { socketPath },
+        { socketPath, build: build.build.sourceHash },
+      );
+      assert.deepEqual(
+        JSON.parse((await execute(launcher, ["status"], { env })).stdout),
+        { state: "current", build: build.build.sourceHash },
       );
       const revision = path.join(home, ".local/lib/cod-workspace-host/current");
       const firstRelease = await readlink(revision);
-      const build = JSON.parse(await readFile("dist/build-info.json", "utf8"));
       assert.equal(firstRelease, path.join("versions", build.build.sourceHash));
       const sdk = JSON.parse(
         await readFile(
@@ -272,7 +287,11 @@ test(
       assert.equal(capability.providers.kimi.toolResults, false);
       assert.equal((await stat(profile)).mode & 0o777, 0o700);
       assert.equal((await stat(socketPath)).mode & 0o777, 0o600);
-      assert.deepEqual(JSON.parse((await endpoint()).stdout), { socketPath });
+      const build = JSON.parse(await readFile("dist/build-info.json", "utf8"));
+      assert.deepEqual(JSON.parse((await endpoint()).stdout), {
+        socketPath,
+        build: build.build.sourceHash,
+      });
       await chmod(socketPath, 0o666);
       await assert.rejects(endpoint(), /workspace host socket is not private/);
       await chmod(socketPath, 0o600);

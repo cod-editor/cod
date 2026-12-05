@@ -88,6 +88,7 @@ await Promise.all([
           ...shared,
           entryPoints: ["src/workspace-host.ts"],
           define: {
+            __COD_HOST_BUILD__: JSON.stringify(identity.sourceHash),
             __COD_HOST_INTEGRATION_ASSETS__: JSON.stringify(
               Object.fromEntries(
                 await Promise.all(

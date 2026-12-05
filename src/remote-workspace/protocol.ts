@@ -21,6 +21,22 @@ export interface WorkspaceHostTarget extends WorkspaceHostSelection {
 export type HostProviderReadiness = "ready" | "missing-cli" | "missing-sdk";
 export type HostProviders = Partial<Record<ProviderId, HostProviderReadiness>>;
 
+export type WorkspaceHostUpdate =
+  | { state: "current"; build: string }
+  | {
+      state: "staged";
+      build: string;
+      activeBuild?: string;
+      agents: number;
+      terminals: number;
+    }
+  | { state: "legacy-profile" }
+  | { state: "installer-required" };
+
+export function isWorkspaceHostBuild(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
 export type WorkspaceHostFrame =
   | {
       type: "state";
@@ -95,4 +111,5 @@ export interface RemoteWorkspaceView {
   reviewAccess: boolean;
   ids: string[];
   providers: HostProviders;
+  chatReady?: boolean;
 }

@@ -179,6 +179,7 @@ export function combineWorkspaces(
     connected: boolean;
     reviewAccess: boolean;
     providers: RemoteWorkspaceView["providers"];
+    chatReady?: boolean;
     viewing?: string;
   },
 ): AppState {
@@ -218,6 +219,7 @@ export function combineWorkspaces(
       connected,
       reviewAccess,
       providers,
+      chatReady: host.chatReady,
       ids: state.workspaces.map((workspace) => workspace.id),
     },
   };

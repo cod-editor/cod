@@ -50,6 +50,11 @@ import { claudePromptText, structuredMessageLabel } from "../message-label";
 import { menu } from "./controls";
 import { codexItemsCursor } from "../conversation-history-cursor";
 import { unconfirmedRemoteSend } from "../remote-workspace/protocol";
+import {
+  hostUpdateRequired,
+  linuxHostUpdateButton,
+  needsLinuxHostUpdate,
+} from "./remote-host-update";
 import { hostProviderProblem } from "../remote-workspace/view";
 import {
   isProviderId,
@@ -611,6 +616,36 @@ export function createConversationViews({
     }
     return host;
   }
+  function appendHostUpdateAction(
+    status: HTMLElement,
+    alias: string,
+    key: string,
+    paneId: string,
+  ) {
+    status.classList.add("conversation-status-with-action");
+    const message = document.createElement("span");
+    message.textContent = hostUpdateRequired;
+    const review = linuxHostUpdateButton(
+      alias,
+      invoke,
+      async () => {
+        await persistComposer(key);
+        if (dirtyComposers.has(key) || composerConflicts.has(key))
+          throw new Error(
+            "Save the unsent message before restarting the Linux host.",
+          );
+      },
+      () => {
+        panes
+          .querySelector<HTMLTextAreaElement>(
+            `[data-pane-id="${paneId}"] .composer textarea`,
+          )
+          ?.focus({ preventScroll: true });
+      },
+    );
+    status.replaceChildren(message, review);
+  }
+
   function renderDraftChat(
     workspace: WorkspaceState,
     pane: PaneState,
@@ -655,9 +690,12 @@ export function createConversationViews({
       (pendingStarts.has(pane.id)
         ? `Starting ${providerLabel(selected)}...`
         : "");
+    if (remote && needsLinuxHostUpdate(remote))
+      appendHostUpdateAction(feedback, remote.alias, pane.id, pane.id);
     feedback.hidden = !feedback.textContent;
     body.append(feedback);
     const send = async () => {
+      if (needsLinuxHostUpdate(hostForDraft())) return;
       if (loadingImages.has(pane.id)) {
         setStatus("Wait for the image to finish loading");
         return;
@@ -728,6 +766,7 @@ export function createConversationViews({
           label: "Send message",
           command: "chat.send",
           surface: "composer",
+          disabled: needsLinuxHostUpdate(hostForDraft()),
           run: () => void send(),
         },
       ]);
@@ -2142,6 +2181,20 @@ export function createConversationViews({
       review.dataset.focusKey = "conversation-review-integration";
       currentStatus.replaceChildren(message, review);
     }
+    if (
+      remote &&
+      remoteHost &&
+      needsLinuxHostUpdate(remoteHost) &&
+      !unconfirmed &&
+      !conversation.transfer &&
+      !conversation.handoffTerminalId
+    )
+      appendHostUpdateAction(
+        currentStatus,
+        remoteHost.alias,
+        conversation.id,
+        conversation.paneId,
+      );
     body.append(currentStatus);
 
     const queueMessages = conversation.queuedMessages ?? [];
@@ -2468,6 +2521,7 @@ export function createConversationViews({
           label: "Send message",
           command: "chat.send",
           surface: "composer",
+          disabled: !!remote && needsLinuxHostUpdate(remoteHost),
           run: () => void sendMessage(conversation.id),
         },
         {
@@ -2641,7 +2695,7 @@ export function createConversationViews({
     const host = state.remoteWorkspace;
     const remote = owner && host?.ids.includes(owner);
     const provider = conversation?.provider ?? started?.provider;
-    if (provider === "kimi") return;
+    if (provider === "kimi" || (remote && needsLinuxHostUpdate(host))) return;
     if (remote && host && provider && hostProviderProblem(host, provider))
       return;
     const turn = conversation?.turns?.at(-1);
