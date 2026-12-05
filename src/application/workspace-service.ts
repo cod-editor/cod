@@ -76,7 +76,17 @@ export class WorkspaceApplicationService {
     return this.browserHost;
   }
 
-  createWorkspace(name: string): { id: string } {
+  private activateWorkspace(workspace: WorkspaceState, usedAt?: unknown) {
+    this.store.data.activeWorkspaceId = workspace.id;
+    if (
+      typeof usedAt === "number" &&
+      Number.isSafeInteger(usedAt) &&
+      usedAt > 0
+    )
+      workspace.lastUsedAt = Math.max(workspace.lastUsedAt ?? 0, usedAt);
+  }
+
+  createWorkspace(name: string, usedAt?: unknown): { id: string } {
     const id = randomUUID();
     const pane = {
       id: randomUUID(),
@@ -84,7 +94,7 @@ export class WorkspaceApplicationService {
       draftChat: true,
     } as const;
     const group = tabGroup(pane);
-    this.store.data.workspaces.push({
+    const workspace: WorkspaceState = {
       id,
       name,
       folders: [],
@@ -93,8 +103,9 @@ export class WorkspaceApplicationService {
       groups: [group],
       groupLayout: groupLeaf(group.id),
       activeGroupId: group.id,
-    });
-    this.store.data.activeWorkspaceId = id;
+    };
+    this.store.data.workspaces.push(workspace);
+    this.activateWorkspace(workspace, usedAt);
     return { id };
   }
 
@@ -250,7 +261,7 @@ export class WorkspaceApplicationService {
           loading: false,
         })),
       );
-      this.store.data.activeWorkspaceId = record.workspace.id;
+      this.activateWorkspace(record.workspace, request.usedAt);
       return record;
     });
     for (const terminal of record.terminals)
@@ -898,7 +909,7 @@ export class WorkspaceApplicationService {
           )
             ? conversation.paneId
             : previousDestinationActive;
-        if (follow) this.store.data.activeWorkspaceId = destination.id;
+        if (follow) this.activateWorkspace(destination, request.usedAt);
         normalizeGroups(source);
         normalizeGroups(destination);
         await this.reviews.relocateOrigin(conversation.id, destination.id);
@@ -964,7 +975,10 @@ export class WorkspaceApplicationService {
       case "workspace.create":
         return this.store.change(() => {
           const previous = this.store.data.activeWorkspaceId;
-          const result = this.createWorkspace(requiredName(request));
+          const result = this.createWorkspace(
+            requiredName(request),
+            request.usedAt,
+          );
           if (!trustedUi && request.focus !== true && request.focus !== "true")
             this.store.data.activeWorkspaceId = previous;
           return result;
@@ -1013,8 +1027,21 @@ export class WorkspaceApplicationService {
       case "workspace.focus":
         return this.store.changeLayout(() => {
           const workspace = this.store.workspace(requiredString(request, "id"));
-          this.store.data.activeWorkspaceId = workspace.id;
+          this.activateWorkspace(workspace, request.usedAt);
           return { id: workspace.id };
+        });
+
+      case "workspace.pin":
+        return this.store.changeLayout(() => {
+          const workspace = this.store.workspace(requiredString(request, "id"));
+          if (
+            ![true, false, "true", "false"].includes(request.pinned as boolean)
+          )
+            throw new Error("pinned must be true or false");
+          const pinned = request.pinned === true || request.pinned === "true";
+          if (pinned) workspace.pinned = true;
+          else delete workspace.pinned;
+          return { id: workspace.id, pinned };
         });
 
       case "workspace.add-folder":

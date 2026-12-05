@@ -209,23 +209,7 @@ export function createCommands(
           await keys.content(pane, intent);
         }
       },
-      newConversation: async (workspace) => {
-        const intent = keys.beginFocus();
-        const result = await invoke<{ paneId: string }>("conversation.draft", {
-          workspace,
-        });
-        if (
-          await features.whenRendered(
-            () =>
-              getState().activeWorkspaceId === workspace &&
-              activeWorkspace()?.activePaneId === result.paneId
-                ? true
-                : undefined,
-            intent.signal,
-          )
-        )
-          await keys.focusActiveContent(result.paneId, intent);
-      },
+      newConversation,
       openPane: async (workspace, pane) => {
         const intent = keys.beginFocus();
         await invoke("pane.focus", { workspace, id: pane });
@@ -520,7 +504,8 @@ export function createCommands(
   async function newConversation(
     workspace?: string,
     replacePane?: string,
-  ): Promise<unknown> {
+    intent = keys.beginFocus(),
+  ): Promise<void> {
     const result = await invoke<{ workspaceId: string; paneId: string }>(
       "conversation.draft",
       {
@@ -528,19 +513,11 @@ export function createCommands(
         ...(replacePane ? { replacePane } : {}),
       },
     );
-    requestAnimationFrame(() => {
+    const ready = await features.whenRendered(() => {
       const active = activeWorkspace();
-      if (
-        active?.id === result.workspaceId &&
-        active.activePaneId === result.paneId
-      )
-        panes
-          .querySelector<HTMLTextAreaElement>(
-            `[data-pane-id="${result.paneId}"] textarea[aria-label="Message"]`,
-          )
-          ?.focus();
-    });
-    return result;
+      return active ? active.id === result.workspaceId : undefined;
+    }, intent.signal);
+    if (ready) await keys.focusActiveContent(result.paneId, intent);
   }
 
   function tabTarget(workspaceId?: string, groupId?: string) {
@@ -1497,6 +1474,8 @@ export function createCommands(
             w && getState().remoteWorkspace?.ids.includes(w.id)
               ? w.id
               : undefined,
+            undefined,
+            focusIntent,
           );
           break;
         case "chat.width":

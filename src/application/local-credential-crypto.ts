@@ -79,12 +79,13 @@ export class LocalCredentialCrypto implements ClaudeApiCrypto {
     }
   }
 
-  private async key(): Promise<Buffer> {
+  private async key(replacing = false): Promise<Buffer> {
     await this.privateRoot();
     const existing = await this.readKey();
     if (existing) return existing;
-    // Never invent a replacement key beside ciphertext it cannot decrypt.
-    if (await exists(this.dataFile))
+    // An ordinary read or save must never create a key beside existing ciphertext.
+    // Settings only opts into replacement after preserving that encrypted record.
+    if (!replacing && (await exists(this.dataFile)))
       throw new Error("Local credential key is missing.");
     const key = randomBytes(keyBytes);
     const temporary = path.join(this.root, `.claude-api-key-${randomUUID()}`);
@@ -130,7 +131,20 @@ export class LocalCredentialCrypto implements ClaudeApiCrypto {
   }
 
   async encryptStringAsync(value: string): Promise<Buffer> {
-    const key = await this.key();
+    return this.encrypt(value, await this.key());
+  }
+
+  async encryptReplacementAsync(
+    value: string,
+    preserve: () => Promise<void>,
+  ): Promise<Buffer> {
+    await this.privateRoot();
+    await this.readKey();
+    await preserve();
+    return this.encrypt(value, await this.key(true));
+  }
+
+  private encrypt(value: string, key: Buffer): Buffer {
     const nonce = randomBytes(nonceBytes);
     const cipher = createCipheriv("aes-256-gcm", key, nonce);
     cipher.setAAD(localCredentialPrefix);

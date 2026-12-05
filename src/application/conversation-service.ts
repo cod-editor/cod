@@ -26,7 +26,10 @@ import {
   verifyLinkedCodexRollout,
   type LinkedCodexRollout,
 } from "../providers/codex-rollout";
-import { resolveProviderExecutable } from "../provider-executables";
+import {
+  codexExecutableAvailable,
+  resolveProviderExecutable,
+} from "../provider-executables";
 import { kimiChatPaused, providerLabels } from "../providers/types";
 import type { ClaudeApiSettings } from "./claude-api-settings";
 import {
@@ -4488,6 +4491,21 @@ export class ConversationApplicationService {
           conversation.taskStatusUpdatedAt = new Date().toISOString();
           return { id: conversation.id, taskStatus: conversation.taskStatus };
         });
+
+      case "conversation.codex-readiness": {
+        const workspace = this.store.workspace(
+          requiredString(request, "workspace"),
+        );
+        const pane = this.store.pane(
+          workspace,
+          requiredString(request, "paneId"),
+        );
+        const cwd =
+          pane.kind === "conversation"
+            ? this.store.conversation(pane.conversationId).cwd
+            : this.draftCwd(workspace, pane.id);
+        return { available: await codexExecutableAvailable(cwd) };
+      }
 
       case "conversation.draft-options":
       case "conversation.draft-option":

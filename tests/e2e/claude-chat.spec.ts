@@ -4,6 +4,7 @@ import {
   access,
   mkdir,
   readFile,
+  readdir,
   realpath,
   rm,
   writeFile,
@@ -2457,6 +2458,100 @@ test("Claude API authentication survives a desktop restart without exposing the 
       latest.messages.filter((message) => message.role === "user"),
     ).toHaveLength(2);
     expect(JSON.stringify(latest).includes(token)).toBe(false);
+
+    if (!linux) {
+      await app.stop();
+      await rm(path.join(app.data, "claude-api.key"));
+      await app.start();
+      const callsBeforeRetry = model.requests;
+      await composer().fill(recoveryDraft);
+      await composer().press(`${modifier}+Enter`);
+      await expect(
+        app.page
+          .getByText(/can’t read the saved Claude API authentication/)
+          .first(),
+      ).toBeVisible();
+      await expect(composer()).toHaveValue(recoveryDraft);
+      expect(model.requests).toBe(callsBeforeRetry);
+      await openApi();
+      const replace = settings().getByRole("button", {
+        name: "Replace API authentication",
+        exact: true,
+      });
+      const confirm = app.page.getByRole("dialog", {
+        name: "Replace saved Claude authentication?",
+        exact: true,
+      });
+      const accept = confirm.getByRole("button", {
+        name: "Replace authentication",
+        exact: true,
+      });
+      await url().fill(model.endpoint);
+      await secret().fill("invalid token");
+      await secret().press("Enter");
+      await expect(
+        confirm.getByRole("button", { name: "Cancel", exact: true }),
+      ).toBeFocused();
+      await app.page.screenshot({
+        path: info.outputPath("claude-api-replace-confirmation.png"),
+      });
+      await app.page.keyboard.press("Escape");
+      await expect(confirm).toBeHidden();
+      await expect(secret()).toHaveValue("invalid token");
+      expect(await readFile(routeFile)).toEqual(ciphertext);
+      await replace.click();
+      await accept.click();
+      await expect(
+        settings()
+          .getByRole("status")
+          .filter({ hasText: "Enter a valid API token" }),
+      ).toBeVisible();
+      expect(await readFile(routeFile)).toEqual(ciphertext);
+      await secret().fill(token);
+      await replace.click();
+      await accept.click();
+      await expect(
+        settings()
+          .getByRole("status")
+          .filter({ hasText: "Saved for local Claude Code chats." }),
+      ).toBeVisible();
+      await expect(secret()).toHaveValue("");
+      const backup = (await readdir(app.data)).find((name) =>
+        name.startsWith("claude-api-backup-"),
+      );
+      expect(backup).toBeDefined();
+      expect(
+        await readFile(path.join(app.data, backup!, "claude-api.enc")),
+      ).toEqual(ciphertext);
+      await settings()
+        .getByRole("button", { name: "Close", exact: true })
+        .click();
+      await app.stop();
+      await app.start();
+      await expect(composer()).toHaveValue(recoveryDraft);
+      expect(model.requests).toBe(callsBeforeRetry);
+      await composer().press(`${modifier}+Enter`);
+      await expect(transcript()).toContainText("The invented draft arrived.");
+      await expect.poll(async () => (await current())?.status).toBe("ready");
+      const recovered = (await current())!;
+      expect(recovered.nativeId).toBe(first.nativeId);
+      const sent = recovered.messages.filter(
+        (message) => message.role === "user",
+      );
+      expect(sent).toHaveLength(3);
+      expect(
+        sent.filter((message) => message.text === recoveryDraft),
+      ).toHaveLength(1);
+      expect(
+        model.turns
+          .slice(callsBeforeRetry)
+          .filter(({ text }) => text.split("\n").at(-1) === recoveryDraft),
+      ).toHaveLength(1);
+      await expect(composer()).toHaveValue("");
+      await app.page.screenshot({
+        path: info.outputPath("claude-api-recovered-chat.png"),
+      });
+    }
 
     if (linux) {
       const keyringBus = app.environment.DBUS_SESSION_BUS_ADDRESS;

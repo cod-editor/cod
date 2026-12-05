@@ -163,6 +163,64 @@ export function createConversationViews({
   const pendingStarts = new Set<string>();
   const loadingImages = new Map<string, "decoding" | "saving">();
   const sendErrors = new Map<string, string>();
+  const missingCodex =
+    "Codex CLI is unavailable. Restore its executable, then check again.";
+  interface CodexReadiness {
+    workspace: string;
+    cwd?: string;
+    available?: boolean | null;
+    request?: Promise<boolean | null>;
+  }
+  const codexReadiness = new Map<string, CodexReadiness>();
+  const currentCodex = (workspace: string, paneId: string, cwd?: string) => {
+    let state = codexReadiness.get(paneId);
+    if (state?.workspace !== workspace || state.cwd !== cwd) {
+      state = { workspace, cwd };
+      codexReadiness.set(paneId, state);
+    }
+    if (state.available === undefined) void refreshCodex(paneId, state);
+    return state;
+  };
+  function refreshCodex(paneId: string, state: CodexReadiness) {
+    state.request ??= invoke<{ available: boolean }>(
+      "conversation.codex-readiness",
+      { workspace: state.workspace, paneId },
+      { reportError: false },
+    )
+      .then(({ available }) => available)
+      .catch(() => null)
+      .then((available) => {
+        state.request = undefined;
+        if (state.available !== available) {
+          state.available = available;
+          if (codexReadiness.get(paneId) === state) invalidate();
+        }
+        return available;
+      });
+    return state.request;
+  }
+  function appendCodexRecheck(
+    status: HTMLElement,
+    paneId: string,
+    local: CodexReadiness,
+  ) {
+    status.classList.add("conversation-status-with-action");
+    const message = document.createElement("span");
+    message.textContent = missingCodex;
+    const retry = paneButton("Check again", async () => {
+      if ((await refreshCodex(paneId, local)) !== true) return;
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body)
+          panes
+            .querySelector<HTMLTextAreaElement>(
+              `[data-pane-id="${paneId}"] .composer textarea`,
+            )
+            ?.focus({ preventScroll: true });
+      });
+    });
+    retry.dataset.focusKey = `codex-recheck:${paneId}`;
+    status.replaceChildren(message, retry);
+  }
   const expandedTools = new Set<string>();
   const toolOutputRequests = new Map<string, "loading" | { error: string }>();
   async function loadToolOutput(
@@ -393,6 +451,7 @@ export function createConversationViews({
     workspace: WorkspaceState,
     pane: PaneState,
     provider: "codex" | "claude",
+    codex?: CodexReadiness,
   ) {
     const draft = workspace.chatDrafts?.[pane.id];
     const saved = draftProviderSelection(draft, provider);
@@ -541,6 +600,7 @@ export function createConversationViews({
           draftModels.get(pane.id) === state;
         let opened = false;
         try {
+          if (codex && (await refreshCodex(pane.id, codex)) === false) return;
           const loaded =
             (provider === "claude" && retainedOptions) ||
             (await readDraftOptions(state));
@@ -670,6 +730,14 @@ export function createConversationViews({
     const input = document.createElement("textarea");
     input.setAttribute("aria-label", "Message");
     const selected = draftProviders.get(pane.id) ?? "codex";
+    const codex =
+      !remote && selected === "codex"
+        ? currentCodex(
+            workspace.id,
+            pane.id,
+            workspace.chatDrafts?.[pane.id]?.cwd ?? workspace.folders[0],
+          )
+        : undefined;
     const providerProblem = remote && hostProviderProblem(remote, selected);
     input.placeholder = `Message ${providerLabel(selected)}...`;
     input.value = composerDrafts.get(pane.id) ?? "";
@@ -691,6 +759,8 @@ export function createConversationViews({
       (pendingStarts.has(pane.id)
         ? `Starting ${providerLabel(selected)}...`
         : "");
+    if (codex?.available === false)
+      appendCodexRecheck(feedback, pane.id, codex);
     if (remote && needsLinuxHostUpdate(remote))
       appendHostUpdateAction(feedback, remote.alias, pane.id, pane.id);
     feedback.hidden = !feedback.textContent;
@@ -710,6 +780,19 @@ export function createConversationViews({
       }
       const currentProvider = draftProviders.get(pane.id) ?? "codex";
       const owner = hostForDraft();
+      if (!owner && currentProvider === "codex") {
+        const local = currentCodex(
+          workspace.id,
+          pane.id,
+          workspace.chatDrafts?.[pane.id]?.cwd ?? workspace.folders[0],
+        );
+        if (
+          (await refreshCodex(pane.id, local)) === false ||
+          (draftProviders.get(pane.id) ?? "codex") !== currentProvider ||
+          !input.isConnected
+        )
+          return;
+      }
       const unavailable =
         currentProvider === "kimi"
           ? kimiChatPaused
@@ -781,15 +864,28 @@ export function createConversationViews({
       (remote && !remote.connected) ||
       pendingStarts.has(pane.id) ||
       !!draftModels.get(pane.id)?.saving;
-    provider.onclick = () => {
+    provider.onclick = async () => {
       const owner = hostForDraft();
+      const local = owner
+        ? undefined
+        : currentCodex(
+            workspace.id,
+            pane.id,
+            workspace.chatDrafts?.[pane.id]?.cwd ?? workspace.folders[0],
+          );
+      if (local) await refreshCodex(pane.id, local);
+      if (!provider.isConnected) return;
       menu(
         provider,
         providerIds.map((id) => {
           const unavailable =
             id === "kimi"
               ? kimiChatPaused
-              : owner && hostProviderProblem(owner, id);
+              : owner
+                ? hostProviderProblem(owner, id)
+                : id === "codex" && local?.available === false
+                  ? missingCodex
+                  : undefined;
           return {
             label: providerLabels[id],
             ...(unavailable && { disabled: true, title: unavailable }),
@@ -809,8 +905,12 @@ export function createConversationViews({
       );
     };
     actions.append(provider);
-    if ((selected === "codex" || selected === "claude") && !providerProblem)
-      actions.append(draftModelChoices(workspace, pane, selected));
+    if (
+      (selected === "codex" || selected === "claude") &&
+      !providerProblem &&
+      (!codex || (codex.available !== undefined && codex.available !== false))
+    )
+      actions.append(draftModelChoices(workspace, pane, selected, codex));
     composer.append(input, actions);
     bindImages(composer, input, pane.id);
     const conflict = draftConflict(pane.id, pane.id);
@@ -1252,8 +1352,23 @@ export function createConversationViews({
         );
         button.disabled = conversation.status !== "ready";
         button.setAttribute("aria-busy", String(pendingOptions.has(optionKey)));
-        button.onclick = () => {
+        button.onclick = async () => {
           if (pendingOptions.has(optionKey)) return;
+          const remote = getState().remoteWorkspace?.ids.includes(
+            conversation.workspaceId,
+          );
+          if (!remote && conversation.provider === "codex") {
+            const local = currentCodex(
+              conversation.workspaceId,
+              conversation.paneId,
+              conversation.cwd,
+            );
+            if (
+              (await refreshCodex(conversation.paneId, local)) === false ||
+              !button.isConnected
+            )
+              return;
+          }
           const latest = providerOptions.get(conversation.id);
           if (
             !latest ||
@@ -2088,6 +2203,18 @@ export function createConversationViews({
     if (conversation.provider === "kimi") groupTurnActivity(transcript);
     const remoteHost = getState().remoteWorkspace;
     const remote = remoteHost?.ids.includes(conversation.workspaceId);
+    const codex =
+      !remote &&
+      !responding &&
+      !conversation.transfer &&
+      !conversation.handoffTerminalId &&
+      conversation.provider === "codex"
+        ? currentCodex(
+            conversation.workspaceId,
+            conversation.paneId,
+            conversation.cwd,
+          )
+        : undefined;
     const needsCodexSetup =
       !remote &&
       !conversation.handoffTerminalId &&
@@ -2179,7 +2306,9 @@ export function createConversationViews({
         ),
       );
     }
-    if (needsCodexSetup && !unconfirmed) {
+    if (codex?.available === false && !unconfirmed) {
+      appendCodexRecheck(currentStatus, conversation.paneId, codex);
+    } else if (needsCodexSetup && !unconfirmed) {
       currentStatus.classList.add("conversation-status-with-action");
       const message = document.createElement("span");
       message.textContent = currentStatus.textContent;
@@ -2491,7 +2620,11 @@ export function createConversationViews({
     const provider = document.createElement("span");
     provider.textContent = providerLabel(conversation.provider);
     actions.append(provider);
-    if (!conversation.handoffTerminalId && !conversation.transfer)
+    if (
+      !conversation.handoffTerminalId &&
+      !conversation.transfer &&
+      (!codex || (codex.available !== undefined && codex.available !== false))
+    )
       actions.append(modelChoices(conversation));
     const end = document.createElement("span");
     end.className = "composer-end";
@@ -2808,6 +2941,19 @@ export function createConversationViews({
         invalidate();
         return;
       }
+      if (
+        !remote &&
+        !started &&
+        !expectedTurn &&
+        conversation?.provider === "codex"
+      ) {
+        const local = currentCodex(
+          conversation.workspaceId,
+          conversation.paneId,
+          conversation.cwd,
+        );
+        if ((await refreshCodex(conversation.paneId, local)) === false) return;
+      }
       if (remote) {
         rememberRemoteSend(id, {
           writer,
@@ -3074,6 +3220,13 @@ export function createConversationViews({
           draftModels.delete(paneId);
           cachedDraftOptions.delete(paneId);
         }
+      for (const paneId of codexReadiness.keys())
+        if (
+          !getState().workspaces.some((workspace) =>
+            workspace.panes.some((pane) => pane.id === paneId),
+          )
+        )
+          codexReadiness.delete(paneId);
       for (const id of views.keys())
         if (
           id.startsWith("chat:")
