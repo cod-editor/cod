@@ -3,6 +3,7 @@ import type {
   ClaudeApiStatus,
 } from "../application/claude-api-settings";
 import { actionRow, uiButton } from "../ui-kit";
+import { confirmAction } from "./dialogs";
 import { formField } from "./form-field";
 import { keyboardPlatform } from "./keyboard-ui";
 
@@ -43,7 +44,12 @@ export function claudeApiSettingsEntry(): HTMLElement {
   const display = (next: ClaudeApiStatus) => {
     current = next;
     form.hidden = next.kind === "unavailable";
-    remove.hidden = next.kind !== "saved" && next.kind !== "locked";
+    const canReplace = next.kind === "locked" && next.canReplace === true;
+    save.textContent = canReplace
+      ? "Replace API authentication"
+      : "Save API authentication";
+    remove.hidden =
+      canReplace || (next.kind !== "saved" && next.kind !== "locked");
     endpoint.value = next.kind === "saved" ? next.endpoint : "";
     token.placeholder = next.kind === "saved" ? "Saved token" : "";
     status.textContent =
@@ -67,9 +73,9 @@ export function claudeApiSettingsEntry(): HTMLElement {
       status.textContent =
         request.action === "status"
           ? "Checking saved authentication…"
-          : request.action === "save"
-            ? "Saving API authentication…"
-            : "Removing saved authentication…";
+          : request.action === "remove"
+            ? "Removing saved authentication…"
+            : "Saving API authentication…";
       display(await window.cod.claudeApiSettings(request));
       if (request.action !== "status") token.value = "";
     } catch (error) {
@@ -102,10 +108,20 @@ export function claudeApiSettingsEntry(): HTMLElement {
   form.onsubmit = (event) => {
     event.preventDefault();
     if (busy) return;
-    void perform(
-      { action: "save", endpoint: endpoint.value, token: token.value },
-      document.activeElement === token ? token : save,
-    );
+    const control = document.activeElement === token ? token : save;
+    const enter = (action: "replace" | "save") =>
+      perform(
+        { action, endpoint: endpoint.value, token: token.value },
+        control,
+      );
+    if (current?.kind === "locked" && current.canReplace) {
+      confirmAction(
+        "Replace saved Claude authentication?",
+        "Cod will keep the old encrypted record in a private backup and save the API URL and token you entered.",
+        "Replace authentication",
+        () => enter("replace"),
+      );
+    } else void enter("save");
   };
   remove.onclick = () => {
     token.value = "";

@@ -6,6 +6,7 @@ import {
   lstat,
   mkdtemp,
   readFile,
+  readdir,
   rename,
   rm,
   symlink,
@@ -86,8 +87,9 @@ test("local credentials refuse changed or missing keys and recover only as a mat
   await writeFile(key, randomBytes(32), { mode: 0o600 });
   assert.deepEqual(await settings.command({ action: "status" }), {
     kind: "locked",
+    canReplace: true,
     message:
-      "Restore claude-api.key and claude-api.enc from the same backup, or remove and re-enter the saved Claude API authentication.",
+      "Cod can’t read the saved Claude API authentication. Restore the matching key and encrypted file from a backup, or replace the authentication in Settings.",
   });
   await rm(key);
   assert.equal(await crypto.isAsyncEncryptionAvailable(), false);
@@ -133,4 +135,107 @@ test("local credentials refuse changed or missing keys and recover only as a mat
   );
   await rm(key);
   await rename(realKey, key);
+});
+
+for (const state of ["missing key", "mismatched key"]) {
+  test(`explicit replacement recovers local authentication with a ${state}`, async (t) => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), "cod-local-replace-"),
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const createSettings = () =>
+      new ClaudeApiSettings(
+        directory,
+        new LocalCredentialCrypto(directory),
+        "local-file",
+      );
+    const settings = createSettings();
+    const key = path.join(directory, "claude-api.key");
+    const ciphertext = path.join(directory, "claude-api.enc");
+    const previous = {
+      endpoint: "https://old.example/",
+      token: "invented-old-token",
+    };
+    await settings.command({ action: "save", ...previous });
+    const original = await readFile(ciphertext);
+    if (state === "missing key") await rm(key);
+    else await writeFile(key, randomBytes(32));
+
+    const next = {
+      endpoint: "https://new.example/",
+      token: "invented-new-token",
+    };
+    assert.equal((await settings.command({ action: "status" })).kind, "locked");
+    await assert.rejects(
+      settings.command({ action: "save", ...next }),
+      /can’t read/,
+    );
+    await assert.rejects(
+      settings.command({ action: "replace", ...next, token: "invalid token" }),
+      /Enter a valid API token/,
+    );
+    assert.deepEqual(await readFile(ciphertext), original);
+    assert.equal((await settings.command({ action: "status" })).kind, "locked");
+    assert.deepEqual(await settings.command({ action: "replace", ...next }), {
+      kind: "saved",
+      endpoint: next.endpoint,
+    });
+    const backups = (await readdir(directory)).filter((name) =>
+      name.startsWith("claude-api-backup-"),
+    );
+    assert.equal(backups.length, 1);
+    const backup = path.join(directory, backups[0]);
+    assert.equal((await lstat(backup)).mode & 0o777, 0o700);
+    assert.deepEqual(
+      await readFile(path.join(backup, "claude-api.enc")),
+      original,
+    );
+    assert.equal((await readFile(ciphertext)).includes(next.token), false);
+    assert.deepEqual(await createSettings().command({ action: "status" }), {
+      kind: "saved",
+      endpoint: next.endpoint,
+    });
+    assert.equal(
+      (await createSettings().environment({})).ANTHROPIC_AUTH_TOKEN,
+      next.token,
+    );
+    await assert.rejects(
+      settings.command({ action: "replace", ...previous }),
+      /changed/,
+    );
+    assert.equal(
+      (await settings.environment({})).ANTHROPIC_AUTH_TOKEN,
+      next.token,
+    );
+  });
+}
+
+test("a failed local replacement leaves the old encrypted record available", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-local-replace-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const crypto = new LocalCredentialCrypto(directory);
+  const settings = new ClaudeApiSettings(directory, crypto, "local-file");
+  const route = {
+    endpoint: "https://gateway.example/",
+    token: "invented-test-token",
+  };
+  await settings.command({ action: "save", ...route });
+  const original = await readFile(crypto.dataFile);
+  await rm(crypto.keyFile);
+  const failingCrypto = new LocalCredentialCrypto(directory);
+  failingCrypto.encryptReplacementAsync = async (_value, preserve) => {
+    await preserve();
+    throw new Error("invented fault before replacement");
+  };
+  const failing = new ClaudeApiSettings(directory, failingCrypto, "local-file");
+  await assert.rejects(
+    failing.command({ action: "replace", ...route }),
+    /old encrypted record was kept/,
+  );
+  assert.deepEqual(await readFile(crypto.dataFile), original);
+  assert.equal((await failing.command({ action: "status" })).kind, "locked");
+  assert.equal(
+    (await settings.command({ action: "replace", ...route })).kind,
+    "saved",
+  );
 });

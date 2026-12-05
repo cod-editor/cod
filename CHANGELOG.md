@@ -7,6 +7,7 @@
 - Clicking outside command, agent, or shell history in a chat closes the popup without blocking the clicked control. ([#733](https://github.com/cod-editor/cod/issues/733))
 - Failed shell commands stay out of the Codex message feed. Their output remains available in current call details while the agent is working. ([#734](https://github.com/cod-editor/cod/issues/734))
 - Follow-ups accepted by a detached Codex session stay in the chat with their send time while Cod waits for the provider to echo them. ([#735](https://github.com/cod-editor/cod/issues/735))
+- When saved Claude API authentication can’t be read on macOS, replace it in Settings. Cod keeps a private backup of the old encrypted record. ([#743](https://github.com/cod-editor/cod/issues/743))
 
 ## 0.1.10
 

@@ -1,22 +1,26 @@
 import { constants } from "node:fs";
-import { mkdir, open, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { localCredentialPrefix } from "./local-credential-crypto.ts";
 
 export type ClaudeApiStatus =
   | { kind: "native" | "unavailable" }
-  | { kind: "locked"; message: string }
+  | { kind: "locked"; message: string; canReplace?: true }
   | { kind: "saved"; endpoint: string };
 
 export type ClaudeApiRequest =
   | { action: "status" | "remove" }
-  | { action: "save"; endpoint: string; token: string };
+  | { action: "save" | "replace"; endpoint: string; token: string };
 
 export type ClaudeApiCrypto = {
   isAsyncEncryptionAvailable(): Promise<boolean>;
   encryptStringAsync(value: string): Promise<Buffer>;
   decryptStringAsync(value: Buffer): Promise<{ result: string }>;
+  encryptReplacementAsync?(
+    value: string,
+    preserve: () => Promise<void>,
+  ): Promise<Buffer>;
 };
 
 type ClaudeApiRoute = { endpoint: string; token: string };
@@ -85,7 +89,7 @@ export class ClaudeApiSettings {
   private get storageRecovery(): string {
     if (this.storage === "keychain") return keychainRecovery;
     if (this.storage === "local-file")
-      return "Restore claude-api.key and claude-api.enc from the same backup, or remove and re-enter the saved Claude API authentication.";
+      return "Cod can’t read the saved Claude API authentication. Restore the matching key and encrypted file from a backup, or replace the authentication in Settings.";
     return "Unlock the system keyring and restart Cod to use saved authentication.";
   }
 
@@ -163,13 +167,15 @@ export class ClaudeApiSettings {
     }
   }
 
-  private async route(): Promise<ClaudeApiRoute | undefined> {
+  private async route(snapshot?: Buffer): Promise<ClaudeApiRoute | undefined> {
     if (!this.crypto) return;
     const unreadable =
       this.storage === "keychain" ? unreadableRoute : this.storageRecovery;
-    const data = await this.ciphertext().catch(() => {
-      throw new Error(unreadable);
-    });
+    const data =
+      snapshot ??
+      (await this.ciphertext().catch(() => {
+        throw new Error(unreadable);
+      }));
     if (!data) return;
     if (!this.protectedCiphertext(data) || !(await this.encryptionAvailable()))
       throw new Error(this.storageRecovery);
@@ -194,6 +200,87 @@ export class ClaudeApiSettings {
     }
   }
 
+  private async syncDirectory(directory: string): Promise<void> {
+    const handle = await open(directory, constants.O_RDONLY);
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  }
+
+  private async writePrivateFile(file: string, bytes: Buffer): Promise<void> {
+    const output = await open(
+      file,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+      0o600,
+    );
+    try {
+      await output.writeFile(bytes);
+      await output.sync();
+    } finally {
+      await output.close();
+    }
+  }
+
+  private async saveCiphertext(
+    bytes: Buffer,
+    previous?: Buffer,
+  ): Promise<void> {
+    if (bytes.length < 1 || bytes.length > maxCiphertextBytes)
+      throw new Error("Invalid encrypted data length.");
+    const temporary = `${this.file}.${randomUUID()}.tmp`;
+    try {
+      await mkdir(this.root, { recursive: true, mode: 0o700 });
+      await this.writePrivateFile(temporary, bytes);
+      if (previous && !(await this.ciphertext())?.equals(previous))
+        throw new Error("Saved authentication changed.");
+      await rename(temporary, this.file);
+      await this.syncDirectory(this.root);
+    } catch {
+      throw new Error("Could not save Claude API authentication.");
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
+
+  private async replace(route: ClaudeApiRoute): Promise<ClaudeApiStatus> {
+    if (this.storage !== "local-file" || !this.crypto?.encryptReplacementAsync)
+      throw new Error(unavailable);
+    const previous = await this.ciphertext().catch(() => {
+      throw new Error(
+        "Could not safely read the old encrypted authentication.",
+      );
+    });
+    // A replacement reviewed while credentials were broken must not overwrite
+    // a valid credential restored through another action in the meantime.
+    if (!previous || (await this.route(previous).catch(() => undefined)))
+      throw new Error(
+        "Saved authentication changed. Reopen this setting and try again.",
+      );
+    const bytes = await this.crypto
+      .encryptReplacementAsync(JSON.stringify(route), async () => {
+        const backup = await mkdtemp(
+          path.join(this.root, "claude-api-backup-"),
+        );
+        await this.writePrivateFile(
+          path.join(backup, "claude-api.enc"),
+          previous,
+        );
+        await this.syncDirectory(backup);
+        await this.syncDirectory(this.root);
+      })
+      .catch(() => {
+        throw new Error(
+          "Could not securely replace the saved Claude API authentication. The old encrypted record was kept.",
+        );
+      });
+    if (!this.protectedCiphertext(bytes)) throw new Error(unavailable);
+    await this.saveCiphertext(bytes, previous);
+    this.version++;
+    return { kind: "saved", endpoint: route.endpoint };
+  }
+
   command(request: ClaudeApiRequest): Promise<ClaudeApiStatus> {
     return this.run(async () => {
       if (!this.crypto) {
@@ -209,14 +296,18 @@ export class ClaudeApiSettings {
           } catch (error) {
             return {
               kind: "locked",
+              ...(this.storage === "local-file" && { canReplace: true }),
               message:
                 error instanceof Error && error.message === unreadableRoute
                   ? unreadableRoute
                   : this.storageRecovery,
             };
           }
+        case "replace":
+          return this.replace(parseRoute(request));
         case "save": {
           const route = parseRoute(request);
+          if (this.storage === "local-file") await this.route();
           if (
             !["keychain", "local-file"].includes(this.storage) &&
             !(await this.linuxKeyringReady())
@@ -233,34 +324,7 @@ export class ClaudeApiSettings {
               throw new Error(this.storageRecovery);
             });
           if (!this.protectedCiphertext(bytes)) throw new Error(unavailable);
-          const temporary = `${this.file}.${randomUUID()}.tmp`;
-          try {
-            if (bytes.length < 1 || bytes.length > maxCiphertextBytes)
-              throw new Error();
-            await mkdir(this.root, { recursive: true, mode: 0o700 });
-            const output = await open(
-              temporary,
-              constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-              0o600,
-            );
-            try {
-              await output.writeFile(bytes);
-              await output.sync();
-            } finally {
-              await output.close();
-            }
-            await rename(temporary, this.file);
-            const directory = await open(this.root, constants.O_RDONLY);
-            try {
-              await directory.sync();
-            } finally {
-              await directory.close();
-            }
-          } catch {
-            throw new Error("Could not save Claude API authentication.");
-          } finally {
-            await rm(temporary, { force: true }).catch(() => undefined);
-          }
+          await this.saveCiphertext(bytes);
           this.version++;
           return { kind: "saved", endpoint: route.endpoint };
         }
