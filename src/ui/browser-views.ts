@@ -4,7 +4,7 @@ import {
   isBrowserFailure,
   isBrowserHome,
 } from "../browser/view-state";
-import { actionRow, uiSwitch, icon } from "../ui-kit";
+import { actionRow, dismissOnOutsideClick, uiSwitch, icon } from "../ui-kit";
 import { isInsecureSite } from "../browser/address";
 import { createDownloadPanel } from "./browser-downloads";
 import {
@@ -179,18 +179,11 @@ export function createBrowserViews(
     scheduleBrowserLayout();
   }
 
-  document.addEventListener(
-    "pointerdown",
-    (event) => {
-      if (
-        openDownloads &&
-        event.target instanceof Node &&
-        !openDownloads.anchor.contains(event.target) &&
-        !downloadPanel.panel.contains(event.target)
-      )
-        closeDownloads();
-    },
-    { capture: true, signal: downloadEvents.signal },
+  dismissOnOutsideClick(
+    () => openDownloads,
+    ({ anchor }) => [anchor, downloadPanel.panel],
+    closeDownloads,
+    downloadEvents.signal,
   );
   document.addEventListener(
     "keydown",

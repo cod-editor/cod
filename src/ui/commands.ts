@@ -5,6 +5,7 @@ import {
   uiButton,
   selectField,
   dialogSurface,
+  dismissOnBackdrop,
   describeButton,
   pickerShortcuts,
   shortcutHint,
@@ -2015,17 +2016,7 @@ export function createCommands(
       event.preventDefault();
       cancel();
     });
-    dialog.addEventListener("click", (event) => {
-      if (event.target !== dialog) return;
-      const bounds = dialog.getBoundingClientRect();
-      if (
-        event.clientX < bounds.left ||
-        event.clientX > bounds.right ||
-        event.clientY < bounds.top ||
-        event.clientY > bounds.bottom
-      )
-        cancel();
-    });
+    dismissOnBackdrop(dialog, cancel);
     dialog.addEventListener("close", () => {
       const restore =
         dialog.contains(document.activeElement) ||

@@ -10,6 +10,7 @@ import {
 import { createSearchList } from "./search-list";
 import {
   dialogSurface,
+  dismissOnBackdrop,
   shortcutHint,
   uiButton,
   icon,
@@ -748,17 +749,7 @@ export function createWorkspaceOverview(
       event.preventDefault();
       cancel();
     });
-    dialog.addEventListener("click", (event) => {
-      if (event.target !== dialog) return;
-      const rect = dialog.getBoundingClientRect();
-      if (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      )
-        cancel();
-    });
+    dismissOnBackdrop(dialog, cancel);
     dialog.addEventListener("close", () => {
       if (dialog.open) return;
       dialog.remove();

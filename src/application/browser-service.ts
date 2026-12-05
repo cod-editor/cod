@@ -942,8 +942,10 @@ export class BrowserApplicationService {
       }
       // Queue an actual press in event order. Chromium's focus notification
       // can be redundant or still pending when the visible page is clicked.
-      if (input.type === "mouseDown")
+      if (input.type === "mouseDown") {
+        this.browserWindow?.webContents.send("cod:browser-pointer-down");
         this.syncNativeFocus(contents, id, "pointer");
+      }
     });
     contents.on("before-input-event", (event, input) => {
       if (this.modalPresentation !== undefined) {

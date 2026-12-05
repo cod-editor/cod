@@ -5,7 +5,7 @@ type ToolActivity = import("../types").ToolActivity;
 
 type ToolDetails = Record<string, unknown> | null;
 
-export function toolReportsError(info: ToolDetails): boolean {
+function toolReportsError(info: ToolDetails): boolean {
   return !!(
     info?.error ||
     info?.isError ||
@@ -16,6 +16,17 @@ export function toolReportsError(info: ToolDetails): boolean {
 export function toolFailed(info: ToolDetails): boolean {
   return (
     toolReportsError(info) || ["failed", "error"].includes(String(info?.status))
+  );
+}
+
+export function isRoutineCodexCommand(
+  provider: Conversation["provider"],
+  info: ToolDetails,
+): boolean {
+  return (
+    provider === "codex" &&
+    info?.type === "commandExecution" &&
+    !toolReportsError(info)
   );
 }
 
@@ -131,10 +142,11 @@ export function currentWorkCalls(
   if (!turn || turn.finishedAt) return [];
   const calls = tools.flatMap((tool) => {
     const info = tool.details as ToolDetails;
+    const failed = toolFailed(info);
     if (
       tool.turnId !== turn.id ||
       !info ||
-      toolFailed(info) ||
+      (failed && !isRoutineCodexCommand(conversation.provider, info)) ||
       toolRequestsAnswer(info)
     )
       return [];
@@ -149,7 +161,10 @@ export function currentWorkCalls(
         info,
         command:
           typeof command === "string" && command.trim() ? command : undefined,
-        active: tool.phase !== "completed" && bash?.run_in_background !== true,
+        active:
+          !failed &&
+          tool.phase !== "completed" &&
+          bash?.run_in_background !== true,
       },
     ];
   });
@@ -221,6 +236,20 @@ export function turnWorkStatus(
       );
       text.textContent = command ?? compactToolCaption(info);
       row.append(text);
+      if (
+        isRoutineCodexCommand(conversation.provider, info) &&
+        toolFailed(info)
+      ) {
+        row.append(document.createTextNode(" · failed"));
+        if (
+          typeof info.aggregatedOutput === "string" &&
+          info.aggregatedOutput
+        ) {
+          const output = document.createElement("pre");
+          output.textContent = info.aggregatedOutput.slice(-8192);
+          row.append(output);
+        }
+      }
       list.append(row);
     }
     status.append(list);

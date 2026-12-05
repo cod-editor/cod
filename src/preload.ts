@@ -104,6 +104,9 @@ const bridge: CodBridge = {
   browserFindVisibility(id, visible) {
     ipcRenderer.send("cod:browser-find-visibility", id, visible);
   },
+  onBrowserPointerDown(callback) {
+    ipcRenderer.on("cod:browser-pointer-down", () => callback());
+  },
   onBrowserFindDismiss(callback) {
     ipcRenderer.on("cod:browser-find-dismiss", (_event, id) => callback(id));
   },
