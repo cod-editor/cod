@@ -29,13 +29,10 @@ export async function executableAt(candidate: string): Promise<boolean> {
   }
 }
 
-export async function resolveProviderExecutable(
-  provider: ProviderId,
-): Promise<{ executable: string; args?: string[] }> {
+async function resolveExecutable(provider: ProviderId): Promise<string> {
   const prefix = `COD_${provider.toUpperCase()}`;
   const override = process.env[`${prefix}_EXECUTABLE`];
-  const args = overrideArguments(provider);
-  if (override) return { executable: override, args };
+  if (override) return override;
 
   const standard = [
     `/opt/homebrew/bin/${provider}`,
@@ -50,9 +47,34 @@ export async function resolveProviderExecutable(
     .filter(Boolean)
     .map((dir) => path.join(dir, provider));
   for (const candidate of [...onPath, ...installed]) {
-    if (await executableAt(candidate)) return { executable: candidate, args };
+    if (await executableAt(candidate)) return candidate;
   }
   throw new Error(
     `${provider} CLI was not found on PATH or in its standard install location. Install it or set ${prefix}_EXECUTABLE.`,
   );
+}
+
+export async function resolveProviderExecutable(
+  provider: ProviderId,
+): Promise<{ executable: string; args?: string[] }> {
+  const args = overrideArguments(provider);
+  return { executable: await resolveExecutable(provider), args };
+}
+
+export async function codexExecutableAvailable(cwd: string): Promise<boolean> {
+  const executable = await resolveExecutable("codex").catch(() => undefined);
+  if (!executable) return false;
+  if (executable.includes(path.sep))
+    return executableAt(path.resolve(cwd, executable));
+  // An override can be an executable name instead of a path. Match spawn's PATH lookup.
+  const candidates = (process.env.PATH ?? "/usr/bin:/bin").split(
+    path.delimiter,
+  );
+  return (
+    await Promise.all(
+      candidates.map((directory) =>
+        executableAt(path.resolve(cwd, directory, executable)),
+      ),
+    )
+  ).some(Boolean);
 }
