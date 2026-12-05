@@ -3791,7 +3791,11 @@ test("Claude restores slash prompts and the generated tab title after reopening"
       pane().locator(".chat-message.user .message-text").nth(1),
     ).toHaveText(bare);
     await expect(
-      pane().getByRole("tab", { name: withArgs, exact: true }),
+      app.page.getByRole("tab", {
+        name: withArgs,
+        exact: true,
+        selected: true,
+      }),
     ).toBeVisible();
     expect(await users()).toEqual(original);
     expect((await readback()).nativeId).toBe(chat.nativeId);
@@ -3801,6 +3805,9 @@ test("Claude restores slash prompts and the generated tab title after reopening"
     });
     await send(followup, "Resumed reply");
     expect((await readback()).nativeId).toBe(chat.nativeId);
+    expect(
+      model.turns.filter(({ text }) => text.includes(followup)),
+    ).toHaveLength(1);
     expect((await users()).map(({ text }) => text)).toEqual([
       withArgs,
       bare,
