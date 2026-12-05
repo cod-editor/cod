@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { messengerGuidance } from "../../../../src/messenger";
 
 export const firstPrompt = "Name the invented image";
 export const imageReply = "The invented pixel is green.";
@@ -44,6 +45,7 @@ export async function loopbackModel(
 ) {
   let requests = 0;
   let rejectedRequests = 0;
+  let receivedMessengerGuidance = false;
   const turns: Array<{ text: string; model: string; effort?: string }> = [];
   const offeredTools = new Set<string>();
   const messengerAnswers: string[] = [];
@@ -81,6 +83,9 @@ export async function loopbackModel(
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    receivedMessengerGuidance ||= JSON.stringify(body.system ?? "").includes(
+      messengerGuidance,
+    );
     const users = body.messages.filter(
       (item: { role: string }) => item.role === "user",
     );
@@ -245,6 +250,9 @@ export async function loopbackModel(
     messengerAnswers,
     get requests() {
       return requests;
+    },
+    get receivedMessengerGuidance() {
+      return receivedMessengerGuidance;
     },
     get rejectedRequests() {
       return rejectedRequests;

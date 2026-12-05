@@ -1,9 +1,9 @@
 import { createInterface } from "node:readline";
 import { invokeCommand } from "./command-client";
 import {
+  messengerGuidance,
   messengerServerName,
   messengerTokenVariable,
-  messengerToolDescription,
   messengerToolName,
   messengerToolSchema,
 } from "./messenger";
@@ -76,8 +76,7 @@ export async function runMessengerMcp(): Promise<void> {
           protocolVersion: params?.protocolVersion,
           serverInfo: { name: messengerServerName, version: "1.0.0" },
           capabilities: { tools: {} },
-          instructions:
-            "Use send_message for a message or question addressed to the person using Cod.",
+          instructions: messengerGuidance,
         },
       });
     } else if (method === "ping") {
@@ -89,7 +88,7 @@ export async function runMessengerMcp(): Promise<void> {
           tools: [
             {
               name: messengerToolName,
-              description: messengerToolDescription,
+              description: messengerGuidance,
               inputSchema: messengerToolSchema,
               _meta: { "anthropic/alwaysLoad": true },
               annotations: { destructiveHint: false, openWorldHint: false },

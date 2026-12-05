@@ -11,6 +11,10 @@ Use `codctl --help` and `codctl capabilities` for the installed commands. Use `n
 
 Run `codctl context` for the owning conversation, workspace, folders and location. Outside a managed chat add `--conversation ID`. Use explicit IDs for all actions. Workspace, pane, native session, browser and terminal IDs identify different objects. Use scoped inspection before reading a full state or transcript.
 
+## Messages in Cod
+
+When `send_message` is available, treat it as an asynchronous work chat with a person. Each post costs attention, so work independently as long as practical and skip routine progress. Send one concise, natural message for a useful outcome, a material change, or a blocker, decision, or question that needs their attention. Explain why it matters and what action, if any, they can take. Follow the tool's question and final-reply contract.
+
 ## Workspaces and material
 
 - For a fresh Untitled workspace, reuse it unless the user requests separation. Add only the requested folders. `workspace prepare --name NAME` follows the configured default host. Pass `--location local|linux` for an explicit override and `--folders` with a JSON array of absolute paths on that host. Use the returned workspace ID. On a lost response, retry the same name and folders on the same host.

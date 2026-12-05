@@ -125,6 +125,7 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
         async () => (await current()).turns?.at(-1)?.messengerCompletion?.state,
       )
       .toBe("covered");
+    expect(model.receivedMessengerGuidance).toBe(true);
     const saved = await current();
     expect(saved.turns?.at(-1)?.messengerOutput).toBe(true);
     expect(saved.messengerMessages).toHaveLength(1);
