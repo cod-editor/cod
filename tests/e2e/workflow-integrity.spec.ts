@@ -1036,8 +1036,8 @@ test("Explicit agent messages stay visible with calls only in current work", asy
     });
     await composer.fill("Recover from the invented command failure.");
     await composer.press(`${modifier}+Enter`);
-    const failedRows = transcript.locator(".tool-activity").filter({
-      has: transcript.getByText("Run set · failed", { exact: true }),
+    const failedRows = transcript.getByText("Run set · failed", {
+      exact: true,
     });
     await expect(command).toBeVisible();
     await command.click();
