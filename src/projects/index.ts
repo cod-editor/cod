@@ -100,6 +100,38 @@ function runGit(
   });
 }
 
+export async function gitWorktreeScope(worktree: string): Promise<string[]> {
+  const output = await git(worktree, ["worktree", "list", "--porcelain", "-z"]);
+  const roots = await Promise.all(
+    output
+      .split("\0")
+      .filter((field) => field.startsWith("worktree "))
+      .map((field) =>
+        realpath(field.slice("worktree ".length)).catch(() => undefined),
+      ),
+  );
+  // The main checkout is first. Confirm the originating worktree also exists.
+  const main = roots[0];
+  if (!main || !roots.includes(worktree)) return [];
+  if (main !== worktree) {
+    const [mainGitDir, worktreeGitDir] = await Promise.all(
+      [main, worktree].map(async (root) =>
+        realpath(
+          (
+            await git(root, [
+              "rev-parse",
+              "--path-format=absolute",
+              "--git-common-dir",
+            ])
+          ).replace(/\n$/, ""),
+        ),
+      ),
+    );
+    if (mainGitDir !== worktreeGitDir) return [];
+  }
+  return roots.filter((root): root is string => root !== undefined);
+}
+
 export interface ReviewGitPath {
   oldPath: string | null;
   newPath: string | null;

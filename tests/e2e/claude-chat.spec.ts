@@ -63,6 +63,189 @@ async function prepareOrdinaryClaude(app: WorkspaceApp, endpoint: string) {
   });
 }
 
+test("Claude applies project settings and skills on trusted fresh and resumed chats", async () => {
+  test.setTimeout(60_000);
+  const app = new ChatApp();
+  const token = "Bearer invented-explicit-token";
+  const global = await loopbackModel(token);
+  const projectModel = await loopbackModel(
+    token,
+    undefined,
+    undefined,
+    undefined,
+    new Map(),
+  );
+  const skill = "invented-project-check";
+  const skillText = "Invented project skill instructions";
+  try {
+    await prepareOrdinaryClaude(app, global.endpoint);
+    const cwd = await realpath(app.folders[0]);
+    const profile = app.environment.CLAUDE_CONFIG_DIR;
+    const config = path.join(app.temporary, "invented-project-settings");
+    const skillFolder = path.join(config, "skills", skill);
+    const hook = path.join(app.temporary, "project-started");
+    await mkdir(profile);
+    await mkdir(skillFolder, { recursive: true });
+    await symlink(config, path.join(cwd, ".claude"));
+    await writeFile(
+      path.join(skillFolder, "SKILL.md"),
+      `---\nname: ${skill}\ndescription: An invented project check\n---\n\n${skillText}\n`,
+    );
+    await writeFile(
+      path.join(profile, "settings.json"),
+      JSON.stringify({
+        model: "haiku",
+        env: { ANTHROPIC_BASE_URL: global.endpoint },
+      }),
+    );
+    await writeFile(
+      path.join(config, "settings.json"),
+      JSON.stringify({
+        model: "sonnet",
+        env: { ANTHROPIC_BASE_URL: projectModel.endpoint },
+        hooks: {
+          SessionStart: [
+            {
+              hooks: [
+                { type: "command", command: `printf fixture > "${hook}"` },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    await app.start();
+    const newProjectChat = (workspace: string) =>
+      app.cli<{ id: string; nativeId: string }>(
+        "conversation",
+        "create",
+        "--workspace",
+        workspace,
+        "--provider",
+        "claude",
+        "--cwd",
+        cwd,
+      );
+    const workspace = await app.create("Invented Claude project");
+    const existing = await newProjectChat(workspace);
+    await app.send(existing.id, "Invented isolated Claude turn");
+    await expect
+      .poll(async () => (await app.inspect(existing.id)).status)
+      .toBe("ready");
+    expect(global.turns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          text: expect.stringContaining("Invented isolated Claude turn"),
+          model: expect.stringMatching(/haiku/),
+        }),
+      ]),
+    );
+    expect(
+      await access(hook).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+    expect(projectModel.requests).toBe(0);
+
+    await app.stop();
+    // Invented provider state for the result of the native CLI trust prompt.
+    await writeFile(
+      path.join(profile, ".claude.json"),
+      JSON.stringify({
+        projects: { [cwd]: { hasTrustDialogAccepted: true } },
+      }),
+      { mode: 0o600 },
+    );
+    await app.start();
+    const freshWorkspace = await app.create("Another chat in the same project");
+    await app.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      freshWorkspace,
+      "--path",
+      cwd,
+    );
+    const draft = await app.cli<{ paneId: string }>(
+      "conversation",
+      "draft",
+      "--workspace",
+      freshWorkspace,
+      "--cwd",
+      cwd,
+      "--provider",
+      "claude",
+    );
+    await app.cli(
+      "conversation",
+      "composer",
+      "--workspace",
+      freshWorkspace,
+      "--pane-id",
+      draft.paneId,
+      "--provider",
+      "claude",
+      "--text",
+      "Invented unsent project draft",
+    );
+    await app.cli(
+      "conversation",
+      "draft-options",
+      "--workspace",
+      freshWorkspace,
+      "--pane-id",
+      draft.paneId,
+    );
+    expect(
+      await access(hook).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+    expect(projectModel.requests).toBe(0);
+
+    await app.cli("conversation", "show", "--id", existing.id);
+    await app.send(existing.id, `/${skill}`);
+    await expect
+      .poll(async () => (await app.inspect(existing.id)).status)
+      .toBe("ready");
+    expect((await app.inspect(existing.id)).nativeId).toBe(existing.nativeId);
+    await expect
+      .poll(() => readFile(hook, "utf8").catch(() => undefined))
+      .toBe("fixture");
+    expect(
+      projectModel.messengerAnswers.some((body) => body.includes(skillText)),
+    ).toBe(true);
+
+    const beforeFresh = projectModel.requests;
+    const fresh = await newProjectChat(freshWorkspace);
+    await app.send(fresh.id, `/${skill}`);
+    await expect
+      .poll(async () => (await app.inspect(fresh.id)).status)
+      .toBe("ready");
+    expect(fresh.nativeId).not.toBe(existing.nativeId);
+    expect(
+      projectModel.messengerAnswers
+        .slice(beforeFresh)
+        .some((body) => body.includes(skillText)),
+    ).toBe(true);
+    expect(projectModel.turns.slice(beforeFresh)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          model: expect.stringMatching(/sonnet/),
+        }),
+      ]),
+    );
+  } finally {
+    try {
+      await app.cleanup();
+    } finally {
+      await Promise.all([global.close(), projectModel.close()]);
+    }
+  }
+});
+
 test("Ordinary desktop Claude uses Messenger and the native completion hook", async ({}, info) => {
   const app = new ChatApp();
   const reason =
