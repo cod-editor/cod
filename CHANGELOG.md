@@ -1,6 +1,10 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.12
+
+Claude chats use the settings and skills from your trusted projects, including in connected Linux workspaces. ([#762](https://github.com/cod-editor/cod/pull/762))
+
+For connected Linux workspaces, [update the workspace host](https://github.com/cod-editor/cod/blob/v0.1.12/README.md#linux-workspace-host) and reconnect. Trust the project in Claude Code on the machine where the session runs to use its project settings.
 
 - Claude chats load native project settings, skills, and hooks after you trust the project in Claude Code. ([#760](https://github.com/cod-editor/cod/issues/760))
 - Run Claude Code skills from chat with their bare slash commands, such as `/project-check`. ([#763](https://github.com/cod-editor/cod/issues/763))
