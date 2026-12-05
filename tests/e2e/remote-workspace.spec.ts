@@ -1114,16 +1114,23 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
       path: info.outputPath("linux-browser-home.png"),
     });
     await desktop.page.keyboard.press(`${modifier}+t`);
-    await expect(address()).toBeFocused();
-    await expect(address()).toHaveValue("");
+    await expect
+      .poll(async () => (await linux.workspace(remote)).activePaneId)
+      .not.toBe(first);
     const after = await linux.workspace(remote);
     const second = after.activePaneId;
     expect(second).not.toBe(first);
     expect(after.groups!.find(({ id }) => id === groupId)?.paneIds).toEqual(
       expect.arrayContaining([first, second]),
     );
-    await address().fill(url);
-    await address().press("Enter");
+    const secondAddress = desktop.pane(second).getByRole("combobox", {
+      name: "Address",
+      exact: true,
+    });
+    await expect(secondAddress).toBeFocused();
+    await expect(secondAddress).toHaveValue("");
+    await secondAddress.fill(url);
+    await secondAddress.press("Enter");
     await expect
       .poll(() =>
         desktop
@@ -1148,11 +1155,7 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
       .toBe(remote);
     await expect(desktop.pane(second)).toBeVisible();
     await expect.poll(async () => (await record())?.url).toBe(url);
-    await expect(
-      desktop
-        .pane(second)
-        .getByRole("combobox", { name: "Address", exact: true }),
-    ).toHaveValue(url);
+    await expect(secondAddress).toHaveValue(url);
 
     // Command-socket creation uses the same ownership route as the chooser.
     const fromSocket = await desktop.cli<{ paneId: string }>(
@@ -1474,6 +1477,14 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     await expect
       .poll(async () => (await state()).remoteWorkspace?.reviewAccess)
       .toBe(true);
+    await expect(
+      invokeCommand(desktop.socket, {
+        op: "conversation.permission",
+        id: chat.id,
+        permissionId: "invented",
+        optionId: "invented",
+      }),
+    ).rejects.toThrow("Use the chat or review in Cod");
     const secondDesktop = connect(linux.socket);
     secondDesktop.setEncoding("utf8");
     try {
