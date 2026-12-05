@@ -20,23 +20,6 @@ interface InputDialog {
   completed?: () => void;
 }
 
-export function dismissOnBackdrop(
-  dialog: HTMLDialogElement,
-  dismiss: () => void,
-): void {
-  dialog.addEventListener("click", (event) => {
-    if (event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    if (
-      event.clientX < rect.left ||
-      event.clientX > rect.right ||
-      event.clientY < rect.top ||
-      event.clientY > rect.bottom
-    )
-      dismiss();
-  });
-}
-
 export function inputDialog(options: InputDialog): void {
   const previous = document.activeElement as HTMLElement | null;
   const selection =

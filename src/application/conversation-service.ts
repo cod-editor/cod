@@ -1596,6 +1596,20 @@ export class ConversationApplicationService {
     );
   }
 
+  private ownsDetachedCodex(
+    conversation: ConversationState,
+    adapter: ProviderAdapter | undefined,
+  ): adapter is DetachedProviderAdapter {
+    return (
+      this.runtime === "desktop" &&
+      conversation.provider === "codex" &&
+      adapter instanceof DetachedProviderAdapter &&
+      !adapter.watchError &&
+      adapter.nativeId === conversation.nativeId &&
+      adapter.cursor.generation === conversation.detachedOwner?.generation
+    );
+  }
+
   ensureController(
     conversation: ConversationState,
     forSend = false,
@@ -2308,13 +2322,7 @@ export class ConversationApplicationService {
         // without using the Messenger integration. Native dispatch still runs
         // through the existing queue and owner readiness checks.
         const detachedCodexPost =
-          this.runtime === "desktop" &&
-          conversation.provider === "codex" &&
-          controller instanceof DetachedProviderAdapter &&
-          !controller.watchError &&
-          controller.nativeId === conversation.nativeId &&
-          controller.cursor.generation ===
-            conversation.detachedOwner?.generation &&
+          this.ownsDetachedCodex(conversation, controller) &&
           (foreground || pausedVisibleBacklog);
         const presentAcceptedPost =
           trustedUi &&
@@ -2648,8 +2656,16 @@ export class ConversationApplicationService {
             }),
         };
 
+        // A detached Codex steer reports admission before its native echo,
+        // just like a direct steer. Keep the post identity on the accepted
+        // input without assigning the detached owner a direct receipt lookup.
         const presentAfterAdmission =
-          !showPendingPost && !!message.steering.receiptOwner;
+          !showPendingPost &&
+          (!!message.steering.receiptOwner ||
+            (!questionId &&
+              submittedDraftVersion !== undefined &&
+              this.ownsDetachedCodex(conversation, adapter) &&
+              adapter.managedMessaging));
         if (showPendingPost || presentAfterAdmission)
           message.post = this.createPost(conversation, message.id);
         if (presentAfterAdmission) message.presentPost = false;

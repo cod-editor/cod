@@ -21,6 +21,7 @@ import { webLinkMenu } from "./web-links";
 import {
   actionRow,
   choiceTrigger,
+  dismissOnOutsideClick,
   setChoiceTriggerCaption,
   uiButton,
   icon,
@@ -33,8 +34,8 @@ import {
   toolCaption,
   compactToolCaption,
   currentWorkCalls,
+  isRoutineCodexCommand,
   toolFailed,
-  toolReportsError,
   toolRequestsAnswer,
   turnWorkStatus,
 } from "./turn-activity";
@@ -1425,24 +1426,15 @@ export function createConversationViews({
       ? currentWorkCalls(conversation, tools)
       : [];
     if (conversation.provider !== "kimi") {
-      const interrupted = new Set(
-        conversation.turns
-          ?.filter(({ outcome }) => outcome === "cancelled")
-          .map(({ id }) => id),
-      );
       return {
         work,
-        transcript: tools.filter(({ details, turnId }) => {
+        transcript: tools.filter(({ details }) => {
           const info = details as Record<string, unknown> | null;
-          if (toolRequestsAnswer(info) || toolReportsError(info)) return true;
-          // Codex can report the stopped shell as failed without any error.
-          // The existing turn-interrupted message covers that case.
-          const stoppedShell =
-            turnId !== undefined &&
-            interrupted.has(turnId) &&
-            info?.type === "commandExecution" &&
-            info.exitCode == null;
-          return !stoppedShell && toolFailed(info);
+          return (
+            toolRequestsAnswer(info) ||
+            (toolFailed(info) &&
+              !isRoutineCodexCommand(conversation.provider, info))
+          );
         }),
       };
     }
@@ -1694,6 +1686,22 @@ export function createConversationViews({
   type ActivityKind = BackgroundActivity["kind"] | "calls";
   let expandedActivity:
     { conversationId: string; kind: ActivityKind } | undefined;
+  const activityEvents = new AbortController();
+  dismissOnOutsideClick(
+    () => expandedActivity,
+    ({ conversationId }) => {
+      const trigger = views
+        .get("chat:" + conversationId)
+        ?.querySelector('.chat-work-row [aria-expanded="true"][aria-controls]');
+      const controls = trigger?.getAttribute("aria-controls");
+      return [trigger, controls ? document.getElementById(controls) : null];
+    },
+    () => {
+      expandedActivity = undefined;
+      invalidate();
+    },
+    activityEvents.signal,
+  );
 
   async function stopResponse(id: string) {
     if (
@@ -3031,6 +3039,7 @@ export function createConversationViews({
     },
     stop: stopResponse,
     dismissBackground: dismissBackgroundActivity,
+    dispose: () => activityEvents.abort(),
     reconcile() {
       reconcile();
       if (

@@ -1,3 +1,4 @@
+import { dismissOnBackdrop } from "./popover-dismiss";
 import { shortcutHint } from "./primitives";
 import { icon } from "./icons";
 import type { ShellMenuAnchor } from "../types";
@@ -126,18 +127,7 @@ export function menu(
       },
       { signal: events.signal },
     );
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) {
-      const r = dialog.getBoundingClientRect();
-      if (
-        event.clientX < r.left ||
-        event.clientX > r.right ||
-        event.clientY < r.top ||
-        event.clientY > r.bottom
-      )
-        dialog.close();
-    }
-  });
+  dismissOnBackdrop(dialog, () => dialog.close());
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     dialog.close();
