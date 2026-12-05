@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ProviderId } from "./providers/types";
+import { providerEnvironment } from "./provider-environment";
 
 function overrideArguments(provider: ProviderId): string[] | undefined {
   const value = process.env[`COD_${provider.toUpperCase()}_ARGS`];
@@ -29,7 +30,10 @@ export async function executableAt(candidate: string): Promise<boolean> {
   }
 }
 
-async function resolveExecutable(provider: ProviderId): Promise<string> {
+async function resolveExecutable(
+  provider: ProviderId,
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
   const prefix = `COD_${provider.toUpperCase()}`;
   const override = process.env[`${prefix}_EXECUTABLE`];
   if (override) return override;
@@ -42,7 +46,7 @@ async function resolveExecutable(provider: ProviderId): Promise<string> {
     provider === "kimi"
       ? [path.join(os.homedir(), ".kimi-code", "bin", "kimi"), ...standard]
       : [...standard, path.join(os.homedir(), ".local", "bin", provider)];
-  const onPath = (process.env.PATH ?? "")
+  const onPath = (env.PATH ?? "")
     .split(path.delimiter)
     .filter(Boolean)
     .map((dir) => path.join(dir, provider));
@@ -54,22 +58,22 @@ async function resolveExecutable(provider: ProviderId): Promise<string> {
   );
 }
 
-export async function resolveProviderExecutable(
-  provider: ProviderId,
-): Promise<{ executable: string; args?: string[] }> {
+export async function resolveProviderExecutable(provider: ProviderId) {
   const args = overrideArguments(provider);
-  return { executable: await resolveExecutable(provider), args };
+  const env = await providerEnvironment();
+  return { executable: await resolveExecutable(provider, env), args, env };
 }
 
 export async function codexExecutableAvailable(cwd: string): Promise<boolean> {
-  const executable = await resolveExecutable("codex").catch(() => undefined);
+  const env = await providerEnvironment();
+  const executable = await resolveExecutable("codex", env).catch(
+    () => undefined,
+  );
   if (!executable) return false;
   if (executable.includes(path.sep))
     return executableAt(path.resolve(cwd, executable));
   // An override can be an executable name instead of a path. Match spawn's PATH lookup.
-  const candidates = (process.env.PATH ?? "/usr/bin:/bin").split(
-    path.delimiter,
-  );
+  const candidates = (env.PATH ?? "/usr/bin:/bin").split(path.delimiter);
   return (
     await Promise.all(
       candidates.map((directory) =>

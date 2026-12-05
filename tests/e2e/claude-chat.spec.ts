@@ -7,6 +7,7 @@ import {
   readdir,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -2866,25 +2867,41 @@ test("Local macOS Claude Bash uses login PATH across desktop restart", async () 
     await prepareOrdinaryClaude(app, first.endpoint);
     const bin = path.join(app.temporary, "login bin");
     const guiPath = "/usr/bin:/bin:/usr/sbin:/sbin";
+    const observedEnvironment = path.join(app.temporary, "provider-env");
+    const shim = path.join(app.temporary, "claude-launch-probe");
     await mkdir(bin);
     await writeFile(
       path.join(bin, "cod-login-probe"),
-      '#!/bin/sh\nprintf "%s|%s\\n" "${COD_FIXTURE_INHERITED-unset}" "${COD_FIXTURE_STARTUP_ONLY-unset}"\n',
+      '#!/bin/sh\nprintf "invented login tool\\n"\n',
       { mode: 0o700 },
     );
     await writeFile(
-      path.join(app.temporary, ".zprofile"),
+      path.join(app.temporary, ".zshrc"),
       [
         'export PATH="$ZDOTDIR/login bin:$PATH"',
         "export COD_FIXTURE_STARTUP_ONLY=do-not-copy",
         "printf 'invented shell startup banner\\n'",
       ].join("\n") + "\n",
     );
+    await writeFile(
+      shim,
+      [
+        "#!/bin/sh",
+        'printf "%s|%s\\n" "${COD_FIXTURE_INHERITED-unset}" "${COD_FIXTURE_STARTUP_ONLY-unset}" > "$COD_FIXTURE_PROVIDER_ENV"',
+        'exec "$COD_FIXTURE_NATIVE_CLAUDE" "$@"',
+      ].join("\n") + "\n",
+      { mode: 0o700 },
+    );
+    await symlink(shim, path.join(bin, "claude"));
     Object.assign(app.environment, {
       SHELL: "/bin/zsh",
+      HOME: app.temporary,
       ZDOTDIR: app.temporary,
       PATH: guiPath,
       COD_FIXTURE_INHERITED: "deliberately-inherited",
+      COD_FIXTURE_PROVIDER_ENV: observedEnvironment,
+      COD_FIXTURE_NATIVE_CLAUDE: app.environment.COD_CLAUDE_EXECUTABLE,
+      COD_CLAUDE_EXECUTABLE: shim,
       ENABLE_TOOL_SEARCH: "false",
     });
     const status = path.join(app.folders[0], "invented-path-status");
@@ -2909,9 +2926,11 @@ test("Local macOS Claude Bash uses login PATH across desktop restart", async () 
         Number(await readFile(status, "utf8")),
         "native Bash probe exit",
       ).toBe(0);
-      expect(await readFile(output, "utf8")).toBe(
+      expect(await readFile(output, "utf8")).toBe("invented login tool\n");
+      expect(await readFile(observedEnvironment, "utf8")).toBe(
         "deliberately-inherited|unset\n",
       );
+      await rm(observedEnvironment);
       await rm(status);
       await rm(output);
     };
@@ -2944,8 +2963,20 @@ test("Local macOS Claude Bash uses login PATH across desktop restart", async () 
     expect(await app.app!.evaluate(() => process.env.PATH)).toBe(guiPath);
 
     await app.stop();
+    delete app.environment.COD_CLAUDE_EXECUTABLE;
     app.environment.ANTHROPIC_BASE_URL = second.endpoint;
     await app.start();
+    const sessions = await app.cli<Array<{ nativeId: string }>>(
+      "conversation",
+      "discover",
+      "--workspace",
+      workspace,
+      "--provider",
+      "claude",
+    );
+    expect(sessions).toContainEqual(
+      expect.objectContaining({ nativeId: saved.nativeId }),
+    );
     await app.cli("conversation", "show", "--id", saved.id);
     await run("Run the resumed PATH fixture");
     await expect.poll(async () => (await chat())?.status).toBe("ready");
