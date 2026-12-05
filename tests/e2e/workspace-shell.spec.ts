@@ -105,7 +105,7 @@ test("AC2 navigates Overview and opens or dismisses Commands entirely by keyboar
   const narrowOverview = async () => {
     const overview = await shell.overview();
     await overview.getByRole("combobox").fill("keyboard");
-    await expect(overview.getByRole("gridcell")).toHaveCount(2);
+    await expect(overview.getByRole("rowgroup")).toHaveCount(2);
   };
   await shell.cli("workspace", "focus", "--id", first);
   await narrowOverview();
