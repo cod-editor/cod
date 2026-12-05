@@ -94,5 +94,5 @@ jobs:
           [[ "$remote_revision" == "$revision" ]] || exit 1
           node scripts/release-notes.mjs CHANGELOG.md "${VERSION_TAG#v}" > release-notes.md
           test -s release-notes.md
-          gh release create "$VERSION_TAG" "$DMG" --verify-tag "${channel[@]}" \
+          gh release create "$VERSION_TAG" "$DMG" "$DMG.sha256" --verify-tag "${channel[@]}" \
             --title "$title" --notes-file release-notes.md
