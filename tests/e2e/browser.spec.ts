@@ -2581,8 +2581,9 @@ test("Shell menus and dialogs preserve the view of native background pages", asy
     info.outputPath("browser-adjacent-chat-menu.png"),
     Buffer.from((await frame()).image, "base64"),
   );
-  await execute("xdotool", ["key", "Escape"]);
+  await clickNativeBrowser(pagePoint.x, pagePoint.y);
   await expect(chatTab).toBeFocused();
+  expect(await remote(route, "pageClicks")).toBe(0);
   await expect
     .poll(async () => (await frame()).colors)
     .toEqual(previousFrame.colors);

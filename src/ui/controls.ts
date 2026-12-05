@@ -27,7 +27,6 @@ export function menu(
     trigger?: HTMLButtonElement;
     showCommands?: boolean;
     origin?: HTMLElement;
-    keepAppearance?: boolean;
   } = {},
 ) {
   const showCommands = options.showCommands !== false;
@@ -45,7 +44,7 @@ export function menu(
     };
   });
   // A DOM dialog cannot paint over a sibling native browser. Keep the Cod menu
-  // in the trusted popup view for controls that share its appearance.
+  // in the trusted popup view so it retains the shared Cod appearance.
   if (
     !document.querySelector("dialog:modal") &&
     [...document.querySelectorAll(".browser-content")].some(
@@ -77,9 +76,7 @@ export function menu(
     const point = rectangle
       ? { x: rectangle.left, y: rectangle.bottom, top: rectangle.top }
       : (anchor as { x: number; y: number });
-    const appearance = options.keepAppearance
-      ? getComputedStyle(document.documentElement)
-      : undefined;
+    const { fontSize, fontFamily } = getComputedStyle(document.documentElement);
     void window.cod
       .shellMenu(
         point,
@@ -95,9 +92,7 @@ export function menu(
               title: action.title,
             },
         ),
-        appearance
-          ? { fontSize: appearance.fontSize, fontFamily: appearance.fontFamily }
-          : undefined,
+        { fontSize, fontFamily },
       )
       .then(
         (index) => {
