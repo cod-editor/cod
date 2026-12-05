@@ -15,7 +15,10 @@ import { suspendPageResponses } from "./agent-pages/submissions";
 import { SettingsService } from "./application/settings-service";
 import type { ClaudeApiSettings } from "./application/claude-api-settings";
 import { IntegrationApplicationService } from "./application/integration-service";
-import { WorkspaceApplicationService } from "./application/workspace-service";
+import {
+  WorkspaceApplicationService,
+  workspaceContext,
+} from "./application/workspace-service";
 import { ReviewApplicationService } from "./application/review-service";
 import { ConversationApplicationService } from "./application/conversation-service";
 import { ConversationTransferService } from "./application/conversation-transfer";
@@ -608,9 +611,7 @@ export class ApplicationOperations {
         return {
           location,
           workspace: {
-            id: workspace.id,
-            name: workspace.name,
-            folders: [...workspace.folders],
+            ...workspaceContext(workspace),
             activePaneId: workspace.activePaneId,
           },
           conversation: {

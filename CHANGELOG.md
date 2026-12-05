@@ -5,6 +5,7 @@
 ### Chat
 
 - Cod Messenger asks agents to work independently and send concise, consolidated messages when there is a useful outcome, a material change, or a decision that needs your attention. ([#740](https://github.com/cod-editor/cod/issues/740))
+- `codctl conversation move` explains when to move or transfer a chat and reports the verified destination workspace and its folders. ([#753](https://github.com/cod-editor/cod/issues/753))
 
 ### Improvements
 

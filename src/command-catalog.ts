@@ -238,15 +238,29 @@ export const desktopWorkspaceOperations = new Set<string>([
   "workspace.connect",
   "workspace.reconnect",
 ]);
+const commandDescriptions: Partial<Record<keyof typeof commands, string>> = {
+  "conversation.move":
+    "Move a chat between workspaces on the same host. Its cwd and native session stay the same.\n" +
+    "The receipt includes destination folders. For a saved Codex session moving from Mac\n" +
+    "to a paired Linux host, see conversation transfer.",
+};
+
 export const help = `Cod local workspace CLI
 
 Usage: codctl OPERATION [arguments]
 
 ${Object.entries(commands)
-  .map(
-    ([op, flags]) =>
-      `  ${op.replace(".", " ")}${flags.map((flag) => (flag.endsWith("?") ? ` [--${flag.slice(0, -1)} VALUE]` : ` --${flag} ${flag.toUpperCase().replaceAll("-", "_")}`)).join("")}`,
-  )
+  .map(([op, flags]) => {
+    const usage = flags
+      .map((flag) =>
+        flag.endsWith("?")
+          ? ` [--${flag.slice(0, -1)} VALUE]`
+          : ` --${flag} ${flag.toUpperCase().replaceAll("-", "_")}`,
+      )
+      .join("");
+    const description = commandDescriptions[op as keyof typeof commands];
+    return `  ${op.replace(".", " ")}${usage}${description ? "\n    " + description.replaceAll("\n", "\n    ") : ""}`;
+  })
   .join("\n")}
 
 Flags in brackets are optional. provider: codex|kimi|claude; direction: right|down; ratio: greater than 0 and less than 1; cols/rows: integers 1..1000. Content/data values may be empty; conversation send requires text or at least one image. terminal write sends exact input without an implicit newline. file save requires expected-content for conflict detection.
