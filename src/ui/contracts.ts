@@ -8,7 +8,9 @@ export type DesktopOperationName =
   | "remote.target"
   | "remote.disconnect"
   | "remote.cancel"
-  | "remote.reconnect-current";
+  | "remote.reconnect-current"
+  | "remote.update-status"
+  | "remote.activate-update";
 
 export type Invoke = <T>(
   op: DesktopOperationName,

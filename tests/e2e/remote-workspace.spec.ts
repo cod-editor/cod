@@ -68,10 +68,11 @@ async function installWorkspaceRelay(
   desktop: ChatApp,
   dropReply?: string,
   discoverySocket?: string,
+  hostUpdate?: { launcher: string; environment: NodeJS.ProcessEnv },
 ) {
   const forwarder = path.resolve("tests/e2e/helpers/unix-socket-forward.mjs");
   await desktop.app!.evaluate(
-    (_electron, { fixture, dropReply, discoverySocket }) => {
+    (_electron, { fixture, dropReply, discoverySocket, hostUpdate }) => {
       const childProcess = process.getBuiltinModule(
         "node:child_process",
       ) as typeof import("node:child_process");
@@ -94,6 +95,19 @@ async function installWorkspaceRelay(
               if (command !== "/usr/bin/ssh")
                 return exec(command, args, options);
               const host = args.at(-2);
+              const remoteCommand = args.at(-1) ?? "";
+              if (hostUpdate && host === "invented-linux") {
+                const accepted =
+                  /^exec "\$HOME\/\.local\/bin\/cod-workspace-host" (endpoint|status|activate [a-f0-9]{64})$/.exec(
+                    remoteCommand,
+                  );
+                if (!accepted)
+                  throw new Error("Unexpected Linux host management command");
+                return exec(hostUpdate.launcher, accepted[1].split(" "), {
+                  ...options,
+                  env: hostUpdate.environment,
+                });
+              }
               const checkedArguments =
                 args.at(-1) ===
                   'exec "$HOME/.local/bin/cod-workspace-host" endpoint' &&
@@ -151,13 +165,13 @@ async function installWorkspaceRelay(
       }) as typeof original;
       process.on("cod-test-stop-forward", () => process.kill(pid, "SIGTERM"));
     },
-    { fixture: forwarder, dropReply, discoverySocket },
+    { fixture: forwarder, dropReply, discoverySocket, hostUpdate },
   );
 }
 
 async function connectWorkspace(
   desktop: ChatApp,
-  socket: string,
+  socket: string | undefined,
   key?: string,
 ) {
   await desktop.command("Connect to Linux workspace");
@@ -170,10 +184,12 @@ async function connectWorkspace(
   await connect
     .getByRole("textbox", { name: "SSH host alias" })
     .fill("invented-linux");
-  await connect.getByText("Connection options", { exact: true }).click();
-  await connect
-    .getByRole("textbox", { name: "Linux socket path (optional)" })
-    .fill(socket);
+  if (socket || key)
+    await connect.getByText("Connection options", { exact: true }).click();
+  if (socket)
+    await connect
+      .getByRole("textbox", { name: "Linux socket path (optional)" })
+      .fill(socket);
   if (key)
     await connect
       .getByRole("textbox", {
@@ -6795,5 +6811,232 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     if (host?.exitCode === null) host.kill("SIGTERM");
     await exited;
     await linux.cleanup();
+  }
+});
+
+test("A Linux host update stages, preserves a draft, and enables one desktop send after restart", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  test.setTimeout(75_000);
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  const shim = await writeWorkspaceHostInstallerShims(linux.temporary);
+  const activePid = path.join(linux.temporary, "pid");
+  const launcher = path.join(linux.temporary, ".local/bin/cod-workspace-host");
+  await writeFile(path.join(linux.temporary, "linger"), "yes\n");
+  linux.data = path.join(linux.temporary, ".local/state/cod-host");
+  linux.socket = path.join(linux.data, "cod.sock");
+  Object.assign(linux.environment, {
+    HOME: linux.temporary,
+    PATH: shim + path.delimiter + linux.environment.PATH,
+    COD_DATA_DIR: linux.data,
+    COD_SOCKET_PATH: linux.socket,
+    CODEX_HOME: path.join(linux.temporary, "invented-upgrade-codex"),
+  });
+  await mkdir(linux.environment.CODEX_HOME);
+  await linux.configure({ codex: { managedMessengerTrust: "untrusted" } });
+  const oldRelease = process.env.COD_TEST_OLDER_WORKSPACE_INSTALL;
+  if (!oldRelease) {
+    // CI uses the checked runtime with the previous wire generation. For the
+    // exact release smoke, pass the frozen and built v0.1.6 checkout above.
+    const fixture = path.join(linux.temporary, "previous-wire-runtime");
+    const olderBundle = path.join(fixture, "workspace-host.cjs");
+    await mkdir(fixture);
+    await Promise.all([
+      symlink(path.resolve("node_modules"), path.join(fixture, "node_modules")),
+      symlink(
+        path.resolve("dist/sqlite-state-worker.cjs"),
+        path.join(fixture, "sqlite-state-worker.cjs"),
+      ),
+    ]);
+    const checkedBundle = await readFile("dist/workspace-host.cjs", "utf8");
+    expect(checkedBundle).toContain("explicitChatTurns: true");
+    const identity = JSON.parse(await readFile("dist/build-info.json", "utf8"))
+      .build.sourceHash as string;
+    await writeFile(
+      olderBundle,
+      checkedBundle
+        .replace("explicitChatTurns: true", "explicitChatTurns: false")
+        .replaceAll(identity, "0".repeat(64)),
+    );
+    linux.environment.COD_TEST_OLDER_WORKSPACE_BUNDLE = olderBundle;
+  }
+  const install = (cwd?: string) =>
+    execFileSync(process.execPath, ["scripts/install-workspace-host.mjs"], {
+      cwd,
+      env: linux.environment,
+      timeout: 15_000,
+      encoding: "utf8",
+    });
+  const prompt =
+    "[messenger-final-then-steer] One invented message after updating the host";
+  try {
+    install(oldRelease);
+    delete linux.environment.COD_TEST_OLDER_WORKSPACE_BUNDLE;
+    const oldPid = await readFile(activePid, "utf8");
+    const workspace = (await linux.state()).activeWorkspaceId!;
+    await linux.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      linux.folders[0],
+    );
+    const chat = await linux.newChat(workspace, "codex");
+    const terminal = await linux.cli<{ id: string }>(
+      "terminal",
+      "open",
+      "--workspace",
+      workspace,
+    );
+    const previousTerminal = await linux.cli<{ pid: number }>(
+      "terminal",
+      "inspect",
+      "--id",
+      terminal.id,
+    );
+    await linux.cli("conversation", "show", "--id", chat.id);
+    await desktop.start();
+    await installWorkspaceRelay(desktop, undefined, linux.socket, {
+      launcher,
+      environment: linux.environment,
+    });
+    await connectWorkspace(desktop, undefined);
+    const pane = desktop.pane(chat.paneId);
+    const composer = pane.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    const review = pane.getByRole("button", { name: "Review host update" });
+    await expect(review).toBeVisible();
+    await composer.fill(prompt);
+    await composer.press(`${modifier}+Enter`);
+    expect(await linux.prompts()).toHaveLength(0);
+    await expect(composer).toHaveValue(prompt);
+    await expect
+      .poll(
+        async () =>
+          (await linux.cli<AppState>("state")).workspaces[0]?.chatDrafts?.[
+            chat.paneId
+          ]?.text,
+      )
+      .toBe(prompt);
+    await desktop.page.screenshot({
+      path: info.outputPath("linux-host-incompatible.png"),
+    });
+    if (oldRelease) {
+      await review.click();
+      const recovery = desktop.page.getByRole("dialog", {
+        name: "Linux host update",
+      });
+      await expect(recovery).toContainText("Stage the workspace host update");
+      await recovery
+        .getByRole("button", { name: "Close", exact: true })
+        .click();
+    }
+    expect(install()).toContain("update staged");
+    expect(await readFile(activePid, "utf8")).toBe(oldPid);
+    expect(
+      (
+        await linux.cli<{ pid: number }>(
+          "terminal",
+          "inspect",
+          "--id",
+          terminal.id,
+        )
+      ).pid,
+    ).toBe(previousTerminal.pid);
+    await review.click();
+    const recovery = desktop.page.getByRole("dialog", {
+      name: "Linux host update",
+    });
+    const activate = recovery.getByRole("button", {
+      name: "Restart host and reconnect",
+    });
+    await expect(recovery).toContainText("1 running terminal");
+    await expect(activate).not.toBeVisible();
+    await desktop.page.screenshot({
+      path: info.outputPath("linux-host-update-busy.png"),
+    });
+    await recovery.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(composer).toBeFocused();
+    expect(await readFile(activePid, "utf8")).toBe(oldPid);
+    await linux.cli("terminal", "close", "--id", terminal.id);
+    await review.click();
+    await expect(activate).toBeVisible();
+    await desktop.page.screenshot({
+      path: info.outputPath("linux-host-update-ready.png"),
+    });
+    // Work started in another client after review must be caught at activation.
+    const late = await linux.cli<{ id: string }>(
+      "terminal",
+      "open",
+      "--workspace",
+      workspace,
+    );
+    await activate.click();
+    await expect(recovery).toContainText("1 running terminal");
+    expect(await readFile(activePid, "utf8")).toBe(oldPid);
+    await linux.cli("terminal", "close", "--id", late.id);
+    await recovery.getByRole("button", { name: "Check again" }).click();
+    await expect(activate).toBeVisible();
+    await activate.click();
+    await expect(recovery).not.toBeVisible();
+    await expect(review).not.toBeVisible();
+    expect(await readFile(activePid, "utf8")).not.toBe(oldPid);
+    await expect(composer).toHaveValue(prompt);
+    await expect(composer).toBeFocused();
+    expect((await linux.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+    await installHostedCodex(linux);
+    await composer.press(`${modifier}+Enter`);
+    await expect(pane).toContainText(
+      "Review and trust the Cod messaging Stop hook in Codex.",
+    );
+    await expect(composer).toHaveValue(prompt);
+    expect(await linux.prompts()).toHaveLength(0);
+    await linux.configure({
+      codex: {
+        managedMessengerTrust: "trusted",
+        portableRollout: true,
+        completeMessengerAfterSteer: true,
+      },
+    });
+    await composer.press(`${modifier}+Enter`);
+    await expect
+      .poll(
+        async () =>
+          (
+            await linux.cli<ConversationState>(
+              "conversation",
+              "inspect",
+              "--id",
+              chat.id,
+            )
+          ).turns?.length,
+      )
+      .toBe(1);
+    await expect(composer).toHaveValue("");
+    expect(await linux.prompts()).toHaveLength(1);
+    await expect(pane).toContainText("Initial result");
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
+    await desktop.page.screenshot({
+      path: info.outputPath("linux-host-update-reconnected.png"),
+    });
+  } finally {
+    const pid = Number(await readFile(activePid, "utf8").catch(() => 0));
+    if (pid > 1) {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
+    await expect
+      .poll(async () => !!(await stat(linux.socket).catch(() => undefined)))
+      .toBe(false);
+    await Promise.all([desktop.cleanup(), linux.cleanup()]);
   }
 });

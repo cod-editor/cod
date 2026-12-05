@@ -30,8 +30,24 @@ Bitwarden setup is optional. Linux needs Electron's system libraries and a graph
 - **Overview** in the title bar finds workspaces and tabs. The pane's **+** opens files, browser tabs, chats or terminals.
 - **Commands** finds actions such as Quick Terminal, Settings and Keyboard shortcuts. Enter sends a chat message. Shift+Enter adds a newline.
 - Enable **Run new sessions detached** in Settings to keep eligible local agents running when you quit. A connected Linux workspace continues running on its host.
-- For Linux workspaces, install dependencies on the Linux host, then run `npm run build` and `node scripts/install-workspace-host.mjs`. Use **Connect to Linux workspace** with an existing SSH alias. The installer needs a persistent systemd user manager. Install and authenticate the provider (Codex or Claude Code) in the Linux account running the host. A Claude API token configured on the desktop stays on the desktop.
+- Use **Connect to Linux workspace** with an existing SSH alias. See [Linux workspace host](#linux-workspace-host) for installation and updates.
 - Browser **Home** shows pinned sites. When Google is selected, Cod can send plain search text as you type to fetch suggestions. Inferred HTTPS can offer a one-time **Open over HTTP** choice.
 - While Cod runs, use `npm run codctl -- --help` for automation.
 
 [Working on Cod](AGENTS.md) · [GPL-3.0-or-later](LICENSE)
+
+### Linux workspace host
+
+Use the Cod checkout on Linux with Node.js 24 and a persistent systemd user manager. Run these commands from that checkout:
+
+```sh
+npm ci
+npm run build
+node scripts/install-workspace-host.mjs
+```
+
+Install and authenticate Codex or Claude Code in the Linux account running the host. A Claude API token configured on the desktop stays on the desktop.
+
+To update, build and run the same installer from the updated source. If a service is already running, the installer stages the build. In the connected Cod chat, select **Review host update**, then **Restart host and reconnect** when the host is idle. Avoid starting work from another client during restart. If the chat is already compatible and an update was staged, run `~/.local/bin/cod-workspace-host status`, then `~/.local/bin/cod-workspace-host activate BUILD` with the staged build reported by status. Reconnect in Cod after activation.
+
+Profiles that still use legacy JSON need a backed-up one-time conversion before staging a new host build. Installation stops before switching the running service for these profiles.

@@ -133,6 +133,13 @@ async function main() {
     );
   const home = homedir();
   const profile = path.join(home, ".local/state/cod-host");
+  if (
+    !(await absent(path.join(profile, "state.json"))) &&
+    (await absent(path.join(profile, "workspace.sqlite")))
+  )
+    throw new Error(
+      "The workspace host still uses JSON state. Back up and convert this profile before installing the update. The running service and profile were kept.",
+    );
   const socket = path.join(profile, "cod.sock");
   if (Buffer.byteLength(socket) > 107 || /[:\u0000-\u001f\u007f]/.test(socket))
     throw new Error(
@@ -213,7 +220,13 @@ fi
 if [ "$#" -eq 1 ] && [ "$1" = endpoint ]; then
     exec ${shellQuote(process.execPath)} "$runtime/workspace-host.cjs" --endpoint "$profile"
 fi
-printf 'Usage: cod-workspace-host endpoint | serve\\n' >&2
+if [ "$#" -eq 1 ] && [ "$1" = status ]; then
+    exec ${shellQuote(process.execPath)} "$runtime/workspace-host.cjs" --status "$profile"
+fi
+if [ "$#" -eq 2 ] && [ "$1" = activate ]; then
+    exec ${shellQuote(process.execPath)} "$runtime/workspace-host.cjs" --activate "$profile" "$2"
+fi
+printf 'Usage: cod-workspace-host endpoint | serve | status | activate BUILD\\n' >&2
 exit 2
 `;
   const nextLauncher = `${launcher}.${randomUUID()}.tmp`;
@@ -254,10 +267,18 @@ WantedBy=default.target
     await control("enable", "--now", service);
     for (let attempt = 0; attempt < 8; attempt++) {
       try {
-        await run(launcher, ["endpoint"], { timeout: 2500 });
-        console.log(
-          "Cod workspace host is ready. Connect using this account's SSH alias.",
+        const endpoint = JSON.parse(
+          await run(launcher, ["endpoint"], { timeout: 2500 }),
         );
+        if (endpoint.build === revision) {
+          console.log(
+            "Cod workspace host is ready. Connect using this account's SSH alias.",
+          );
+        } else {
+          console.log(
+            "Cod workspace host update staged. The running host and its work are unchanged. Review the staged update from Cod before restarting it.",
+          );
+        }
         return;
       } catch {
         await delay(250);

@@ -14,7 +14,12 @@ import {
 import { claudeSdkAvailable } from "./providers/claude-native";
 import { providerIds, type ProviderId } from "./providers/types";
 import { startCommandSocket } from "./application/command-socket";
-import { invokeCommand } from "./command-client";
+import {
+  activateHostUpdate,
+  hostEndpointOperation,
+  inspectHostEndpoint,
+  inspectHostUpdate,
+} from "./remote-workspace/host-update";
 import {
   workspacePreparation,
   type PreparedWorkspace,
@@ -85,26 +90,12 @@ async function assertPrivateProfile(directory: string): Promise<void> {
     throw new Error("Choose a private workspace host profile you own");
 }
 
-const endpointOperation = "workspace-host.endpoint";
+declare const __COD_HOST_BUILD__: string;
 
 async function printEndpoint(directory: string, socketPath: string) {
   try {
     await assertPrivateProfile(directory);
-    const socket = await lstat(socketPath);
-    if (
-      !socket.isSocket() ||
-      socket.uid !== process.getuid?.() ||
-      (socket.mode & 0o077) !== 0
-    )
-      throw new Error("The workspace host socket is not private");
-    const reply = (await invokeCommand(
-      socketPath,
-      { op: endpointOperation },
-      { timeoutMs: 1500 },
-    )) as { socketPath?: unknown } | null;
-    if (reply?.socketPath !== socketPath)
-      throw new Error("The socket did not identify the workspace host");
-    console.log(JSON.stringify({ socketPath }));
+    console.log(JSON.stringify(await inspectHostEndpoint(socketPath)));
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     throw new Error(
@@ -115,16 +106,36 @@ async function printEndpoint(directory: string, socketPath: string) {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const endpoint = args[0] === "--endpoint";
-  const [directory, ...rest] = endpoint ? args.slice(1) : args;
+  const action = ["--endpoint", "--status", "--activate"].find(
+    (option) => option === args[0],
+  );
+  const [directory, ...rest] = action ? args.slice(1) : args;
   if (process.platform !== "linux")
     throw new Error("The workspace host runs on Linux");
-  if (!directory || rest.length || !path.isAbsolute(directory))
+  if (
+    !directory ||
+    rest.length !== (action === "--activate" ? 1 : 0) ||
+    !path.isAbsolute(directory)
+  )
     throw new Error(
-      "Usage: node dist/workspace-host.cjs [--endpoint] /absolute/profile",
+      "Usage: node dist/workspace-host.cjs [--endpoint|--status|--activate] /absolute/profile [expected-build]",
     );
   const socketPath = path.join(directory, "cod.sock");
-  if (endpoint) return printEndpoint(directory, socketPath);
+  if (action === "--endpoint") return printEndpoint(directory, socketPath);
+  if (action) {
+    await assertPrivateProfile(directory);
+    const update =
+      action === "--activate"
+        ? await activateHostUpdate(
+            directory,
+            socketPath,
+            __COD_HOST_BUILD__,
+            rest[0],
+          )
+        : await inspectHostUpdate(directory, socketPath, __COD_HOST_BUILD__);
+    console.log(JSON.stringify(update));
+    return;
+  }
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await assertPrivateProfile(directory);
   process.env.COD_DATA_DIR = directory;
@@ -184,7 +195,8 @@ async function main(): Promise<void> {
     socketPath,
     async (request) => {
       await requireReady();
-      if (request?.op === endpointOperation) return { socketPath };
+      if (request?.op === hostEndpointOperation)
+        return { socketPath, build: __COD_HOST_BUILD__ };
       if (request?.op === "browser.open" || request?.op === "page.open") {
         const bound = request.op === "page.open";
         const conversation = bound

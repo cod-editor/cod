@@ -81,7 +81,11 @@ import {
   type WorkspaceHostFrame,
   type WorkspaceHostSelection,
 } from "./remote-workspace/protocol";
-import { attachWorkspaceHost, type HostLink } from "./remote-workspace/client";
+import {
+  attachWorkspaceHost,
+  workspaceHostUpdate,
+  type HostLink,
+} from "./remote-workspace/client";
 import {
   readWorkspaceHostTarget,
   stageWorkspaceHostTarget,
@@ -362,6 +366,7 @@ function displayState(local = operations.snapshot(true)): AppState {
       connected: link.connected,
       reviewAccess: link.reviewAccess,
       providers: link.providers,
+      chatReady: link.chatReady,
       viewing: remoteView,
     },
   );
@@ -810,6 +815,26 @@ async function displayCommand(
     remoteView = undefined;
     showWorkspaceState();
     return;
+  }
+  if (
+    request.op === "remote.update-status" ||
+    request.op === "remote.activate-update"
+  ) {
+    if (!link || request.alias !== link.selection.alias)
+      throw new Error("Connect to the selected Linux workspace host first.");
+    const activating = request.op === "remote.activate-update";
+    const expectedBuild = activating
+      ? requiredString(request, "build")
+      : undefined;
+    const result = await workspaceHostUpdate(link.selection, expectedBuild);
+    if (activating && result.state === "current" && remoteWorkspace === link) {
+      const refreshed = await connectRemoteWorkspace(link.selection, {
+        select: false,
+      });
+      if (!refreshed.chatReady)
+        throw new Error("This Linux host is still too old to send messages.");
+    }
+    return result;
   }
   if (request.op === "remote.reconnect-current") {
     if (!link || !remoteView)
@@ -1623,7 +1648,9 @@ async function start(): Promise<void> {
       if (
         request.op === "conversation.send" ||
         request.op === "conversation.messenger-answer" ||
-        request.op === "conversation.messenger-image"
+        request.op === "conversation.messenger-image" ||
+        request.op === "remote.update-status" ||
+        request.op === "remote.activate-update"
       )
         requireShellRenderer(event);
       const tracked = request.op === "pane.close";

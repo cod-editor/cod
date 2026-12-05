@@ -10,12 +10,14 @@ import type { AppState, OperationRequest } from "../types";
 import { providerIds } from "../providers/types";
 import {
   canUsePairedDesktop,
+  isWorkspaceHostBuild,
   maximumWorkspaceFrameBytes,
   unconfirmedRemoteSend,
   workspaceBrowserUrl,
   isWorkspaceArtifactPath,
   type HostProviders,
   type WorkspaceHostFrame,
+  type WorkspaceHostUpdate,
   type WorkspaceHostSelection,
   type WorkspaceHostTarget,
 } from "./protocol";
@@ -86,6 +88,67 @@ async function discoverWorkspaceSocket(
   return response.socketPath;
 }
 
+export async function workspaceHostUpdate(
+  selection: WorkspaceHostSelection,
+  expectedBuild?: unknown,
+): Promise<WorkspaceHostUpdate> {
+  // Management applies only to the default user service, not a custom socket.
+  if (selection.socketPath) return { state: "installer-required" };
+  if (expectedBuild !== undefined && !isWorkspaceHostBuild(expectedBuild))
+    throw new Error("Review the staged host build before restarting.");
+  const command =
+    'exec "$HOME/.local/bin/cod-workspace-host" ' +
+    (expectedBuild === undefined ? "status" : "activate " + expectedBuild);
+  const result = await promisify(execFile)(
+    "/usr/bin/ssh",
+    [
+      ...sshOptions,
+      "-o",
+      "ClearAllForwardings=yes",
+      "-o",
+      "RemoteCommand=none",
+      selection.alias,
+      command,
+    ],
+    { timeout: 30_000, maxBuffer: 8_192, killSignal: "SIGKILL" },
+  ).catch((error: { code?: unknown; stderr?: string }) => {
+    if (expectedBuild === undefined && (error.code === 2 || error.code === 127))
+      return undefined;
+    throw new Error(
+      error.stderr?.trim().slice(-1_000) ||
+        "Could not check the Linux workspace host update.",
+    );
+  });
+  if (!result) return { state: "installer-required" };
+  let value: WorkspaceHostUpdate;
+  try {
+    value = JSON.parse(result.stdout);
+  } catch {
+    throw new Error("The Linux host returned an invalid update status.");
+  }
+  if (value?.state === "legacy-profile") return { state: value.state };
+  if (value?.state === "current" && isWorkspaceHostBuild(value.build))
+    return { state: value.state, build: value.build };
+  if (
+    value?.state === "staged" &&
+    isWorkspaceHostBuild(value.build) &&
+    (value.activeBuild === undefined ||
+      isWorkspaceHostBuild(value.activeBuild)) &&
+    Number.isSafeInteger(value.agents) &&
+    value.agents >= 0 &&
+    Number.isSafeInteger(value.terminals) &&
+    value.terminals >= 0
+  )
+    return {
+      state: value.state,
+      build: value.build,
+      activeBuild: value.activeBuild,
+      agents: value.agents,
+      terminals: value.terminals,
+    };
+  throw new Error("The Linux host returned an invalid update status.");
+}
+
 function readHostProviders(value: unknown): HostProviders {
   const providers: HostProviders = {};
   if (!value || typeof value !== "object") return providers;
@@ -119,6 +182,7 @@ export interface HostLink {
   reviewAccess: boolean;
   replaceBrowserLauncher?: true;
   providers: HostProviders;
+  chatReady: boolean;
   invoke(request: OperationRequest): Promise<unknown>;
   close(): void;
 }
@@ -345,11 +409,12 @@ export async function attachWorkspaceHost(
                 replaceBrowserLauncher:
                   frame.replaceBrowserLauncher === true ? true : undefined,
                 providers: readHostProviders(frame.providers),
+                chatReady: explicitChatTurns,
                 close,
                 async invoke(request) {
                   if (
                     this.connected &&
-                    !explicitChatTurns &&
+                    !this.chatReady &&
                     startsHostChat.has(request.op)
                   )
                     throw new Error(
