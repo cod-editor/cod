@@ -1,6 +1,8 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.11
+
+Cod keeps menus consistent beside browser tabs, finds login-shell tools in local macOS chats, and puts pinned workspaces first in Overview. ([#756](https://github.com/cod-editor/cod/pull/756), [#751](https://github.com/cod-editor/cod/pull/751))
 
 ### Chat
 
@@ -10,6 +12,8 @@
 ### Improvements
 
 - Overview puts pinned workspaces first and orders each group by when you last switched to a workspace. Pin and unpin local and connected Linux workspaces from their Overview menu. ([#742](https://github.com/cod-editor/cod/issues/742))
+
+  To pin a connected Linux workspace, update its workspace host and reconnect. [Linux host update instructions](https://github.com/cod-editor/cod/blob/v0.1.11/README.md#linux-workspace-host)
 
 ### Bug Fixes
 
