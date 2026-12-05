@@ -2499,7 +2499,7 @@ test("Managed detached image never dispatches when Cod quits during its input ch
   }
 });
 
-test("Managed detached image waits for the admitted steer checkpoint", async () => {
+test("Managed detached steer stays in the chat before its native echo", async ({}, info) => {
   await shell.stop();
   const owner = new LocalProviderOwner(shell.data);
   const root = shell.folders[0];
@@ -2551,11 +2551,35 @@ test("Managed detached image waits for the admitted steer checkpoint", async () 
       name: "Message",
       exact: true,
     });
-    await composer.fill("Invented latest image request");
+    const followup = "Invented latest image request";
+    const bubble = () =>
+      transcript(chat)
+        .locator(".chat-message.user")
+        .filter({ hasText: followup });
+    await composer.fill(followup);
     await composer.press("Enter");
     await expect
       .poll(() => events("detached-steer-image-ready"))
       .toHaveLength(1);
+    await expect(composer).toHaveValue("");
+    await shell.page.screenshot({
+      path: info.outputPath("detached-steer-awaiting-echo.png"),
+    });
+    await expect(shell.pane(chat.paneId).locator(".message-queue")).toHaveCount(
+      0,
+    );
+    await expect(bubble()).toHaveCount(1);
+    const post = saved()?.queuedMessages?.[0]?.post;
+    expect(post).toBeTruthy();
+    const verifyPost = async () => {
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post!.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post!.postedAt,
+      );
+    };
+    await verifyPost();
     {
       using db = openWorkspaceState(shell.data);
       db.exec("BEGIN IMMEDIATE");
@@ -2587,6 +2611,13 @@ test("Managed detached image waits for the admitted steer checkpoint", async () 
     expect(acceptedInput).toBeTruthy();
     expect(acceptedInput).not.toBe(input);
     expect(final?.coveredInputId).toBe(acceptedInput);
+    expect(await shell.prompts()).toHaveLength(1);
+    await verifyPost();
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    await shell.stop();
+    await shell.start();
+    await shell.cli("conversation", "show", "--id", chat.id);
+    await verifyPost();
     expect(await shell.prompts()).toHaveLength(1);
   } finally {
     await owner.stop();
