@@ -117,6 +117,7 @@ export interface HostLink {
   state: AppState;
   connected: boolean;
   reviewAccess: boolean;
+  replaceBrowserLauncher?: true;
   providers: HostProviders;
   invoke(request: OperationRequest): Promise<unknown>;
   close(): void;
@@ -341,6 +342,8 @@ export async function attachWorkspaceHost(
                 state: frame.value,
                 connected: true,
                 reviewAccess: false,
+                replaceBrowserLauncher:
+                  frame.replaceBrowserLauncher === true ? true : undefined,
                 providers: readHostProviders(frame.providers),
                 close,
                 async invoke(request) {

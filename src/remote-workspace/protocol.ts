@@ -28,6 +28,7 @@ export type WorkspaceHostFrame =
       follow?: WorkspaceFollow;
       providers?: HostProviders;
       explicitChatTurns?: true;
+      replaceBrowserLauncher?: true;
     }
   | { type: "terminal"; value: TerminalUiEvent }
   | ({ type: "browser-presentation"; id: string; workspace: string } & (

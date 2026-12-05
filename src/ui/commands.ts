@@ -596,7 +596,11 @@ export function createCommands(
         workspace: values.workspace,
         id: result.paneId,
       });
-    await keys.focusActiveContent(result.paneId, intent);
+    await keys.focusActiveContent(
+      result.paneId,
+      intent,
+      op === "browser.open" ? (pane) => pane.kind === "browser" : undefined,
+    );
   }
   async function newTab(workspaceId?: string, groupId?: string): Promise<void> {
     const { workspace, group, sourcePane } = tabTarget(workspaceId, groupId);

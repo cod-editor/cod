@@ -504,6 +504,20 @@ export class WorkspaceApplicationService {
         forms[browserId] ??= { path: formPath, conversationId };
       }
       const pane = workspace.panes.find((pane) => pane.id === paneId);
+      if (request.replacePane === paneId && pane?.kind !== "browser") {
+        const launcher = this.store.openingPane(workspace, request);
+        workspace.panes[workspace.panes.indexOf(launcher)] = {
+          id: paneId,
+          kind: "browser",
+          browserId,
+          pinned: launcher.pinned,
+        };
+        if (request.focus === true) {
+          workspace.activePaneId = paneId;
+          normalizeGroups(workspace);
+        }
+        return { id: browserId, paneId, reused: false };
+      }
       if (pane) {
         if (pane.kind !== "browser" || pane.browserId !== browserId)
           throw new Error("The desktop tab reference has changed");

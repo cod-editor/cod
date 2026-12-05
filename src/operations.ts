@@ -22,6 +22,7 @@ import { ConversationTransferService } from "./application/conversation-transfer
 import type {
   BrowserApplicationService,
   BrowserConversationPort,
+  RemoteBrowserOpen,
 } from "./application/browser-service";
 import { FileApplicationService } from "./application/file-service";
 import { TerminalApplicationService } from "./application/terminal-service";
@@ -242,14 +243,14 @@ export class ApplicationOperations {
     workspace: WorkspaceState,
     url: string,
     place: (record: BrowserState) => Promise<unknown>,
-    artifact?: { path: string; conversationId?: string; refresh?: boolean },
+    open: RemoteBrowserOpen,
   ) {
     return this.browsers.presentRemoteBrowser(
       host,
       workspace,
       url,
       place,
-      artifact,
+      open,
     );
   }
   readWorkspaceArtifact(workspaceId: string, entry: string, reference: string) {
