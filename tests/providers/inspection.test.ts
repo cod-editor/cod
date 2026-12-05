@@ -7,7 +7,10 @@ test("session commands never include paths or slash prose", () => {
   assert.equal(parseProviderCommand("/imaginary", "codex"), "unknown");
   assert.equal(parseProviderCommand("/imaginary", "kimi"), "unknown");
   assert.equal(parseProviderCommand("/tmp/file", "codex"), undefined);
-  assert.equal(parseProviderCommand("/status is misleading", "codex"), undefined);
+  assert.equal(
+    parseProviderCommand("/status is misleading", "codex"),
+    undefined,
+  );
   assert.equal(parseProviderCommand("/invented-skill", "claude"), undefined);
   assert.equal(parseProviderCommand("/status", "claude"), "status");
   assert.equal(parseProviderCommand("/help", "claude"), "commands");

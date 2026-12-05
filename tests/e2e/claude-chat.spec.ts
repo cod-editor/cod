@@ -76,7 +76,6 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
     new Map(),
   );
   const skill = "invented-project-check";
-  const invokeSkill = `/${skill} fixture`;
   const skillText = "Invented project skill instructions";
   try {
     await prepareOrdinaryClaude(app, global.endpoint);
@@ -164,7 +163,7 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
 
     await trust(false);
     const newProjectChat = (workspace: string) =>
-      app.cli<{ id: string; nativeId: string }>(
+      app.cli<{ id: string; nativeId: string; paneId: string }>(
         "conversation",
         "create",
         "--workspace",
@@ -199,7 +198,7 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
     await trust(true);
     await app.start();
     await app.cli("conversation", "show", "--id", existing.id);
-    await app.send(existing.id, invokeSkill);
+    await app.send(existing.id, `/${skill}`);
     await expect
       .poll(async () => (await app.inspect(existing.id)).status)
       .toBe("ready");
@@ -222,16 +221,29 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
       cwd,
     );
     const fresh = await newProjectChat(freshWorkspace);
-    await app.send(fresh.id, invokeSkill);
+    await app.cli("conversation", "show", "--id", fresh.id);
+    const composer = app.pane(fresh.paneId).getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    await composer.fill(`/${skill}`);
+    await composer.press(`${modifier}+Enter`);
+    await expect
+      .poll(() =>
+        projectModel.messengerAnswers
+          .slice(beforeFresh)
+          .some((body) => body.includes(skillText)),
+      )
+      .toBe(true);
     await expect
       .poll(async () => (await app.inspect(fresh.id)).status)
       .toBe("ready");
+    const delivered = await app.inspect(fresh.id);
+    expect(delivered.nativeId).toBe(fresh.nativeId);
     expect(fresh.nativeId).not.toBe(existing.nativeId);
-    expect(
-      projectModel.messengerAnswers
-        .slice(beforeFresh)
-        .some((body) => body.includes(skillText)),
-    ).toBe(true);
+    expect(delivered.messages.filter(({ role }) => role === "user")).toEqual([
+      expect.objectContaining({ text: `/${skill}` }),
+    ]);
     expect(projectModel.turns.slice(beforeFresh)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -239,6 +251,15 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
         }),
       ]),
     );
+
+    const modelRequests = projectModel.requests;
+    await composer.fill("/status");
+    await composer.press(`${modifier}+Enter`);
+    const status = app.page.getByRole("dialog", { name: "Session status" });
+    await expect(status).toBeVisible();
+    await expect(status.getByText("Reading provider details...")).toBeHidden();
+    expect(projectModel.requests).toBe(modelRequests);
+    expect((await app.inspect(fresh.id)).messages).toEqual(delivered.messages);
   } finally {
     try {
       await app.cleanup();

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Claude chats load native project settings, skills, and hooks after you trust the project in Claude Code. ([#760](https://github.com/cod-editor/cod/issues/760))
+- Run Claude Code skills from chat with their bare slash commands, such as `/project-check`. ([#763](https://github.com/cod-editor/cod/issues/763))
 
 ## 0.1.11
 
