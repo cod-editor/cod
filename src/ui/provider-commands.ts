@@ -1,4 +1,8 @@
-import type { InspectionSection, ProviderInspection } from "../providers/types";
+import type {
+  InspectionSection,
+  ProviderId,
+  ProviderInspection,
+} from "../providers/types";
 import type { Invoke } from "./contracts";
 import { createSearchList } from "./search-list";
 import {
@@ -184,8 +188,12 @@ export function showProviderCommands(
   if (searchable) input.focus();
   else close.focus();
 }
-export function routeProviderCommand(text: string, options: Options): boolean {
-  const command = parseProviderCommand(text);
+export function routeProviderCommand(
+  text: string,
+  provider: ProviderId | undefined,
+  options: Options,
+): boolean {
+  const command = parseProviderCommand(text, provider);
   if (!command) return false;
   if (command === "unknown")
     throw new Error(

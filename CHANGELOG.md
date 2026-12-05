@@ -1,5 +1,11 @@
 # Cod changelog
 
+## Unreleased
+
+- Claude chats load native project settings, skills, and hooks after you trust the project in Claude Code. ([#760](https://github.com/cod-editor/cod/issues/760))
+- Run Claude Code skills from chat with their bare slash commands, such as `/project-check`. ([#763](https://github.com/cod-editor/cod/issues/763))
+- Reopened Claude chats show the original skill invocation in the transcript and generated tab title. ([#764](https://github.com/cod-editor/cod/issues/764))
+
 ## 0.1.11
 
 Cod keeps menus consistent beside browser tabs, finds login-shell tools in local macOS chats, and puts pinned workspaces first in Overview. ([#756](https://github.com/cod-editor/cod/pull/756), [#751](https://github.com/cod-editor/cod/pull/751))

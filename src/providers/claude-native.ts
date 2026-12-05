@@ -15,6 +15,7 @@ import {
   messengerToolName,
   type MessengerMcpConfig,
 } from "../messenger.ts";
+import { claudeProjectTrusted } from "./claude-project-trust.ts";
 
 const sdk = () => import("@anthropic-ai/claude-agent-sdk");
 
@@ -214,7 +215,17 @@ export async function openClaudeSession(
     throw new Error("Claude Code cwd and executable must be absolute paths");
   const { query } = await sdk();
   const env = options.environment ? await options.environment() : options.env;
-  const model = await configuredClaudeModel(options, env ?? process.env);
+  const effectiveEnv = env ?? process.env;
+  // Draft option probes must not run project startup hooks.
+  const trustProject =
+    options.persistSession !== false &&
+    !options.args?.some((arg) =>
+      /^(?:--worktree|--add-dir|-w)(?:=|$)/.test(arg),
+    ) &&
+    (await claudeProjectTrusted(options.cwd, effectiveEnv));
+  const model = trustProject
+    ? undefined
+    : await configuredClaudeModel(options, effectiveEnv);
   let child: ChildProcessWithoutNullStreams | undefined;
   let childExit: Promise<void> | undefined;
   let disposal: Promise<void> | undefined;
@@ -228,7 +239,7 @@ export async function openClaudeSession(
         : { sessionId: options.nativeId }),
       pathToClaudeCodeExecutable: options.executable,
       persistSession: options.persistSession ?? true,
-      settingSources: [],
+      settingSources: trustProject ? ["user", "project", "local"] : [],
       // Pass only the user model while keeping project settings and hooks isolated.
       ...(model && { settings: { model } }),
       strictMcpConfig: true,

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { codexQuestions } from "./codex-questions.ts";
+import { claudeNativeCommandText } from "./message-label.ts";
 import type { ImageAttachment, ProviderEvent } from "./providers/types";
 import type {
   ConversationMessage,
@@ -221,6 +222,12 @@ export function stageClaudeHistory(
       .filter((block) => block.type === "text")
       .map((block) => text(block.text) ?? "")
       .join("");
+    // Claude stores a slash invocation as a string envelope. Ordinary SDK
+    // user messages are content blocks and may quote these tags literally.
+    const displayText =
+      role === "user" && typeof message.content === "string"
+        ? claudeNativeCommandText(prose)
+        : prose;
     const images: ImageAttachment[] = [];
     let imageBytes = 0;
     for (const item of content) {
@@ -267,7 +274,7 @@ export function stageClaudeHistory(
           ? recordedMessageTime(text(row.timestamp))
           : undefined;
       if (existing) {
-        existing.text += prose;
+        existing.text += displayText;
         existing.postedAt ??= postedAt;
       } else {
         const row: ConversationMessage = {
@@ -275,7 +282,7 @@ export function stageClaudeHistory(
           ...(postedAt ? { postedAt } : {}),
           role,
           turnId,
-          text: prose,
+          text: displayText,
           order: staged.order++,
           ...(images.length ? { images } : {}),
         };
