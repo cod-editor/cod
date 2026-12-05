@@ -116,7 +116,21 @@ test("AC2 navigates Overview and opens or dismisses Commands entirely by keyboar
   await shell.page.keyboard.press("Enter");
   await assertActive(second);
   await shell.overview();
+  await expect(shell.row("Beta keyboard")).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await shell.page.keyboard.press("ArrowDown");
+  await expect(shell.row("Alpha keyboard")).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
   await shell.page.keyboard.press("ArrowUp");
+  await expect(shell.row("Beta keyboard")).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await shell.page.keyboard.press("ArrowDown");
   await expect(shell.row("Alpha keyboard")).toHaveAttribute(
     "aria-current",
     "true",
