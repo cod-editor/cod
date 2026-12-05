@@ -433,6 +433,7 @@ async function main(): Promise<void> {
           value: watchState(newestState),
           providers,
           explicitChatTurns: true,
+          replaceBrowserLauncher: true,
         } satisfies WorkspaceHostFrame) + "\n",
       );
       if (request.review === true) {

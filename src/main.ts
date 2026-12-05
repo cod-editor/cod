@@ -54,8 +54,10 @@ import {
   type ClaudeApiRequest,
 } from "./application/claude-api-settings";
 import { LocalCredentialCrypto } from "./application/local-credential-crypto";
-import { desktopWorkspaceOperations } from "./command-catalog";
-import { BrowserApplicationService } from "./application/browser-service";
+import {
+  BrowserApplicationService,
+  type RemoteBrowserOpen,
+} from "./application/browser-service";
 import { startCommandSocket } from "./application/command-socket";
 import { ReviewEditorChecks } from "./application/review-editor-checks";
 import { requiredString } from "./application/request";
@@ -87,7 +89,6 @@ import {
 } from "./remote-workspace/target";
 import {
   combineWorkspaces,
-  isFilePresentationOperation,
   requestBelongsToHost,
   validateRemoteRequest,
 } from "./remote-workspace/view";
@@ -417,7 +418,21 @@ async function openRemoteBrowser(
   delivery?: string,
   artifact?: { path: string; conversationId?: string; refresh?: boolean },
 ): Promise<unknown> {
-  const url = artifact?.path ?? workspaceBrowserUrl(request.url);
+  const newTab = !delivery && request.url === "about:blank";
+  const url =
+    artifact?.path ??
+    (newTab ? "about:blank" : workspaceBrowserUrl(request.url));
+  const replacePane =
+    newTab && typeof request.replacePane === "string"
+      ? request.replacePane
+      : undefined;
+  if (replacePane && !link.replaceBrowserLauncher)
+    throw new Error(
+      "Update and reconnect the Linux host before replacing a tab",
+    );
+  const open: RemoteBrowserOpen = newTab
+    ? { kind: "new-tab", replacePane }
+    : { kind: "presentation", artifact };
   const key = JSON.stringify([
     workspaceHostIdentity(link),
     request.workspace,
@@ -459,7 +474,7 @@ async function openRemoteBrowser(
               request.focus !== false &&
               request.focus !== "false",
           }),
-        artifact,
+        open,
       );
     });
   pendingBrowserTabs.set(key, opening);
@@ -719,9 +734,17 @@ async function connectWorkspaceFromCommand(
   };
 }
 
-async function displayCommand(request: OperationRequest): Promise<unknown> {
+async function displayCommand(
+  request: OperationRequest,
+  caller: "renderer" | "socket" = "renderer",
+): Promise<unknown> {
   const link = remoteWorkspace;
-  if (request.op === "state") return displayState();
+  const trustedUi = caller === "renderer";
+  if (!request || typeof request.op !== "string")
+    return operations.dispatch(request, trustedUi);
+  // Renderer state represents its visible workspaces. The socket's state is
+  // the observation endpoint for the process it is attached to.
+  if (request.op === "state" && trustedUi) return displayState();
   if (request.op === "workspace.prepare")
     return prepareDesktopWorkspace(request);
   if (request.op === "conversation.accept-transfer")
@@ -770,7 +793,9 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
     request.op === "workspace.connect" ||
     request.op === "workspace.reconnect"
   )
-    return connectWorkspaceFromCommand(request, true);
+    return connectWorkspaceFromCommand(request, trustedUi);
+  if (!trustedUi && request.op.startsWith("remote."))
+    throw new Error("Manage the Linux workspace connection from Cod");
   if (request.op === "remote.target")
     return readWorkspaceHostTarget(dataDirectory);
   if (request.op === "remote.cancel") {
@@ -806,7 +831,7 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
         workspaceHostIdentity(link),
       );
     }
-    return operations.dispatch(request, true);
+    return operations.dispatch(request, trustedUi);
   }
   if (
     request.op === "terminal.quick-open" &&
@@ -814,13 +839,26 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
     (!link || !requestBelongsToHost(link.state, request))
   )
     throw new Error("Reconnect to the Linux workspace first");
-  if (link && requestBelongsToHost(link.state, request)) {
+  const remoteOwner = link && requestBelongsToHost(link.state, request);
+  if (link && request.op === "conversation.move") {
+    const remoteDestination = link.state.workspaces.some(
+      ({ id }) => id === request.workspace,
+    );
+    if (remoteDestination !== remoteOwner)
+      throw new Error(
+        "Choose a destination on the same host as the conversation",
+      );
+  }
+  if (link && remoteOwner) {
     if (
       request.op === "browser.open" &&
       typeof request.url === "string" &&
-      /^https?:\/\//i.test(request.url)
+      (request.url === "about:blank" || /^https?:\/\//i.test(request.url))
     )
       return openRemoteBrowser(link, request);
+    // The local command socket does not inherit the renderer's paired proof.
+    if (!trustedUi && canUsePairedDesktop(request))
+      throw new Error("Use the chat or review in Cod for this Linux action");
     if (
       canUsePairedDesktop(request) &&
       request.op !== "conversation.send" &&
@@ -828,17 +866,44 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
       request.op !== "workspace-host.artifact-status"
     )
       return link.invoke(request);
-    const sendingProvider =
-      request.op === "conversation.send"
-        ? link.state.conversations.find(({ id }) => id === request.id)?.provider
-        : undefined;
+    const conversationProvider = [
+      "conversation.send",
+      "conversation.native-inspect",
+      "conversation.handoff",
+      "conversation.reclaim",
+    ].includes(request.op)
+      ? link.state.conversations.find(({ id }) => id === request.id)?.provider
+      : undefined;
     validateRemoteRequest(
-      sendingProvider ? { ...request, provider: sendingProvider } : request,
+      conversationProvider
+        ? { ...request, provider: conversationProvider }
+        : request,
       {
         alias: link.selection.alias,
         providers: link.providers,
       },
     );
+    if (request.op === "conversation.move") {
+      const navigation = workspaceNavigation;
+      const moved = (await link.invoke(request)) as {
+        followed: boolean;
+        workspaceId: string;
+      };
+      if (
+        moved.followed &&
+        remoteWorkspace === link &&
+        navigation === workspaceNavigation
+      ) {
+        pendingWorkspace = {
+          link,
+          id: moved.workspaceId,
+          navigation: ++workspaceNavigation,
+        };
+        followPreparedWorkspace(link);
+        showWorkspaceState();
+      }
+      return moved;
+    }
     if (request.op === "workspace.reopen") {
       const navigation = ++workspaceNavigation;
       const reopened = (await link.invoke(request)) as { id: string };
@@ -884,6 +949,7 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
     );
   }
   if (
+    trustedUi &&
     remoteView &&
     /^(conversation|terminal|project|git|file|pane|group|review)\./.test(
       request.op,
@@ -891,15 +957,15 @@ async function displayCommand(request: OperationRequest): Promise<unknown> {
     !requestBelongsToHost(operations.snapshot(true), request)
   )
     throw new Error("Select a tab or workspace for this operation");
-  const selectsLocalWorkspace = [
-    "workspace.focus",
-    "workspace.create",
-    "workspace.reopen",
-  ].includes(request.op);
+  const selectsLocalWorkspace =
+    trustedUi &&
+    ["workspace.focus", "workspace.create", "workspace.reopen"].includes(
+      request.op,
+    );
   const navigation = selectsLocalWorkspace
     ? ++workspaceNavigation
     : workspaceNavigation;
-  const result = await operations.dispatch(request, true);
+  const result = await operations.dispatch(request, trustedUi);
   if (
     remoteView &&
     selectsLocalWorkspace &&
@@ -1141,26 +1207,7 @@ async function start(): Promise<void> {
           (editorFenceHeld) => operations.closeReview(id, editorFenceHeld),
         );
       }
-      if (request?.op === "workspace.prepare")
-        return prepareDesktopWorkspace(request);
-      if (desktopWorkspaceOperations.has(request?.op))
-        return connectWorkspaceFromCommand(request, false);
-      if (
-        request?.op === "conversation.transfer" ||
-        request?.op === "page.open" ||
-        (request?.op === "browser.open" &&
-          remoteWorkspace &&
-          requestBelongsToHost(remoteWorkspace.state, request))
-      )
-        return displayCommand(request);
-      const link = remoteWorkspace;
-      if (
-        link &&
-        isFilePresentationOperation(request?.op) &&
-        requestBelongsToHost(link.state, request)
-      )
-        return link.invoke(request);
-      return operations.dispatch(request);
+      return displayCommand(request, "socket");
     });
     await app.whenReady();
     operations.settings.onChange = (value) =>

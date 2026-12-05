@@ -56,9 +56,6 @@ const filePresentationOperations = new Set([
   "file.image",
 ]);
 
-export function isFilePresentationOperation(op: string): boolean {
-  return filePresentationOperations.has(op);
-}
 const terminalOperations = new Set([
   "terminal.open",
   "terminal.quick-open",
@@ -68,6 +65,12 @@ const terminalOperations = new Set([
   "terminal.close",
 ]);
 const chatOperations = new Set([
+  "context",
+  "conversation.move",
+  "conversation.handoff",
+  "conversation.reclaim",
+  "conversation.remove",
+  "conversation.native-inspect",
   "conversation.draft",
   "conversation.composer",
   "conversation.discover",
@@ -100,6 +103,12 @@ export function requestBelongsToHost(
       state.closedWorkspaces?.some(
         ({ workspace }) => workspace.id === request.id,
       ) ?? false
+    );
+  if (request.op === "context" || request.op === "conversation.move")
+    return state.conversations.some(
+      (chat) =>
+        chat.id ===
+        (request.op === "context" ? request.conversation : request.id),
     );
   if (typeof request.workspace === "string")
     return state.workspaces.some(

@@ -62,6 +62,13 @@ const siteZoomSteps = [
 export interface BrowserConversationPort {
   enqueuePageResponse(response: BoundSubmission): Promise<void>;
 }
+export type RemoteBrowserOpen =
+  | { kind: "new-tab"; replacePane?: string }
+  | {
+      kind: "presentation";
+      artifact?: { path: string; conversationId?: string; refresh?: boolean };
+    };
+
 export class BrowserApplicationService {
   private presentedRemoteWorkspace?: {
     host: string;
@@ -141,18 +148,22 @@ export class BrowserApplicationService {
     workspace: WorkspaceState,
     url: string,
     place: (record: BrowserState) => Promise<unknown>,
-    artifact?: { path: string; conversationId?: string; refresh?: boolean },
+    open: RemoteBrowserOpen,
   ): Promise<BrowserState> {
     this.requireBrowserService();
-    let record = this.store.data.browsers.find(
-      (browser) =>
-        browser.workspaceId === workspace.id &&
-        browser.desktopPresentation?.host === host &&
-        (artifact
-          ? browser.agentPage?.path === artifact.path &&
-            browser.agentPage.conversationId === artifact.conversationId
-          : browser.url === url && !browser.agentPage),
-    );
+    const artifact = open.kind === "presentation" ? open.artifact : undefined;
+    let record =
+      open.kind === "presentation"
+        ? this.store.data.browsers.find(
+            (browser) =>
+              browser.workspaceId === workspace.id &&
+              browser.desktopPresentation?.host === host &&
+              (artifact
+                ? browser.agentPage?.path === artifact.path &&
+                  browser.agentPage.conversationId === artifact.conversationId
+                : browser.url === url && !browser.agentPage),
+          )
+        : undefined;
     if (record) {
       await place(record);
       if (artifact?.refresh && this.agentPages?.has(record.id))
@@ -161,7 +172,9 @@ export class BrowserApplicationService {
     }
     record = {
       id: randomUUID(),
-      paneId: randomUUID(),
+      paneId:
+        (open.kind === "new-tab" ? open.replacePane : undefined) ??
+        randomUUID(),
       workspaceId: workspace.id,
       desktopPresentation: { host },
       url,

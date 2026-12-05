@@ -1028,6 +1028,353 @@ test("An installed Linux workspace opens saved Kimi history with in-app messages
   }
 });
 
+test("Browser tabs use the same chooser and address workflow in Linux workspaces", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  linux.socket = path.join(linux.data, "cod.sock");
+  linux.environment.COD_SOCKET_PATH = linux.socket;
+  const host = spawn(
+    process.execPath,
+    ["dist/workspace-host.cjs", linux.data],
+    {
+      env: linux.environment,
+      stdio: "ignore",
+    },
+  );
+  const fixture = createServer((_request, reply) => {
+    reply.writeHead(200, { "content-type": "text/html" });
+    reply.end("<title>Invented browser page</title>Desktop-rendered content");
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const binding = fixture.address();
+  if (!binding || typeof binding === "string")
+    throw new Error("Missing fixture address");
+  const url = `http://127.0.0.1:${binding.port}/invented`;
+  const state = () =>
+    desktop.page.evaluate(() =>
+      window.cod.invoke({ op: "state" }),
+    ) as Promise<AppState>;
+  const address = () =>
+    desktop.page.getByRole("combobox", { name: "Address", exact: true });
+  const focus = (id: string) =>
+    desktop.page.evaluate(
+      (id) => window.cod.invoke({ op: "workspace.focus", id }),
+      id,
+    );
+  async function fromChooser(group: string) {
+    await desktop.page
+      .locator(`[data-group-id="${group}"]`)
+      .getByRole("button", { name: "Choose new tab type", exact: true })
+      .click();
+    await desktop.page
+      .getByRole("dialog", { name: "Actions", exact: true })
+      .getByRole("button", { name: "Browser", exact: true })
+      .click();
+    await expect(address()).toBeFocused();
+    await expect(address()).toHaveValue("");
+  }
+  try {
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+    const remote = (
+      await linux.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Invented Linux browser workspace",
+        "--focus",
+        "true",
+      )
+    ).id;
+    await desktop.start();
+    const local = await desktop.create("Invented local browser workspace");
+    const localGroup = (await desktop.workspace(local)).activeGroupId!;
+    await fromChooser(localGroup);
+
+    await installWorkspaceRelay(desktop);
+    await connectWorkspace(desktop, linux.socket);
+    await expect
+      .poll(async () => (await state()).activeWorkspaceId)
+      .toBe(remote);
+    const { groupId } = await desktop.cli<{ groupId: string }>(
+      "group",
+      "ensure",
+      "--workspace",
+      remote,
+      "--side",
+      "right",
+    );
+    await fromChooser(groupId);
+    const first = (await linux.workspace(remote)).activePaneId;
+    await desktop.page.screenshot({
+      path: info.outputPath("linux-browser-home.png"),
+    });
+    await desktop.page.keyboard.press(`${modifier}+t`);
+    await expect(address()).toBeFocused();
+    await expect(address()).toHaveValue("");
+    const after = await linux.workspace(remote);
+    const second = after.activePaneId;
+    expect(second).not.toBe(first);
+    expect(after.groups!.find(({ id }) => id === groupId)?.paneIds).toEqual(
+      expect.arrayContaining([first, second]),
+    );
+    await address().fill(url);
+    await address().press("Enter");
+    await expect
+      .poll(() =>
+        desktop
+          .app!.context()
+          .pages()
+          .some((page) => page.url() === url),
+      )
+      .toBe(true);
+    const record = async () =>
+      (await state()).browsers.find(({ paneId }) => paneId === second);
+    await expect
+      .poll(async () => (await record())?.lastSuccessfulUrl)
+      .toBe(url);
+    await focus(local);
+    await expect
+      .poll(async () => (await state()).activeWorkspaceId)
+      .toBe(local);
+    await expect(desktop.pane(second)).not.toBeVisible();
+    await focus(remote);
+    await expect
+      .poll(async () => (await state()).activeWorkspaceId)
+      .toBe(remote);
+    await expect(desktop.pane(second)).toBeVisible();
+    await expect.poll(async () => (await record())?.url).toBe(url);
+    await expect(
+      desktop
+        .pane(second)
+        .getByRole("combobox", { name: "Address", exact: true }),
+    ).toHaveValue(url);
+
+    // Command-socket creation uses the same ownership route as the chooser.
+    const fromSocket = await desktop.cli<{ paneId: string }>(
+      "browser",
+      "open",
+      "--workspace",
+      remote,
+      "--url",
+      "about:blank",
+      "--group",
+      groupId,
+      "--focus",
+      "true",
+    );
+    expect(fromSocket.paneId).not.toBe(first);
+    await expect(desktop.pane(fromSocket.paneId)).toBeVisible();
+    const invalid = await desktop.raw(
+      "browser",
+      "open",
+      "--workspace",
+      remote,
+      "--url",
+      "data:text/html,invented",
+    );
+    expect(invalid.code).not.toBe(0);
+    // Host-agent web presentation still cannot use the desktop-only blank path.
+    const hostBlank = await linux.raw(
+      "browser",
+      "open",
+      "--workspace",
+      remote,
+      "--url",
+      "about:blank",
+    );
+    expect(hostBlank.stderr).toContain("HTTP or HTTPS");
+
+    const launcher = await desktop.cli<{ paneId: string }>(
+      "pane",
+      "new",
+      "--workspace",
+      remote,
+      "--group",
+      groupId,
+      "--focus",
+      "true",
+    );
+    await desktop
+      .pane(launcher.paneId)
+      .getByRole("button", { name: "Browser", exact: true })
+      .click();
+    await expect(
+      desktop
+        .pane(launcher.paneId)
+        .getByRole("combobox", { name: "Address", exact: true }),
+    ).toBeFocused();
+    await expect
+      .poll(
+        async () =>
+          (await linux.workspace(remote)).panes.find(
+            ({ id }) => id === launcher.paneId,
+          )?.kind,
+      )
+      .toBe("browser");
+  } finally {
+    await new Promise<void>((done) => fixture.close(() => done()));
+    host.kill("SIGTERM");
+    await Promise.all([desktop.cleanup(), linux.cleanup()]);
+  }
+});
+
+test("Linux workspace chat actions keep the session on its owning host", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  linux.socket = path.join(linux.data, "cod.sock");
+  linux.environment.COD_SOCKET_PATH = linux.socket;
+  const host = spawn(
+    process.execPath,
+    ["dist/workspace-host.cjs", linux.data],
+    {
+      env: linux.environment,
+      stdio: "ignore",
+    },
+  );
+  try {
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+    const create = async (name: string) =>
+      (await linux.cli<{ id: string }>("workspace", "create", "--name", name))
+        .id;
+    const source = await create("Invented Linux chat source");
+    const destination = await create("Invented Linux chat destination");
+    const chat = await linux.newChat(source, "codex");
+    await linux.cli("conversation", "show", "--id", chat.id);
+    await desktop.start();
+    const local = await desktop.create("Invented other host");
+    await installWorkspaceRelay(desktop);
+    await connectWorkspace(desktop, linux.socket);
+    const title = desktop.page.getByRole("button", {
+      name: "Overview",
+      exact: true,
+    });
+    await expect(title).toHaveText(
+      "Invented Linux chat source (invented-linux)",
+    );
+    await expect(desktop.pane(chat.paneId)).toBeVisible();
+    await desktop.command("Session info...");
+    const details = desktop.page.getByRole("dialog", {
+      name: "Session status",
+    });
+    await expect(details).toContainText(linux.folders[0]);
+    await desktop.page.screenshot({
+      path: info.outputPath("linux-chat-session-info.png"),
+    });
+    await details.getByRole("button", { name: "Done", exact: true }).click();
+    const cliInfo = await desktop.cli<{ fields: Array<{ value: string }> }>(
+      "conversation",
+      "native-inspect",
+      "--id",
+      chat.id,
+      "--section",
+      "status",
+    );
+    expect(cliInfo.fields.some(({ value }) => value === linux.folders[0])).toBe(
+      true,
+    );
+
+    const crossHost = await desktop.raw(
+      "conversation",
+      "move",
+      "--id",
+      chat.id,
+      "--workspace",
+      local,
+    );
+    expect(crossHost.stderr).toContain("same host");
+    await expect(
+      invokeCommand(desktop.socket, {
+        op: "conversation.permission",
+        id: chat.id,
+        permissionId: "invented",
+        optionId: "invented",
+      }),
+    ).rejects.toThrow("Use the chat or review in Cod");
+    await expect(
+      desktop.page.evaluate(
+        (id) =>
+          window.cod.invoke({
+            op: "conversation.permission",
+            id,
+            permissionId: "invented",
+            optionId: "invented",
+          }),
+        chat.id,
+      ),
+    ).rejects.toThrow("Pair");
+    await desktop.command("Move conversation to workspace...");
+    await desktop.page
+      .getByRole("dialog", {
+        name: "Move conversation to workspace",
+        exact: true,
+      })
+      .getByRole("button", {
+        name: "Invented Linux chat destination",
+        exact: true,
+      })
+      .click();
+    await expect(title).toHaveText(
+      "Invented Linux chat destination (invented-linux)",
+    );
+    await expect(desktop.pane(chat.paneId)).toBeVisible();
+    expect(await linux.inspect(chat.id)).toMatchObject({
+      nativeId: chat.nativeId,
+    });
+
+    await desktop.command("Continue in CLI");
+    const handedOff = async () =>
+      (await linux.cli<AppState>("state")).conversations.find(
+        ({ id }) => id === chat.id,
+      )?.handoffTerminalId;
+    await expect.poll(handedOff).toBeTruthy();
+    const terminalId = await handedOff();
+    const terminal = (await linux.cli<AppState>("state")).terminals.find(
+      ({ id }) => id === terminalId,
+    );
+    expect(terminal?.nativeConversationId).toBe(chat.id);
+    // End the invented CLI owner before returning control to the existing session.
+    await linux.cli("terminal", "close", "--id", terminal!.id);
+    const chatTab = desktop.page.locator(
+      `[role="tab"][data-tab-id="${chat.paneId}"]`,
+    );
+    await chatTab.click();
+    await expect(chatTab).toHaveAttribute("aria-selected", "true");
+    await expect(desktop.pane(chat.paneId)).toBeVisible();
+    await desktop.command("Return to chat");
+    await expect.poll(handedOff).toBeFalsy();
+    expect(await linux.inspect(chat.id)).toMatchObject({
+      nativeId: chat.nativeId,
+    });
+
+    await desktop.command("Close and remove from workspace");
+    await expect
+      .poll(async () =>
+        (await linux.cli<AppState>("state")).conversations.some(
+          ({ id }) => id === chat.id,
+        ),
+      )
+      .toBe(false);
+    await desktop.command("Reopen closed tab");
+    await expect(desktop.pane(chat.paneId)).toBeVisible();
+    expect(await linux.inspect(chat.id)).toMatchObject({
+      nativeId: chat.nativeId,
+    });
+    expect(await linux.prompts()).toHaveLength(0);
+  } finally {
+    host.kill("SIGTERM");
+    await Promise.all([desktop.cleanup(), linux.cleanup()]);
+  }
+});
+
 test("Paired Linux agent presents a desktop browser tab in its own workspace", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(60_000);
