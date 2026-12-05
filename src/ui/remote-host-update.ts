@@ -84,7 +84,7 @@ export function linuxHostUpdateButton(
           ].filter(Boolean);
           instructions.textContent = activities.length
             ? `The host is busy. Finish ${activities.join(" and ")} before restarting.`
-            : "Restart the host to activate this update. Cod will reconnect with your saved draft.";
+            : "Restart to activate this update. Cod checks for active work again and keeps your saved draft. Avoid starting work from another client until Cod reconnects.";
           break;
         case "current":
           status.textContent = `The updated host is running on ${alias}.`;

@@ -38,8 +38,16 @@ Bitwarden setup is optional. Linux needs Electron's system libraries and a graph
 
 ### Linux workspace host
 
-Use the Cod checkout on Linux. Install dependencies, run `npm run build`, then run `node scripts/install-workspace-host.mjs`. The installer needs a persistent systemd user manager. Install and authenticate Codex or Claude Code in the Linux account running the host. A Claude API token configured on the desktop stays on the desktop.
+Use the Cod checkout on Linux with Node.js 24 and a persistent systemd user manager. Run these commands from that checkout:
 
-To update, build and run the same installer from the updated source. If a service is already running, the installer stages the build. In the connected Cod chat, select **Review host update**, then **Restart host and reconnect** when the host is idle. If the chat is already compatible and an update was staged, run `~/.local/bin/cod-workspace-host status`, then `~/.local/bin/cod-workspace-host activate BUILD` with the staged build reported by status. Reconnect in Cod after activation.
+```sh
+npm ci
+npm run build
+node scripts/install-workspace-host.mjs
+```
+
+Install and authenticate Codex or Claude Code in the Linux account running the host. A Claude API token configured on the desktop stays on the desktop.
+
+To update, build and run the same installer from the updated source. If a service is already running, the installer stages the build. In the connected Cod chat, select **Review host update**, then **Restart host and reconnect** when the host is idle. Avoid starting work from another client during restart. If the chat is already compatible and an update was staged, run `~/.local/bin/cod-workspace-host status`, then `~/.local/bin/cod-workspace-host activate BUILD` with the staged build reported by status. Reconnect in Cod after activation.
 
 Profiles that still use legacy JSON need a backed-up one-time conversion before staging a new host build. Installation stops before switching the running service for these profiles.
