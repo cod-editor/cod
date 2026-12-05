@@ -2174,7 +2174,7 @@ export class ConversationApplicationService {
         ? request.draftVersion
         : undefined;
     const text = typeof request.text === "string" ? request.text : "";
-    if (parseProviderCommand(text))
+    if (parseProviderCommand(text, conversation.provider))
       throw new Error(
         "Session commands are not prompts. Use conversation.native-inspect with a section, or open the desktop command menu.",
       );
@@ -4619,7 +4619,10 @@ export class ConversationApplicationService {
                 );
               const text =
                 typeof request.text === "string" ? request.text : message.text;
-              if (text.length > 1_000_000 || parseProviderCommand(text))
+              if (
+                text.length > 1_000_000 ||
+                parseProviderCommand(text, conversation.provider)
+              )
                 throw new Error("Invalid queued prompt");
               const images =
                 request.images === undefined

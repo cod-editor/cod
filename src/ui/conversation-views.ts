@@ -2926,7 +2926,7 @@ export function createConversationViews({
     hydratedComposers.add(id);
     pendingSends.add(id);
     try {
-      if (routeProviderCommand(text, commandOptions(id))) {
+      if (routeProviderCommand(text, provider, commandOptions(id))) {
         if (composerDrafts.get(id) === text) {
           composerDrafts.delete(id);
           skillDrafts.delete(id);

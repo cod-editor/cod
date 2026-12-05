@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import { NativeInspection } from "../../src/providers/inspection.ts";
 import { parseProviderCommand } from "../../src/provider-commands.ts";
 test("session commands never include paths or slash prose", () => {
-  assert.equal(parseProviderCommand("/status"), "status");
-  assert.equal(parseProviderCommand("/imaginary"), "unknown");
-  assert.equal(parseProviderCommand("/tmp/file"), undefined);
-  assert.equal(parseProviderCommand("/status is misleading"), undefined);
+  assert.equal(parseProviderCommand("/status", "codex"), "status");
+  assert.equal(parseProviderCommand("/imaginary", "codex"), "unknown");
+  assert.equal(parseProviderCommand("/imaginary", "kimi"), "unknown");
+  assert.equal(parseProviderCommand("/tmp/file", "codex"), undefined);
+  assert.equal(parseProviderCommand("/status is misleading", "codex"), undefined);
+  assert.equal(parseProviderCommand("/invented-skill", "claude"), undefined);
+  assert.equal(parseProviderCommand("/status", "claude"), "status");
+  assert.equal(parseProviderCommand("/help", "claude"), "commands");
 });
 test("inspector exposes only safe effective config fields", async () => {
   const result = await new NativeInspection().read(
