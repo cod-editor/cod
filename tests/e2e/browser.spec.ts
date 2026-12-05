@@ -2297,7 +2297,20 @@ test("Browser tab actions keep the native page painted and preserve keyboard acc
   await expect
     .poll(async () => (await frame()).colors[0])
     .not.toEqual(pageColor);
-  await execute("xdotool", ["key", "Down"]);
+  await expect
+    .poll(() =>
+      shell.app!.evaluate(async ({ webContents }) => {
+        const overlay = webContents
+          .getAllWebContents()
+          .find((contents) =>
+            contents.getURL().endsWith("/address-overlay.html"),
+          );
+        return overlay?.executeJavaScript(
+          'document.querySelector("dialog.context-menu:modal button:focus")?.getAttribute("aria-label")',
+        );
+      }),
+    )
+    .toBe("Pin tab");
   await writeFile(
     info.outputPath("live-browser-tab-menu-keyboard.png"),
     Buffer.from((await frame()).image, "base64"),
