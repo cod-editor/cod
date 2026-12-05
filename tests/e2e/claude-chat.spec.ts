@@ -2063,7 +2063,8 @@ test("Claude composer picks native model and effort without sending, then restor
     "Uses the isolated glibc native Claude runner",
   );
   test.setTimeout(90_000);
-  const app = new WorkspaceApp();
+  // The provider picker switches through an installed, synthetic Codex.
+  const app = new ChatApp();
   const model = await loopbackModel(
     "Bearer invented-option-token",
     new Map(),
