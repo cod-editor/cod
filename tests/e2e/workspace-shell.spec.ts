@@ -102,8 +102,13 @@ test("AC1 creates and renames through UI, tracks two repositories, and switches 
 test("AC2 navigates Overview and opens or dismisses Commands entirely by keyboard", async () => {
   const first = await shell.create("Alpha keyboard");
   const second = await shell.create("Beta keyboard");
+  const narrowOverview = async () => {
+    const overview = await shell.overview();
+    await overview.getByRole("combobox").fill("keyboard");
+    await expect(overview.getByRole("gridcell")).toHaveCount(2);
+  };
   await shell.cli("workspace", "focus", "--id", first);
-  await shell.overview();
+  await narrowOverview();
   await expect(shell.row("Alpha keyboard")).toHaveAttribute(
     "aria-current",
     "true",
@@ -115,7 +120,7 @@ test("AC2 navigates Overview and opens or dismisses Commands entirely by keyboar
   );
   await shell.page.keyboard.press("Enter");
   await assertActive(second);
-  await shell.overview();
+  await narrowOverview();
   await expect(shell.row("Beta keyboard")).toHaveAttribute(
     "aria-current",
     "true",
