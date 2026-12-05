@@ -6868,7 +6868,8 @@ test("A Linux host update stages, preserves a draft, and enables one desktop sen
       timeout: 15_000,
       encoding: "utf8",
     });
-  const prompt = "One invented message after updating the host";
+  const prompt =
+    "[messenger-final-then-steer] One invented message after updating the host";
   try {
     install(oldRelease);
     delete linux.environment.COD_TEST_OLDER_WORKSPACE_BUNDLE;
@@ -6995,7 +6996,11 @@ test("A Linux host update stages, preserves a draft, and enables one desktop sen
     await expect(composer).toHaveValue(prompt);
     expect(await linux.prompts()).toHaveLength(0);
     await linux.configure({
-      codex: { managedMessengerTrust: "trusted", portableRollout: true },
+      codex: {
+        managedMessengerTrust: "trusted",
+        portableRollout: true,
+        completeMessengerAfterSteer: true,
+      },
     });
     await composer.press(`${modifier}+Enter`);
     await expect
@@ -7013,11 +7018,14 @@ test("A Linux host update stages, preserves a draft, and enables one desktop sen
       .toBe(1);
     await expect(composer).toHaveValue("");
     expect(await linux.prompts()).toHaveLength(1);
+    await expect(pane).toContainText("Initial result");
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
     await desktop.page.screenshot({
       path: info.outputPath("linux-host-update-reconnected.png"),
     });
   } finally {
-    await desktop.stop();
     const pid = Number(await readFile(activePid, "utf8").catch(() => 0));
     if (pid > 1) {
       try {
@@ -7026,6 +7034,9 @@ test("A Linux host update stages, preserves a draft, and enables one desktop sen
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
       }
     }
+    await expect
+      .poll(async () => !!(await stat(linux.socket).catch(() => undefined)))
+      .toBe(false);
     await Promise.all([desktop.cleanup(), linux.cleanup()]);
   }
 });
