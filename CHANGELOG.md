@@ -1,6 +1,8 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.9
+
+Cod updates reopen from Applications and keep saved Claude API authentication available without recurring Keychain prompts.
 
 ### Bug Fixes
 
