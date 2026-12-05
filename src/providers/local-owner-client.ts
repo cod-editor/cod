@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { connect, type Socket } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { providerEnvironment } from "../provider-environment";
 import { CommandSocketError, invokeCommand } from "../command-client";
 import type { OperationRequest } from "../types";
 import {
@@ -107,7 +108,7 @@ export class LocalProviderOwner {
       {
         detached: true,
         stdio: "ignore",
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        env: { ...(await providerEnvironment()), ELECTRON_RUN_AS_NODE: "1" },
       },
     );
     let failed = false;

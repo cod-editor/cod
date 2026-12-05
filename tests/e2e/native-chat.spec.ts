@@ -10882,6 +10882,245 @@ for (const provider of ["codex", "kimi"] as const)
     expect(await shell.prompts()).toHaveLength(0);
   });
 
+test("Chat tab menu keeps its Cod rows and focus beside a live browser", async ({}, info) => {
+  const page = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html");
+    response.end(
+      '<title>Invented neighboring page</title><body style="background:#0e7a56">Live page<script>window.menuClicks=0;addEventListener("click",()=>window.menuClicks++);</script>',
+    );
+  });
+  await new Promise<void>((resolve) => page.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = page.address() as { port: number };
+    const url = `http://127.0.0.1:${port}/`;
+    const workspace = await shell.create("Invented menu workspace");
+    await shell.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      shell.folders[0],
+    );
+    const chat = await shell.newChat(workspace, "codex");
+    await shell.cli(
+      "review",
+      "open-document",
+      "--workspace",
+      workspace,
+      "--path",
+      shell.file,
+      "--conversation",
+      chat.id,
+    );
+    await shell.cli(
+      "pane",
+      "focus",
+      "--workspace",
+      workspace,
+      "--id",
+      chat.paneId,
+    );
+    const tab = shell.page
+      .getByRole("tab")
+      .and(shell.page.locator(`[data-tab-id="${chat.paneId}"]`));
+    const readRows = (menu: Element) =>
+      Array.from(menu.querySelectorAll("button"), (row) => {
+        const rowStyle = getComputedStyle(row);
+        const rect = row.getBoundingClientRect();
+        const hint = row.querySelector(".menu-shortcut");
+        return {
+          label: row.getAttribute("aria-label"),
+          shortcut: hint?.textContent ?? "",
+          disabled: row.disabled,
+          font: rowStyle.font,
+          color: rowStyle.color,
+          highlight: rowStyle.backgroundColor,
+          width: rect.width,
+          height: rect.height,
+          hintRight: hint?.textContent
+            ? rect.right - hint.getBoundingClientRect().right
+            : null,
+        };
+      });
+    const overlay = (
+      action?: { key: string } | { x: number; y: number } | "capture",
+    ) =>
+      shell.app!.evaluate(
+        async ({ BrowserWindow }, { reader, action }) => {
+          for (const view of BrowserWindow.getAllWindows()[0].contentView
+            .children) {
+            if (!view.getVisible() || !("webContents" in view)) continue;
+            const contents = view.webContents as Electron.WebContents;
+            if (!contents.getURL().endsWith("/address-overlay.html")) continue;
+            const menu = await contents.executeJavaScript(`(() => {
+            const dialog = document.querySelector("dialog.context-menu:modal");
+            return dialog && { rows: (${reader})(dialog), focused: document.activeElement?.getAttribute("aria-label") };
+          })()`);
+            if (!menu) return null;
+            if (action === "capture") {
+              return {
+                ...menu,
+                image: (await contents.capturePage())
+                  .toPNG()
+                  .toString("base64"),
+              };
+            }
+            if (action && "key" in action) {
+              contents.sendInputEvent({ type: "keyDown", keyCode: action.key });
+              if (action.key === "Enter")
+                contents.sendInputEvent({ type: "char", keyCode: "\r" });
+              contents.sendInputEvent({ type: "keyUp", keyCode: action.key });
+            } else if (action) {
+              contents.sendInputEvent({
+                type: "mouseDown",
+                ...action,
+                button: "left",
+                clickCount: 1,
+              });
+              contents.sendInputEvent({
+                type: "mouseUp",
+                ...action,
+                button: "left",
+                clickCount: 1,
+              });
+            }
+            return menu;
+          }
+          return null;
+        },
+        { reader: readRows.toString(), action },
+      );
+    const documentMenu = shell.page.getByRole("dialog", {
+      name: "Actions",
+      exact: true,
+    });
+    const openFromKeyboard = async () => {
+      await tab.focus();
+      await tab.press("Shift+F10");
+    };
+    await openFromKeyboard();
+    await expect(
+      documentMenu.getByRole("button", { name: "Rename", exact: true }),
+    ).toBeFocused();
+    const baseline = await documentMenu.evaluate(readRows);
+    expect(
+      baseline.find((row) => row.label === "Continue in CLI")?.disabled,
+    ).toBe(true);
+    expect(
+      baseline.find((row) => row.label === "Close tab")?.shortcut,
+    ).toBeTruthy();
+    await shell.page.screenshot({
+      path: info.outputPath("chat-context-document.png"),
+    });
+    await shell.page.keyboard.press("Escape");
+    await expect(tab).toBeFocused();
+
+    const split = await shell.cli<{ paneId: string }>(
+      "pane",
+      "split",
+      "--workspace",
+      workspace,
+      "--id",
+      chat.paneId,
+      "--direction",
+      "right",
+    );
+    const browser = await shell.cli<{ id: string; paneId: string }>(
+      "browser",
+      "open",
+      "--workspace",
+      workspace,
+      "--url",
+      url,
+      "--source-pane",
+      split.paneId,
+      "--focus",
+      "true",
+    );
+    const browserPane = shell.pane(browser.paneId);
+    const viewport = browserPane.getByRole("region", {
+      name: "Browser content",
+    });
+    await expect(viewport).toBeVisible();
+    const dimensions = (await viewport.boundingBox())!;
+    const browserState = () =>
+      shell.app!.evaluate(async ({ BrowserWindow }, target) => {
+        for (const view of BrowserWindow.getAllWindows()[0].contentView
+          .children) {
+          if (!view.getVisible() || !("webContents" in view)) continue;
+          const contents = view.webContents as Electron.WebContents;
+          if (contents.getURL() !== target) continue;
+          return {
+            bounds: view.getBounds(),
+            page: await contents.executeJavaScript(
+              "({ bridge: typeof window.cod, clicks: window.menuClicks })",
+            ),
+          };
+        }
+        return null;
+      }, url);
+    await expect
+      .poll(async () => (await browserState())?.page)
+      .toEqual({ bridge: "undefined", clicks: 0 });
+    const before = await browserState();
+    await openFromKeyboard();
+    await expect.poll(async () => (await overlay())?.focused).toBe("Rename");
+    expect((await overlay()).rows).toEqual(baseline);
+    expect(await browserState()).toEqual(before);
+    const capture = await overlay("capture");
+    await writeFile(
+      info.outputPath("chat-context-overlay.png"),
+      Buffer.from(capture.image, "base64"),
+    );
+    if (process.platform === "linux") {
+      const screenshot = await shell.app!.evaluate(
+        async ({ BrowserWindow, desktopCapturer, screen }) => {
+          const bounds = BrowserWindow.getAllWindows()[0].getContentBounds();
+          const [display] = await desktopCapturer.getSources({
+            types: ["screen"],
+            thumbnailSize: screen.getPrimaryDisplay().size,
+          });
+          return display.thumbnail.crop(bounds).toPNG().toString("base64");
+        },
+      );
+      await writeFile(
+        info.outputPath("chat-context-browser.png"),
+        Buffer.from(screenshot, "base64"),
+      );
+    }
+
+    await overlay({ key: "Down" });
+    await expect
+      .poll(async () => (await overlay())?.focused)
+      .toBe("Session info...");
+    await overlay({ key: "Escape" });
+    await expect.poll(overlay).toBeNull();
+    await expect(tab).toBeFocused();
+    await tab.click({ button: "right" });
+    await expect.poll(async () => (await overlay())?.focused).toBeTruthy();
+    await overlay({
+      x: Math.round(dimensions.x + dimensions.width - 30),
+      y: Math.round(dimensions.y + dimensions.height - 30),
+    });
+    await expect.poll(overlay).toBeNull();
+    expect(await browserState()).toEqual(before);
+
+    await openFromKeyboard();
+    await expect.poll(async () => (await overlay())?.focused).toBe("Rename");
+    await overlay({ key: "Enter" });
+    const rename = shell.page.getByRole("textbox", {
+      name: "Conversation name",
+      exact: true,
+    });
+    await expect(rename).toBeFocused();
+    await rename.press("Escape");
+    await expect(tab).toBeFocused();
+  } finally {
+    await new Promise<void>((resolve) => page.close(() => resolve()));
+  }
+});
+
 test("Native handoff waits for an already accepted review mutation before checking its guard", async () => {
   const workspace = await shell.create("Ordered handoff fixture");
   await shell.cli(

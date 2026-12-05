@@ -479,7 +479,7 @@ export interface CodBridge {
   shellMenu(
     anchor: ShellMenuAnchor,
     items: ShellMenuItem[],
-    appearance?: ShellMenuAppearance,
+    appearance: ShellMenuAppearance,
   ): Promise<number | null>;
   browserCoverModal(cover: BrowserModalCover): Promise<boolean>;
   browserPrepareModal(

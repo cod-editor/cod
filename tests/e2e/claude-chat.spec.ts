@@ -7,6 +7,7 @@ import {
   readdir,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -2840,6 +2841,152 @@ test("Claude composer shows foreground and background subagent activity exactly 
       await app.cleanup();
     } finally {
       await model.close();
+    }
+  }
+});
+
+test("Local macOS Claude Bash uses login PATH across desktop restart", async () => {
+  test.skip(process.platform !== "darwin", "Native macOS login shell");
+  test.setTimeout(60_000);
+  const app = new ChatApp();
+  const command =
+    "cod-login-probe > invented-path-output; printf '%s\\n' \"$?\" > invented-path-status";
+  const setupModel = (trigger: string) =>
+    loopbackModel("Bearer invented-explicit-token", undefined, undefined, {
+      trigger,
+      tools: [
+        {
+          name: "Bash",
+          input: { command, description: "Run the invented login PATH probe" },
+        },
+      ],
+    });
+  const first = await setupModel("Run the fresh PATH fixture");
+  const second = await setupModel("Run the resumed PATH fixture");
+  try {
+    await prepareOrdinaryClaude(app, first.endpoint);
+    const bin = path.join(app.temporary, "login bin");
+    const guiPath = "/usr/bin:/bin:/usr/sbin:/sbin";
+    const observedEnvironment = path.join(app.temporary, "provider-env");
+    const shim = path.join(app.temporary, "claude-launch-probe");
+    await mkdir(bin);
+    await writeFile(
+      path.join(bin, "cod-login-probe"),
+      '#!/bin/sh\nprintf "invented login tool\\n"\n',
+      { mode: 0o700 },
+    );
+    await writeFile(
+      path.join(app.temporary, ".zshrc"),
+      [
+        'export PATH="$ZDOTDIR/login bin:$PATH"',
+        "export COD_FIXTURE_STARTUP_ONLY=do-not-copy",
+        "printf 'invented shell startup banner\\n'",
+      ].join("\n") + "\n",
+    );
+    await writeFile(
+      shim,
+      [
+        "#!/bin/sh",
+        'printf "%s|%s\\n" "${COD_FIXTURE_INHERITED-unset}" "${COD_FIXTURE_STARTUP_ONLY-unset}" > "$COD_FIXTURE_PROVIDER_ENV"',
+        'exec "$COD_FIXTURE_NATIVE_CLAUDE" "$@"',
+      ].join("\n") + "\n",
+      { mode: 0o700 },
+    );
+    await symlink(shim, path.join(bin, "claude"));
+    Object.assign(app.environment, {
+      SHELL: "/bin/zsh",
+      HOME: app.temporary,
+      ZDOTDIR: app.temporary,
+      PATH: guiPath,
+      COD_FIXTURE_INHERITED: "deliberately-inherited",
+      COD_FIXTURE_PROVIDER_ENV: observedEnvironment,
+      COD_FIXTURE_NATIVE_CLAUDE: app.environment.COD_CLAUDE_EXECUTABLE,
+      COD_CLAUDE_EXECUTABLE: shim,
+      ENABLE_TOOL_SEARCH: "false",
+    });
+    const status = path.join(app.folders[0], "invented-path-status");
+    const output = path.join(app.folders[0], "invented-path-output");
+    const run = async (prompt: string) => {
+      const input = app.page.getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      await input.fill(prompt);
+      await input.press("Enter");
+      const approval = app.page
+        .locator(".permission-card")
+        .filter({ hasText: command });
+      await approval
+        .getByRole("button", { name: "Allow once", exact: true })
+        .click();
+      await expect
+        .poll(() => readFile(status, "utf8").catch(() => "not yet written"))
+        .toMatch(/^\d+\n$/);
+      expect(
+        Number(await readFile(status, "utf8")),
+        "native Bash probe exit",
+      ).toBe(0);
+      expect(await readFile(output, "utf8")).toBe("invented login tool\n");
+      expect(await readFile(observedEnvironment, "utf8")).toBe(
+        "deliberately-inherited|unset\n",
+      );
+      await rm(observedEnvironment);
+      await rm(status);
+      await rm(output);
+    };
+    await app.start();
+    const workspace = await app.create("Claude login PATH");
+    await app.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      app.folders[0],
+    );
+    await app.page
+      .getByRole("button", { name: "Provider", exact: true })
+      .click();
+    await app.page
+      .getByRole("button", { name: "Claude Code", exact: true })
+      .click();
+    const chat = () =>
+      app
+        .cli<AppState>("state")
+        .then((state) =>
+          state.conversations.find((item) => item.workspaceId === workspace),
+        );
+    await run("Run the fresh PATH fixture");
+    await expect.poll(async () => (await chat())?.status).toBe("ready");
+    const saved = (await chat())!;
+    expect(saved.nativeId).toBeTruthy();
+    expect(await app.app!.evaluate(() => process.env.PATH)).toBe(guiPath);
+
+    await app.stop();
+    delete app.environment.COD_CLAUDE_EXECUTABLE;
+    app.environment.ANTHROPIC_BASE_URL = second.endpoint;
+    await app.start();
+    const sessions = await app.cli<Array<{ nativeId: string }>>(
+      "conversation",
+      "discover",
+      "--workspace",
+      workspace,
+      "--provider",
+      "claude",
+    );
+    expect(sessions).toContainEqual(
+      expect.objectContaining({ nativeId: saved.nativeId }),
+    );
+    await app.cli("conversation", "show", "--id", saved.id);
+    await run("Run the resumed PATH fixture");
+    await expect.poll(async () => (await chat())?.status).toBe("ready");
+    expect((await chat())?.nativeId).toBe(saved.nativeId);
+    expect(await app.app!.evaluate(() => process.env.PATH)).toBe(guiPath);
+  } finally {
+    try {
+      await app.cleanup();
+    } finally {
+      await Promise.all([first.close(), second.close()]);
     }
   }
 });

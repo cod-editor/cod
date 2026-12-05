@@ -1480,14 +1480,13 @@ async function start(): Promise<void> {
       )
         operations.browserLayout(layout);
     });
-    let activeShellMenu: Menu | undefined;
     ipcMain.handle(
       "cod:shell-menu",
       (
         event,
         anchor: ShellMenuAnchor,
         items: ShellMenuItem[],
-        appearance?: ShellMenuAppearance,
+        appearance: ShellMenuAppearance,
       ) => {
         const window = mainWindow;
         if (
@@ -1522,51 +1521,19 @@ async function start(): Promise<void> {
         const x = Math.round(Math.max(0, Math.min(width - 1, anchor.x)));
         const y = Math.round(Math.max(0, Math.min(height - 1, anchor.y)));
         if (
-          appearance !== undefined &&
-          (!appearance ||
-            typeof appearance.fontSize !== "string" ||
-            !/^\d+(?:\.\d+)?px$/.test(appearance.fontSize) ||
-            appearance.fontSize.length > 12 ||
-            typeof appearance.fontFamily !== "string" ||
-            appearance.fontFamily.length > 512)
+          !appearance ||
+          typeof appearance.fontSize !== "string" ||
+          !/^\d+(?:\.\d+)?px$/.test(appearance.fontSize) ||
+          appearance.fontSize.length > 12 ||
+          typeof appearance.fontFamily !== "string" ||
+          appearance.fontFamily.length > 512
         )
           return null;
-        activeShellMenu?.closePopup(window);
-        if (appearance) {
-          const top =
-            anchor.top === undefined
-              ? undefined
-              : Math.round(Math.max(0, Math.min(y, anchor.top)));
-          return operations.browserShellMenu({ x, y, top }, items, appearance);
-        }
-        return new Promise<number | null>((resolve) => {
-          const menu = Menu.buildFromTemplate(
-            items.map((item, index) =>
-              item
-                ? {
-                    label: item.shortcut
-                      ? `${item.label}    ${item.shortcut}`
-                      : item.label,
-                    type: item.selected === undefined ? "normal" : "checkbox",
-                    checked: item.selected,
-                    toolTip: item.title,
-                    enabled: !item.disabled,
-                    click: () => resolve(index),
-                  }
-                : { type: "separator" },
-            ),
-          );
-          activeShellMenu = menu;
-          menu.popup({
-            window,
-            x,
-            y,
-            callback: () => {
-              if (activeShellMenu === menu) activeShellMenu = undefined;
-              setImmediate(() => resolve(null));
-            },
-          });
-        });
+        const top =
+          anchor.top === undefined
+            ? undefined
+            : Math.round(Math.max(0, Math.min(y, anchor.top)));
+        return operations.browserShellMenu({ x, y, top }, items, appearance);
       },
     );
     ipcMain.handle(
@@ -1597,7 +1564,6 @@ async function start(): Promise<void> {
           opening <= 0
         )
           return [];
-        if (mainWindow) activeShellMenu?.closePopup(mainWindow);
         return operations.browserPrepareModal(ids, opening);
       },
     );

@@ -948,10 +948,9 @@ export class ConversationApplicationService {
       original.provider === "claude" ? this.claudeApi : undefined;
     const adapter = createProviderAdapter(original.provider, {
       cwd: original.cwd,
-      executable: resolved.executable,
-      args: resolved.args,
+      ...resolved,
       ...(claudeApi && {
-        claudeEnvironment: () => claudeApi.environment(process.env),
+        claudeEnvironment: () => claudeApi.environment(resolved.env),
       }),
     });
     this.replays.add(adapter);
@@ -1343,7 +1342,7 @@ export class ConversationApplicationService {
       }
     }
     const env: NodeJS.ProcessEnv = {
-      ...process.env,
+      ...resolved.env,
       COD_CONVERSATION_ID: conversation.id,
       COD_WORKSPACE_ID: conversation.workspaceId,
       COD_SOCKET_PATH: defaultSocketPath(),
@@ -1530,7 +1529,7 @@ export class ConversationApplicationService {
         rows: 30,
         shell: resolved.executable,
         env: {
-          ...process.env,
+          ...resolved.env,
           COD_CONVERSATION_ID: id,
           COD_WORKSPACE_ID: workspace.id,
           COD_SOCKET_PATH: defaultSocketPath(),
