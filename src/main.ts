@@ -366,6 +366,7 @@ function displayState(local = operations.snapshot(true)): AppState {
       connected: link.connected,
       reviewAccess: link.reviewAccess,
       providers: link.providers,
+      workspacePins: link.workspacePins,
       chatReady: link.chatReady,
       viewing: remoteView,
     },
@@ -747,6 +748,16 @@ async function displayCommand(
   const trustedUi = caller === "renderer";
   if (!request || typeof request.op !== "string")
     return operations.dispatch(request, trustedUi);
+  if (
+    trustedUi &&
+    [
+      "workspace.create",
+      "workspace.focus",
+      "workspace.reopen",
+      "conversation.move",
+    ].includes(request.op)
+  )
+    request = { ...request, usedAt: Date.now() };
   // Renderer state represents its visible workspaces. The socket's state is
   // the observation endpoint for the process it is attached to.
   if (request.op === "state" && trustedUi) return displayState();

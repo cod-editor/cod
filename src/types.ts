@@ -374,6 +374,8 @@ export interface WorkspaceState {
     }
   >;
   lastConversationId?: string;
+  lastUsedAt?: number;
+  pinned?: boolean;
   groups: TabGroup[];
   groupLayout: GroupLayout;
   activeGroupId: string;

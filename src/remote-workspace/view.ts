@@ -9,6 +9,7 @@ import type { RemoteWorkspaceView } from "./protocol";
 const workspaceOperations = new Set([
   "workspace.focus",
   "workspace.rename",
+  "workspace.pin",
   "workspace.add-folder",
   "workspace.remove-folder",
   "workspace.settings",
@@ -179,6 +180,7 @@ export function combineWorkspaces(
     connected: boolean;
     reviewAccess: boolean;
     providers: RemoteWorkspaceView["providers"];
+    workspacePins?: true;
     chatReady?: boolean;
     viewing?: string;
   },
@@ -219,6 +221,7 @@ export function combineWorkspaces(
       connected,
       reviewAccess,
       providers,
+      workspacePins: host.workspacePins,
       chatReady: host.chatReady,
       ids: state.workspaces.map((workspace) => workspace.id),
     },

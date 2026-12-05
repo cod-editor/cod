@@ -181,6 +181,7 @@ export interface HostLink {
   connected: boolean;
   reviewAccess: boolean;
   replaceBrowserLauncher?: true;
+  workspacePins?: true;
   providers: HostProviders;
   chatReady: boolean;
   invoke(request: OperationRequest): Promise<unknown>;
@@ -408,6 +409,7 @@ export async function attachWorkspaceHost(
                 reviewAccess: false,
                 replaceBrowserLauncher:
                   frame.replaceBrowserLauncher === true ? true : undefined,
+                workspacePins: frame.workspacePins === true ? true : undefined,
                 providers: readHostProviders(frame.providers),
                 chatReady: explicitChatTurns,
                 close,

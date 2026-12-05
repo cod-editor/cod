@@ -95,7 +95,12 @@ export function projectNavigation(
   includeClosed = false,
 ): NavigationItem[] {
   const result: NavigationItem[] = [];
-  for (const workspace of state.workspaces) {
+  const orderedWorkspaces = [...state.workspaces].sort(
+    (a, b) =>
+      Number(!!b.pinned) - Number(!!a.pinned) ||
+      (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0),
+  );
+  for (const workspace of orderedWorkspaces) {
     const root = `workspace:${workspace.id}`;
     const conversations = state.conversations.filter(
       (c) => c.workspaceId === workspace.id,
@@ -172,7 +177,10 @@ export function projectNavigation(
         (kind === "workspace"
           ? !hasActiveChild
           : paneId === workspace.activePaneId),
-      pinned: !!workspace.panes.find((p) => p.id === paneId)?.pinned,
+      pinned:
+        kind === "workspace"
+          ? !!workspace.pinned
+          : !!workspace.panes.find((p) => p.id === paneId)?.pinned,
     });
     result.push(
       item(
@@ -269,7 +277,7 @@ export function projectNavigation(
         search: workspace.name.toLowerCase(),
         status: "",
         active: false,
-        pinned: false,
+        pinned: !!workspace.pinned,
         closed: true,
       });
   }
