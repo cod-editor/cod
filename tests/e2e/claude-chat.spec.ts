@@ -76,6 +76,7 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
     new Map(),
   );
   const skill = "invented-project-check";
+  const invokeSkill = `/${skill} fixture`;
   const skillText = "Invented project skill instructions";
   try {
     await prepareOrdinaryClaude(app, global.endpoint);
@@ -114,7 +115,54 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
         },
       }),
     );
+    // Invented provider state for the result of the native CLI trust prompt.
+    const trust = (accepted: boolean) =>
+      writeFile(
+        path.join(profile, ".claude.json"),
+        JSON.stringify({
+          projects: { [cwd]: { hasTrustDialogAccepted: accepted } },
+        }),
+        { mode: 0o600 },
+      );
+    await trust(true);
     await app.start();
+    const workspace = await app.create("Invented Claude project");
+    await app.cli("workspace", "add-folder", "--id", workspace, "--path", cwd);
+    const draft = await app.cli<{ paneId: string }>(
+      "conversation",
+      "draft",
+      "--workspace",
+      workspace,
+    );
+    await app.cli(
+      "conversation",
+      "composer",
+      "--workspace",
+      workspace,
+      "--pane-id",
+      draft.paneId,
+      "--provider",
+      "claude",
+      "--text",
+      "Invented unsent project draft",
+    );
+    await app.cli(
+      "conversation",
+      "draft-options",
+      "--workspace",
+      workspace,
+      "--pane-id",
+      draft.paneId,
+    );
+    expect(
+      await access(hook).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+    expect(global.requests + projectModel.requests).toBe(0);
+
+    await trust(false);
     const newProjectChat = (workspace: string) =>
       app.cli<{ id: string; nativeId: string }>(
         "conversation",
@@ -126,7 +174,6 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
         "--cwd",
         cwd,
       );
-    const workspace = await app.create("Invented Claude project");
     const existing = await newProjectChat(workspace);
     await app.send(existing.id, "Invented isolated Claude turn");
     await expect
@@ -149,64 +196,10 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
     expect(projectModel.requests).toBe(0);
 
     await app.stop();
-    // Invented provider state for the result of the native CLI trust prompt.
-    await writeFile(
-      path.join(profile, ".claude.json"),
-      JSON.stringify({
-        projects: { [cwd]: { hasTrustDialogAccepted: true } },
-      }),
-      { mode: 0o600 },
-    );
+    await trust(true);
     await app.start();
-    const freshWorkspace = await app.create("Another chat in the same project");
-    await app.cli(
-      "workspace",
-      "add-folder",
-      "--id",
-      freshWorkspace,
-      "--path",
-      cwd,
-    );
-    const draft = await app.cli<{ paneId: string }>(
-      "conversation",
-      "draft",
-      "--workspace",
-      freshWorkspace,
-      "--cwd",
-      cwd,
-      "--provider",
-      "claude",
-    );
-    await app.cli(
-      "conversation",
-      "composer",
-      "--workspace",
-      freshWorkspace,
-      "--pane-id",
-      draft.paneId,
-      "--provider",
-      "claude",
-      "--text",
-      "Invented unsent project draft",
-    );
-    await app.cli(
-      "conversation",
-      "draft-options",
-      "--workspace",
-      freshWorkspace,
-      "--pane-id",
-      draft.paneId,
-    );
-    expect(
-      await access(hook).then(
-        () => true,
-        () => false,
-      ),
-    ).toBe(false);
-    expect(projectModel.requests).toBe(0);
-
     await app.cli("conversation", "show", "--id", existing.id);
-    await app.send(existing.id, `/${skill}`);
+    await app.send(existing.id, invokeSkill);
     await expect
       .poll(async () => (await app.inspect(existing.id)).status)
       .toBe("ready");
@@ -219,8 +212,17 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
     ).toBe(true);
 
     const beforeFresh = projectModel.requests;
+    const freshWorkspace = await app.create("Another chat in the same project");
+    await app.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      freshWorkspace,
+      "--path",
+      cwd,
+    );
     const fresh = await newProjectChat(freshWorkspace);
-    await app.send(fresh.id, `/${skill}`);
+    await app.send(fresh.id, invokeSkill);
     await expect
       .poll(async () => (await app.inspect(fresh.id)).status)
       .toBe("ready");
