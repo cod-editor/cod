@@ -47,6 +47,7 @@ import {
 } from "./helpers/chat-fixture/harness";
 import { kimiChatPaused } from "../../src/providers/types";
 import { questionAnswers } from "../../src/codex-questions";
+import { messengerGuidance } from "../../src/messenger";
 import { modifier, tabTo } from "./helpers/workspace-app";
 import {
   createCodexAdapter,
@@ -702,7 +703,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   expect(prompts[0].message?.params?.additionalContext).toMatchObject({
     "cod-messenger": {
       kind: "application",
-      value: expect.stringContaining("user-visible replies"),
+      value: messengerGuidance,
     },
   });
 
@@ -783,7 +784,7 @@ test("Managed Codex Messenger requires a new final after a native steer", async 
   expect(providerSteer?.message?.params?.additionalContext).toMatchObject({
     "cod-messenger": {
       kind: "application",
-      value: expect.stringContaining("user-visible replies"),
+      value: messengerGuidance,
     },
   });
   await expect(transcript(chat)).not.toContainText(

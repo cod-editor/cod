@@ -90,6 +90,13 @@ for (const provider of ["codex", "claude", "kimi"] as const) {
         expectedPreviewHash: preview.previewHash,
       });
       assert.equal(installed.installed, true);
+      const skill = await readFile(
+        path.join(profilePath, "cod-integration", "SKILL.md"),
+        "utf8",
+      );
+      assert.match(skill, /Each post costs attention/);
+      assert.match(skill, /work independently as long as practical/);
+      assert.match(skill, /skip routine progress/);
       assert.equal(await readFile(installed.backups[0], "utf8"), original);
       assert.match(await readFile(configPath, "utf8"), /personal-hook/);
       const second = await installIntegration({

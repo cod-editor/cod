@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Chat
+
+- Cod Messenger asks agents to work independently and send concise, consolidated messages when there is a useful outcome, a material change, or a decision that needs your attention. ([#740](https://github.com/cod-editor/cod/issues/740))
+
 ### Bug Fixes
 
 - Clicking outside command, agent, or shell history in a chat closes the popup without blocking the clicked control. ([#733](https://github.com/cod-editor/cod/issues/733))
