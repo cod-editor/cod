@@ -492,6 +492,7 @@ export interface CodBridge {
   ): Promise<number>;
   browserStopFind(id: string): void;
   browserFindVisibility(id: string, visible: boolean): void;
+  onBrowserPointerDown(callback: () => void): void;
   onBrowserFindDismiss(callback: (id: string) => void): void;
   onBrowserFind(
     callback: (event: {

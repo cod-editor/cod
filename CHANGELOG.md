@@ -1,5 +1,11 @@
 # Cod changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Clicking outside command, agent, or shell history in a chat closes the popup without blocking the clicked control. ([#733](https://github.com/cod-editor/cod/issues/733))
+
 ## 0.1.10
 
 Cod brings more workspace actions to connected Linux hosts and can recover an unsent chat through a staged host update. The macOS download now includes a verified SHA-256 checksum.

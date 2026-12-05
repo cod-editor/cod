@@ -6995,6 +6995,17 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await shell.page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
   await expect(calls).toBeFocused();
+  const clickEmptyTranscript = () =>
+    transcript(chat).click({ position: { x: 4, y: 4 } });
+  await calls.click();
+  await list.click();
+  await expect(list).toBeVisible();
+  await clickEmptyTranscript();
+  await expect(list).toHaveCount(0);
+  await expect(stop).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-work-calls-dismissed.png"),
+  });
 
   await shell.page.setViewportSize({ width: 640, height: 800 });
   await expect(calls).toBeVisible();
@@ -7035,17 +7046,31 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await shell.page.screenshot({
     path: info.outputPath("messenger-work-background-narrow.png"),
   });
+  const agentHistory = row.getByRole("list", { name: "Background agents" });
+  const shellHistory = row.getByRole("list", { name: "Background shells" });
+  for (const [trigger, history] of [
+    [agents, agentHistory],
+    [shells, shellHistory],
+  ]) {
+    await trigger.click();
+    await expect(history).toBeVisible();
+    await clickEmptyTranscript();
+    await expect(history).toHaveCount(0);
+  }
   await agents.click();
-  await expect(
-    row.getByRole("list", { name: "Background agents" }),
-  ).toBeVisible();
+  await expect(agentHistory).toBeVisible();
   await shells.click();
-  await expect(
-    row.getByRole("list", { name: "Background agents" }),
-  ).toHaveCount(0);
-  await expect(
-    row.getByRole("list", { name: "Background shells" }),
-  ).toBeVisible();
+  await expect(agentHistory).toHaveCount(0);
+  await expect(shellHistory).toBeVisible();
+  await model.click();
+  await expect(shellHistory).toHaveCount(0);
+  const choices = shell.page.getByRole("dialog", { name: "Actions" });
+  await expect(choices).toBeVisible();
+  await shell.page.keyboard.press("Escape");
+  await expect(choices).toHaveCount(0);
+  await expect(model).toBeFocused();
+  await shells.click();
+  await expect(shellHistory).toBeVisible();
 
   await backgroundFixture(chat, "work-counters-finished", [
     {

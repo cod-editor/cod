@@ -21,6 +21,7 @@ import { webLinkMenu } from "./web-links";
 import {
   actionRow,
   choiceTrigger,
+  dismissOnOutsideClick,
   setChoiceTriggerCaption,
   uiButton,
   icon,
@@ -1694,6 +1695,22 @@ export function createConversationViews({
   type ActivityKind = BackgroundActivity["kind"] | "calls";
   let expandedActivity:
     { conversationId: string; kind: ActivityKind } | undefined;
+  const activityEvents = new AbortController();
+  dismissOnOutsideClick(
+    () => expandedActivity,
+    ({ conversationId }) => {
+      const trigger = views
+        .get("chat:" + conversationId)
+        ?.querySelector('.chat-work-row [aria-expanded="true"][aria-controls]');
+      const controls = trigger?.getAttribute("aria-controls");
+      return [trigger, controls ? document.getElementById(controls) : null];
+    },
+    () => {
+      expandedActivity = undefined;
+      invalidate();
+    },
+    activityEvents.signal,
+  );
 
   async function stopResponse(id: string) {
     if (
@@ -3031,6 +3048,7 @@ export function createConversationViews({
     },
     stop: stopResponse,
     dismissBackground: dismissBackgroundActivity,
+    dispose: () => activityEvents.abort(),
     reconcile() {
       reconcile();
       if (

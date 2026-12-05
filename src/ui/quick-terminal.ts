@@ -1,9 +1,14 @@
 import { isPlainEscape } from "../keyboard";
-import { dialogSurface, iconButton, selectField, uiButton } from "../ui-kit";
+import {
+  dismissOnBackdrop,
+  dialogSurface,
+  iconButton,
+  selectField,
+  uiButton,
+} from "../ui-kit";
 import type { AppState, TerminalProcessState } from "../types";
 import type { DesktopOperationName, Invoke } from "./contracts";
 import type { createFocusManager } from "./focus";
-import { dismissOnBackdrop } from "./dialogs";
 import { shortcutTitle } from "./keyboard-ui";
 import type { createTerminalViews } from "./terminal-views";
 

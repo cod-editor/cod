@@ -4,6 +4,7 @@ import {
   type SearchEngine,
 } from "../browser/address";
 import {
+  dismissOnBackdrop,
   dialogSurface,
   dialogRegions,
   numberStepper,
@@ -13,7 +14,6 @@ import {
 } from "../ui-kit";
 import { readPreference, writePreference } from "./preferences";
 import { claudeApiSettingsEntry } from "./claude-api-settings";
-import { dismissOnBackdrop } from "./dialogs";
 import type { ClaudePermissionChoice } from "../providers/types";
 import {
   defaultSettings,

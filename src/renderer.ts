@@ -1,3 +1,4 @@
+import { dismissPopoversOutside } from "./ui-kit";
 import { newTab } from "./ui/new-tab";
 import { updateLiveActivity } from "./ui/turn-activity";
 import { configureKeymap } from "./keyboard";
@@ -48,6 +49,7 @@ let state: AppState = {
   drafts: {},
 };
 const browsers = createBrowserViews(panes, () => state, invoke, paneButton);
+window.cod.onBrowserPointerDown(() => dismissPopoversOutside());
 const terminals = createTerminalViews(() => state, invoke);
 const quickTerminal = createQuickTerminal(
   () => state,
@@ -370,6 +372,7 @@ window.addEventListener(
   () => {
     clearInterval(activityClock);
     commands.dispose();
+    chats.dispose();
     finder.dispose();
     layout.dispose();
     workspaceView.dispose();
