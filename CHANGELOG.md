@@ -1,5 +1,11 @@
 # Cod changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Stable and preview macOS releases include a verified SHA-256 checksum alongside the disk image. ([#724](https://github.com/cod-editor/cod/issues/724))
+
 ## 0.1.9
 
 Cod updates reopen from Applications and keep saved Claude API authentication available without recurring Keychain prompts.
