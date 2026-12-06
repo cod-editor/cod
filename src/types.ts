@@ -223,6 +223,13 @@ export interface QueuedMessage {
   /** False while a versioned steer is awaiting the admission response. */
   presentPost?: boolean;
   resumeAfterReconnect?: { workspaceId: string; nativeId: string };
+  codexSubmission?: {
+    workspaceId: string;
+    nativeId: string;
+    localMessageId: string;
+    ownerStopped?: boolean;
+    absent?: boolean;
+  };
   steering?: {
     nativeTurnId: string;
     localTurnId: string;
