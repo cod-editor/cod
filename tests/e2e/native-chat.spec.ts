@@ -1028,6 +1028,173 @@ test("Managed detached Messenger question keeps the original card and answer acr
   }
 });
 
+for (const phase of [
+  "after the turn ends",
+  "during a tool timeout",
+  "when native confirmation is lost",
+]) {
+  test(`A detached Messenger answer is retained ${phase}`, async ({}, info) => {
+    const loseConfirmation = phase === "when native confirmation is lost";
+    await shell.startManagedCodex({
+      offerDetachedQuestion: true,
+      holdDetachedQuestionConfirmation: loseConfirmation,
+    });
+    try {
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Invented question deadline");
+      const chat = await shell.newChat(workspace, "codex");
+      const pane = () => shell.pane(chat.paneId);
+      const card = () =>
+        transcript(chat).getByRole("form", {
+          name: "What should the fixture keep?",
+        });
+      const draft = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      const saved = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        );
+      const events = async (name: string) =>
+        (await shell.records()).filter(({ event }) => event === name);
+      await shell.send(chat.id, "[detached-question-fixture]");
+      await expect(card()).toBeVisible();
+      await expect.poll(() => saved()?.messengerMessages?.length).toBe(1);
+      const original = saved()!.messengerMessages![0];
+      expect(original.detachedOwnerGeneration).toBeTruthy();
+      const draftText = "Invented independent draft";
+      await draft().fill(draftText);
+      const expiredWhileRunning = phase !== "after the turn ends";
+      const answerText = "Keep the invented answer";
+      const submit = async () => {
+        await card()
+          .getByRole("textbox", { name: "Your answer" })
+          .fill(answerText);
+        await card().getByRole("button", { name: "Send answer" }).click();
+      };
+      if (loseConfirmation) {
+        await submit();
+        await expect
+          .poll(() => events("detached-question-fixture-answer"))
+          .toHaveLength(1);
+        await expect(card()).toContainText("Sending answer…");
+      }
+      await shell.configureManagedCodex({
+        offerDetachedQuestion: true,
+        expireDetachedQuestion: true,
+        holdDetachedQuestionConfirmation: loseConfirmation,
+        holdDetachedQuestionAfterDeadline: expiredWhileRunning,
+      });
+      await expect
+        .poll(() => events("detached-question-fixture-failed"))
+        .toMatchObject([
+          {
+            message: loseConfirmation
+              ? "Invented deadline before confirmation"
+              : "Messenger subprocess exited",
+          },
+        ]);
+      await expect
+        .poll(() =>
+          saved()?.tools.some(
+            ({ turnId, details, phase }) =>
+              turnId === original.turnId &&
+              phase === "completed" &&
+              (details as { id?: string; status?: string }).id ===
+                original.callId &&
+              (details as { status?: string }).status === "failed",
+          ),
+        )
+        .toBe(true);
+      if (expiredWhileRunning)
+        await expect.poll(() => status(chat.id)).toBe("working");
+      else await expect.poll(() => status(chat.id)).toBe("ready");
+      if (!loseConfirmation) await submit();
+      const hint = loseConfirmation
+        ? "Answer delivery unconfirmed."
+        : "Answer saved. The original request ended.";
+      await expect
+        .poll(
+          async () => {
+            const message = saved()?.messengerMessages?.[0];
+            return {
+              id: message?.id,
+              value: message?.answer?.value,
+              delivery: message?.answer?.delivery,
+              visible: await card().innerText(),
+            };
+          },
+          { timeout: 5000 },
+        )
+        .toMatchObject({
+          id: original.id,
+          value: { kind: "text", text: answerText },
+          delivery: loseConfirmation ? "uncertain" : "recorded",
+          visible: expect.stringContaining(answerText),
+        });
+      await expect(card()).toContainText(hint);
+      await expect(
+        card().getByRole("button", { name: "Send saved answer" }),
+      ).toHaveCount(0);
+      expect(await events("detached-question-fixture-answer")).toHaveLength(
+        loseConfirmation ? 1 : 0,
+      );
+      expect(await shell.prompts()).toHaveLength(1);
+      await expect(draft()).toHaveValue(draftText);
+      if (expiredWhileRunning) await shell.quitWithChoice("Leave Running");
+      else await shell.stop();
+      if (loseConfirmation) {
+        // Reproduce the status an earlier build left after the native failure.
+        using database = openWorkspaceState(shell.data);
+        const update = database.prepare(
+          "UPDATE records SET body = json_set(body, '$.messengerMessages[0].answer.delivery', 'sending') WHERE kind = 'conversation' AND id = ?",
+        );
+        expect(Number(update.run(chat.id).changes)).toBe(1);
+        expect(saved()?.messengerMessages?.[0]?.answer?.delivery).toBe(
+          "sending",
+        );
+      }
+      await shell.start();
+      await expect(card()).toContainText(hint);
+      if (loseConfirmation)
+        await expect
+          .poll(() => saved()?.messengerMessages?.[0]?.answer?.delivery)
+          .toBe("uncertain");
+      await expect(card()).toContainText(answerText);
+      await expect(card()).toHaveCount(1);
+      await expect(draft()).toHaveValue(draftText);
+      await shell.page.screenshot({
+        path: info.outputPath("question-recovery.png"),
+      });
+      await shell.configureManagedCodex({ offerDetachedQuestion: true });
+      await expect.poll(() => status(chat.id)).toBe("ready");
+      await expect
+        .poll(
+          () =>
+            saved()?.turns?.find(({ id }) => id === original.turnId)
+              ?.finishedAt,
+        )
+        .toBeTruthy();
+      await expect(
+        pane().getByRole("button", { name: "Stop", exact: true }),
+      ).toHaveCount(0);
+      expect(await shell.prompts()).toHaveLength(1);
+      await draft().press("Enter");
+      await expect.poll(() => shell.prompts()).toHaveLength(2);
+      expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+      expect(await events("detached-question-fixture-answer")).toHaveLength(
+        loseConfirmation ? 1 : 0,
+      );
+    } finally {
+      await new LocalProviderOwner(shell.data).stop();
+    }
+  });
+}
+
 for (const mode of ["unanswered", "uncertain", "delivered"] as const) {
   test(`Detached unseen question journal after owner replacement (${mode})`, async ({}, info) => {
     await shell.startManagedCodex();
@@ -10831,6 +10998,182 @@ test("Interrupted sends pause remaining queued messages and restart never repeat
     .toContain("DONE Last queued request");
   expect((await shell.prompts()).length).toBe(3);
 });
+
+for (const receipt of ["saved", "not-saved", "unknown"] as const) {
+  test(`Queued Codex reconciles lost turn/start with native receipt ${receipt}`, async ({}, info) => {
+    const configure = () => ({
+      queuedReceiptProbe: true,
+      steering: "unsupported",
+    });
+    await shell.startManagedCodex({
+      ...configure(),
+      probeQueuedStartDisconnect: receipt,
+      ...(receipt === "not-saved" && {
+        probeQueuedReceiptPending: "invented pending native input",
+      }),
+    });
+    const workspace = await shell.create("Invented lost queue receipt");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const prompt = "Invented queued admission probe";
+    const draft = "Keep the separate newer invented draft";
+    const bubble = () =>
+      transcript(chat)
+        .locator(".chat-message.user")
+        .filter({ hasText: prompt });
+    const inspect = () =>
+      shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const retry = () =>
+      bubble().getByRole("button", { name: "Retry", exact: true });
+    const check = () =>
+      bubble().getByRole("button", { name: "Check again", exact: true });
+    const submitted = async () =>
+      (await shell.prompts()).map(
+        ({ message }) => message?.params?.clientUserMessageId,
+      );
+    await shell.send(chat.id, "Initial invented request [approve]");
+    await expect.poll(() => status(chat.id)).toBe("waiting");
+    await composer().fill(prompt);
+    await composer().evaluate((input) => {
+      const pixels = Uint8Array.from(
+        atob(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=",
+        ),
+        (byte) => byte.charCodeAt(0),
+      );
+      const data = new DataTransfer();
+      data.items.add(new File([pixels], "invented.png", { type: "image/png" }));
+      input.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
+      );
+    });
+    await expect(pane().locator(".composer-images img")).toHaveCount(1);
+    await composer().press("Enter");
+    await expect(bubble()).toHaveCount(1);
+    const first = (await inspect()).queuedMessages![0];
+    const post = first.post!;
+    expect(first.images).toHaveLength(1);
+    expect(first).toMatchObject({
+      status: "queued",
+      presentPost: true,
+      post: { id: first.id },
+    });
+    await composer().fill(draft);
+    await expect
+      .poll(() =>
+        readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
+      )
+      .toContain(draft);
+    await pane().getByRole("button", { name: "Allow once" }).click();
+    await expect.poll(submitted).toEqual([undefined, post.id]);
+    if (receipt === "saved") {
+      await expect
+        .poll(async () => (await inspect()).queuedMessages?.length ?? 0)
+        .toBe(0);
+    } else {
+      await expect(check()).toBeVisible();
+    }
+    await shell.stop();
+    await shell.start();
+    await shell.cli("conversation", "show", "--id", chat.id);
+    await expect(composer()).toHaveValue(draft);
+    await expect(bubble()).toHaveCount(1);
+    await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+    await expect(bubble().locator("time")).toHaveAttribute(
+      "datetime",
+      post.postedAt,
+    );
+    await expect(bubble().locator(".message-text")).toHaveText(first.text);
+    await expect(bubble().locator("img")).toHaveCount(1);
+    await expect(pane().locator(".message-queue")).toHaveCount(0);
+    if (receipt === "saved") {
+      await expect(check()).toHaveCount(0);
+      await expect(retry()).toHaveCount(0);
+    } else if (receipt === "not-saved") {
+      await expect(check()).toBeVisible();
+      await shell.configureManagedCodex(configure());
+      await check().focus();
+      await check().press("Enter");
+      await expect(retry()).toBeVisible();
+      await expect(retry()).toBeFocused();
+      await expect(
+        bubble().getByRole("button", { name: "Discard", exact: true }),
+      ).toBeVisible();
+      await shell.page.screenshot({
+        path: info.outputPath("queued-post-retry.png"),
+      });
+      await shell.page.setViewportSize({ width: 640, height: 800 });
+      await expect(retry()).toBeFocused();
+      await shell.page.screenshot({
+        path: info.outputPath("queued-post-retry-narrow.png"),
+      });
+      await shell.configureManagedCodex({
+        ...configure(),
+        probeQueuedReceiptPending: post.id,
+      });
+      const retryRequest = () =>
+        shell.page.evaluate(
+          ({ id, messageId }) =>
+            window.cod
+              .invoke({ op: "conversation.retry-post", id, messageId })
+              .then(
+                () => "sent",
+                (error: Error) => error.message,
+              ),
+          { id: chat.id, messageId: post.id },
+        );
+      expect(await retryRequest()).toContain(
+        "This message could not be retried yet",
+      );
+      expect(await submitted()).toEqual([undefined, post.id]);
+      await shell.configureManagedCodex(configure());
+      await retry().press("Enter");
+      await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
+      await retryRequest();
+      await expectHiddenNativeReply(chat, `DONE ${prompt}`);
+      expect(await submitted()).toEqual([undefined, post.id, post.id]);
+      await expect(retry()).toHaveCount(0);
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+    } else {
+      await expect(retry()).toHaveCount(0);
+      await expect(check()).toBeVisible();
+      await expect(
+        bubble().getByRole("button", { name: "Discard", exact: true }),
+      ).toHaveCount(0);
+      await check().click();
+      await expect(check()).toBeVisible();
+      expect(await submitted()).toEqual([undefined, post.id]);
+      await shell.page.screenshot({
+        path: info.outputPath("queued-post-unknown.png"),
+      });
+      await shell.page.setViewportSize({ width: 640, height: 800 });
+      await composer().focus();
+      await tabTo(shell.page, check());
+      await expect(check()).toBeFocused();
+      await shell.page.screenshot({
+        path: info.outputPath("queued-post-unknown-narrow.png"),
+      });
+      await shell.configureManagedCodex(configure());
+      await check().press("Enter");
+      await expect(check()).toHaveCount(0);
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+    }
+    await expect(composer()).toHaveValue(draft);
+    await expect
+      .poll(async () => (await inspect()).queuedMessages?.length ?? 0)
+      .toBe(0);
+    const saved = (await inspect()).messages.filter(
+      ({ post: current }) => current?.id === post.id,
+    );
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.images).toEqual(first.images);
+    expect(await submitted()).toHaveLength(receipt === "not-saved" ? 3 : 2);
+  });
+}
 
 test("A fragmented large composer request preserves its text and image through restart", async () => {
   const workspace = await shell.create("Large request fixture");

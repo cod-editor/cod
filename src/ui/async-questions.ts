@@ -29,6 +29,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       answer?: MessengerMessage["answer"];
       canRetry?: boolean;
       unavailable?: string;
+      requestEnded?: boolean;
     } = {},
   ) {
     const form = document.createElement("form");
@@ -100,7 +101,9 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
             ].join(", ");
       reply.append(caption, answer);
       field.append(reply);
-      if (delivery === "recorded") {
+      if (delivery === "recorded" && state.requestEnded) {
+        status("Answer saved. The original request ended.");
+      } else if (delivery === "recorded") {
         status("Answer saved. Delivery is pending.");
         const retry = uiButton("Send saved answer");
         retry.disabled = !state.canRetry || !!draft.sending;
@@ -271,6 +274,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       enabled: boolean,
       canRetry: boolean,
       unavailable?: string,
+      requestEnded = false,
     ) {
       return render(
         JSON.stringify([conversationId, message.id]),
@@ -282,7 +286,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
             { id: conversationId, messageId: message.id, answer },
             { reportError: false },
           ),
-        { answer: message.answer, canRetry, unavailable },
+        { answer: message.answer, canRetry, unavailable, requestEnded },
       );
     },
   };
