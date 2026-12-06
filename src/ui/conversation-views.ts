@@ -120,6 +120,7 @@ function optionButton(
 
 interface ChatDependencies {
   getState: () => AppState;
+  hourCycle: () => Intl.DateTimeFormatOptions["hourCycle"];
   invoke: Invoke;
   host: HTMLElement;
   invalidate: () => void;
@@ -138,6 +139,7 @@ interface ChatDependencies {
 }
 export function createConversationViews({
   getState,
+  hourCycle,
   invoke,
   host: panes,
   invalidate,
@@ -1959,6 +1961,7 @@ export function createConversationViews({
       const time = document.createElement("time");
       time.dateTime = postedAt;
       time.textContent = new Date(postedAt).toLocaleTimeString([], {
+        hourCycle: hourCycle(),
         hour: "2-digit",
         minute: "2-digit",
       });
