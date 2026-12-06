@@ -10841,6 +10841,9 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     await shell.startManagedCodex({
       ...configure(),
       probeQueuedStartDisconnect: receipt,
+      ...(receipt === "not-saved" && {
+        probeQueuedReceiptPending: "invented pending native input",
+      }),
     });
     const workspace = await shell.create("Invented lost queue receipt");
     const chat = await shell.newChat(workspace, "codex");
@@ -10902,11 +10905,6 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
       await expect
         .poll(async () => (await inspect()).queuedMessages?.length ?? 0)
         .toBe(0);
-    } else if (receipt === "not-saved") {
-      await expect(retry()).toBeVisible();
-      await expect(
-        bubble().getByRole("button", { name: "Discard", exact: true }),
-      ).toBeVisible();
     } else {
       await expect(check()).toBeVisible();
     }
@@ -10927,9 +10925,15 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
       await expect(check()).toHaveCount(0);
       await expect(retry()).toHaveCount(0);
     } else if (receipt === "not-saved") {
+      await expect(check()).toBeVisible();
+      await shell.configureManagedCodex(configure());
+      await check().focus();
+      await check().press("Enter");
       await expect(retry()).toBeVisible();
-      await retry().focus();
       await expect(retry()).toBeFocused();
+      await expect(
+        bubble().getByRole("button", { name: "Discard", exact: true }),
+      ).toBeVisible();
       await shell.page.screenshot({
         path: info.outputPath("queued-post-retry.png"),
       });
@@ -10959,9 +10963,10 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
       expect(await submitted()).toEqual([undefined, post.id]);
       await shell.configureManagedCodex(configure());
       await retry().press("Enter");
+      await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
       await retryRequest();
       await expectHiddenNativeReply(chat, `DONE ${prompt}`);
-      await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
+      expect(await submitted()).toEqual([undefined, post.id, post.id]);
       await expect(retry()).toHaveCount(0);
       await expect(bubble()).toHaveCount(1);
       await expect(bubble()).toHaveAttribute("data-message-id", post.id);

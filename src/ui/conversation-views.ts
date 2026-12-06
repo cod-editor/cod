@@ -2475,17 +2475,17 @@ export function createConversationViews({
           const action = postRecoveryButton(
             absent ? "Retry" : "Check again",
             `check-post:${message.id}`,
-            async () => {
+            () => {
               const operation = { id: conversation.id, messageId: message.id };
-              if (absent) await invoke("conversation.retry-post", operation);
-              else {
-                status.textContent = "Checking delivery…";
-                try {
-                  await invoke("conversation.check-delivery", operation);
-                } finally {
-                  status.textContent = "Delivery hasn’t been confirmed";
-                }
-              }
+              const pending = getState()
+                .conversations.find(({ id }) => id === conversation.id)
+                ?.queuedMessages?.find(({ id }) => id === message.id);
+              return invoke(
+                pending?.codexSubmission?.absent
+                  ? "conversation.retry-post"
+                  : "conversation.check-delivery",
+                operation,
+              );
             },
           );
           const actions = actionRow(action);
