@@ -99,12 +99,30 @@ for await (const line of createInterface({ input: process.stdin })) {
       permissionMode: "default",
       uuid: randomUUID(),
     });
-    receipt(frame);
-    if (
-      text === "Invented separate unsent draft" ||
-      text.startsWith("Invented interrupted ")
-    )
-      result([frame.uuid]);
+    if (text !== "Invented delayed composer receipt") {
+      receipt(frame);
+      if (
+        text === "Invented separate unsent draft" ||
+        text.startsWith("Invented interrupted ")
+      )
+        result([frame.uuid]);
+      continue;
+    }
+  }
+
+  if (text === "Invented delayed composer receipt") {
+    const control = path.join(profile, "composer-receipt");
+    await new Promise((resolve) => {
+      const timer = setInterval(() => {
+        if (!existsSync(control)) return;
+        clearInterval(timer);
+        resolve();
+      }, 25);
+    });
+    const outcome = readFileSync(control, "utf8");
+    const failed = outcome === "fail";
+    if (!failed) receipt(frame, outcome !== "saved without reply");
+    if (outcome !== "saved without reply") result([frame.uuid], failed);
     continue;
   }
 

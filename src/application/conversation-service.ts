@@ -2109,11 +2109,11 @@ export class ConversationApplicationService {
           !draft.images?.length &&
           !draft.localDraft
         ) {
+          // Recovery is an owner update, not an echo of the composer's save.
           workspace.chatDrafts![conversation.paneId] = {
             text: prompt.text,
             ...(prompt.images?.length ? { images: prompt.images } : {}),
             version: randomUUID(),
-            writer: draft.writer,
           };
         }
         conversation.messages = conversation.messages.filter(
@@ -2442,21 +2442,52 @@ export class ConversationApplicationService {
           request.writer as string | undefined,
           draftVersion,
         );
-      if (!fromQueue && !questionId && !awaitNativeReceipt) clearDraft();
-      this.store.notify();
       if (awaitNativeReceipt) {
         this.claudeAdmissions.add(conversation.id);
         conversation.claudeSubmission = {
           messageId: userMessageId,
           draftVersion,
         };
-        await this.store.serialize(() => this.store.persist());
+        const drafts = this.store.workspace(
+          conversation.workspaceId,
+        ).chatDrafts;
+        const paneId = conversation.paneId;
+        const previousDraft = drafts?.[paneId];
+        // Publish the post and its versioned draft clear together. The same
+        // durable submission record can restore this draft if Claude never saves it.
+        if (
+          submittedDraftVersion !== undefined &&
+          typeof request.writer === "string"
+        )
+          clearDraft();
+        const clearedDraft = drafts?.[paneId];
+        try {
+          await this.store.serialize(() => this.store.persist());
+        } catch (error) {
+          if (previousDraft && drafts?.[paneId] === clearedDraft)
+            drafts[paneId] = previousDraft;
+          delete conversation.claudeSubmission;
+          conversation.messages = conversation.messages.filter(
+            (message) => message !== userMessage,
+          );
+          conversation.turns = conversation.turns?.filter(
+            (turn) => turn.id !== turnId,
+          );
+          this.turnClocks.delete(conversation.id);
+          this.store.notify();
+          throw error;
+        }
         this.assertCurrent(conversation);
-      } else if (!managedDetached && (showPendingPost || (fromQueue && post))) {
-        await this.store.serialize(() => this.store.persist());
-        this.assertCurrent(conversation);
+        this.store.notify();
       } else {
-        this.store.schedulePersist();
+        if (!fromQueue && !questionId) clearDraft();
+        this.store.notify();
+        if (!managedDetached && (showPendingPost || (fromQueue && post))) {
+          await this.store.serialize(() => this.store.persist());
+          this.assertCurrent(conversation);
+        } else {
+          this.store.schedulePersist();
+        }
       }
       let confirm: (() => void) | undefined;
       let nativeAccepted = false;

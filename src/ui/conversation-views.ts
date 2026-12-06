@@ -2838,6 +2838,16 @@ export function createConversationViews({
     const images = [...(attachmentDrafts.get(id) ?? [])];
     const skills = selectedSkills(id);
     if (!text.trim() && !images.length) return;
+    if (
+      conversation &&
+      owner === state.activeWorkspaceId &&
+      state.workspaces.find(({ id }) => id === owner)?.activePaneId ===
+        conversation.paneId
+    )
+      views
+        .get("chat:" + id)
+        ?.querySelector<HTMLTextAreaElement>(".composer textarea")
+        ?.focus({ preventScroll: true });
     const save = saves.get(id);
     const draftRevision = save?.revision;
     await save?.promise;
@@ -3082,11 +3092,16 @@ export function createConversationViews({
           const acknowledged = versions.get(key);
           // An autosave reply can overtake rendering an older own snapshot.
           // Only a clear rooted at the current acknowledgement may advance it.
-          if (
-            acknowledged === undefined ||
-            draft.clearedFromVersion === acknowledged
-          )
+          if (acknowledged === undefined) versions.set(key, version);
+          else if (draft.clearedFromVersion === acknowledged) {
             versions.set(key, version);
+            if (
+              !dirtyComposers.has(key) &&
+              !composerConflicts.has(key) &&
+              !loadingImages.has(key)
+            )
+              acceptDraft(key, paneId, draft);
+          }
         } else if (!hydrated) {
           if (!composerDrafts.has(key) && !dirtyComposers.has(key)) {
             acceptDraft(key, paneId, draft.localDraft ?? draft);
