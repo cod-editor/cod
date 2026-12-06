@@ -600,8 +600,12 @@ export class FileTree {
     results.className = "command-list";
     results.setAttribute("role", "region");
     results.setAttribute("aria-label", "Search results");
+    const notice = document.createElement("div");
+    notice.className = "search-limit";
+    notice.setAttribute("role", "status");
+    notice.hidden = true;
     const footer = pickerShortcuts("Open");
-    dialog.append(input, results, footer);
+    dialog.append(input, results, notice, footer);
     document.body.append(dialog);
     const restore = () => focus.restore(previous);
     dialog.oncancel = (event) => {
@@ -621,10 +625,13 @@ export class FileTree {
     });
     let generation = 0,
       timer: ReturnType<typeof setTimeout>;
-    let fileList: Entry[] = [];
+    const fileList: Entry[] = [];
+    let filesLoading = files;
+    let filesPartial = false;
     const fill = (
       matches: Array<{ path: string; line?: number; text?: string }>,
       truncated = false,
+      partial = false,
     ) => {
       results.replaceChildren();
       for (const match of matches.slice(0, 100)) {
@@ -663,15 +670,26 @@ export class FileTree {
         limit.textContent = "Results limited. Refine the search.";
         results.append(limit);
       }
+      notice.hidden = !partial;
+      notice.textContent = partial
+        ? "Some locations couldn’t be read. Results may be incomplete."
+        : "";
       selection.update();
     };
     const search = async () => {
       const current = ++generation;
       if (files) {
+        if (filesLoading) {
+          results.textContent = "Loading files...";
+          selection.update();
+          return;
+        }
         fill(
           fileList.filter((f) =>
             f.path.toLowerCase().includes(input.value.toLowerCase()),
           ),
+          false,
+          filesPartial,
         );
         return;
       }
@@ -684,6 +702,7 @@ export class FileTree {
         const result = await this.invoke<{
           matches: Array<{ path: string; line: number; text: string }>;
           truncated?: boolean;
+          partial?: true;
         }>(
           "project.search",
           {
@@ -693,10 +712,11 @@ export class FileTree {
           },
           { reportError: false },
         );
-        if (current === generation) fill(result.matches, result.truncated);
-      } catch (e) {
+        if (current === generation)
+          fill(result.matches, result.truncated, result.partial);
+      } catch {
         if (current === generation) {
-          results.textContent = String(e);
+          results.textContent = "Couldn’t search this workspace.";
           selection.update();
         }
       }
@@ -705,24 +725,33 @@ export class FileTree {
       results.textContent = "Loading files...";
       const walk = async (dir: string, depth = 0): Promise<void> => {
         if (depth > 20 || fileList.length > 10000) return;
-        const entries = await this.invoke<Entry[]>("project.list", {
-          workspace: workspace.id,
-          path: dir,
-        });
+        let entries: Entry[];
+        try {
+          entries = await this.invoke<Entry[]>(
+            "project.list",
+            { workspace: workspace.id, path: dir },
+            { reportError: false },
+          );
+        } catch {
+          filesPartial = true;
+          return;
+        }
         for (const e of entries) {
           if (e.kind === "file") fileList.push(e);
           else if (!["node_modules", ".git", "dist", "target"].includes(e.name))
             await walk(e.path, depth + 1);
         }
       };
-      void Promise.all(workspace.folders.map((root) => walk(root)))
-        .then(() => search())
-        .catch((e) => (results.textContent = String(e)));
+      void Promise.all(workspace.folders.map((root) => walk(root))).then(() => {
+        filesLoading = false;
+        if (dialog.open) void search();
+      });
     }
     input.oninput = () => {
       ++generation;
       clearTimeout(timer);
       results.replaceChildren();
+      notice.hidden = true;
       selection.update();
       timer = setTimeout(() => void search(), 150);
     };

@@ -463,10 +463,11 @@ export function createDocumentViews(
       const highlighted = highlightedEditor(editor);
       if (!lineCache.has(pane.id) && !lineLoading.has(pane.id)) {
         lineLoading.add(pane.id);
-        void invoke<{ lines: number[] }>("file.lines", {
-          workspace: workspace.id,
-          paneId: pane.id,
-        })
+        void invoke<{ lines: number[] }>(
+          "file.lines",
+          { workspace: workspace.id, paneId: pane.id },
+          { reportError: false },
+        )
           .then((result) => {
             if (fileKey(pane.id) !== key) return;
             lineCache.set(pane.id, result.lines);
