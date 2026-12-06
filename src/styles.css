@@ -656,7 +656,7 @@ dialog.quick-terminal {
   flex: 1;
   min-width: 0;
 }
-.quick-terminal-session .terminal-status {
+.quick-terminal-session .terminal-status:not(.terminal-output-recovery) {
   display: none;
 }
 .terminal-body {
@@ -673,6 +673,15 @@ dialog.quick-terminal {
   font-size: calc(var(--ui-font-size) - 2px);
   padding: 4px 10px;
   color: var(--muted);
+}
+.terminal-output-recovery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.terminal-output-recovery button {
+  flex: none;
 }
 .browser-navigation {
   flex: none;

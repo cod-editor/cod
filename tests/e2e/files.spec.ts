@@ -1,6 +1,14 @@
 import { test as base, expect, type Locator } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { writeFile, readFile, realpath, rm, mkdir } from "node:fs/promises";
+import {
+  writeFile,
+  readFile,
+  realpath,
+  rm,
+  mkdir,
+  rename,
+  chmod,
+} from "node:fs/promises";
 import path from "node:path";
 import { ChatApp } from "./helpers/chat-fixture/harness";
 import { WorkspaceApp, tabTo, modifier } from "./helpers/workspace-app";
@@ -382,6 +390,103 @@ test("S3 workspace search uses both explicit roots, shows truncation and opens k
     .getByRole("textbox", { name: "Workspace search", exact: true })
     .fill(marker);
   await expect(results).toContainText(/truncat|limit/i);
+});
+
+test("S3 file pickers keep keyboard results when a registered folder and child are unavailable", async ({}, info) => {
+  const [missing, healthy] = app.folders;
+  const moved = missing + "-temporarily-moved";
+  const child = path.join(healthy, "temporarily-unreadable");
+  await mkdir(child);
+  await writeFile(path.join(child, "same-hidden.ts"), source(2));
+  await rename(missing, moved);
+  await chmod(child, 0o000);
+  try {
+    const open = app.page.getByRole("dialog", {
+      name: "Open file",
+      exact: true,
+    });
+    const search = app.page.getByRole("dialog", {
+      name: "Search workspace",
+      exact: true,
+    });
+    const partial =
+      "Some locations couldn’t be read. Results may be incomplete.";
+    await app.page.keyboard.press(`${modifier}+p`);
+    const input = open.getByRole("textbox", { name: "Open file", exact: true });
+    await expect(input).toBeFocused();
+    await input.fill("same");
+    await expect(open.getByRole("status")).toHaveText(partial);
+    const file = open.getByRole("button", {
+      name: `${path.basename(healthy)}/same.ts`,
+      exact: true,
+    });
+    await expect(file).toHaveAttribute("aria-current", "true");
+    await expect(
+      open.getByRole("button", { name: /same-hidden|temporarily-moved/ }),
+    ).toHaveCount(0);
+    await app.page.screenshot({
+      path: info.outputPath("open-file-partial.png"),
+    });
+    await input.press("Enter");
+    await expect(open).toHaveCount(0);
+    const contents = app.page
+      .getByRole("textbox", { name: "File contents", exact: true })
+      .last();
+    await expect(contents).toBeFocused();
+    await expect(contents).toHaveValue(source(1));
+
+    await app.page.keyboard.press(`${modifier}+Shift+f`);
+    const query = search.getByRole("textbox", {
+      name: "Workspace search",
+      exact: true,
+    });
+    await expect(query).toBeFocused();
+    await query.fill(marker);
+    await expect(search.getByRole("status")).toHaveText(partial);
+    await expect(app.page.locator("#status")).not.toContainText(
+      /ENOENT|EACCES|realpath|opendir/,
+    );
+    await expect(
+      search.getByRole("button", { name: /same-hidden|temporarily-moved/ }),
+    ).toHaveCount(0);
+    const result = search
+      .getByRole("button")
+      .filter({ hasText: `${path.basename(healthy)}/same.ts:1` });
+    await expect(result).toBeVisible();
+    await app.page.screenshot({
+      path: info.outputPath("search-workspace-partial.png"),
+    });
+    await activate(result);
+    await expect(search).toHaveCount(0);
+    await expect(contents).toBeFocused();
+    expect((await app.workspace(workspace)).folders).toEqual(app.folders);
+
+    await rename(moved, missing);
+    await app.page.keyboard.press(`${modifier}+Shift+f`);
+    await query.fill(marker);
+    await expect(search.getByRole("status")).toHaveText(partial);
+    await expect(
+      search
+        .getByRole("button")
+        .filter({ hasText: `${path.basename(missing)}/same.ts:1` }),
+    ).toBeVisible();
+    await expect(
+      search.getByRole("button", { name: /same-hidden/ }),
+    ).toHaveCount(0);
+    await query.press("Escape");
+    await expect(contents).toBeFocused();
+
+    await chmod(child, 0o700);
+    await app.page.keyboard.press(`${modifier}+Shift+f`);
+    await query.fill(marker);
+    await expect(
+      search.getByRole("button", { name: /same-hidden/ }),
+    ).toBeVisible();
+    await expect(search.getByRole("status")).toBeHidden();
+  } finally {
+    await chmod(child, 0o700).catch(() => undefined);
+    await rename(moved, missing).catch(() => undefined);
+  }
 });
 
 test("S3 Markdown source keeps identifiers and unfinished emphasis from coloring later blocks", async () => {
