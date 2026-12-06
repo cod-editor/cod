@@ -4847,14 +4847,16 @@ export class ConversationApplicationService {
         const adapter = await this.ensureController(conversation, true);
         if (
           !(adapter instanceof NativeAdapter) ||
-          !adapter.supportsQueuedReceiptReadback() ||
-          (await this.readQueuedCodexSubmission(
-            conversation,
-            message,
-            adapter,
-          )) !== "absent" ||
-          !(await this.drainQueue(id, messageId))
+          !adapter.supportsQueuedReceiptReadback()
         )
+          throw new Error("This message could not be retried yet");
+        const status = await this.readQueuedCodexSubmission(
+          conversation,
+          message,
+          adapter,
+        );
+        if (status === "delivered") return { id, messageId, status };
+        if (status !== "absent" || !(await this.drainQueue(id, messageId)))
           throw new Error("This message could not be retried yet");
         return { id, messageId };
       }
@@ -4877,6 +4879,10 @@ export class ConversationApplicationService {
                 "Check the follow-up delivery before changing this message",
               );
             if (request.op === "conversation.queue-remove") {
+              if (message.codexSubmission && !message.codexSubmission.absent)
+                throw new Error(
+                  "Check the message delivery before discarding it",
+                );
               conversation.queuedMessages = conversation.queuedMessages!.filter(
                 (m) => m !== message,
               );
