@@ -216,40 +216,58 @@ export async function macReleaseRestart(executable: string, home: string) {
       child.stderr.on("data", (chunk: string) => {
         if (diagnostic.length < 1024) diagnostic += chunk.slice(0, 1024);
       });
+      // The helper must never outlive the desktop process. Release its pipe
+      // handles and stop holding it once the decision no longer needs it.
+      const release = () => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.unref();
+      };
       let response = "";
-      await new Promise<void>((resolve, reject) => {
-        const finish = (error?: Error) => {
-          clearTimeout(timeout);
-          if (error) {
-            child.stdin.end();
-            reject(error);
-          } else resolve();
-        };
-        const timeout = setTimeout(
-          () => finish(new Error("Preparing the update timed out.")),
-          180_000,
-        );
-        child.once("error", finish);
-        child.once("close", () =>
-          finish(
-            new Error(diagnostic.trim() || "Could not start the updater."),
-          ),
-        );
-        child.stdout.setEncoding("utf8");
-        child.stdout.on("data", (chunk: string) => {
-          response += chunk;
-          if (!response.includes("\n") && response.length < 64) return;
-          child.stdout.removeAllListeners("data");
-          finish(
-            response === "ready\n"
-              ? undefined
-              : new Error("Invalid updater response."),
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const finish = (error?: Error) => {
+            clearTimeout(timeout);
+            if (error) {
+              child.stdin.end();
+              reject(error);
+            } else resolve();
+          };
+          const timeout = setTimeout(
+            () => finish(new Error("Preparing the update timed out.")),
+            180_000,
           );
+          child.once("error", finish);
+          child.once("close", () =>
+            finish(
+              new Error(diagnostic.trim() || "Could not start the updater."),
+            ),
+          );
+          child.stdout.setEncoding("utf8");
+          child.stdout.on("data", (chunk: string) => {
+            response += chunk;
+            if (!response.includes("\n") && response.length < 64) return;
+            child.stdout.removeAllListeners("data");
+            finish(
+              response === "ready\n"
+                ? undefined
+                : new Error("Invalid updater response."),
+            );
+          });
         });
-      });
+      } catch (error) {
+        // A helper that is still running would keep the desktop alive
+        // without a window. Closing its input lets it discard its staging
+        // directory and exit on its own, and dropping the handles releases
+        // the desktop immediately.
+        child.stdin.end();
+        release();
+        throw error;
+      }
       return {
         cancel() {
           child.stdin.end();
+          release();
         },
         commit() {
           return new Promise<void>((resolve, reject) => {
@@ -262,9 +280,7 @@ export async function macReleaseRestart(executable: string, home: string) {
               child.stdin.removeListener("error", reject);
               // The helper waits for our exit. Do not retain its process or
               // pipe handles after transferring the commit decision.
-              child.stdout.destroy();
-              child.stderr.destroy();
-              child.unref();
+              release();
               resolve();
             });
           });

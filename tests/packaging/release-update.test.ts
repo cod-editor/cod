@@ -13,6 +13,10 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ReleaseInstaller } from "../../src/release-install.ts";
+import type {
+  ReleaseDownload,
+  ReleaseDownloadResponse,
+} from "../../src/release-download.ts";
 import {
   checkForReleaseUpdate,
   latestReleaseUpdate,
@@ -298,6 +302,45 @@ const update = {
   sha256: createHash("sha256").update(file).digest("hex"),
 };
 const signal = () => new AbortController().signal;
+
+/**
+ * Builds a download that mirrors the Chromium stack: it never follows a
+ * redirect on its own and it reports the redirect target instead.
+ */
+function downloadResponse(
+  body: string,
+  options: { status?: number; location?: string; length?: number | null } = {},
+): ReleaseDownloadResponse {
+  const status = options.status ?? 200;
+  if (status >= 300 && status < 400) {
+    return {
+      status,
+      ok: false,
+      headers: { get: () => null },
+      body: null,
+      redirect: options.location,
+    };
+  }
+  const payload = new TextEncoder().encode(body);
+  const length = options.length === undefined ? null : options.length;
+  return {
+    status,
+    ok: true,
+    headers: {
+      get: (name: string) =>
+        name.toLowerCase() === "content-length" && length !== null
+          ? String(length)
+          : null,
+    },
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(payload);
+        controller.close();
+      },
+    }),
+  };
+}
+
 async function installerFixture(context: TestContext) {
   const profile = await mkdtemp(path.join(tmpdir(), "cod-update-fixture-"));
   context.after(() => rm(profile, { recursive: true, force: true }));
@@ -341,21 +384,19 @@ test("a verified image opens once during concurrent activation and is reused aft
   const installer = new ReleaseInstaller(
     fixture.profile,
     fixture.desktop,
-    async (url, options) => {
+    async (url) => {
       requests.push(String(url));
-      assert.equal(options?.credentials, "omit");
       if (String(url) === update.downloadUrl) {
-        assert.equal(options?.redirect, "manual");
-        return new Response(null, {
+        return {
           status: 302,
-          headers: {
-            location:
-              "https://release-assets.githubusercontent.com/invented-asset",
-          },
-        });
+          ok: false,
+          headers: { get: () => null },
+          body: null,
+          redirect:
+            "https://release-assets.githubusercontent.com/invented-asset",
+        };
       }
-      assert.equal(options?.redirect, "error");
-      return new Response(file);
+      return downloadResponse(file);
     },
   );
   assert.equal(await installer.ready(update), false);
@@ -387,7 +428,8 @@ test("a verified image opens once during concurrent activation and is reused aft
 
 test("failed, unsigned and off-origin downloads do not reach the desktop and leave a safe retry", async (context) => {
   const fixture = await installerFixture(context);
-  let response: () => Response = () => new Response("x".repeat(update.size));
+  let response: () => ReleaseDownloadResponse = () =>
+    downloadResponse("x".repeat(update.size));
   const requests: string[] = [];
   const installer = new ReleaseInstaller(
     fixture.profile,
@@ -405,21 +447,22 @@ test("failed, unsigned and off-origin downloads do not reach the desktop and lea
   await assert.rejects(installer.open(update, signal()), /checksum/);
   assert.deepEqual(await readdir(fixture.storage), []);
   response = () =>
-    new Response(null, {
+    ({
       status: 302,
-      headers: {
-        location:
-          "https://release-assets.githubusercontent.com.example.invalid/file",
-      },
-    });
+      ok: false,
+      headers: { get: () => null },
+      body: null,
+      redirect:
+        "https://release-assets.githubusercontent.com.example.invalid/file",
+    }) as ReleaseDownloadResponse;
   await assert.rejects(installer.open(update, signal()), /redirected/);
   assert.equal(requests.length, 2);
-  response = () => new Response(file + "too many bytes");
+  response = () => downloadResponse(file + "too many bytes");
   await assert.rejects(
     installer.open(update, signal()),
     /larger than expected/,
   );
-  response = () => new Response("x");
+  response = () => downloadResponse("x");
   await assert.rejects(installer.open(update, signal()), /checksum/);
   response = () => {
     throw new Error("invented network loss");
@@ -428,7 +471,7 @@ test("failed, unsigned and off-origin downloads do not reach the desktop and lea
   assert.deepEqual(fixture.opened, []);
   assert.deepEqual(fixture.checked, []);
   assert.deepEqual(await readdir(fixture.storage), []);
-  response = () => new Response(file);
+  response = () => downloadResponse(file);
   await installer.open(update, signal());
   assert.equal(fixture.opened.length, 1);
 });
@@ -438,7 +481,7 @@ test("cleanup only ejects and removes the recorded update once its version is in
   const installer = new ReleaseInstaller(
     fixture.profile,
     fixture.desktop,
-    async () => new Response(file),
+    async () => downloadResponse(file),
   );
   await installer.open(update, signal());
   const unrelated = path.join(fixture.storage, "v0.1.0-foreign");
@@ -466,7 +509,7 @@ test("cache path collisions, symlinks and replaced files cannot be opened or rem
   const installer = new ReleaseInstaller(
     fixture.profile,
     fixture.desktop,
-    async () => new Response(file),
+    async () => downloadResponse(file),
   );
   await installer.ready(update);
   const foreign = path.join(fixture.profile, "outside");
@@ -494,6 +537,40 @@ test("cache path collisions, symlinks and replaced files cannot be opened or rem
   assert.equal(fixture.opened.length, 1);
 });
 
+test("an aborted download leaves no partial file and can be retried", async (context) => {
+  const fixture = await installerFixture(context);
+  const stop = new AbortController();
+  let cancelled = false;
+  let started = false;
+  const installer = new ReleaseInstaller(
+    fixture.profile,
+    fixture.desktop,
+    async (_url, request) => {
+      started = true;
+      // A download that never completes on its own.
+      return new Promise<ReleaseDownloadResponse>((_resolve, reject) => {
+        request.signal.addEventListener(
+          "abort",
+          () => {
+            cancelled = true;
+            reject(new DOMException("The request was aborted", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+    },
+  );
+  const pending = installer.open(update, stop.signal);
+  while (!started) await new Promise((resolve) => setImmediate(resolve));
+  stop.abort();
+  await assert.rejects(pending);
+  assert.equal(cancelled, true);
+  // The interrupted download must not survive as a usable cache entry.
+  assert.equal(await installer.ready(update), false);
+  assert.deepEqual(await readdir(fixture.storage), []);
+  assert.deepEqual(fixture.opened, []);
+});
+
 test("an interrupted download is cleared when the profile reopens, with unrelated paths preserved", async (context) => {
   const fixture = await installerFixture(context);
   await mkdir(fixture.storage, { mode: 0o700 });
@@ -508,7 +585,7 @@ test("an interrupted download is cleared when the profile reopens, with unrelate
   const installer = new ReleaseInstaller(
     fixture.profile,
     fixture.desktop,
-    async () => new Response(file),
+    async () => downloadResponse(file),
   );
   assert.equal(await installer.ready(update), false);
   assert.deepEqual(await readdir(fixture.storage), [path.basename(unrelated)]);
@@ -532,7 +609,7 @@ test("retrying a Finder failure reuses the verified image", async (context) => {
     },
     async () => {
       requested++;
-      return new Response(file);
+      return downloadResponse(file);
     },
   );
   await assert.rejects(installer.open(update, signal()), /Finder failure/);
@@ -550,7 +627,7 @@ test("owned corrupt cache recovers on retry without touching a mounted image", a
     fixture.desktop,
     async () => {
       requests++;
-      return new Response(file);
+      return downloadResponse(file);
     },
   );
   await installer.open(update, signal());

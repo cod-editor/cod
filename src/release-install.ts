@@ -22,6 +22,10 @@ import {
   releaseImage,
   type ReleaseUpdate,
 } from "./release-update.ts";
+import type {
+  ReleaseDownload,
+  ReleaseDownloadResponse,
+} from "./release-download.ts";
 
 export interface ReleaseInstallDesktop {
   quarantine(image: string, downloadUrl: string): Promise<void>;
@@ -189,18 +193,13 @@ async function discardInterruptedDownloads(storage: string) {
 async function downloadImage(
   update: VerifiedUpdate,
   destination: string,
-  request: typeof fetch,
+  download: ReleaseDownload,
   stop: AbortSignal,
 ) {
   const signal = AbortSignal.any([stop, AbortSignal.timeout(15 * 60 * 1000)]);
-  const options: RequestInit = {
-    redirect: "manual",
-    credentials: "omit",
-    signal,
-  };
-  let response = await request(update.downloadUrl, options);
+  let response = await download(update.downloadUrl, { signal });
   if ([301, 302, 303, 307, 308].includes(response.status)) {
-    const redirect = response.headers.get("location");
+    const redirect = response.redirect;
     await response.body?.cancel();
     const url = redirect ? new URL(redirect) : undefined;
     if (
@@ -211,7 +210,7 @@ async function downloadImage(
       url.hash
     )
       throw new Error("The update was redirected away from GitHub");
-    response = await request(url, { ...options, redirect: "error" });
+    response = await download(url.toString(), { signal });
   }
   const length = response.headers.get("content-length");
   if (
@@ -249,18 +248,18 @@ async function downloadImage(
 export class ReleaseInstaller {
   private readonly profile: string;
   private readonly desktop: ReleaseInstallDesktop;
-  private readonly request: typeof fetch;
+  private readonly download: ReleaseDownload;
   private active?: Promise<void>;
   private storage?: Promise<string>;
 
   constructor(
     profile: string,
     desktop: ReleaseInstallDesktop,
-    request = fetch,
+    download: ReleaseDownload,
   ) {
     this.profile = profile;
     this.desktop = desktop;
-    this.request = request;
+    this.download = download;
   }
 
   private async directory(): Promise<string> {
@@ -357,7 +356,7 @@ export class ReleaseInstaller {
           mode: 0o600,
         });
         const partial = path.join(stage, image.name);
-        await downloadImage(update, partial, this.request, signal);
+        await downloadImage(update, partial, this.download, signal);
         await this.desktop.quarantine(partial, update.downloadUrl);
         const { dev, ino } = await fileIdentity(partial);
         receipt = { ...update, dev, ino };
