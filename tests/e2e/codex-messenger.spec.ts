@@ -168,6 +168,20 @@ test("Default route probe: tool result joins admitted managed turn while human i
     status: "accepted",
     nativeTurnId: "turn-1",
   });
+  // The provider acknowledges the request before sending the tool item events.
+  await expect
+    .poll(async () =>
+      (await inspect()).tools.filter(
+        ({ details }) =>
+          (details as { type?: string }).type === "functionCallOutput",
+      ),
+    )
+    .toMatchObject([
+      {
+        phase: "completed",
+        details: { name: "probe", output: "Invented durable tool result" },
+      },
+    ]);
   const state = await inspect();
   expect(state.status).toBe("waiting");
   expect(state.turns).toHaveLength(1);
@@ -175,12 +189,6 @@ test("Default route probe: tool result joins admitted managed turn while human i
   expect(state.queuedMessages?.map(({ text }) => text)).toEqual([
     "Independent queued human message",
   ]);
-  expect(
-    state.tools.filter(
-      ({ details }) =>
-        (details as { type?: string }).type === "functionCallOutput",
-    ),
-  ).toHaveLength(1);
   expect(await app.prompts()).toHaveLength(2);
   await expect(composer()).toHaveValue(draft);
 });
