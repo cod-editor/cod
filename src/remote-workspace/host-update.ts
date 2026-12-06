@@ -11,9 +11,13 @@ import { isWorkspaceHostBuild, type WorkspaceHostUpdate } from "./protocol";
 
 export const hostEndpointOperation = "workspace-host.endpoint";
 const service = "cod-workspace-host.service";
+const endpointTimeoutMs = 1_500;
 const execute = promisify(execFile);
 
-export async function inspectHostEndpoint(socketPath: string) {
+export async function inspectHostEndpoint(
+  socketPath: string,
+  timeoutMs = endpointTimeoutMs,
+) {
   const socket = await lstat(socketPath);
   if (
     !socket.isSocket() ||
@@ -24,7 +28,7 @@ export async function inspectHostEndpoint(socketPath: string) {
   const reply = (await invokeCommand(
     socketPath,
     { op: hostEndpointOperation },
-    { timeoutMs: 1500 },
+    { timeoutMs },
   )) as { socketPath?: unknown; build?: unknown } | null;
   if (reply?.socketPath !== socketPath)
     throw new Error("The socket did not identify the workspace host");
@@ -105,14 +109,21 @@ export async function activateHostUpdate(
   if (update.state !== "staged" || update.agents || update.terminals)
     return update;
   await execute("systemctl", ["--user", "restart", service], options);
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const running = await inspectHostEndpoint(socketPath).catch(
-      () => undefined,
-    );
+  // systemd has started the process, but the workspace and socket can still be initializing.
+  const deadline = performance.now() + 12_000;
+  for (
+    let remaining = deadline - performance.now();
+    remaining > 0;
+    remaining = deadline - performance.now()
+  ) {
+    const running = await inspectHostEndpoint(
+      socketPath,
+      Math.min(remaining, endpointTimeoutMs),
+    ).catch(() => undefined);
     if (running?.build === build) return { state: "current", build };
-    await delay(250);
+    await delay(Math.max(0, Math.min(250, deadline - performance.now())));
   }
   throw new Error(
-    "The staged host build did not become active. Reconnect after checking the host service.",
+    "The staged host build did not become active in time. Reconnect after checking the host service.",
   );
 }
