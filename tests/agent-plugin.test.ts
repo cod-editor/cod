@@ -359,6 +359,109 @@ test("install rejects config races and edited owned hook scripts", async () => {
   }
 });
 
+test("regular Claude settings preview excludes private fields and retains the exact install hash", async (context) => {
+  const profilePath = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "cod-private-claude-settings-")),
+  );
+  context.after(() => rm(profilePath, { recursive: true, force: true }));
+  const options = {
+    provider: "claude" as const,
+    profilePath,
+    bundleRoot: process.cwd(),
+  };
+  const file = path.join(profilePath, "settings.json");
+  const original = JSON.stringify({
+    env: { EXAMPLE: "invented-private-setting" },
+    hooks: {
+      Stop: [
+        { hooks: [{ type: "command", command: "invented-existing-hook" }] },
+      ],
+    },
+  });
+  await writeFile(file, original);
+  const review = await inspectIntegration(options);
+  assert.doesNotMatch(
+    JSON.stringify(review),
+    /invented-private-setting|invented-existing-hook/,
+  );
+  const settings = review.changes.find(({ path }) => path === file);
+  assert.ok(settings);
+  assert.match(JSON.stringify(settings), /SessionStart|status-hook\.mjs/);
+  assert.equal(await readFile(file, "utf8"), original);
+  const installed = await installIntegration({
+    ...options,
+    expectedPreviewHash: review.previewHash,
+  });
+  assert.equal(installed.installed, true);
+  const changes = await Promise.all(
+    review.changes.map(async (change) => ({
+      path: change.path,
+      before: change.path === file ? original : null,
+      after: await readFile(change.path, "utf8"),
+    })),
+  );
+  assert.equal(
+    review.previewHash,
+    createHash("sha256")
+      .update(
+        JSON.stringify({ provider: options.provider, profilePath, changes }),
+      )
+      .digest("hex"),
+  );
+  assert.equal(await readFile(installed.backups[0], "utf8"), original);
+  const updatedReview = await inspectIntegration({
+    ...options,
+    nodePath: path.join(profilePath, "invented-replacement-executable"),
+  });
+  assert.doesNotMatch(
+    JSON.stringify(updatedReview),
+    /invented-private-setting|invented-existing-hook/,
+  );
+  const updatedSettings = updatedReview.changes.find(
+    ({ path }) => path === file,
+  );
+  assert.ok(updatedSettings && "hooks" in updatedSettings);
+  assert.match(
+    JSON.stringify(updatedSettings.hooks.add.Stop),
+    /invented-replacement-executable/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(updatedSettings.hooks.remove.Stop),
+    /invented-replacement-executable/,
+  );
+});
+
+test("regular Claude settings diagnostics exclude source excerpts", async (context) => {
+  const profilePath = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "cod-malformed-claude-settings-")),
+  );
+  context.after(() => rm(profilePath, { recursive: true, force: true }));
+  const options = {
+    provider: "claude" as const,
+    profilePath,
+    bundleRoot: process.cwd(),
+  };
+  await writeFile(
+    path.join(profilePath, "settings.json"),
+    "invented-private-settings-fragment",
+  );
+  await assert.rejects(inspectIntegration(options), {
+    message:
+      "Claude settings.json contains invalid JSON. Fix the file and preview again.",
+  });
+  assert.deepEqual(await readdir(profilePath), ["settings.json"]);
+  await writeFile(path.join(profilePath, "settings.json"), "{}");
+  await mkdir(path.join(profilePath, "cod-integration"));
+  await writeFile(
+    path.join(profilePath, "cod-integration", "manifest.json"),
+    "invented-private-manifest-fragment",
+  );
+  await assert.rejects(inspectIntegration(options), {
+    message:
+      "Claude integration manifest.json contains invalid JSON. Restore the manifest and preview again.",
+  });
+});
+
 test("linked Claude settings show a private diff and apply the reviewed hooks and Cod files together", async (context) => {
   const workspace = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "cod-linked-settings-")),

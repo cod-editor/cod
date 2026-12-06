@@ -38,19 +38,26 @@ export interface IntegrationOptions {
 type ManagedHook = {
   hooks: [{ type: "command"; command: string; timeout: 5 }];
 };
+export type HookChanges = {
+  add: Record<string, ManagedHook[]>;
+  remove: Record<string, ManagedHook[]>;
+};
 type LinkedSettings = {
   path: string;
   target: string;
   identity: string;
-  review?: {
-    add: Record<string, ManagedHook[]>;
-    remove: Record<string, ManagedHook[]>;
-  };
+  review?: HookChanges;
+};
+type FileWrite = { path: string; before: string | null; after: string };
+type ClaudeSettingsChange = {
+  path: string;
+  create: boolean;
+  hooks: HookChanges;
 };
 export interface IntegrationPreview {
   provider: IntegrationProvider;
   profilePath: string;
-  changes: Array<{ path: string; before: string | null; after: string }>;
+  changes: Array<FileWrite | ClaudeSettingsChange>;
   trustInstructions: string;
   previewHash: string;
   installed: boolean;
@@ -69,6 +76,7 @@ type LinkedWrite = {
 };
 type IntegrationPlan = {
   preview: IntegrationPreview;
+  writes: FileWrite[];
   linkedWrite?: LinkedWrite;
 };
 const events = [
@@ -199,7 +207,7 @@ const managedHook = (command: string): ManagedHook => ({
 function editLinkedHooks(
   original: string,
   config: { hooks?: Record<string, unknown[]> | null },
-  review: NonNullable<LinkedSettings["review"]>,
+  review: HookChanges,
 ): string {
   let result = original;
   const hooks = { ...config.hooks };
@@ -282,6 +290,7 @@ async function planIntegration(
       ? await linkedSettings(configPath)
       : undefined;
   const link = snapshot?.link;
+  const regularClaude = options.provider === "claude" && !link;
   const directory = path.join(profilePath, "cod-integration");
   if (link?.target.startsWith(directory + path.sep))
     throw new Error(
@@ -305,14 +314,21 @@ async function planIntegration(
         trustInstructions,
         linkedSettings: link,
       },
+      writes: [],
     };
 
   await safeAncestors(directory);
   const manifestPath = path.join(directory, "manifest.json");
   const previousText = await read(manifestPath);
-  const previous: Manifest | undefined = previousText
-    ? JSON.parse(previousText)
-    : undefined;
+  let previous: Manifest | undefined;
+  try {
+    previous = previousText ? JSON.parse(previousText) : undefined;
+  } catch (error) {
+    if (options.provider !== "claude") throw error;
+    throw new Error(
+      "Claude integration manifest.json contains invalid JSON. Restore the manifest and preview again.",
+    );
+  }
   const runnerPath = path.join(directory, "status-hook.mjs");
   const command = runnerCommand(
     options.provider,
@@ -334,7 +350,7 @@ async function planIntegration(
     "SKILL.md": skill,
     ...(options.provider === "kimi" ? { "../skills/cod/SKILL.md": skill } : {}),
   };
-  const changes: IntegrationPreview["changes"] = [];
+  const writes: FileWrite[] = [];
   for (const [name, after] of Object.entries(payloads)) {
     const file = path.join(directory, name);
     await safeAncestors(file);
@@ -346,13 +362,14 @@ async function planIntegration(
       throw new Error(
         `Integration file was edited or is not owned by Cod: ${file}`,
       );
-    if (before !== after) changes.push({ path: file, before, after });
+    if (before !== after) writes.push({ path: file, before, after });
   }
   const linkedContents = link ? await readLinkedSettings(link) : undefined;
   const before = linkedContents?.toString("utf8") ?? (await read(configPath));
   if (linkedContents && !linkedContents.equals(Buffer.from(before!)))
     throw new Error("Linked Claude settings must contain valid UTF-8");
   let linkedWrite: LinkedWrite | undefined;
+  let claudeSettingsChange: ClaudeSettingsChange | undefined;
   let after = "",
     block: string | undefined;
   if (options.provider === "kimi") {
@@ -375,14 +392,26 @@ async function planIntegration(
     } catch (error) {
       if (link)
         throw new Error("Linked Claude settings must contain valid JSON");
+      if (regularClaude)
+        throw new Error(
+          "Claude settings.json contains invalid JSON. Fix the file and preview again.",
+        );
       throw error;
     }
     if (!config || typeof config !== "object" || Array.isArray(config))
-      throw new Error("Provider config must be an object");
+      throw new Error(
+        regularClaude
+          ? "Claude settings.json must contain a JSON object. Fix the file and preview again."
+          : "Provider config must be an object",
+      );
     const hooks = config.hooks ?? {};
     if (!hooks || typeof hooks !== "object" || Array.isArray(hooks))
-      throw new Error("Provider hooks must be an object");
-    const reviewed: NonNullable<LinkedSettings["review"]> = {
+      throw new Error(
+        regularClaude
+          ? "The hooks in Claude settings.json must be a JSON object. Fix the file and preview again."
+          : "Provider hooks must be an object",
+      );
+    const reviewed: HookChanges = {
       add: {},
       remove: {},
     };
@@ -396,7 +425,11 @@ async function planIntegration(
       const desired = managedHook(stop ? stopCommand : command);
       let entries: unknown[] = hooks[event] ?? [];
       if (!Array.isArray(entries))
-        throw new Error(`Invalid hook list: ${event}`);
+        throw new Error(
+          regularClaude
+            ? `The ${event} hooks in Claude settings.json must be a list. Fix the file and preview again.`
+            : `Invalid hook list: ${event}`,
+        );
       if (link) {
         for (const entry of entries) {
           const hookList = (entry as { hooks?: unknown } | null)?.hooks;
@@ -436,7 +469,13 @@ async function planIntegration(
           entries[index] = desired;
           continue;
         }
+        if (!isDeepStrictEqual(owned, desired)) {
+          reviewed.remove[event] = [owned];
+          reviewed.add[event] = [desired];
+        }
         entries = entries.filter((_, at) => at !== index);
+      } else if (regularClaude) {
+        reviewed.add[event] = [desired];
       }
       hooks[event] = [...entries, desired];
     }
@@ -455,10 +494,16 @@ async function planIntegration(
     } else {
       config.hooks = hooks;
       after = JSON.stringify(config, null, 2) + "\n";
+      if (regularClaude)
+        claudeSettingsChange = {
+          path: configPath,
+          create: before === null,
+          hooks: reviewed,
+        };
     }
   }
   if (!link && before !== after)
-    changes.push({ path: configPath, before, after });
+    writes.push({ path: configPath, before, after });
   const manifest: Manifest = {
     hashes: Object.fromEntries(
       Object.entries(payloads).map(([name, text]) => [name, hash(text)]),
@@ -469,7 +514,7 @@ async function planIntegration(
   };
   const manifestText = JSON.stringify(manifest, null, 2) + "\n";
   if (previousText !== manifestText)
-    changes.push({
+    writes.push({
       path: manifestPath,
       before: previousText,
       after: manifestText,
@@ -478,22 +523,27 @@ async function planIntegration(
     preview: {
       provider: options.provider,
       profilePath,
-      changes,
+      changes: writes.map((write) =>
+        claudeSettingsChange?.path === write.path
+          ? claudeSettingsChange
+          : write,
+      ),
       previewHash: hash(
         JSON.stringify({
           provider: options.provider,
           profilePath,
-          changes,
+          changes: writes,
           ...(link ? { link, linkedContent: hash(linkedContents!) } : {}),
           ...(linkedWrite
             ? { linkedReplacement: hash(linkedWrite.after) }
             : {}),
         }),
       ),
-      installed: changes.length === 0 && !linkedWrite,
+      installed: writes.length === 0 && !linkedWrite,
       trustInstructions,
       ...(link ? { linkedSettings: link } : {}),
     },
+    writes,
     linkedWrite,
   };
 }
@@ -516,7 +566,7 @@ export async function installIntegration(
 async function applyIntegration(
   options: IntegrationOptions & { expectedPreviewHash: string },
 ) {
-  const { preview, linkedWrite } = await planIntegration(options);
+  const { preview, writes, linkedWrite } = await planIntegration(options);
   if (
     (preview.linkedSettings && !preview.linkedSettings.review) ||
     preview.previewHash !== options.expectedPreviewHash
@@ -525,10 +575,10 @@ async function applyIntegration(
       "Integration preview changed; review the updated files before installing",
     );
   const backups: string[] = [];
-  const written: IntegrationPreview["changes"] = [];
+  const written: FileWrite[] = [];
   let linkedBackup: string | undefined;
   try {
-    for (const change of preview.changes) {
+    for (const change of writes) {
       await safeAncestors(change.path);
       if ((await read(change.path)) !== change.before)
         throw new Error("Configuration changed during installation");
@@ -569,7 +619,7 @@ async function applyIntegration(
         });
         backups.push(backup);
         const rechecked = await planIntegration(options);
-        if (rechecked.preview.changes.length)
+        if (rechecked.writes.length)
           throw new Error(
             "Integration changed while applying; review the current files again",
           );

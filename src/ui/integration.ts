@@ -1,7 +1,7 @@
 import { formField } from "./form-field";
 import { readPreference, writePreference } from "./preferences";
 import type { Invoke } from "./contracts";
-import type { IntegrationPreview } from "../agent-plugin";
+import type { HookChanges, IntegrationPreview } from "../agent-plugin";
 type Preview = IntegrationPreview & { backups?: string[] };
 export interface IntegrationProfile {
   provider: string;
@@ -167,6 +167,21 @@ export function integrationDialog(
       });
   };
   if (!initial) provider.onchange(new Event("change"));
+  const renderHooks = (target: HTMLElement, review: HookChanges) => {
+    for (const { label, entries } of [
+      { label: "Remove old Cod entries", entries: review.remove },
+      { label: "Add Cod entries", entries: review.add },
+    ]) {
+      if (!Object.keys(entries).length) continue;
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = label;
+      const code = document.createElement("pre");
+      code.textContent = JSON.stringify(entries, null, 2);
+      details.append(summary, code);
+      target.append(details);
+    }
+  };
   const renderFiles = (result: Preview) => {
     const changes = document.createElement("details");
     changes.className = "integration-changes";
@@ -174,11 +189,28 @@ export function integrationDialog(
     changesTitle.textContent = `Review ${result.changes.length} file changes`;
     changes.append(changesTitle);
     for (const change of result.changes) {
-      const details = document.createElement("details"),
-        summary = document.createElement("summary"),
-        code = document.createElement("pre");
-      summary.textContent = `${change.before === null ? "Create" : "Update"} ${change.path.startsWith(result.profilePath + "/") ? change.path.slice(result.profilePath.length + 1) : change.path}`;
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      const create = "hooks" in change ? change.create : change.before === null;
+      summary.textContent = `${create ? "Create" : "Update"} ${change.path.startsWith(result.profilePath + "/") ? change.path.slice(result.profilePath.length + 1) : change.path}`;
       summary.title = change.path;
+      if ("hooks" in change) {
+        details.append(summary);
+        if (
+          Object.keys(change.hooks.add).length ||
+          Object.keys(change.hooks.remove).length
+        ) {
+          renderHooks(details, change.hooks);
+        } else {
+          const caption = document.createElement("div");
+          caption.className = "change-caption";
+          caption.textContent = "The Cod hooks already match.";
+          details.append(caption);
+        }
+        changes.append(details);
+        continue;
+      }
+      const code = document.createElement("pre");
       code.textContent = change.after;
       const caption = document.createElement("div");
       caption.className = "change-caption";
@@ -228,19 +260,7 @@ export function integrationDialog(
       "Cod will update the target and keep a private backup. The settings link and your other hooks stay in place.";
     if (Object.keys(review.add).length || Object.keys(review.remove).length) {
       previewHost.append(instructions);
-      for (const { label, entries } of [
-        { label: "Remove old Cod entries", entries: review.remove },
-        { label: "Add Cod entries", entries: review.add },
-      ]) {
-        if (!Object.keys(entries).length) continue;
-        const details = document.createElement("details");
-        const summary = document.createElement("summary");
-        summary.textContent = label;
-        const code = document.createElement("pre");
-        code.textContent = JSON.stringify(entries, null, 2);
-        details.append(summary, code);
-        previewHost.append(details);
-      }
+      renderHooks(previewHost, review);
     } else {
       instructions.textContent =
         "The linked hook entries already match. Only the Cod files below will change.";
@@ -322,7 +342,7 @@ export function integrationDialog(
         cancel.textContent = result.installed ? "Done" : "Cancel";
       }
     } catch (error) {
-      if (preview?.linkedSettings) reset();
+      if (preview?.linkedSettings || preview?.provider === "claude") reset();
       status.textContent =
         error instanceof Error ? error.message : String(error);
     } finally {
