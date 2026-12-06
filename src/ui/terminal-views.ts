@@ -11,6 +11,7 @@ import type {
   TerminalUiEvent,
 } from "../types";
 import type { Invoke } from "./contracts";
+import { uiButton } from "../ui-kit";
 interface TerminalBinding {
   record: () => TerminalProcessState | undefined;
   connected: () => boolean | undefined;
@@ -22,6 +23,8 @@ interface TerminalSession {
   id: string;
   container: HTMLElement;
   terminal: Terminal;
+  status: HTMLElement;
+  retryOutput: HTMLButtonElement;
   fit: FitAddon;
   webgl?: WebglAddon;
   webglUnavailable?: boolean;
@@ -30,7 +33,10 @@ interface TerminalSession {
   ready: boolean;
   remoteConnected?: boolean;
   pending: TerminalUiEvent[];
+  outputRead?: { timer?: ReturnType<typeof setTimeout> };
 }
+
+const outputRetryDelays = [150, 500];
 
 function terminalOptions() {
   const settings = appearanceSettings();
@@ -60,11 +66,15 @@ export function createTerminalViews(getState: () => AppState, invoke: Invoke) {
     output.className = "terminal-output";
     output.setAttribute("role", "region");
     output.setAttribute("aria-label", "Terminal output");
-    const currentStatus = document.createElement("div");
-    currentStatus.className = "terminal-status";
-    currentStatus.setAttribute("role", "status");
-    currentStatus.textContent = record.error ?? record.status;
-    body.append(output, currentStatus);
+    const statusBar = document.createElement("div");
+    statusBar.className = "terminal-status";
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    status.textContent = record.error ?? record.status;
+    const retryOutput = uiButton("Retry output", "quiet");
+    retryOutput.hidden = true;
+    statusBar.append(status, retryOutput);
+    body.append(output, statusBar);
     container.append(body);
 
     const terminal = new Terminal({
@@ -125,6 +135,8 @@ export function createTerminalViews(getState: () => AppState, invoke: Invoke) {
       id: record.id,
       container,
       terminal,
+      status,
+      retryOutput,
       fit,
       observer,
       sequence: 0,
@@ -133,6 +145,10 @@ export function createTerminalViews(getState: () => AppState, invoke: Invoke) {
       pending: [],
     };
     terminalSessions.set(record.id, session);
+    retryOutput.onclick = () => {
+      if (!session.outputRead && session.remoteConnected !== false)
+        readTerminalOutput(session, document.activeElement === retryOutput);
+    };
     terminal.onData((data) => {
       if (binding.acceptsInput?.() === false) return;
       void binding
@@ -150,21 +166,83 @@ export function createTerminalViews(getState: () => AppState, invoke: Invoke) {
       : undefined;
   }
 
-  function readTerminalOutput(session: TerminalSession): void {
+  function cancelOutputRead(session: TerminalSession): void {
+    clearTimeout(session.outputRead?.timer);
+    session.outputRead = undefined;
+    session.pending.length = 0;
+  }
+
+  function hideOutputRecovery(session: TerminalSession): void {
+    session.retryOutput.hidden = true;
+    session.status.parentElement?.classList.remove("terminal-output-recovery");
+    const record = session.binding.record();
+    session.status.textContent = record?.error ?? record?.status ?? "";
+  }
+
+  function readTerminalOutput(
+    session: TerminalSession,
+    focusedRetry = false,
+  ): void {
+    cancelOutputRead(session);
     session.ready = false;
-    void session.binding
-      .invoke<TerminalProcessState>("terminal.inspect", { id: session.id })
-      .then((snapshot) => {
+    session.retryOutput.disabled = true;
+    if (!session.retryOutput.hidden)
+      session.status.textContent = "Reading terminal output…";
+    const read: NonNullable<TerminalSession["outputRead"]> = {};
+    session.outputRead = read;
+    const isCurrent = () =>
+      terminalSessions.get(session.id) === session &&
+      session.outputRead === read &&
+      session.remoteConnected !== false &&
+      session.binding.connected() !== false;
+    const keepFocus = () =>
+      focusedRetry &&
+      session.container.isConnected &&
+      (document.activeElement === document.body ||
+        document.activeElement === session.retryOutput);
+    async function attempt(index: number) {
+      if (!isCurrent()) return;
+      // This snapshot supersedes events received before its request.
+      session.pending.length = 0;
+      try {
+        const snapshot = await session.binding.invoke<TerminalProcessState>(
+          "terminal.inspect",
+          { id: session.id },
+          { reportError: false },
+        );
+        if (!isCurrent()) return;
+        if (
+          snapshot.id !== session.id ||
+          !Number.isSafeInteger(snapshot.sequence) ||
+          snapshot.sequence < 0
+        )
+          throw new Error("Invalid terminal output snapshot");
         session.sequence = snapshot.sequence;
         if (session.remoteConnected === true) session.terminal.reset();
         if (snapshot.output) session.terminal.write(snapshot.output);
         session.ready = true;
-        for (const event of session.pending.splice(0)) {
-          if (event.sequence > session.sequence)
-            writeTerminalEvent(session, event);
+        session.outputRead = undefined;
+        for (const event of session.pending.splice(0))
+          writeTerminalEvent(session, event);
+        const restore = keepFocus();
+        hideOutputRecovery(session);
+        if (restore) session.terminal.focus();
+      } catch {
+        if (!isCurrent()) return;
+        const delay = outputRetryDelays[index];
+        if (delay !== undefined) {
+          read.timer = setTimeout(() => void attempt(index + 1), delay);
+          return;
         }
-      })
-      .catch(() => undefined);
+        cancelOutputRead(session);
+        session.status.textContent = "Terminal output is unavailable";
+        session.status.parentElement?.classList.add("terminal-output-recovery");
+        session.retryOutput.hidden = false;
+        session.retryOutput.disabled = false;
+        if (keepFocus()) session.retryOutput.focus();
+      }
+    }
+    void attempt(0);
   }
 
   function requestTerminalFit(session: TerminalSession): void {
@@ -247,13 +325,18 @@ export function createTerminalViews(getState: () => AppState, invoke: Invoke) {
       const connected = session.binding.connected();
       if (connected !== session.remoteConnected) {
         session.remoteConnected = connected;
-        if (connected) readTerminalOutput(session);
+        if (connected === false) {
+          session.ready = false;
+          cancelOutputRead(session);
+          hideOutputRecovery(session);
+        } else readTerminalOutput(session);
       }
     }
   }
   function remove(id: string): void {
     const session = terminalSessions.get(id);
     if (!session) return;
+    cancelOutputRead(session);
     session.observer.disconnect();
     session.terminal.dispose();
     terminalSessions.delete(id);
@@ -265,8 +348,8 @@ export function createTerminalViews(getState: () => AppState, invoke: Invoke) {
     const session = terminalSessions.get(record.id);
     if (!session) return;
     session.container.dataset.active = String(active);
-    const label = session.container.querySelector(".terminal-status");
-    if (label) label.textContent = record.error ?? record.status;
+    if (session.retryOutput.hidden)
+      session.status.textContent = record.error ?? record.status;
     requestTerminalFit(session);
     return session.container;
   }
@@ -274,9 +357,10 @@ export function createTerminalViews(getState: () => AppState, invoke: Invoke) {
   window.cod.onTerminal((event) => {
     if (disposed) return;
     const session = terminalSessions.get(event.terminalId);
-    if (!session) return;
-    if (!session.ready) session.pending.push(event);
-    else writeTerminalEvent(session, event);
+    if (!session || session.remoteConnected === false) return;
+    if (!session.ready) {
+      if (session.outputRead) session.pending.push(event);
+    } else writeTerminalEvent(session, event);
   });
   const findPositions = new Map<string, { query: string; index: number }>();
   function find(
@@ -369,11 +453,7 @@ export function createTerminalViews(getState: () => AppState, invoke: Invoke) {
     dispose() {
       disposed = true;
       window.removeEventListener("resize", resize);
-      for (const session of terminalSessions.values()) {
-        session.observer.disconnect();
-        session.terminal.dispose();
-      }
-      terminalSessions.clear();
+      for (const id of terminalSessions.keys()) remove(id);
     },
   };
 }
