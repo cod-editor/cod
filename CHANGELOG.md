@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Tab menus show the **Close tab** shortcut only when it would close that tab. ([#766](https://github.com/cod-editor/cod/issues/766))
+- A leftover macOS update record no longer blocks later updates or shows the "Install Cod manually" dialog. ([#774](https://github.com/cod-editor/cod/issues/774))
 
 ## 0.1.12
 

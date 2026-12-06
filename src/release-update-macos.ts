@@ -173,6 +173,16 @@ export function macReleaseDesktop(
   };
 }
 
+/**
+ * The app bundle that contains the given executable. The native updater
+ * records this path, so the update record can be compared with the app that
+ * is installed right now.
+ */
+export async function installedBundlePath(executable: string): Promise<string> {
+  const resolved = await realpath(executable);
+  return path.resolve(resolved, "../../..");
+}
+
 export interface ReleaseRestart {
   cancel(): void;
   commit(): Promise<void>;

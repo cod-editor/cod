@@ -18,6 +18,44 @@ export interface ReleaseUpdateNotice {
   preparationFailure?: string;
 }
 
+/**
+ * A preparation that failed for a genuine reason. The reason names what
+ * actually went wrong, so the notice can show it.
+ */
+export interface ReleasePreparationFailure {
+  version: string;
+  reason: string;
+}
+
+/**
+ * The state a release notice carries. A preparation failure withdraws the
+ * automatic restart and names its reason, so the notice never offers an
+ * automatic install that cannot work. A failure of another version does not
+ * affect this update.
+ */
+export function releaseNoticeState(options: {
+  version?: string;
+  restarts: boolean;
+  failure?: ReleasePreparationFailure;
+}): { restarts: boolean; preparationFailure?: string } {
+  const failure =
+    options.version && options.failure?.version === options.version
+      ? options.failure
+      : undefined;
+  if (!failure) return { restarts: options.restarts };
+  return { restarts: false, preparationFailure: failure.reason };
+}
+
+/**
+ * The reason a preparation failure names. A failure without a message of its
+ * own still gets a reason the user can act on.
+ */
+export function releasePreparationReason(error: unknown): string {
+  return error instanceof Error && error.message.trim()
+    ? error.message.trim()
+    : "Could not prepare the update for automatic installation.";
+}
+
 export function releaseImage(version: string) {
   const tag = `v${version}`;
   if (!releaseComponents(tag)) throw new Error("Invalid Cod release version");

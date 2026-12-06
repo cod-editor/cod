@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import {
   chmod,
   copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -18,6 +19,11 @@ import {
   macReleaseDesktop,
   macReleaseRestart,
 } from "../../../src/release-update-macos.ts";
+import {
+  classifyInstallTransaction,
+  prepareReleaseUpdate,
+  settleInstallTransaction,
+} from "../../../src/release-update-record.ts";
 
 const exec = promisify(execFile);
 
@@ -76,6 +82,11 @@ const manifest = (bundle) =>
 
 async function appVersion(bundle) {
   return JSON.parse(await readFile(manifest(bundle), "utf8")).version;
+}
+
+async function fileIdentity(target) {
+  const info = await lstat(target);
+  return { device: info.dev, inode: info.ino };
 }
 
 async function staged() {
@@ -245,13 +256,108 @@ try {
   await run(helper, ["complete", storage, installed, "1.0.0"]);
   assert.deepEqual(await staged(), []);
 
-  await handoff("quit");
-  await waitFor(async () => (await appVersion(installed)) === "2.0.0");
-  await run(helper, ["complete", storage, installed, "2.0.0"]);
-  assert.deepEqual(await staged(), []);
+  // A record of an update that never finished keeps the native helper from
+  // installing anything. It can neither be completed nor restored, so the
+  // app discards it and its staging directory itself.
+  const staleStaging = path.join(applications, ".cod-update-stale");
+  await mkdir(path.join(staleStaging, "Cod.app"), {
+    recursive: true,
+    mode: 0o700,
+  });
+  await writeFile(
+    receipt,
+    JSON.stringify({
+      installedPath: installed,
+      stagingPath: staleStaging,
+      version: "2.0.0",
+      previous: { device: 0, inode: 0 },
+      candidate: { device: 1, inode: 1 },
+    }),
+    { mode: 0o600 },
+  );
+  await assert.rejects(
+    run(helper, ["complete", storage, installed, "1.0.0"]),
+    /stale/i,
+  );
+  await assert.rejects(
+    run(helper, ["restore", storage, installed, "1.0.0"]),
+    /stale/i,
+  );
+  await assert.rejects(
+    run(helper, ["install", storage, installed, "1.0.0", "2.0.0", image]),
+    /Another Cod update is waiting to finish/,
+  );
+  assert.equal(JSON.parse(await readFile(receipt, "utf8")).version, "2.0.0");
+
+  // The app removes the record and the staging directory, and the update
+  // then installs without the manual fallback.
+  const classified = await classifyInstallTransaction({
+    profile: directory,
+    installedBundle: installed,
+  });
+  assert.equal(classified.state, "stale");
+  const settled = await settleInstallTransaction({
+    profile: directory,
+    installedBundle: installed,
+  });
+  assert.equal(settled.state, "stale");
+  assert.equal(settled.stagingRemoved, true);
   await assert.rejects(readFile(receipt, "utf8"), { code: "ENOENT" });
+  await assert.rejects(lstat(staleStaging), { code: "ENOENT" });
+
+  // The end to end path: a profile with a stale record prepares the update,
+  // the record is discarded when the helper refuses it, and the update
+  // installs without the manual fallback.
+  await writeFile(
+    receipt,
+    JSON.stringify({
+      installedPath: installed,
+      stagingPath: staleStaging,
+      version: "2.0.0",
+      previous: { device: 0, inode: 0 },
+      candidate: { device: 1, inode: 1 },
+    }),
+    { mode: 0o600 },
+  );
+  await prepareReleaseUpdate(() => handoff("quit"), {
+    profile: directory,
+    installedBundle: installed,
+  });
+  await waitFor(async () => (await appVersion(installed)) === "2.0.0");
+  // The retry replaced the stale record with the record of the install that
+  // did finish.
+  assert.equal(JSON.parse(await readFile(receipt, "utf8")).version, "2.0.0");
+  await run(helper, ["complete", storage, installed, "2.0.0"]);
+  await assert.rejects(readFile(receipt, "utf8"), { code: "ENOENT" });
+  assert.deepEqual(await staged(), []);
+
+  // A record whose candidate is the installed app is a finished installation.
+  // The native helper completes it by discarding the staged backup.
+  const finishedStaging = path.join(applications, ".cod-update-finished");
+  await mkdir(finishedStaging, { recursive: true, mode: 0o700 });
+  await createBundle(path.join(finishedStaging, "Cod.app"), source, "1.0.0");
+  await writeFile(
+    receipt,
+    JSON.stringify({
+      installedPath: installed,
+      stagingPath: finishedStaging,
+      version: "2.0.0",
+      previous: await fileIdentity(path.join(finishedStaging, "Cod.app")),
+      candidate: await fileIdentity(installed),
+    }),
+    { mode: 0o600 },
+  );
+  const finished = await classifyInstallTransaction({
+    profile: directory,
+    installedBundle: installed,
+  });
+  assert.equal(finished.state, "installed");
+  await run(helper, ["complete", storage, installed, "2.0.0"]);
+  await assert.rejects(readFile(receipt, "utf8"), { code: "ENOENT" });
+  await assert.rejects(lstat(finishedStaging), { code: "ENOENT" });
+
   console.log(
-    "PASS native update stage, cancel, permission denial, exchange, rollback and health acknowledgment",
+    "PASS native update stage, cancel, permission denial, exchange, rollback, stale record, finished record and health acknowledgment",
   );
 } finally {
   await rm(directory, { recursive: true, force: true });
