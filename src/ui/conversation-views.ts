@@ -1442,11 +1442,23 @@ export function createConversationViews({
     );
   }
   function messengerOutputTurns(conversation: ConversationState): Set<string> {
-    return new Set(
+    const turns = new Set(
       (conversation.turns ?? [])
         .filter(({ messengerOutput }) => messengerOutput)
         .map(({ id }) => id),
     );
+    // Claude can accept a follow-up as a separate native response after the
+    // earlier turn ends. Its posted final has the turn identity even when that
+    // response started without the Messenger output marker.
+    if (conversation.provider === "claude")
+      for (const {
+        final,
+        nativeId,
+        turnId,
+      } of conversation.messengerMessages ?? [])
+        if (final && nativeId === conversation.nativeId && turnId)
+          turns.add(turnId);
+    return turns;
   }
   function visibleMessagesFor(conversation: ConversationState) {
     const explicit = messengerOutputTurns(conversation);
