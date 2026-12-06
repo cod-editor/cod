@@ -15,6 +15,7 @@ import {
   type ReleaseUpdateNotice,
 } from "./release-update";
 import { ReleaseInstaller } from "./release-install";
+import { chromiumReleaseDownload } from "./release-download";
 import {
   completeReleaseStartup,
   prepareReleaseUpdate,
@@ -295,6 +296,7 @@ function startReleaseChecks(): void {
   const installer = new ReleaseInstaller(
     profile,
     macReleaseDesktop((file) => shell.openPath(file)),
+    chromiumReleaseDownload(),
   );
   releaseInstaller = installer;
   releaseStop = stop;
