@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, mkdir, readFile, rename } from "node:fs/promises";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -15,6 +15,7 @@ const defaultProfile = path.join(
   "Library/Application Support/Cod",
 );
 const targetRevision = "7a468b0be9d8be414011e9ccbdc77e937b4d01ac";
+const candidateRevision = "b1e32b6b2266c5836ad933ffa6820d708a18cf24";
 const draft = "Keep the invented draft through this update";
 
 async function bundleIdentity() {
@@ -49,11 +50,34 @@ test("A genuine installed Mac update quits the old process and restores the draf
   expect(process.env.RUNNER_ENVIRONMENT).toBe("github-hosted");
   const slot = process.env.COD797_UPDATE_SCRATCH;
   const route = process.env.COD797_UPDATE_ROUTE;
-  if (!slot || (route !== "automatic" && route !== "manual"))
+  if (
+    !slot ||
+    (route !== "automatic" && route !== "manual" && route !== "stale")
+  )
     throw new Error("Missing disposable Mac audit settings");
   await expect(access(defaultProfile)).rejects.toMatchObject({
     code: "ENOENT",
   });
+  const receipt = path.join(
+    defaultProfile,
+    "chromium/release-updates/install-transaction.json",
+  );
+  const staleStaging = "/Applications/.cod-update-invented-stale-797";
+  if (route === "stale") {
+    await mkdir(path.dirname(receipt), { recursive: true, mode: 0o700 });
+    await access(staleStaging);
+    await writeFile(
+      receipt,
+      JSON.stringify({
+        installedPath: installed,
+        stagingPath: staleStaging,
+        version: "0.1.12",
+        previous: { device: 0, inode: 0 },
+        candidate: { device: 1, inode: 1 },
+      }),
+      { mode: 0o600 },
+    );
+  }
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
@@ -80,8 +104,11 @@ test("A genuine installed Mac update quits the old process and restores the draf
     electron.launch({ executablePath: executable, env, chromiumSandbox: true });
   const initial = await bundleIdentity();
   expect(initial).toMatchObject({
-    version: "0.1.9",
-    revision: "b86a81154b7fcaf3ed8752c34c294969576d2a70",
+    version: route === "stale" ? "0.0.0" : "0.1.9",
+    revision:
+      route === "stale"
+        ? candidateRevision
+        : "b86a81154b7fcaf3ed8752c34c294969576d2a70",
     dirty: false,
   });
   const events: Array<Record<string, unknown>> = [
@@ -99,7 +126,28 @@ test("A genuine installed Mac update quits the old process and restores the draf
         packaged: app.isPackaged,
         executable: process.execPath,
       })),
-    ).toEqual({ version: "0.1.9", packaged: true, executable });
+    ).toEqual({ version: initial.version, packaged: true, executable });
+    if (route === "stale") {
+      await expect
+        .poll(() =>
+          access(receipt).then(
+            () => true,
+            () => false,
+          ),
+        )
+        .toBe(false);
+      await expect
+        .poll(() =>
+          access(staleStaging).then(
+            () => true,
+            () => false,
+          ),
+        )
+        .toBe(false);
+      events.push({
+        phase: "stale receipt and private staging removed before trying update",
+      });
+    }
     const folder = path.join(slot, "invented-workspace");
     await mkdir(folder, { recursive: true });
     const { id: workspace } = await cli<{ id: string }>(
@@ -107,9 +155,9 @@ test("A genuine installed Mac update quits the old process and restores the draf
       "create",
       "--name",
       "Invented update workspace",
-      "--folders",
-      JSON.stringify([folder]),
     );
+    await cli("workspace", "add-folder", "--id", workspace, "--path", folder);
+    await cli("workspace", "focus", "--id", workspace);
     const { paneId } = await cli<{ paneId: string }>(
       "conversation",
       "draft",
@@ -127,11 +175,70 @@ test("A genuine installed Mac update quits the old process and restores the draf
     await expect.poll(readDraft).toBe(draft);
     events.push({ phase: "draft persisted", workspace: true, pane: true });
     const label =
-      route === "automatic"
+      route !== "manual"
         ? "Install and restart Cod 0.1.12"
         : "Update to 0.1.12";
     const update = page.getByRole("button", { name: label, exact: true });
-    await expect(update).toBeVisible({ timeout: 35_000 });
+    try {
+      await expect(update).toBeVisible({ timeout: 35_000 });
+    } catch (error) {
+      const button = page.locator(".release-update");
+      const updateState = await button
+        .evaluate((element) => ({
+          hidden: (element as HTMLElement).hidden,
+          label: element.getAttribute("aria-label"),
+          title: element.getAttribute("title"),
+        }))
+        .catch(() => undefined);
+      const runtime = await app
+        .evaluate(
+          async ({ app, net }, expectedProfile) => {
+            const fs = process.getBuiltinModule(
+              "node:fs",
+            ) as typeof import("node:fs");
+            let feed;
+            try {
+              const response = await net.fetch(
+                "https://api.github.com/repos/cod-editor/cod/releases?per_page=30",
+                {
+                  signal: AbortSignal.timeout(8_000),
+                },
+              );
+              const releases = response.ok
+                ? JSON.parse(await response.text())
+                : [];
+              feed = {
+                status: response.status,
+                available: releases.some(
+                  ({ tag_name }: { tag_name: string }) =>
+                    tag_name === "v0.1.12",
+                ),
+                remaining: response.headers.get("x-ratelimit-remaining"),
+              };
+            } catch (error) {
+              feed = {
+                failure: error instanceof Error ? error.name : String(error),
+              };
+            }
+            return {
+              defaultProfile: app.getPath("userData") === expectedProfile,
+              customProfile: !!process.env.COD_DATA_DIR,
+              hasPackagedHelper: fs.existsSync(
+                "/Applications/Cod.app/Contents/MacOS/cod-update-helper",
+              ),
+              feed,
+            };
+          },
+          path.join(defaultProfile, "chromium"),
+        )
+        .catch(() => undefined);
+      events.push({
+        phase: "expected update control absent",
+        updateState,
+        runtime,
+      });
+      throw error;
+    }
     if (route === "manual") {
       await app.evaluate(({ dialog }) => {
         const show = dialog.showMessageBox.bind(dialog);
@@ -202,12 +309,10 @@ test("A genuine installed Mac update quits the old process and restores the draf
       revision: targetRevision,
       dirty: false,
     });
-    await expect.poll(readDraft, { timeout: 35_000 }).toBe(draft);
-    if (route === "automatic") {
-      const receipt = path.join(
-        defaultProfile,
-        "chromium/release-updates/install-transaction.json",
-      );
+    await expect
+      .poll(() => readDraft().catch(() => undefined), { timeout: 35_000 })
+      .toBe(draft);
+    if (route !== "manual") {
       await expect
         .poll(
           () =>
@@ -226,10 +331,10 @@ test("A genuine installed Mac update quits the old process and restores the draf
       pane: true,
     });
   } finally {
-    await info.attach("installed-mac-update-phases", {
-      body: JSON.stringify(events, null, 2),
-      contentType: "application/json",
-    });
+    const receiptFile = info.outputPath("installed-mac-update-phases.json");
+    await mkdir(path.dirname(receiptFile), { recursive: true });
+    await writeFile(receiptFile, JSON.stringify(events, null, 2));
+    console.log(JSON.stringify({ audit797: events }));
     if (reopened) await reopened.close().catch(() => {});
     if (alive(originalPid)) await app.close().catch(() => {});
   }
