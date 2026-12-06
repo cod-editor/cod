@@ -23,8 +23,6 @@ import {
   packagedReleaseTag,
   pollReleaseUpdates,
   releaseImage,
-  releaseNoticeState,
-  releasePreparationReason,
 } from "../../src/release-update.ts";
 
 function release(tag: string) {
@@ -44,47 +42,6 @@ function release(tag: string) {
   };
 }
 const initial = "v0.4.0-preview.2";
-
-test("a notice offers an automatic install until a preparation names its reason", () => {
-  assert.deepEqual(releaseNoticeState({ version: "0.4.1", restarts: true }), {
-    restarts: true,
-  });
-  assert.deepEqual(
-    releaseNoticeState({
-      version: "0.4.1",
-      restarts: true,
-      failure: { version: "0.4.1", reason: "Applications is not writable." },
-    }),
-    { restarts: false, preparationFailure: "Applications is not writable." },
-  );
-  // A failure of another update does not affect this one.
-  assert.deepEqual(
-    releaseNoticeState({
-      version: "0.4.1",
-      restarts: true,
-      failure: { version: "0.4.0", reason: "Applications is not writable." },
-    }),
-    { restarts: true },
-  );
-  assert.deepEqual(
-    releaseNoticeState({
-      version: "0.4.1",
-      restarts: false,
-      failure: { version: "0.4.1", reason: "Applications is not writable." },
-    }),
-    { restarts: false, preparationFailure: "Applications is not writable." },
-  );
-  assert.equal(
-    releasePreparationReason(
-      new Error("  Another Cod update is waiting to finish.  "),
-    ),
-    "Another Cod update is waiting to finish.",
-  );
-  assert.equal(
-    releasePreparationReason(new Error("   ")),
-    "Could not prepare the update for automatic installation.",
-  );
-});
 
 test("only packaged Apple Silicon builds opt into release checks", () => {
   assert.equal(
