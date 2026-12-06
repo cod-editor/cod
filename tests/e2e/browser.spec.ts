@@ -5508,7 +5508,7 @@ test("Address suggestions discard dismissed and superseded replies and wait for 
   await expect(address).toBeFocused();
 });
 
-test("Google autocomplete supplements local rows and cancels on edits or dismissal", async ({}, info) => {
+test("Google autocomplete supplements local suggestions and cancels on edits, dismissal and quit", async ({}, info) => {
   const workspace = await shell.create("Search suggestions fixture");
   const record = await open(workspace, "/suggestions-start");
   await remote("/suggestions-start", "document.title");
@@ -5533,6 +5533,8 @@ test("Google autocomplete supplements local rows and cancels on edits or dismiss
   const requestsSeen: Array<{ query: string; credentialed: boolean }> = [];
   const disconnected: string[] = [];
   const held = new Map<string, () => void>();
+  const quitQuery = "grow sage";
+  const quitReceipt = path.join(shell.temporary, "autocomplete-quit");
   const literal = "http://example.test/path";
   const fixture = createServer((request, response) => {
     const query = new URL(request.url!, "http://fixture").searchParams.get(
@@ -5559,24 +5561,71 @@ test("Google autocomplete supplements local rows and cancels on edits or dismiss
     throw new Error("Autocomplete fixture could not open a loopback socket");
   try {
     await shell.app!.evaluate(
-      ({ session }, { completionOrigin, pageOrigin }) => {
-        const request = globalThis.fetch;
-        const cancellations: Array<[string, string]> = [];
-        Object.assign(globalThis, { autocompleteCancellations: cancellations });
+      async (
+        { net, session },
+        { completionOrigin, pageOrigin, quitQuery, quitReceipt },
+      ) => {
+        const isCompletion = (url: URL) =>
+          url.origin === "https://www.google.com" &&
+          url.pathname === "/complete/search";
+        const probe = { nodeFetches: 0, nodeLookups: 0 };
+        const nodeFetch = globalThis.fetch;
         globalThis.fetch = (target, options) => {
-          const url = new URL(String(target));
           if (
-            url.origin === "https://www.google.com" &&
-            url.pathname === "/complete/search"
+            isCompletion(
+              new URL(target instanceof Request ? target.url : String(target)),
+            )
           ) {
+            probe.nodeFetches++;
+            return Promise.reject(
+              new Error("Node must not fetch autocomplete"),
+            );
+          }
+          return nodeFetch(target, options);
+        };
+        const dns = process.getBuiltinModule(
+          "node:dns",
+        ) as typeof import("node:dns");
+        const lookup = dns.lookup;
+        dns.lookup = ((...args: Parameters<typeof dns.lookup>) => {
+          if (args[0] === "localhost") probe.nodeLookups++;
+          return lookup(...args);
+        }) as typeof dns.lookup;
+        const fs = process.getBuiltinModule(
+          "node:fs",
+        ) as typeof import("node:fs");
+        const request = net.fetch.bind(net);
+        const cancellations: Array<[string, string]> = [];
+        Object.assign(globalThis, {
+          autocompleteCancellations: cancellations,
+          autocompleteProbe: probe,
+        });
+        // Put a cookie in the actual Chromium request session to exercise
+        // credentials: omit, rather than only checking an empty cookie jar.
+        await session.defaultSession.cookies.set({
+          url: completionOrigin,
+          name: "invented_autocomplete_cookie",
+          value: "fixture",
+        });
+        net.fetch = (target, options) => {
+          const url = new URL(
+            target instanceof Request ? target.url : String(target),
+          );
+          if (isCompletion(url)) {
+            const query = url.searchParams.get("q")!;
             const signal = options?.signal;
             signal?.addEventListener(
               "abort",
               () => {
-                cancellations.push([
-                  url.searchParams.get("q")!,
-                  signal.reason.name,
-                ]);
+                cancellations.push([query, signal.reason.name]);
+                if (query === quitQuery)
+                  fs.writeFileSync(
+                    quitReceipt,
+                    JSON.stringify({
+                      ...probe,
+                      reason: signal.reason.name,
+                    }),
+                  );
               },
               { once: true },
             );
@@ -5598,8 +5647,10 @@ test("Google autocomplete supplements local rows and cancels on edits or dismiss
           );
       },
       {
-        completionOrigin: `http://127.0.0.1:${fixtureAddress.port}`,
+        completionOrigin: `http://localhost:${fixtureAddress.port}`,
         pageOrigin: origin,
+        quitQuery,
+        quitReceipt,
       },
     );
 
@@ -5621,8 +5672,16 @@ test("Google autocomplete supplements local rows and cancels on edits or dismiss
       path: info.outputPath("suggestions-local.png"),
     });
     await expect
-      .poll(() => requestsSeen)
-      .toEqual([{ query: "grow basil", credentialed: false }]);
+      .poll(async () => ({
+        requestsSeen,
+        probe: await shell.app!.evaluate(() =>
+          Reflect.get(globalThis, "autocompleteProbe"),
+        ),
+      }))
+      .toEqual({
+        requestsSeen: [{ query: "grow basil", credentialed: false }],
+        probe: { nodeFetches: 0, nodeLookups: 0 },
+      });
     held.get("grow basil")!();
     await expect(search).toBeVisible();
     await expect(guide).toHaveAttribute("aria-selected", "true");
@@ -5681,6 +5740,20 @@ test("Google autocomplete supplements local rows and cancels on edits or dismiss
     await address.fill("find garden");
     await shell.page.waitForTimeout(380);
     expect(requestsSeen).toHaveLength(4);
+
+    await shell.cli("browser", "settings", "--search-engine", "google");
+    await address.fill(quitQuery);
+    await expect.poll(() => held.has(quitQuery)).toBe(true);
+    expect(disconnected).not.toContain(quitQuery);
+    const started = Date.now();
+    await shell.quitWithChoice("Stop");
+    expect(Date.now() - started).toBeLessThan(5_000);
+    await expect.poll(() => disconnected).toContain(quitQuery);
+    expect(JSON.parse(await readFile(quitReceipt, "utf8"))).toEqual({
+      nodeFetches: 0,
+      nodeLookups: 0,
+      reason: "AbortError",
+    });
   } finally {
     fixture.closeAllConnections();
     await new Promise<void>((resolve) => fixture.close(() => resolve()));
