@@ -38,7 +38,13 @@ export function messengerStop(sessionId, turnId, active, installed = false) {
   );
 }
 
-export async function messengerCall(threadId, callId, args, environment) {
+export async function messengerCall(
+  threadId,
+  callId,
+  args,
+  environment,
+  signal,
+) {
   const values = new Map(
     process.argv.flatMap((argument, index) => {
       if (argument !== "-c") return [];
@@ -100,6 +106,20 @@ export async function messengerCall(threadId, callId, args, environment) {
       !description.includes("A message with a question must omit final")
     )
       throw new Error("Unexpected messenger guidance");
+    signal?.addEventListener(
+      "abort",
+      () => {
+        child.stdin.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method: "notifications/cancelled",
+            params: { requestId: 3, reason: "Invented native tool deadline" },
+          }) + "\n",
+        );
+        child.stdin.end();
+      },
+      { once: true },
+    );
     const response = await send(3, "tools/call", {
       name: "send_message",
       arguments: args,

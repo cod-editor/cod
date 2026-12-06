@@ -5,6 +5,7 @@ import {
 } from "../codex-questions";
 import { createAsyncQuestions } from "./async-questions";
 import {
+  detachedMessengerQuestionEnded,
   messengerAnswerPrompt,
   messengerServerName,
   messengerToolName,
@@ -2038,6 +2039,8 @@ export function createConversationViews({
                 ) &&
                 !conversation.queuedMessages?.length,
               questionUnavailable,
+              !message.detachedOwnerUnavailable &&
+                detachedMessengerQuestionEnded(conversation, message),
             ),
           );
         }

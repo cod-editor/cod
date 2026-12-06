@@ -51,6 +51,7 @@ import { defaultSocketPath } from "../paths";
 import { MessengerBroker } from "./messenger-broker";
 import {
   codexMessengerArguments,
+  detachedMessengerQuestionEnded,
   messengerAnswerPrompt,
   messengerMcpArgument,
   messengerServerName,
@@ -581,8 +582,19 @@ export class ConversationApplicationService {
       turn.finishedAt = new Date(at).toISOString();
       turn.outcome = outcome;
       if (outcome !== "completed") delete turn.messengerCompletion;
+      this.settleEndedDetachedAnswers(conversation);
     }
   }
+  private settleEndedDetachedAnswers(conversation: ConversationState): void {
+    for (const message of conversation.messengerMessages ?? [])
+      if (
+        message.answer?.delivery === "sending" &&
+        !message.detachedOwnerUnavailable &&
+        detachedMessengerQuestionEnded(conversation, message)
+      )
+        message.answer.delivery = "uncertain";
+  }
+
   private currentTurn(conversation: ConversationState): string | undefined {
     return this.activeTurns.has(conversation.id)
       ? this.turnClocks.get(conversation.id)?.id
@@ -3052,19 +3064,23 @@ export class ConversationApplicationService {
     )
       throw new Error("The originating detached agent is unavailable");
     if (message?.detachedOwnerGeneration && !message.detachedOwnerUnavailable) {
-      const adapter = this.controllers.get(conversation.id);
-      if (
-        !(adapter instanceof DetachedProviderAdapter) ||
-        adapter.cursor.generation !== message.detachedOwnerGeneration ||
-        adapter.nativeId !== message.nativeId ||
-        !adapter.activeTurnIdentity()
-      )
+      if (message.nativeId !== conversation.nativeId)
         throw new Error("The originating detached agent is unavailable");
       const saved = await this.messenger.ledger.answer(
         conversation.id,
         id,
         request.answer,
       );
+      const adapter = this.controllers.get(conversation.id);
+      if (
+        detachedMessengerQuestionEnded(conversation, message) ||
+        this.currentTurn(conversation) !== message.turnId ||
+        !(adapter instanceof DetachedProviderAdapter) ||
+        adapter.cursor.generation !== message.detachedOwnerGeneration ||
+        adapter.nativeId !== message.nativeId ||
+        !adapter.activeTurnIdentity()
+      )
+        return saved;
       if (
         saved.answer?.delivery !== "recorded" ||
         !(await this.messenger.ledger.delivery(
@@ -3956,6 +3972,7 @@ export class ConversationApplicationService {
               details.server === messengerServerName &&
               details.tool === messengerToolName;
             const callId = codex ? details.id : details.toolCallId;
+            if (codex) this.settleEndedDetachedAnswers(conversation);
             if (details.status === "completed" && typeof callId === "string")
               void this.messenger
                 .acknowledge(

@@ -1266,10 +1266,23 @@ function receive(message, external = false) {
       }
       notify("item/started", { threadId: nativeId, turnId, item: tool });
       record("detached-question-fixture-offered");
-      const reply = await messengerCall(nativeId, callId, {
-        text: "Invented question from the retained owner",
-        question: { kind: "text", prompt: "What should the fixture keep?" },
-      });
+      const timeout = new AbortController();
+      let checking;
+      const checkDeadline = () => {
+        if (configuration().expireDetachedQuestion) timeout.abort();
+        else checking = setTimeout(checkDeadline, 20);
+      };
+      checking = setTimeout(checkDeadline, 20);
+      const reply = await messengerCall(
+        nativeId,
+        callId,
+        {
+          text: "Invented question from the retained owner",
+          question: { kind: "text", prompt: "What should the fixture keep?" },
+        },
+        undefined,
+        timeout.signal,
+      ).finally(() => clearTimeout(checking));
       record("detached-question-fixture-answer", {
         answer: reply.structuredContent.answer,
         messageId: reply.structuredContent.messageId,
@@ -1278,8 +1291,11 @@ function receive(message, external = false) {
       while (
         configuration().holdDetachedQuestionConfirmation &&
         active?.turnId === turnId
-      )
+      ) {
+        if (configuration().expireDetachedQuestion)
+          throw new Error("Invented deadline before confirmation");
         await new Promise((resolve) => later(resolve, 20));
+      }
       notify("item/completed", {
         threadId: nativeId,
         turnId,
@@ -1294,7 +1310,24 @@ function receive(message, external = false) {
     };
     const fail = (error) => {
       record("detached-question-fixture-failed", { message: error.message });
-      if (active?.turnId === turnId) complete();
+      if (active?.turnId !== turnId) return;
+      if (configuration().expireDetachedQuestion)
+        notify("item/completed", {
+          threadId: nativeId,
+          turnId,
+          item: {
+            ...tool,
+            status: "failed",
+            error: { message: "Invented native tool deadline" },
+          },
+        });
+      const finish = () => {
+        if (active?.turnId !== turnId) return;
+        if (configuration().holdDetachedQuestionAfterDeadline)
+          later(finish, 20);
+        else complete();
+      };
+      finish();
     };
     void ask().catch(fail);
     return;

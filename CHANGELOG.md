@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Claude asks questions through Cod’s chat controls in managed sessions. ([#794](https://github.com/cod-editor/cod/issues/794))
+- Review explains how to comment on a diagram when selected Markdown includes one. ([#795](https://github.com/cod-editor/cod/issues/795))
+- Cod saves answers to detached Codex questions after the original request ends and shows when delivery could not be confirmed. ([#798](https://github.com/cod-editor/cod/issues/798))
 - Claude chats show the published reply once when the same turn also contains native response text. ([#792](https://github.com/cod-editor/cod/issues/792))
 - The chat composer clears and stays ready for the next draft when a sent message appears, even while Claude Code is confirming receipt. ([#782](https://github.com/cod-editor/cod/issues/782))
 - Cod checks interrupted queued Codex messages against native history. A confirmed delivery keeps one message in the chat. Retry is available once Cod confirms the message was unsent. ([#783](https://github.com/cod-editor/cod/issues/783))

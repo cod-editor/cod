@@ -1028,6 +1028,173 @@ test("Managed detached Messenger question keeps the original card and answer acr
   }
 });
 
+for (const phase of [
+  "after the turn ends",
+  "during a tool timeout",
+  "when native confirmation is lost",
+]) {
+  test(`A detached Messenger answer is retained ${phase}`, async ({}, info) => {
+    const loseConfirmation = phase === "when native confirmation is lost";
+    await shell.startManagedCodex({
+      offerDetachedQuestion: true,
+      holdDetachedQuestionConfirmation: loseConfirmation,
+    });
+    try {
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Invented question deadline");
+      const chat = await shell.newChat(workspace, "codex");
+      const pane = () => shell.pane(chat.paneId);
+      const card = () =>
+        transcript(chat).getByRole("form", {
+          name: "What should the fixture keep?",
+        });
+      const draft = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      const saved = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        );
+      const events = async (name: string) =>
+        (await shell.records()).filter(({ event }) => event === name);
+      await shell.send(chat.id, "[detached-question-fixture]");
+      await expect(card()).toBeVisible();
+      await expect.poll(() => saved()?.messengerMessages?.length).toBe(1);
+      const original = saved()!.messengerMessages![0];
+      expect(original.detachedOwnerGeneration).toBeTruthy();
+      const draftText = "Invented independent draft";
+      await draft().fill(draftText);
+      const expiredWhileRunning = phase !== "after the turn ends";
+      const answerText = "Keep the invented answer";
+      const submit = async () => {
+        await card()
+          .getByRole("textbox", { name: "Your answer" })
+          .fill(answerText);
+        await card().getByRole("button", { name: "Send answer" }).click();
+      };
+      if (loseConfirmation) {
+        await submit();
+        await expect
+          .poll(() => events("detached-question-fixture-answer"))
+          .toHaveLength(1);
+        await expect(card()).toContainText("Sending answer…");
+      }
+      await shell.configureManagedCodex({
+        offerDetachedQuestion: true,
+        expireDetachedQuestion: true,
+        holdDetachedQuestionConfirmation: loseConfirmation,
+        holdDetachedQuestionAfterDeadline: expiredWhileRunning,
+      });
+      await expect
+        .poll(() => events("detached-question-fixture-failed"))
+        .toMatchObject([
+          {
+            message: loseConfirmation
+              ? "Invented deadline before confirmation"
+              : "Messenger subprocess exited",
+          },
+        ]);
+      await expect
+        .poll(() =>
+          saved()?.tools.some(
+            ({ turnId, details, phase }) =>
+              turnId === original.turnId &&
+              phase === "completed" &&
+              (details as { id?: string; status?: string }).id ===
+                original.callId &&
+              (details as { status?: string }).status === "failed",
+          ),
+        )
+        .toBe(true);
+      if (expiredWhileRunning)
+        await expect.poll(() => status(chat.id)).toBe("working");
+      else await expect.poll(() => status(chat.id)).toBe("ready");
+      if (!loseConfirmation) await submit();
+      const hint = loseConfirmation
+        ? "Answer delivery unconfirmed."
+        : "Answer saved. The original request ended.";
+      await expect
+        .poll(
+          async () => {
+            const message = saved()?.messengerMessages?.[0];
+            return {
+              id: message?.id,
+              value: message?.answer?.value,
+              delivery: message?.answer?.delivery,
+              visible: await card().innerText(),
+            };
+          },
+          { timeout: 5000 },
+        )
+        .toMatchObject({
+          id: original.id,
+          value: { kind: "text", text: answerText },
+          delivery: loseConfirmation ? "uncertain" : "recorded",
+          visible: expect.stringContaining(answerText),
+        });
+      await expect(card()).toContainText(hint);
+      await expect(
+        card().getByRole("button", { name: "Send saved answer" }),
+      ).toHaveCount(0);
+      expect(await events("detached-question-fixture-answer")).toHaveLength(
+        loseConfirmation ? 1 : 0,
+      );
+      expect(await shell.prompts()).toHaveLength(1);
+      await expect(draft()).toHaveValue(draftText);
+      if (expiredWhileRunning) await shell.quitWithChoice("Leave Running");
+      else await shell.stop();
+      if (loseConfirmation) {
+        // Reproduce the status an earlier build left after the native failure.
+        using database = openWorkspaceState(shell.data);
+        const update = database.prepare(
+          "UPDATE records SET body = json_set(body, '$.messengerMessages[0].answer.delivery', 'sending') WHERE kind = 'conversation' AND id = ?",
+        );
+        expect(Number(update.run(chat.id).changes)).toBe(1);
+        expect(saved()?.messengerMessages?.[0]?.answer?.delivery).toBe(
+          "sending",
+        );
+      }
+      await shell.start();
+      await expect(card()).toContainText(hint);
+      if (loseConfirmation)
+        await expect
+          .poll(() => saved()?.messengerMessages?.[0]?.answer?.delivery)
+          .toBe("uncertain");
+      await expect(card()).toContainText(answerText);
+      await expect(card()).toHaveCount(1);
+      await expect(draft()).toHaveValue(draftText);
+      await shell.page.screenshot({
+        path: info.outputPath("question-recovery.png"),
+      });
+      await shell.configureManagedCodex({ offerDetachedQuestion: true });
+      await expect.poll(() => status(chat.id)).toBe("ready");
+      await expect
+        .poll(
+          () =>
+            saved()?.turns?.find(({ id }) => id === original.turnId)
+              ?.finishedAt,
+        )
+        .toBeTruthy();
+      await expect(
+        pane().getByRole("button", { name: "Stop", exact: true }),
+      ).toHaveCount(0);
+      expect(await shell.prompts()).toHaveLength(1);
+      await draft().press("Enter");
+      await expect.poll(() => shell.prompts()).toHaveLength(2);
+      expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+      expect(await events("detached-question-fixture-answer")).toHaveLength(
+        loseConfirmation ? 1 : 0,
+      );
+    } finally {
+      await new LocalProviderOwner(shell.data).stop();
+    }
+  });
+}
+
 for (const mode of ["unanswered", "uncertain", "delivered"] as const) {
   test(`Detached unseen question journal after owner replacement (${mode})`, async ({}, info) => {
     await shell.startManagedCodex();

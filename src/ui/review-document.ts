@@ -5,6 +5,12 @@ import { menu } from "./controls";
 import { createReviewSource, reviewTextPoint } from "./review-source";
 
 const draftHighlight = "cod-review-draft";
+const noSelection = { message: "Select a text fragment first" };
+const diagramSelection = {
+  message: "Select diagram source in Source mode to comment on its code.",
+};
+type CapturedSelection =
+  { range: CommentRange; message?: never } | { range?: never; message: string };
 
 function renderedRanges(
   rendered: HTMLElement,
@@ -174,6 +180,7 @@ export function reviewDocument(
   }
 
   let selected = initial;
+  let diagramWasSelected = false;
   let renderedOnce = false;
   function remember(fragment: TextFragment) {
     const range = documentFragment(source, fragment);
@@ -181,7 +188,7 @@ export function reviewDocument(
     changed(selected);
     return selected;
   }
-  function capture(): CommentRange | undefined {
+  function capture(): CapturedSelection {
     if (!preview) {
       const range =
         sourceView.readSelection() ?? selected ?? sourceView.firstRange();
@@ -189,12 +196,19 @@ export function reviewDocument(
         selected = range;
         changed(range);
       }
-      return range;
+      return range ? { range } : noSelection;
     }
     const selection = window.getSelection();
-    if (!selection?.rangeCount || selection.isCollapsed) return selected;
-    const range = selection.getRangeAt(0);
-    if (!rendered.contains(range.commonAncestorContainer)) return selected;
+    const range =
+      selection?.rangeCount && !selection.isCollapsed
+        ? selection.getRangeAt(0)
+        : undefined;
+    if (!range || !rendered.contains(range.commonAncestorContainer)) {
+      // Opening Review actions can move focus out of the preview and clear the
+      // browser selection. Keep the rejection just as we keep a valid anchor.
+      if (diagramWasSelected) return diagramSelection;
+      return selected ? { range: selected } : noSelection;
+    }
     const blockFor = (node: Node) =>
       (node instanceof Element
         ? node
@@ -217,7 +231,8 @@ export function reviewDocument(
     };
     const start = endpoint(range.startContainer, range.startOffset, false);
     const end = endpoint(range.endContainer, range.endOffset, true);
-    if (!start || !end) return undefined;
+    diagramWasSelected = false;
+    if (!start || !end) return noSelection;
     const first = start.block,
       last = end.block;
     if (
@@ -225,8 +240,8 @@ export function reviewDocument(
       last.querySelector("[data-diagram]") ||
       range.cloneContents().querySelector("[data-diagram]")
     ) {
-      report("Select diagram source in Source mode to comment on its code.");
-      return undefined;
+      diagramWasSelected = true;
+      return diagramSelection;
     }
     const offset = (block: HTMLElement, node: Node, count: number) => {
       const prefix = document.createRange();
@@ -234,26 +249,35 @@ export function reviewDocument(
       prefix.setEnd(node, count);
       return Number(block.dataset.textStart) + prefix.toString().length;
     };
-    return remember({
-      view: "markdown",
-      start: offset(first, start.node, start.count),
-      end: offset(last, end.node, end.count),
-    });
+    return {
+      range: remember({
+        view: "markdown",
+        start: offset(first, start.node, start.count),
+        end: offset(last, end.node, end.count),
+      }),
+    };
+  }
+  function captureInteraction(clearCollapsed = false) {
+    if (clearCollapsed && preview && window.getSelection()?.isCollapsed)
+      diagramWasSelected = false;
+    const selection = capture();
+    if (selection === diagramSelection) report(diagramSelection.message);
+    return selection.range;
   }
   for (const target of [sourceView.editor, rendered]) {
     const fromAnnotation = (event: Event) =>
       event.target instanceof Element &&
       !!event.target.closest("[data-review-annotation]");
     target.addEventListener("keyup", (event) => {
-      if (!fromAnnotation(event)) capture();
+      if (!fromAnnotation(event)) captureInteraction(true);
     });
     target.addEventListener("mouseup", (event) => {
-      if (!fromAnnotation(event)) capture();
+      if (!fromAnnotation(event)) captureInteraction(true);
     });
     target.addEventListener("contextmenu", (event) => {
       if (fromAnnotation(event)) return;
       event.preventDefault();
-      const range = capture();
+      const range = captureInteraction();
       if (range)
         menu({ x: event.clientX, y: event.clientY }, [
           {
@@ -359,8 +383,9 @@ export function reviewDocument(
       positionAnnotations();
     },
     toggle() {
-      capture();
+      captureInteraction();
       preview = !preview;
+      if (!preview) diagramWasSelected = false;
       show();
       positionAnnotations();
       updateDraftMark();

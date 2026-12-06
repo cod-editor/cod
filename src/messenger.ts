@@ -48,6 +48,35 @@ export interface MessengerMessage {
   };
 }
 
+export function detachedMessengerQuestionEnded(
+  conversation: ConversationState,
+  message: MessengerMessage,
+): boolean {
+  if (
+    !message.detachedOwnerGeneration ||
+    !message.turnId ||
+    message.nativeId !== conversation.nativeId
+  )
+    return false;
+  if (
+    conversation.turns?.some(
+      (turn) => turn.id === message.turnId && turn.finishedAt,
+    )
+  )
+    return true;
+  return conversation.tools.some((tool) => {
+    if (tool.turnId !== message.turnId || tool.phase !== "completed")
+      return false;
+    const item = tool.details as Record<string, unknown> | undefined;
+    return (
+      item?.id === message.callId &&
+      item.type === "mcpToolCall" &&
+      item.server === messengerServerName &&
+      item.tool === messengerToolName
+    );
+  });
+}
+
 export function messengerAnswerPrompt(
   id: string,
   question: MessengerQuestion,
