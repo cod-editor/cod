@@ -250,6 +250,146 @@ test("Integration setup can be deferred, reopened and installed only after previ
   }
 });
 
+test("Regular Claude integration keeps unrelated settings out of the preview", async ({}, info) => {
+  const app = new ChatApp();
+  await app.prepare();
+  try {
+    const profile = path.join(await realpath(app.temporary), "claude-profile");
+    const file = path.join(profile, "settings.json");
+    await mkdir(profile);
+    const personalHook = {
+      hooks: [{ type: "command", command: "invented-personal-hook" }],
+    };
+    const settings = {
+      env: { EXAMPLE_SETTING: "invented-private-value" },
+      hooks: { Stop: [personalHook] },
+    };
+    const original = JSON.stringify(settings);
+    await writeFile(file, original);
+    app.environment.CLAUDE_CONFIG_DIR = profile;
+    await app.start();
+    await app.command("Install agent integration...");
+    const dialog = app.page.getByRole("dialog", {
+      name: "Install agent integration",
+    });
+    const button = (name: string) =>
+      dialog.getByRole("button", { name, exact: true });
+    await dialog
+      .getByRole("combobox", { name: "Provider" })
+      .selectOption("claude");
+    await expect(
+      dialog.getByRole("textbox", { name: "Agent profile directory" }),
+    ).toHaveValue(profile);
+    await button("Preview changes").click();
+    await expect(button("Install integration")).toBeEnabled();
+    await dialog.getByText("Review 4 file changes", { exact: true }).click();
+    const settingsRow = dialog.getByText("Update settings.json", {
+      exact: true,
+    });
+    await expect(settingsRow).toBeVisible();
+    await settingsRow.press("Enter");
+    await app.page.screenshot({
+      path: info.outputPath("regular-claude-settings-preview.png"),
+    });
+    const sensitive =
+      /EXAMPLE_SETTING|invented-private-value|invented-personal-hook/;
+    expect(
+      (await dialog.locator("pre").allTextContents()).join("\n"),
+    ).not.toMatch(sensitive);
+    const preview = await app.page.evaluate(
+      (profilePath) =>
+        window.cod.invoke({
+          op: "agent-integration.inspect",
+          provider: "claude",
+          profilePath,
+        }),
+      profile,
+    );
+    expect(JSON.stringify(preview)).not.toMatch(sensitive);
+    expect(await readFile(file, "utf8")).toBe(original);
+
+    const edited = JSON.stringify({ ...settings, updatedDuringReview: true });
+    await writeFile(file, edited);
+    await button("Install integration").click();
+    await expect(dialog.getByRole("status")).toHaveText(
+      "Integration preview changed; review the updated files before installing",
+    );
+    expect(await readFile(file, "utf8")).toBe(edited);
+    expect(await readdir(profile)).toEqual(["settings.json"]);
+    await button("Cancel").click();
+    await app.command("Install agent integration...");
+    await dialog
+      .getByRole("combobox", { name: "Provider" })
+      .selectOption("claude");
+    await expect(
+      dialog.getByRole("textbox", { name: "Agent profile directory" }),
+    ).toHaveValue(profile);
+    await button("Preview changes").click();
+    await button("Install integration").click();
+    await expect(dialog.getByRole("status")).toHaveText(
+      "Integration installed.",
+    );
+    const updated = JSON.parse(await readFile(file, "utf8"));
+    expect(updated).toMatchObject({
+      env: settings.env,
+      updatedDuringReview: true,
+    });
+    expect(updated.hooks.Stop[0]).toEqual(personalHook);
+    expect(updated.hooks.Stop).toHaveLength(2);
+    const backups = (await readdir(profile)).filter((name) =>
+      name.startsWith("settings.json.cod-backup-"),
+    );
+    expect(backups).toHaveLength(1);
+    expect(await readFile(path.join(profile, backups[0]), "utf8")).toBe(edited);
+    expect((await lstat(path.join(profile, backups[0]))).mode & 0o777).toBe(
+      0o600,
+    );
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("Regular Claude integration reports malformed settings without source text", async ({}, info) => {
+  const app = new ChatApp();
+  await app.prepare();
+  try {
+    const profile = path.join(await realpath(app.temporary), "claude-profile");
+    const file = path.join(profile, "settings.json");
+    await mkdir(profile);
+    const malformed = "invented-private-settings-fragment";
+    await writeFile(file, malformed);
+    app.environment.CLAUDE_CONFIG_DIR = profile;
+    await app.start();
+    await app.command("Install agent integration...");
+    const dialog = app.page.getByRole("dialog", {
+      name: "Install agent integration",
+    });
+    await dialog
+      .getByRole("combobox", { name: "Provider" })
+      .selectOption("claude");
+    await expect(
+      dialog.getByRole("textbox", { name: "Agent profile directory" }),
+    ).toHaveValue(profile);
+    await dialog.getByRole("button", { name: "Preview changes" }).click();
+    const status = dialog.getByRole("status");
+    await expect(status).not.toHaveText(/Reading profiles|Reading profile/);
+    await app.page.screenshot({
+      path: info.outputPath("regular-claude-settings-malformed.png"),
+    });
+    await expect(status).not.toContainText(/invented|Unexpected token/);
+    await expect(status).toHaveText(
+      "Claude settings.json contains invalid JSON. Fix the file and preview again.",
+    );
+    await expect(
+      dialog.getByRole("button", { name: "Install integration" }),
+    ).toHaveCount(0);
+    expect(await readFile(file, "utf8")).toBe(malformed);
+    expect(await readdir(profile)).toEqual(["settings.json"]);
+  } finally {
+    await app.cleanup();
+  }
+});
+
 test("Linked Claude integration reviews the destination and applies only the approved changes", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
