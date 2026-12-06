@@ -227,6 +227,7 @@ export interface QueuedMessage {
     workspaceId: string;
     nativeId: string;
     localMessageId: string;
+    nativeMessageId?: string;
     ownerStopped?: boolean;
     absent?: boolean;
   };
