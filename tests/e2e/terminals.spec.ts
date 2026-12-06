@@ -325,13 +325,18 @@ for (const surface of ["Terminal", "Quick Terminal"] as const)
         view = shell.pane(terminal.paneId);
       }
       const region = view.getByRole("region", { name: "Terminal output" });
+      // xterm draws the same output in a separate aria-hidden visual layer.
+      const outputRow = (marker: string) =>
+        region
+          .getByRole("listitem")
+          .filter({ hasText: new RegExp(`^${marker}$`) });
       const tty = view.getByRole("textbox", { name: "Terminal input" });
       await expect.poll(async () => (await probe()).reads).toEqual([id]);
       const before = await inspect(id);
       const retained = "SNAPSHOT_BEFORE_RETRY";
       await ready(id);
       await command(id, `printf '${retained}\\n'`);
-      await expect(region).not.toContainText(retained);
+      await expect(outputRow(retained)).toHaveCount(0);
       await tty.focus();
       await release("Failure");
       const retry = view.getByRole("button", {
@@ -368,8 +373,8 @@ for (const surface of ["Terminal", "Quick Terminal"] as const)
       const later = "SNAPSHOT_AFTER_RETRY";
       await command(id, `printf '${later}\\n'`);
       await release("Success");
-      await expect(region.getByText(retained, { exact: true })).toHaveCount(1);
-      await expect(region.getByText(later, { exact: true })).toHaveCount(1);
+      await expect(outputRow(retained)).toHaveCount(1);
+      await expect(outputRow(later)).toHaveCount(1);
       await expect(tty).toBeFocused();
       await expect(retry).toBeHidden();
       expect(await inspect(id)).toMatchObject({
