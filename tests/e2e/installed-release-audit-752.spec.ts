@@ -341,6 +341,7 @@ test("versioned macOS package and paired installed Linux retain one draft across
   const hostStatus = async () =>
     JSON.parse((await host("status")).stdout) as {
       pid: number;
+      restarts: number;
       activeBuild: string;
       stagedBuild?: string;
     };
@@ -515,6 +516,8 @@ test("versioned macOS package and paired installed Linux retain one draft across
     const after = await hostStatus();
     expect(after.pid).toBeGreaterThan(1);
     expect(after.pid).not.toBe(before.pid);
+    expect(after.restarts).toBe(0);
+    console.log(JSON.stringify({ before, staged, after }));
     await expect.poll(savedGuestDraft).toBe(second);
     expect(
       (await guestState()).conversations.find(

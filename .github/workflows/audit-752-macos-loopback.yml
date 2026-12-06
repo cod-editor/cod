@@ -7,8 +7,44 @@ permissions:
   actions: read
 env:
   COD752_EXPECTED_REVISION: b1e32b6b2266c5836ad933ffa6820d708a18cf24
+  COD797_HOST_REVISION: f12df2b092d3acd32aa28d2d86daaedb38c45e0d
 jobs:
+  repaired-linux-host:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COD797_HOST_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+      - name: Build the exact repaired Linux host
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$COD797_HOST_REVISION" && -z "$(git status --porcelain)" ]]
+          test "$(uname -m)" = aarch64
+          npm ci --ignore-scripts
+          npm run build
+          node --input-type=module -e 'import "@homebridge/node-pty-prebuilt-multiarch"; import "@anthropic-ai/claude-agent-sdk";'
+          tar -czf "$RUNNER_TEMP/host.tar.gz" src assets plugins scripts dist package.json package-lock.json tsconfig.json \
+            tests/e2e/helpers/chat-fixture node_modules/@homebridge/node-pty-prebuilt-multiarch \
+            node_modules/node-addon-api node_modules/@anthropic-ai/claude-agent-sdk
+          (cd "$RUNNER_TEMP" && sha256sum host.tar.gz > host.tar.gz.sha256)
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: isolated-linux-host-current
+          path: |
+            ${{ runner.temp }}/host.tar.gz
+            ${{ runner.temp }}/host.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 1
+
   installed:
+    needs: repaired-linux-host
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -48,8 +84,6 @@ jobs:
           path: ${{ runner.temp }}/cod752-prior
       - uses: actions/download-artifact@v7
         with:
-          github-token: ${{ github.token }}
-          run-id: 47700975935
           name: isolated-linux-host-current
           path: ${{ runner.temp }}/cod752-current
       - name: Validate release assets and run the installed application journey
@@ -100,7 +134,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: invented-installed-797-activation-evidence
+          name: invented-installed-803-repaired-evidence
           path: ${{ runner.temp }}/cod752-evidence
           if-no-files-found: ignore
           retention-days: 1

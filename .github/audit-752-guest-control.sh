@@ -47,7 +47,8 @@ status() {
     const update = JSON.parse(command("status"));
     const pid = Number(execFileSync("systemctl", ["--user", "show", "--property=MainPID", "--value", "cod-workspace-host.service"], {encoding: "utf8"}));
     if (!(pid > 1) || !endpoint.build) throw new Error("Workspace host is not running");
-    console.log(JSON.stringify({pid, activeBuild: endpoint.build, ...(update.state === "staged" && {stagedBuild: update.build})}));
+    const restarts = Number(execFileSync("systemctl", ["--user", "show", "--property=NRestarts", "--value", "cod-workspace-host.service"], {encoding: "utf8"}));
+    console.log(JSON.stringify({pid, restarts, activeBuild: endpoint.build, ...(update.state === "staged" && {stagedBuild: update.build})}));
   ' "$launcher"
 }
 
