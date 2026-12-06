@@ -1,0 +1,178 @@
+name: Disposable installed Mac and Linux product QA 797
+on:
+  push:
+    branches: [audit/product-qa-connected-797]
+permissions:
+  contents: read
+env:
+  COD752_EXPECTED_REVISION: b1e32b6b2266c5836ad933ffa6820d708a18cf24
+jobs:
+  linux-hosts:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    strategy:
+      matrix:
+        include:
+          - slot: prior
+            revision: 7a468b0be9d8be414011e9ccbdc77e937b4d01ac
+          - slot: current
+            revision: b1e32b6b2266c5836ad933ffa6820d708a18cf24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+      - name: Build exact Linux workspace host inputs
+        shell: bash
+        env:
+          REF: ${{ matrix.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$REF" && -z "$(git status --porcelain)" ]]
+          test "$(uname -m)" = aarch64
+          npm ci --ignore-scripts
+          npm run build
+          node --input-type=module -e 'import "@homebridge/node-pty-prebuilt-multiarch"; import "@anthropic-ai/claude-agent-sdk";'
+          tar -czf "$RUNNER_TEMP/host.tar.gz" src assets plugins scripts dist package.json package-lock.json tsconfig.json \
+            tests/e2e/helpers/chat-fixture node_modules/@homebridge/node-pty-prebuilt-multiarch \
+            node_modules/node-addon-api node_modules/@anthropic-ai/claude-agent-sdk
+          (cd "$RUNNER_TEMP" && sha256sum host.tar.gz > host.tar.gz.sha256)
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: isolated-linux-host-${{ matrix.slot }}
+          path: |
+            ${{ runner.temp }}/host.tar.gz
+            ${{ runner.temp }}/host.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  candidate-mac:
+    runs-on: macos-26
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COD752_EXPECTED_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+      - name: Build and verify the exact candidate preview package
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$COD752_EXPECTED_REVISION" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
+          npm run build
+          npm run prepare:bitwarden
+          node tests/support/electron/check-update-helper.mjs
+          scripts/macos-preview.sh v0.0.0
+          git rev-parse HEAD HEAD^{tree} > release/source-identity.txt
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: product-qa-797-candidate-mac-arm64
+          path: |
+            release/Cod-0.0.0-macOS-arm64.dmg
+            release/Cod-0.0.0-macOS-arm64.dmg.sha256
+            release/source-identity.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  installed:
+    needs: [linux-hosts, candidate-mac]
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COD752_EXPECTED_REVISION }}
+          path: candidate-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+          cache-dependency-path: candidate-source/package-lock.json
+      - name: Prepare exact candidate verification dependencies
+        working-directory: candidate-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$COD752_EXPECTED_REVISION" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          npm ci --ignore-scripts
+          npm run build
+      - uses: actions/download-artifact@v7
+        with:
+          name: product-qa-797-candidate-mac-arm64
+          path: ${{ runner.temp }}/cod797-candidate-mac
+      - uses: actions/download-artifact@v7
+        with:
+          name: isolated-linux-host-prior
+          path: ${{ runner.temp }}/cod752-prior
+      - uses: actions/download-artifact@v7
+        with:
+          name: isolated-linux-host-current
+          path: ${{ runner.temp }}/cod752-current
+      - name: Validate release assets and run the installed application journey
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == arm64 ]]
+          sw_vers
+          scratch="$(mktemp -d "$RUNNER_TEMP/cod752.XXXXXX")"
+          cleanup() {
+            if [[ -d "$scratch/volume/Cod.app" ]]; then
+              hdiutil detach "$scratch/volume" -quiet || true
+            fi
+            rm -r "$scratch"
+          }
+          trap cleanup EXIT
+          mkdir "$scratch/volume" "$RUNNER_TEMP/cod752-evidence"
+          ln -s "$PWD/candidate-source/node_modules" node_modules
+          ln -s "$PWD/candidate-source/dist" dist
+          previous="$scratch/Cod-0.1.12-macOS-arm64.dmg"
+          curl -fsSL --retry 2 --max-time 95 -o "$previous" https://github.com/cod-editor/cod/releases/download/v0.1.12/Cod-0.1.12-macOS-arm64.dmg
+          echo "a69396cef7843cd2d1244604775dffeca80295085b96600cfb85f6ffe9a8077c  $previous" | shasum -a 256 -c
+          candidate="$RUNNER_TEMP/cod797-candidate-mac"
+          diff -u <(git -C candidate-source rev-parse HEAD HEAD^{tree}) "$candidate/source-identity.txt"
+          (cd "$candidate" && shasum -a 256 -c Cod-0.0.0-macOS-arm64.dmg.sha256)
+          cp "$candidate"/{source-identity.txt,Cod-0.0.0-macOS-arm64.dmg.sha256} "$RUNNER_TEMP/cod752-evidence/"
+          copy_package() {
+            local version="$1" file="$2" slot="$3"
+            hdiutil attach "$file" -readonly -nobrowse -noautoopen -mountpoint "$scratch/volume" -quiet
+            /usr/bin/codesign --verify --deep --strict "$scratch/volume/Cod.app"
+            mkdir "$scratch/$slot"
+            ditto "$scratch/volume/Cod.app" "$scratch/$slot/Cod.app"
+            hdiutil detach "$scratch/volume" -quiet
+            /usr/bin/codesign --verify --deep --strict "$scratch/$slot/Cod.app"
+            [[ "$(plutil -extract CFBundleShortVersionString raw "$scratch/$slot/Cod.app/Contents/Info.plist")" == "$version" ]]
+          }
+          copy_package 0.1.12 "$previous" previous
+          copy_package 0.0.0 "$candidate/Cod-0.0.0-macOS-arm64.dmg" candidate
+          prior="$RUNNER_TEMP/cod752-prior"
+          current="$RUNNER_TEMP/cod752-current"
+          (cd "$prior" && shasum -a 256 -c host.tar.gz.sha256)
+          (cd "$current" && shasum -a 256 -c host.tar.gz.sha256)
+          HOMEBREW_NO_AUTO_UPDATE=1 COD752_PREVIOUS_BUNDLE="$scratch/previous/Cod.app" \
+            COD752_CANDIDATE_BUNDLE="$scratch/candidate/Cod.app" \
+            caffeinate -dimsu bash .github/audit-752-macos-loopback.sh "$prior/host.tar.gz" "$current/host.tar.gz" -- \
+              npx playwright test tests/e2e/installed-release-audit-752.spec.ts --grep 'paired installed Linux' \
+                 --output "$RUNNER_TEMP/cod752-evidence/test-results"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: invented-installed-797-connected-evidence
+          path: ${{ runner.temp }}/cod752-evidence
+          if-no-files-found: ignore
+          retention-days: 1
