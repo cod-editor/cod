@@ -1,0 +1,111 @@
+name: "Disposable installed UI comparison #797"
+
+on:
+  push:
+    branches: [audit/installed-ui-797]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installed-ui:
+    runs-on: macos-26
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: baseline
+            version: '0.1.12'
+            revision: 7a468b0be9d8be414011e9ccbdc77e937b4d01ac
+            tree: 5747fa94db9315f5ab522e7bb9fde58404071ed1
+          - lane: candidate
+            version: '0.0.0'
+            revision: b1e32b6b2266c5836ad933ffa6820d708a18cf24
+            tree: d540a53abf2e464a1f006a91336f4a433eb18983
+    env:
+      COD797_LANE: ${{ matrix.lane }}
+      COD797_VERSION: ${{ matrix.version }}
+      COD797_REVISION: ${{ matrix.revision }}
+      COD797_TREE: ${{ matrix.tree }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          path: selected-source
+          persist-credentials: false
+      - if: matrix.lane == 'candidate'
+        uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47700975935
+          name: product-qa-797-candidate-mac-arm64
+          path: incoming-artifact
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run exact signed package and bundled CLI on invented workspaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == arm64 ]]
+          COD797_EVIDENCE="$RUNNER_TEMP/installed-ui-evidence"
+          mkdir -p "$COD797_EVIDENCE"
+          sw_vers | tee "$COD797_EVIDENCE/macos.txt"
+          scratch="$(mktemp -d "$RUNNER_TEMP/cod797-ui.XXXXXX")"
+          mounted=0
+          cleanup() {
+            if [[ "$mounted" == 1 ]]; then
+              hdiutil detach "$scratch/volume" -quiet || true
+            fi
+            rm -r "$scratch"
+          }
+          trap cleanup EXIT
+          mkdir "$scratch/volume" "$scratch/isolated"
+          if [[ "$COD797_LANE" == baseline ]]; then
+            dmg="$scratch/Cod-0.1.12-macOS-arm64.dmg"
+            curl --proto '=https' -fsSL --retry 2 --max-time 180 \
+              -o "$dmg" https://github.com/cod-editor/cod/releases/download/v0.1.12/Cod-0.1.12-macOS-arm64.dmg
+            [[ "$(stat -f %z "$dmg")" == 260943005 ]]
+            printf '%s  %s\n' a69396cef7843cd2d1244604775dffeca80295085b96600cfb85f6ffe9a8077c "$dmg" | shasum -a 256 -c
+          else
+            candidate=Cod-0.0.0-macOS-arm64.dmg
+            [[ -f "incoming-artifact/$candidate" && -f "incoming-artifact/$candidate.sha256" ]]
+            printf '%s\n%s\n' "$COD797_REVISION" "$COD797_TREE" | cmp - incoming-artifact/source-identity.txt
+            (cd incoming-artifact && shasum -a 256 -c "$candidate.sha256")
+            dmg="$PWD/incoming-artifact/$candidate"
+          fi
+          shasum -a 256 "$dmg" | awk '{print $1}' > "$COD797_EVIDENCE/dmg.sha256"
+          stat -f %z "$dmg" > "$COD797_EVIDENCE/dmg-bytes.txt"
+          hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$scratch/volume" -quiet
+          mounted=1
+          codesign --verify --deep --strict "$scratch/volume/Cod.app"
+          export COD797_BUNDLE="$scratch/isolated/Cod.app"
+          ditto "$scratch/volume/Cod.app" "$COD797_BUNDLE"
+          hdiutil detach "$scratch/volume" -quiet
+          mounted=0
+          codesign --verify --deep --strict "$COD797_BUNDLE"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$COD797_BUNDLE/Contents/Info.plist")" == "$COD797_VERSION" ]]
+          cp "$COD797_BUNDLE/Contents/Resources/app/dist/build-info.json" "$COD797_EVIDENCE/package-build-info.json"
+          node -e 'const b=require(process.argv[1]).build;if(b.revision!==process.env.COD797_REVISION||b.dirty!==false)process.exit(1)' "$COD797_EVIDENCE/package-build-info.json"
+          tests="$PWD/tests/support/product-qa-797"
+          cd selected-source
+          [[ "$(git rev-parse HEAD)" == "$COD797_REVISION" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$COD797_TREE" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          printf '%s\n%s\n' "$COD797_REVISION" "$COD797_TREE" > "$COD797_EVIDENCE/test-source.txt"
+          git apply "$tests/workspace-app-installed.patch"
+          npm ci --ignore-scripts
+          npm run typecheck
+          bash "$tests/run-797-installed-ui.sh" "$COD797_LANE" "$COD797_EVIDENCE"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: product-qa-797-installed-ui-${{ matrix.lane }}
+          path: ${{ runner.temp }}/installed-ui-evidence
+          if-no-files-found: ignore
+          retention-days: 2
