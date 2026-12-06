@@ -620,6 +620,25 @@ function receive(message, external = false) {
     return;
   }
   if (
+    message.method === "thread/queue/list" &&
+    configuration().queuedReceiptProbe
+  ) {
+    if (params.threadId !== nativeId) throw new Error("Wrong fixture thread");
+    const pending = configuration().probeQueuedReceiptPending;
+    reply(message, {
+      data: pending ? [{ clientUserMessageId: pending }] : [],
+      nextCursor: null,
+    });
+    return;
+  }
+  if (message.method === "thread/read" && configuration().queuedReceiptProbe) {
+    if (params.threadId !== nativeId) throw new Error("Wrong fixture thread");
+    reply(message, {
+      thread: { id: nativeId, status: { type: active ? "active" : "idle" } },
+    });
+    return;
+  }
+  if (
     message.method === "thread/items/list" &&
     !params.turnId &&
     configuration().queuedReceiptProbe
