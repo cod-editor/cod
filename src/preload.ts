@@ -10,6 +10,9 @@ import type {
 
 const bridge: CodBridge = {
   messengerPostsFixture: process.env.COD_TEST_MESSENGER_POSTS === "1",
+  desktopHourCycle() {
+    return ipcRenderer.invoke("cod:desktop-hour-cycle");
+  },
   onReleaseUpdate(callback) {
     ipcRenderer.on("cod:release-update", (_event, notice) => callback(notice));
   },

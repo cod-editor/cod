@@ -1,3 +1,4 @@
+import { desktopHourCycle } from "./macos/hour-cycle";
 import { toggleDevTools } from "./devtools";
 import os from "node:os";
 import { DiagnosticJournal } from "./diagnostics";
@@ -1233,6 +1234,7 @@ function createWindow(): void {
 
 async function start(): Promise<void> {
   try {
+    const hourCycle = desktopHourCycle();
     const linux = process.platform === "linux";
     const claudeApi = new ClaudeApiSettings(
       dataDirectory,
@@ -1314,6 +1316,10 @@ async function start(): Promise<void> {
       )
         throw new Error("Untrusted renderer request");
     };
+    ipcMain.handle("cod:desktop-hour-cycle", (event) => {
+      requireShellRenderer(event);
+      return hourCycle;
+    });
     ipcMain.handle(
       "cod:review-completion-ready",
       async (event, challenge: unknown, ready: unknown) => {

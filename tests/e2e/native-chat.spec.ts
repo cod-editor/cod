@@ -10235,6 +10235,87 @@ test("Ordinary chat shows settled owner timestamps across restart and keeps pend
   await expect(bubble(pending)).toHaveCount(0);
 });
 
+test("Desktop clock format takes precedence for new and restored chat timestamps", async ({}, info) => {
+  const prompt = "[messenger-media-fixture] Review the invented calendar";
+  const reply = "The invented schedule is ready.";
+  await shell.startManagedCodex({
+    messengerMedia: { [prompt]: { text: reply } },
+  });
+  const useDesktopClock = async (cycle: "h12" | "h23", locale: string) => {
+    await shell.app!.evaluate(({ ipcMain }, hourCycle) => {
+      ipcMain.removeHandler("cod:desktop-hour-cycle");
+      ipcMain.handle("cod:desktop-hour-cycle", () => hourCycle);
+    }, cycle);
+    const cdp = await shell.page.context().newCDPSession(shell.page);
+    await cdp.send("Emulation.setLocaleOverride", { locale });
+    await cdp.send("Emulation.setTimezoneOverride", {
+      timezoneId: "America/Los_Angeles",
+    });
+    await shell.page.reload({ waitUntil: "domcontentloaded" });
+    await expect(shell.page.locator('body[data-ready="true"]')).toBeVisible();
+    expect(
+      await shell.page.evaluate(
+        () =>
+          new Intl.DateTimeFormat([], { hour: "2-digit" }).resolvedOptions()
+            .hourCycle,
+      ),
+    ).toBe(cycle === "h23" ? "h12" : "h23");
+  };
+  await useDesktopClock("h23", "en_US");
+  const workspace = await shell.create("Invented desktop clock");
+  const chat = await shell.newChat(workspace, "codex");
+  const composer = () =>
+    shell
+      .pane(chat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true });
+  const timestamp = (text: string) =>
+    transcript(chat)
+      .locator(".chat-message")
+      .filter({ hasText: text })
+      .locator("time");
+  await composer().fill(prompt);
+  await composer().press("Enter");
+  await expect(transcript(chat)).toContainText(reply);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const stored = await Promise.all(
+    [prompt, reply].map(async (text) => {
+      const postedAt = await timestamp(text).getAttribute("datetime");
+      expect(Date.parse(postedAt!)).toBeGreaterThan(0);
+      return postedAt!;
+    }),
+  );
+  const checkClock = async (cycle: "h12" | "h23", locale: string) => {
+    for (const [index, text] of [prompt, reply].entries()) {
+      const time = timestamp(text);
+      await expect(time).toHaveAttribute("datetime", stored[index]);
+      await expect(time).toHaveText(
+        new Intl.DateTimeFormat(locale, {
+          hourCycle: cycle,
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: "America/Los_Angeles",
+        }).format(new Date(stored[index])),
+      );
+    }
+  };
+  await checkClock("h23", "en-US");
+  await shell.page.screenshot({
+    path: info.outputPath("desktop-clock-24-hour.png"),
+  });
+
+  const draft = "Keep this next message";
+  await composer().fill(draft);
+  await shell.stop();
+  await shell.start();
+  await useDesktopClock("h12", "en_GB");
+  await shell.page.setViewportSize({ width: 760, height: 800 });
+  await expect(composer()).toHaveValue(draft);
+  await checkClock("h12", "en-GB");
+  await shell.page.screenshot({
+    path: info.outputPath("desktop-clock-12-hour-reopened.png"),
+  });
+});
+
 test("Messenger Enter shows a durable timestamped post before native intake", async ({}, info) => {
   shell.environment.COD_TEST_MESSENGER_POSTS = "1";
   await shell.startManagedCodex();

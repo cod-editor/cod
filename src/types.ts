@@ -434,6 +434,7 @@ export interface OperationRequest {
 
 export interface CodBridge {
   readonly messengerPostsFixture: boolean;
+  desktopHourCycle(): Promise<Intl.DateTimeFormatOptions["hourCycle"]>;
   onReleaseUpdate(
     callback: (
       notice: import("./release-update").ReleaseUpdateNotice | null,

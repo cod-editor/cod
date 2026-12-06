@@ -67,8 +67,16 @@ const documents = createDocumentViews(
   setStatus,
   (key, modified) => layout.documentModified(key, modified),
 );
+let hourCycle: Intl.DateTimeFormatOptions["hourCycle"];
+const hourCycleReady = window.cod.desktopHourCycle().then(
+  (cycle) => {
+    hourCycle = cycle;
+  },
+  () => undefined,
+);
 const chats = createConversationViews({
   getState: () => state,
+  hourCycle: () => hourCycle,
   invoke,
   host: panes,
   invalidate: render,
@@ -344,7 +352,7 @@ window.cod.onKeymap((keymap) => {
   updateKeymapStatus(keymap);
   render();
 });
-void Promise.all([keymapReady, initializeAppearance()])
+void Promise.all([keymapReady, hourCycleReady, initializeAppearance()])
   .then(() => invoke<AppState>("state"))
   .then((next) => {
     state = next;
