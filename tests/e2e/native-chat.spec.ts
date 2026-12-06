@@ -10832,6 +10832,117 @@ test("Interrupted sends pause remaining queued messages and restart never repeat
   expect((await shell.prompts()).length).toBe(3);
 });
 
+for (const receipt of ["saved", "not-saved", "unknown"] as const) {
+  test(`Queued Codex reconciles lost turn/start with native receipt ${receipt}`, async ({}, info) => {
+    const configure = () => ({
+      queuedReceiptProbe: true,
+      steering: "unsupported",
+    });
+    await shell.startManagedCodex({
+      ...configure(),
+      probeQueuedStartDisconnect: receipt,
+    });
+    const workspace = await shell.create("Invented lost queue receipt");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const prompt = "Invented queued admission probe";
+    const draft = "Keep the separate newer invented draft";
+    const bubble = () =>
+      transcript(chat)
+        .locator(".chat-message.user")
+        .filter({ hasText: prompt });
+    const inspect = () =>
+      shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const retry = () =>
+      bubble().getByRole("button", { name: "Retry", exact: true });
+    const check = () =>
+      bubble().getByRole("button", { name: "Check again", exact: true });
+    const submitted = async () =>
+      (await shell.prompts()).map(
+        ({ message }) => message?.params?.clientUserMessageId,
+      );
+    await shell.send(chat.id, "Initial invented request [approve]");
+    await expect.poll(() => status(chat.id)).toBe("waiting");
+    await composer().fill(prompt);
+    await composer().press("Enter");
+    await expect(bubble()).toHaveCount(1);
+    const first = (await inspect()).queuedMessages![0];
+    const post = first.post!;
+    expect(first).toMatchObject({
+      status: "queued",
+      presentPost: true,
+      post: { id: first.id },
+    });
+    await composer().fill(draft);
+    await expect
+      .poll(() =>
+        readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
+      )
+      .toContain(draft);
+    await pane().getByRole("button", { name: "Allow once" }).click();
+    await expect.poll(submitted).toEqual([undefined, post.id]);
+    if (receipt === "saved") {
+      await expect
+        .poll(async () => (await inspect()).queuedMessages?.length ?? 0)
+        .toBe(0);
+    } else if (receipt === "not-saved") {
+      await expect(retry()).toBeVisible();
+    } else {
+      await expect(check()).toBeVisible();
+    }
+    await shell.stop();
+    await shell.start();
+    await shell.cli("conversation", "show", "--id", chat.id);
+    await expect(composer()).toHaveValue(draft);
+    await expect(bubble()).toHaveCount(1);
+    await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+    await expect(bubble().locator("time")).toHaveAttribute(
+      "datetime",
+      post.postedAt,
+    );
+    await expect(pane().locator(".message-queue")).toHaveCount(0);
+    if (receipt === "saved") {
+      await expect(check()).toHaveCount(0);
+      await expect(retry()).toHaveCount(0);
+    } else if (receipt === "not-saved") {
+      await expect(retry()).toBeVisible();
+      await retry().focus();
+      await expect(retry()).toBeFocused();
+      await shell.page.screenshot({
+        path: info.outputPath("queued-post-retry.png"),
+      });
+      await shell.configureManagedCodex(configure());
+      await retry().press("Enter");
+      await expectHiddenNativeReply(chat, `DONE ${prompt}`);
+      await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
+      await expect(retry()).toHaveCount(0);
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+    } else {
+      await expect(retry()).toHaveCount(0);
+      await expect(check()).toBeVisible();
+      await check().click();
+      await expect(check()).toBeVisible();
+      expect(await submitted()).toEqual([undefined, post.id]);
+      await shell.page.screenshot({
+        path: info.outputPath("queued-post-unknown.png"),
+      });
+      await shell.configureManagedCodex(configure());
+      await check().click();
+      await expect(check()).toHaveCount(0);
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+    }
+    await expect(composer()).toHaveValue(draft);
+    await expect
+      .poll(async () => (await inspect()).queuedMessages?.length ?? 0)
+      .toBe(0);
+    expect(await submitted()).toHaveLength(receipt === "not-saved" ? 3 : 2);
+  });
+}
+
 test("A fragmented large composer request preserves its text and image through restart", async () => {
   const workspace = await shell.create("Large request fixture");
   const chat = await shell.newChat(workspace, "codex");

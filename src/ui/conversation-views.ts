@@ -2442,6 +2442,51 @@ export function createConversationViews({
           target.append(row);
           continue;
         }
+        if (
+          conversation.provider === "codex" &&
+          message.status === "uncertain"
+        ) {
+          if (!presentsPendingPost(message)) {
+            const preview = document.createElement("div");
+            preview.className = "queued-message-text";
+            preview.textContent = message.text || "Image attachment";
+            row.append(preview);
+            if (message.images?.length) row.append(imageStrip(message.images));
+          }
+          const absent = message.codexSubmission?.absent === true;
+          const status = document.createElement("div");
+          status.setAttribute("role", "status");
+          status.textContent = absent
+            ? "Not sent"
+            : "Delivery hasn’t been confirmed";
+          const action = postRecoveryButton(
+            absent ? "Retry" : "Check again",
+            `check-post:${message.id}`,
+            async () => {
+              const operation = { id: conversation.id, messageId: message.id };
+              if (absent) await invoke("conversation.retry-post", operation);
+              else {
+                status.textContent = "Checking delivery…";
+                try {
+                  await invoke("conversation.check-delivery", operation);
+                } finally {
+                  status.textContent = "Delivery hasn’t been confirmed";
+                }
+              }
+            },
+          );
+          const dismiss = paneButton("Dismiss", () =>
+            invoke("conversation.queue-remove", {
+              id: conversation.id,
+              messageId: message.id,
+            }),
+          );
+          dismiss.setAttribute("aria-label", "Dismiss delivery warning");
+          dismiss.classList.add("quiet");
+          row.append(status, actionRow(action, dismiss));
+          target.append(row);
+          continue;
+        }
         if (message.editing && !queueEdits.has(message.id))
           queueEdits.set(message.id, message.text);
         const editLabel = inline ? "Edit message" : "Edit queued message";

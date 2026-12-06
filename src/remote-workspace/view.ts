@@ -84,6 +84,8 @@ const chatOperations = new Set([
   "conversation.options",
   "conversation.option",
   "conversation.send",
+  "conversation.check-delivery",
+  "conversation.retry-post",
   "conversation.interrupt",
   "conversation.queue-edit",
   "conversation.queue-remove",

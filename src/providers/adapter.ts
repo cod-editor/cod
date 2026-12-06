@@ -62,6 +62,7 @@ interface ActiveTurn {
   outputReceived?: boolean;
   id?: string;
   external?: boolean;
+  clientUserMessageId?: string;
   identifyInput?: (nativeTurnId: string, nativeItemId: string) => void;
   cancelRequested?: boolean;
   buffer: RpcMessage[];
@@ -847,6 +848,37 @@ export class NativeAdapter implements ProviderAdapter {
     return null;
   }
 
+  supportsQueuedReceiptReadback(): boolean {
+    return this.provider === "codex" && this.codexVersion === "0.174.0";
+  }
+
+  async findSubmittedItem(clientId: string, ownerStopped: boolean) {
+    if (!this.supportsQueuedReceiptReadback()) return undefined;
+    const match = await this.findInCodexHistory(
+      "thread/items/list",
+      { sortDirection: "desc" },
+      (row) => {
+        const item = object(row.item);
+        return item.type === "userMessage" && item.clientId === clientId;
+      },
+    );
+    if (match) {
+      const turnId = string(match.turnId);
+      const itemId = string(object(match.item).id);
+      if (!turnId || !itemId)
+        throw new Error("Codex omitted the message identity");
+      return { turnId, itemId };
+    }
+    if (!ownerStopped || this.active) return undefined;
+    const unsettled = await this.findInCodexHistory(
+      "thread/turns/list",
+      { itemsView: "summary" },
+      (row) =>
+        !["completed", "interrupted", "failed"].includes(String(row.status)),
+    );
+    return unsettled || this.active ? undefined : null;
+  }
+
   private identifyCodexInput(
     active: ActiveTurn,
     item: Record<string, unknown>,
@@ -856,7 +888,7 @@ export class NativeAdapter implements ProviderAdapter {
       !active.id ||
       item.type !== "userMessage" ||
       typeof item.id !== "string" ||
-      typeof item.clientId === "string"
+      active.clientUserMessageId !== string(item.clientId)
     )
       return;
     const accept = active.identifyInput;
@@ -910,6 +942,7 @@ export class NativeAdapter implements ProviderAdapter {
         buffer: [],
         resolve,
         reject,
+        clientUserMessageId: submission?.clientUserMessageId,
         identifyInput: submission?.identifyInput,
         // Codex acknowledges turn/start separately from native completion.
         // A quiet accepted turn is still owned until completion or disconnect.
@@ -925,6 +958,9 @@ export class NativeAdapter implements ProviderAdapter {
           const started = object(
             await this.rpc!.request("turn/start", {
               threadId: this.id,
+              ...(submission?.clientUserMessageId && {
+                clientUserMessageId: submission.clientUserMessageId,
+              }),
               input: this.codexInput(text, images, resolvedSkills),
               ...this.codexGuidanceContext(),
               ...this.selection.overrides(),
@@ -1203,7 +1239,9 @@ export class NativeAdapter implements ProviderAdapter {
           item.type === "userMessage" &&
           typeof item.id === "string" &&
           ((message.method === "item/started" &&
-            (this.active?.external || typeof item.clientId === "string")) ||
+            (this.active?.external ||
+              (typeof item.clientId === "string" &&
+                item.clientId !== this.active?.clientUserMessageId))) ||
             (message.method === "item/completed" &&
               Array.isArray(item.content) &&
               item.content.some((part) => {
