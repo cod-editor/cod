@@ -1,0 +1,138 @@
+name: Disposable final installed macOS QA 0.1.13
+on:
+  push:
+    branches: [audit/final-macos-0.1.13]
+permissions:
+  contents: read
+env:
+  COD013_VERSION: "0.1.13"
+  COD013_REVISION: "7989a7590af576b0f6db703693e44e562d7cba98"
+  COD013_TREE: "4a13963d90bd6668dd0934fb55e82d17d7960391"
+jobs:
+  package:
+    name: Produce one exact verified Cod 0.1.13 Apple Silicon DMG
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COD013_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+      - name: Build, package and verify the exact versioned image
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == arm64 ]]
+          [[ "$(git rev-parse HEAD)" == "$COD013_REVISION" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$COD013_TREE" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
+          npm run build
+          npm run prepare:bitwarden
+          node tests/support/electron/check-update-helper.mjs
+          scripts/macos-preview.sh "v$COD013_VERSION"
+          dmg="Cod-$COD013_VERSION-macOS-arm64.dmg"
+          (cd release && shasum -a 256 -c "$dmg.sha256")
+          git rev-parse HEAD HEAD^{tree} > release/source-identity.txt
+          sw_vers > release/macos.txt
+          node scripts/release-notes.mjs CHANGELOG.md "$COD013_VERSION" > release/release-notes.md
+          scratch="$(mktemp -d "$RUNNER_TEMP/cod013-package.XXXXXX")"
+          trap 'hdiutil detach "$scratch" -quiet 2>/dev/null || true' EXIT
+          hdiutil attach "$PWD/release/$dmg" -readonly -nobrowse -noautoopen -mountpoint "$scratch" -quiet
+          bundle="$scratch/Cod.app"
+          codesign --verify --deep --strict "$bundle"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")" == "$COD013_VERSION" ]]
+          [[ "$(readlink "$scratch/Applications")" == /Applications ]]
+          resources="$bundle/Contents/Resources/app"
+          cmp "$resources/release-notes.md" release/release-notes.md
+          cp "$resources/dist/build-info.json" release/build-info.json
+          node -e 'const {build}=require(process.argv[1]); const app=require(process.argv[2]); if(build.revision!==process.env.COD013_REVISION||build.dirty!==false||app.version!==process.env.COD013_VERSION)process.exit(1); console.log(JSON.stringify(build))' "$PWD/release/build-info.json" "$resources/package.json"
+          hdiutil detach "$scratch" -quiet
+          cat "release/$dmg.sha256"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cod-0.1.13-final-mac-arm64
+          path: |
+            release/Cod-0.1.13-macOS-arm64.dmg
+            release/Cod-0.1.13-macOS-arm64.dmg.sha256
+            release/source-identity.txt
+            release/build-info.json
+            release/release-notes.md
+            release/macos.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  native:
+    name: Native mounted installer, installed launch and active Quit
+    needs: [package]
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COD013_REVISION }}
+          path: selected-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+          cache-dependency-path: selected-source/package-lock.json
+      - uses: actions/download-artifact@v7
+        with:
+          name: cod-0.1.13-final-mac-arm64
+          path: incoming-artifact
+      - name: Copy from the verified native installer on a clean runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == arm64 ]]
+          [[ ! -e /Applications/Cod.app && ! -e "$HOME/Library/Application Support/Cod" ]]
+          [[ -z "$(git -C selected-source status --porcelain)" ]]
+          printf '%s\n%s\n' "$COD013_REVISION" "$COD013_TREE" | cmp - incoming-artifact/source-identity.txt
+          git -C selected-source rev-parse HEAD HEAD^{tree} | cmp - incoming-artifact/source-identity.txt
+          dmg="Cod-$COD013_VERSION-macOS-arm64.dmg"
+          (cd incoming-artifact && shasum -a 256 -c "$dmg.sha256")
+          scratch="$(mktemp -d "$RUNNER_TEMP/cod013-native.XXXXXX")"
+          scratch="$(cd "$scratch" && pwd -P)"
+          evidence="$RUNNER_TEMP/cod013-evidence"
+          mkdir "$scratch/mount" "$evidence"
+          cp "incoming-artifact/$dmg.sha256" incoming-artifact/{source-identity.txt,build-info.json,release-notes.md} "$evidence/"
+          sw_vers > "$evidence/macos.txt"
+          trap 'hdiutil detach "$scratch/mount" -quiet 2>/dev/null || true' EXIT
+          hdiutil attach "$PWD/incoming-artifact/$dmg" -readonly -nobrowse -noautoopen -mountpoint "$scratch/mount" -quiet
+          [[ "$(readlink "$scratch/mount/Applications")" == /Applications ]]
+          codesign --verify --deep --strict "$scratch/mount/Cod.app"
+          sudo ditto "$scratch/mount/Cod.app" /Applications/Cod.app
+          sudo chown -R "$(id -u):$(id -g)" /Applications/Cod.app
+          hdiutil detach "$scratch/mount" -quiet
+          codesign --verify --deep --strict /Applications/Cod.app
+          bundle=/Applications/Cod.app/Contents
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist")" == "$COD013_VERSION" ]]
+          cmp "$bundle/Resources/app/dist/build-info.json" "$evidence/build-info.json"
+          cmp "$bundle/Resources/app/release-notes.md" "$evidence/release-notes.md"
+          echo "COD013_SMOKE_SCRATCH=$scratch" >> "$GITHUB_ENV"
+      - name: Launch installed Cod and verify active Quit and draft recovery
+        working-directory: selected-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          cp ../tests/e2e/final-installed-mac-013.spec.ts tests/e2e/
+          npm run typecheck
+          npx playwright test tests/e2e/final-installed-mac-013.spec.ts --output "$RUNNER_TEMP/cod013-evidence/test-results"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: cod-0.1.13-native-macos-smoke
+          path: ${{ runner.temp }}/cod013-evidence
+          if-no-files-found: ignore
+          retention-days: 3
