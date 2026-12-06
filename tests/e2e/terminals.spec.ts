@@ -234,127 +234,156 @@ async function foreground(id: string) {
   return Number(text.match(new RegExp(`${tag}:(\\d+)`))![1]);
 }
 
-for (const surface of ["Terminal", "Quick Terminal"] as const) {
-  test(`${surface} restores output after one failed snapshot without replay`, async ({}, info) => {
-    const workspace = await shell.create("Invented terminal snapshot retry");
-    await shell.app!.evaluate(({ ipcMain }) => {
-      const channel = "cod:invoke";
-      const original = (
-        ipcMain as unknown as {
-          _invokeHandlers: Map<
-            string,
-            (
-              event: Electron.IpcMainInvokeEvent,
-              request: { op: string },
-            ) => unknown
-          >;
-        }
-      )._invokeHandlers.get(channel)!;
-      const probe = {
-        reads: [] as string[],
+for (const surface of ["Terminal", "Quick Terminal"] as const)
+  for (const faults of [1, 3]) {
+    const outcome =
+      faults === 1
+        ? "restores output after one failed snapshot"
+        : "offers Retry output after bounded snapshot failures";
+    test(`${surface} ${outcome} without replay`, async ({}, info) => {
+      const workspace = await shell.create("Invented terminal snapshot retry");
+      await shell.app!.evaluate(({ ipcMain }, faults) => {
+        const channel = "cod:invoke";
+        const original = (
+          ipcMain as unknown as {
+            _invokeHandlers: Map<
+              string,
+              (
+                event: Electron.IpcMainInvokeEvent,
+                request: { op: string },
+              ) => unknown
+            >;
+          }
+        )._invokeHandlers.get(channel)!;
+        const probe = {
+          reads: [] as string[],
+          writes: 0,
+          opens: 0,
+          snapshotSequence: undefined as number | undefined,
+          releaseFailure: () => {},
+          releaseSuccess: () => {},
+        };
+        const failure = new Promise<void>((resolve) => {
+          probe.releaseFailure = resolve;
+        });
+        const success = new Promise<void>((resolve) => {
+          probe.releaseSuccess = resolve;
+        });
+        Object.assign(globalThis, { terminalOutputProbe: probe });
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, async (event, request) => {
+          if (request.op === "terminal.write") probe.writes++;
+          if (
+            request.op === "terminal.quick-open" ||
+            request.op === "terminal.open"
+          )
+            probe.opens++;
+          if (request.op !== "terminal.inspect")
+            return original(event, request);
+          probe.reads.push(request.id);
+          if (probe.reads.length <= faults) {
+            await failure;
+            throw new Error("Invented one-shot terminal read failure");
+          }
+          const snapshot = structuredClone(await original(event, request)) as {
+            sequence: number;
+          };
+          probe.snapshotSequence = snapshot.sequence;
+          await success;
+          return snapshot;
+        });
+      }, faults);
+      const probe = () =>
+        shell.app!.evaluate(() => {
+          const probe = (globalThis as any).terminalOutputProbe;
+          return {
+            reads: probe.reads as string[],
+            writes: probe.writes as number,
+            opens: probe.opens as number,
+            snapshotSequence: probe.snapshotSequence as number | undefined,
+          };
+        });
+      const release = (kind: "Failure" | "Success") =>
+        shell.app!.evaluate((_, kind) => {
+          const probe = (globalThis as any).terminalOutputProbe;
+          if (kind === "Failure") probe.releaseFailure();
+          else probe.releaseSuccess();
+        }, kind);
+      const quick = surface === "Quick Terminal";
+      let id: string;
+      let view;
+      if (quick) {
+        await shell.page
+          .getByRole("button", { name: "Quick Terminal", exact: true })
+          .click();
+        view = shell.page.getByRole("dialog", { name: "Quick Terminal" });
+        await expect.poll(async () => (await probe()).reads.length).toBe(1);
+        id = (await probe()).reads[0];
+      } else {
+        const terminal = await open(workspace);
+        id = terminal.id;
+        view = shell.pane(terminal.paneId);
+      }
+      const region = view.getByRole("region", { name: "Terminal output" });
+      const tty = view.getByRole("textbox", { name: "Terminal input" });
+      await expect.poll(async () => (await probe()).reads).toEqual([id]);
+      const before = await inspect(id);
+      const retained = "SNAPSHOT_BEFORE_RETRY";
+      await ready(id);
+      await command(id, `printf '${retained}\\n'`);
+      await expect(region).not.toContainText(retained);
+      await tty.focus();
+      await release("Failure");
+      const retry = view.getByRole("button", {
+        name: "Retry output",
+        exact: true,
+      });
+      if (faults > 1) {
+        await expect(retry).toBeVisible();
+        await expect(
+          view.getByText("Terminal output is unavailable", { exact: true }),
+        ).toBeVisible();
+        expect((await probe()).reads).toEqual(Array(faults).fill(id));
+        await shell.page.setViewportSize({ width: 640, height: 800 });
+        await retry.focus();
+        await expect(retry).toBeFocused();
+        await shell.page.screenshot({
+          path: info.outputPath("terminal-retry-output-narrow.png"),
+        });
+        await retry.press("Enter");
+        await expect(retry).toBeDisabled();
+      }
+      try {
+        await expect
+          .poll(async () => (await probe()).snapshotSequence, {
+            timeout: 3_000,
+          })
+          .toEqual(expect.any(Number));
+      } catch (error) {
+        await shell.page.screenshot({
+          path: info.outputPath("terminal-output-stuck.png"),
+        });
+        throw error;
+      }
+      const later = "SNAPSHOT_AFTER_RETRY";
+      await command(id, `printf '${later}\\n'`);
+      await release("Success");
+      await expect(region.getByText(retained, { exact: true })).toHaveCount(1);
+      await expect(region.getByText(later, { exact: true })).toHaveCount(1);
+      await expect(tty).toBeFocused();
+      await expect(retry).toBeHidden();
+      expect(await inspect(id)).toMatchObject({
+        id,
+        pid: before.pid,
+        cwd: before.cwd,
+      });
+      expect(await probe()).toMatchObject({
+        reads: Array(faults + 1).fill(id),
         writes: 0,
-        opens: 0,
-        snapshotSequence: undefined as number | undefined,
-        releaseFailure: () => {},
-        releaseSuccess: () => {},
-      };
-      const failure = new Promise<void>((resolve) => {
-        probe.releaseFailure = resolve;
-      });
-      const success = new Promise<void>((resolve) => {
-        probe.releaseSuccess = resolve;
-      });
-      Object.assign(globalThis, { terminalOutputProbe: probe });
-      ipcMain.removeHandler(channel);
-      ipcMain.handle(channel, async (event, request) => {
-        if (request.op === "terminal.write") probe.writes++;
-        if (
-          request.op === "terminal.quick-open" ||
-          request.op === "terminal.open"
-        )
-          probe.opens++;
-        if (request.op !== "terminal.inspect") return original(event, request);
-        probe.reads.push(request.id);
-        if (probe.reads.length === 1) {
-          await failure;
-          throw new Error("Invented one-shot terminal read failure");
-        }
-        const snapshot = structuredClone(await original(event, request)) as {
-          sequence: number;
-        };
-        probe.snapshotSequence = snapshot.sequence;
-        await success;
-        return snapshot;
+        opens: quick ? 1 : 0,
       });
     });
-    const probe = () =>
-      shell.app!.evaluate(() => {
-        const probe = (globalThis as any).terminalOutputProbe;
-        return {
-          reads: probe.reads as string[],
-          writes: probe.writes as number,
-          opens: probe.opens as number,
-          snapshotSequence: probe.snapshotSequence as number | undefined,
-        };
-      });
-    const release = (kind: "Failure" | "Success") =>
-      shell.app!.evaluate(
-        (kind) => (globalThis as any).terminalOutputProbe[`release${kind}`](),
-        kind,
-      );
-    const quick = surface === "Quick Terminal";
-    let id: string;
-    let view;
-    if (quick) {
-      await shell.page
-        .getByRole("button", { name: "Quick Terminal", exact: true })
-        .click();
-      view = shell.page.getByRole("dialog", { name: "Quick Terminal" });
-      await expect.poll(async () => (await probe()).reads.length).toBe(1);
-      id = (await probe()).reads[0];
-    } else {
-      const terminal = await open(workspace);
-      id = terminal.id;
-      view = shell.pane(terminal.paneId);
-    }
-    const region = view.getByRole("region", { name: "Terminal output" });
-    const tty = view.getByRole("textbox", { name: "Terminal input" });
-    await expect.poll(async () => (await probe()).reads).toEqual([id]);
-    const before = await inspect(id);
-    const retained = "SNAPSHOT_BEFORE_RETRY";
-    await ready(id);
-    await command(id, `printf '${retained}\\n'`);
-    await expect(region).not.toContainText(retained);
-    await tty.focus();
-    await release("Failure");
-    try {
-      await expect
-        .poll(async () => (await probe()).snapshotSequence, { timeout: 3_000 })
-        .toEqual(expect.any(Number));
-    } catch (error) {
-      await shell.page.screenshot({
-        path: info.outputPath("terminal-output-stuck.png"),
-      });
-      throw error;
-    }
-    const later = "SNAPSHOT_AFTER_RETRY";
-    await command(id, `printf '${later}\\n'`);
-    await release("Success");
-    await expect(region.getByText(retained, { exact: true })).toHaveCount(1);
-    await expect(region.getByText(later, { exact: true })).toHaveCount(1);
-    await expect(tty).toBeFocused();
-    expect(await inspect(id)).toMatchObject({
-      id,
-      pid: before.pid,
-      cwd: before.cwd,
-    });
-    expect(await probe()).toMatchObject({
-      reads: [id, id],
-      writes: 0,
-      opens: quick ? 1 : 0,
-    });
-  });
-}
+  }
 
 test("T1 AC1 creates UI and CLI terminals with real xterm keyboard input and three TTY descriptors", async ({}, info) => {
   const workspace = await shell.create("Terminal UI fixture");
