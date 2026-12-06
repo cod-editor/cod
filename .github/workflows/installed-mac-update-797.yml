@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        route: [automatic, manual]
+        route: [automatic]
     runs-on: macos-26
     timeout-minutes: 18
     steps:

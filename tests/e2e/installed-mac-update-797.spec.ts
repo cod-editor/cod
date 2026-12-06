@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, mkdir, readFile, rename } from "node:fs/promises";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -131,7 +131,66 @@ test("A genuine installed Mac update quits the old process and restores the draf
         ? "Install and restart Cod 0.1.12"
         : "Update to 0.1.12";
     const update = page.getByRole("button", { name: label, exact: true });
-    await expect(update).toBeVisible({ timeout: 35_000 });
+    try {
+      await expect(update).toBeVisible({ timeout: 35_000 });
+    } catch (error) {
+      const button = page.locator(".release-update");
+      const updateState = await button
+        .evaluate((element) => ({
+          hidden: (element as HTMLElement).hidden,
+          label: element.getAttribute("aria-label"),
+          title: element.getAttribute("title"),
+        }))
+        .catch(() => undefined);
+      const runtime = await app
+        .evaluate(
+          async ({ app, net }, expectedProfile) => {
+            const fs = process.getBuiltinModule(
+              "node:fs",
+            ) as typeof import("node:fs");
+            let feed;
+            try {
+              const response = await net.fetch(
+                "https://api.github.com/repos/cod-editor/cod/releases?per_page=30",
+                {
+                  signal: AbortSignal.timeout(8_000),
+                },
+              );
+              const releases = response.ok
+                ? JSON.parse(await response.text())
+                : [];
+              feed = {
+                status: response.status,
+                available: releases.some(
+                  ({ tag_name }: { tag_name: string }) =>
+                    tag_name === "v0.1.12",
+                ),
+                remaining: response.headers.get("x-ratelimit-remaining"),
+              };
+            } catch (error) {
+              feed = {
+                failure: error instanceof Error ? error.name : String(error),
+              };
+            }
+            return {
+              defaultProfile: app.getPath("userData") === expectedProfile,
+              customProfile: !!process.env.COD_DATA_DIR,
+              hasPackagedHelper: fs.existsSync(
+                "/Applications/Cod.app/Contents/MacOS/cod-update-helper",
+              ),
+              feed,
+            };
+          },
+          path.join(defaultProfile, "chromium"),
+        )
+        .catch(() => undefined);
+      events.push({
+        phase: "expected update control absent",
+        updateState,
+        runtime,
+      });
+      throw error;
+    }
     if (route === "manual") {
       await app.evaluate(({ dialog }) => {
         const show = dialog.showMessageBox.bind(dialog);
@@ -228,10 +287,10 @@ test("A genuine installed Mac update quits the old process and restores the draf
       pane: true,
     });
   } finally {
-    await info.attach("installed-mac-update-phases", {
-      body: JSON.stringify(events, null, 2),
-      contentType: "application/json",
-    });
+    const receiptFile = info.outputPath("installed-mac-update-phases.json");
+    await mkdir(path.dirname(receiptFile), { recursive: true });
+    await writeFile(receiptFile, JSON.stringify(events, null, 2));
+    console.log(JSON.stringify({ audit797: events }));
     if (reopened) await reopened.close().catch(() => {});
     if (alive(originalPid)) await app.close().catch(() => {});
   }
