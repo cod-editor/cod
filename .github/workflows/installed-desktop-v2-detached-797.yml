@@ -1,7 +1,7 @@
-name: Disposable installed macOS v2 update continuation 797
+name: Disposable installed macOS v2 detached update 797
 on:
   push:
-    branches: [audit/installed-desktop-v2-update-797]
+    branches: [audit/installed-desktop-v2-detached-797]
 permissions:
   contents: read
   actions: read
@@ -11,7 +11,7 @@ env:
   COD797_VERSION: "0.0.0"
 jobs:
   installed:
-    name: Installed Mac v2 active update with authoritative metadata
+    name: Installed Mac v2 Leave Running with authoritative metadata
     runs-on: macos-26
     timeout-minutes: 12
     steps:
@@ -98,16 +98,17 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -config "$fixture/openssl.cnf" -keyout "$fixture/feed-key.pem" -out "$fixture/feed-cert.pem"
           chmod 600 "$fixture/feed-key.pem"
           echo "COD797_FEED_FIXTURE=$fixture" >> "$GITHUB_ENV"
-      - name: Verify native Stop and real public download and relaunch
+      - name: Verify Leave Running and real public download and relaunch
         working-directory: selected-source
         env:
           COD797_UPDATE_ROUTE: active
+          COD797_UPDATE_QUIT_CHOICE: Leave Running
           COD797_PROVIDER_SOURCE: ${{ github.workspace }}/selected-source
         run: npx playwright test tests/e2e/installed-mac-update-797.spec.ts --output "$RUNNER_TEMP/cod797-evidence/test-results"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: product-qa-797-desktop-v2-active-update-replay
+          name: product-qa-797-desktop-v2-detached-update
           path: ${{ runner.temp }}/cod797-evidence
           if-no-files-found: ignore
           retention-days: 2

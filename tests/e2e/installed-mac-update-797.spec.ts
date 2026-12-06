@@ -99,6 +99,10 @@ test("A genuine installed Mac update quits the old process and restores the draf
       delete env[key];
   if (route === "manual") env.COD_DATA_DIR = path.join(slot, "manual-profile");
   const active = route === "active";
+  const leaveRunning =
+    process.env.COD797_UPDATE_QUIT_CHOICE === "Leave Running";
+  if (leaveRunning && !active) throw new Error("Missing active detached case");
+  const quitChoice = leaveRunning ? "Leave Running" : "Stop";
   const providerProfile = path.join(slot, "invented-provider-profile");
   const recording = path.join(slot, "invented-native-protocol.jsonl");
   const choiceReceipt = path.join(slot, "invented-stop-choice.json");
@@ -121,10 +125,11 @@ test("A genuine installed Mac update quits the old process and restores the draf
     env.COD_CODEX_EXECUTABLE = process.execPath;
     env.COD_CODEX_ARGS = JSON.stringify([fixture, "codex", recording]);
   }
-  const fixtureCalls = async (method: string) =>
+  const calls = async (method: string) =>
     (await readProtocolRecords(recording)).filter(
       (entry) => entry.message?.method === method,
-    ).length;
+    );
+  const fixtureCalls = async (method: string) => (await calls(method)).length;
   const cli = async <T>(...args: string[]) =>
     JSON.parse(
       (
@@ -254,6 +259,13 @@ test("A genuine installed Mac update quits the old process and restores the draf
         });
       }, providerProfile);
     }
+    if (leaveRunning)
+      await cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
     const chat = active
       ? await cli<{ id: string; paneId: string; nativeId: string }>(
           "conversation",
@@ -286,6 +298,8 @@ test("A genuine installed Mac update quits the old process and restores the draf
         name: chat ? /Message/ : "Message",
         exact: !chat,
       });
+    let ownerGeneration: string | undefined;
+    let providerPid: number | undefined;
     if (chat) {
       expect(chat.nativeId).toBeTruthy();
       await composer.fill("Invented active update [hold]");
@@ -293,6 +307,16 @@ test("A genuine installed Mac update quits the old process and restores the draf
       await expect.poll(async () => (await inspect())?.status).toBe("working");
       await expect.poll(() => fixtureCalls("turn/start")).toBe(1);
       events.push({ phase: "one native Codex turn held during update" });
+      if (leaveRunning) {
+        ownerGeneration = (await inspect())?.detachedOwner?.generation;
+        expect(ownerGeneration).toBeTruthy();
+        providerPid = (await calls("turn/start"))[0]?.pid;
+        expect(providerPid && alive(providerPid)).toBe(true);
+        events.push({
+          phase: "native input is held by an independent detached owner",
+          providerPid,
+        });
+      }
     }
     await composer.fill(draft);
     const readDraft = async () =>
@@ -302,31 +326,34 @@ test("A genuine installed Mac update quits the old process and restores the draf
     await expect.poll(readDraft).toBe(draft);
     events.push({ phase: "draft persisted", workspace: true, pane: true });
     if (chat) {
-      await app.evaluate(({ dialog }, evidence) => {
-        const show = dialog.showMessageBox.bind(dialog);
-        dialog.showMessageBox = ((
-          ...args: Parameters<typeof dialog.showMessageBox>
-        ) => {
-          const options = args.at(-1) as import("electron").MessageBoxOptions;
-          if (options.title !== "Quit Cod") return show(...args);
-          const fs = process.getBuiltinModule(
-            "node:fs",
-          ) as typeof import("node:fs");
-          const response = options.buttons!.indexOf("Stop");
-          fs.writeFileSync(
-            evidence,
-            JSON.stringify({
-              buttons: options.buttons,
-              message: options.message,
-              selected: response < 0 ? null : "Stop",
-            }),
-          );
-          return Promise.resolve({
-            response: response < 0 ? options.cancelId! : response,
-            checkboxChecked: false,
-          });
-        }) as typeof dialog.showMessageBox;
-      }, choiceReceipt);
+      await app.evaluate(
+        ({ dialog }, { evidence, quitChoice }) => {
+          const show = dialog.showMessageBox.bind(dialog);
+          dialog.showMessageBox = ((
+            ...args: Parameters<typeof dialog.showMessageBox>
+          ) => {
+            const options = args.at(-1) as import("electron").MessageBoxOptions;
+            if (options.title !== "Quit Cod") return show(...args);
+            const fs = process.getBuiltinModule(
+              "node:fs",
+            ) as typeof import("node:fs");
+            const response = options.buttons!.indexOf(quitChoice);
+            fs.writeFileSync(
+              evidence,
+              JSON.stringify({
+                buttons: options.buttons,
+                message: options.message,
+                selected: response < 0 ? null : quitChoice,
+              }),
+            );
+            return Promise.resolve({
+              response: response < 0 ? options.cancelId! : response,
+              checkboxChecked: false,
+            });
+          }) as typeof dialog.showMessageBox;
+        },
+        { evidence: choiceReceipt, quitChoice },
+      );
     }
     const label =
       route !== "manual"
@@ -443,9 +470,11 @@ test("A genuine installed Mac update quits the old process and restores the draf
             { timeout: 120_000 },
           )
           .toEqual({
-            buttons: ["Stop", "Cancel"],
+            buttons: leaveRunning
+              ? ["Leave Running", "Stop", "Cancel"]
+              : ["Stop", "Cancel"],
             message: "One local agent is active",
-            selected: "Stop",
+            selected: quitChoice,
           });
       } catch (error) {
         const updateState = await page
@@ -467,7 +496,7 @@ test("A genuine installed Mac update quits the old process and restores the draf
         });
         throw error;
       }
-      events.push({ phase: "normal active-agent dialog selected Stop" });
+      events.push({ phase: "normal active-agent dialog choice", quitChoice });
     }
     try {
       await expect
@@ -515,30 +544,57 @@ test("A genuine installed Mac update quits the old process and restores the draf
           nativeId: chat.nativeId,
           paneId,
           provider: "codex",
-          status: "failed",
-          error: "Turn interrupted by app shutdown; send explicitly to resume.",
+          ...(leaveRunning
+            ? {
+                status: "working",
+                detachedOwner: { generation: ownerGeneration },
+              }
+            : {
+                status: "failed",
+                error:
+                  "Turn interrupted by app shutdown; send explicitly to resume.",
+              }),
         });
       expect(await fixtureCalls("turn/start")).toBe(1);
-      await expect
-        .poll(async () =>
-          (
-            await run("/usr/bin/pgrep", ["-x", "Cod"]).catch(() => ({
-              stdout: "",
-            }))
-          ).stdout
-            .trim()
-            .split(/\s+/)
-            .filter(Boolean)
-            .map(Number),
-        )
-        .toEqual([expect.any(Number)]);
+      const desktopPids = async () => {
+        const { stdout } = await run("/bin/ps", ["-axo", "pid=,command="]);
+        return stdout
+          .split("\n")
+          .map((line) => /^(\d+)\s+(.*)$/.exec(line.trim()))
+          .filter(
+            (match) =>
+              match?.[2].startsWith(executable) &&
+              !match[2].includes("provider-owner.cjs") &&
+              !match[2].includes("dist/cli.cjs"),
+          )
+          .map((match) => Number(match![1]));
+      };
+      await expect.poll(desktopPids).toEqual([expect.any(Number)]);
       events.push({
         phase:
           "single restarted desktop retains native session and separate draft",
         sameNativeId: true,
         submittedOnce: true,
-        stillWorking: false,
+        stillWorking: leaveRunning,
       });
+      if (leaveRunning) {
+        expect(providerPid && alive(providerPid)).toBe(true);
+        expect(await fixtureCalls("turn/interrupt")).toBe(0);
+        await cli("conversation", "interrupt", "--id", chat.id);
+        await expect
+          .poll(async () =>
+            (await calls("turn/interrupt")).map(({ pid }) => pid),
+          )
+          .toEqual([providerPid]);
+        expect(await fixtureCalls("turn/start")).toBe(1);
+        events.push({
+          phase:
+            "restarted desktop controls the same live detached native process",
+          ownerGenerationPreserved: true,
+          sameProviderPid: true,
+          oneExplicitInterrupt: true,
+        });
+      }
     }
     if (route !== "manual") {
       await expect
