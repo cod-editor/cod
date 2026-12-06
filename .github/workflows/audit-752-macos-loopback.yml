@@ -4,89 +4,11 @@ on:
     branches: [audit/product-qa-connected-797]
 permissions:
   contents: read
+  actions: read
 env:
   COD752_EXPECTED_REVISION: b1e32b6b2266c5836ad933ffa6820d708a18cf24
 jobs:
-  linux-hosts:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 8
-    strategy:
-      matrix:
-        include:
-          - slot: prior
-            revision: 7a468b0be9d8be414011e9ccbdc77e937b4d01ac
-          - slot: current
-            revision: b1e32b6b2266c5836ad933ffa6820d708a18cf24
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ matrix.revision }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.20.0
-          cache: npm
-      - name: Build exact Linux workspace host inputs
-        shell: bash
-        env:
-          REF: ${{ matrix.revision }}
-        run: |
-          set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$REF" && -z "$(git status --porcelain)" ]]
-          test "$(uname -m)" = aarch64
-          npm ci --ignore-scripts
-          npm run build
-          node --input-type=module -e 'import "@homebridge/node-pty-prebuilt-multiarch"; import "@anthropic-ai/claude-agent-sdk";'
-          tar -czf "$RUNNER_TEMP/host.tar.gz" src assets plugins scripts dist package.json package-lock.json tsconfig.json \
-            tests/e2e/helpers/chat-fixture node_modules/@homebridge/node-pty-prebuilt-multiarch \
-            node_modules/node-addon-api node_modules/@anthropic-ai/claude-agent-sdk
-          (cd "$RUNNER_TEMP" && sha256sum host.tar.gz > host.tar.gz.sha256)
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: isolated-linux-host-${{ matrix.slot }}
-          path: |
-            ${{ runner.temp }}/host.tar.gz
-            ${{ runner.temp }}/host.tar.gz.sha256
-          if-no-files-found: error
-          retention-days: 1
-
-  candidate-mac:
-    runs-on: macos-26
-    timeout-minutes: 16
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.COD752_EXPECTED_REVISION }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.20.0
-          cache: npm
-      - name: Build and verify the exact candidate preview package
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$COD752_EXPECTED_REVISION" ]]
-          [[ -z "$(git status --porcelain)" ]]
-          npm ci --ignore-scripts
-          node node_modules/electron/install.js
-          npm run build
-          npm run prepare:bitwarden
-          node tests/support/electron/check-update-helper.mjs
-          scripts/macos-preview.sh v0.0.0
-          git rev-parse HEAD HEAD^{tree} > release/source-identity.txt
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: product-qa-797-candidate-mac-arm64
-          path: |
-            release/Cod-0.0.0-macOS-arm64.dmg
-            release/Cod-0.0.0-macOS-arm64.dmg.sha256
-            release/source-identity.txt
-          if-no-files-found: error
-          retention-days: 1
-
   installed:
-    needs: [linux-hosts, candidate-mac]
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -114,14 +36,20 @@ jobs:
           npm run build
       - uses: actions/download-artifact@v7
         with:
+          github-token: ${{ github.token }}
+          run-id: 47700975935
           name: product-qa-797-candidate-mac-arm64
           path: ${{ runner.temp }}/cod797-candidate-mac
       - uses: actions/download-artifact@v7
         with:
+          github-token: ${{ github.token }}
+          run-id: 47700975935
           name: isolated-linux-host-prior
           path: ${{ runner.temp }}/cod752-prior
       - uses: actions/download-artifact@v7
         with:
+          github-token: ${{ github.token }}
+          run-id: 47700975935
           name: isolated-linux-host-current
           path: ${{ runner.temp }}/cod752-current
       - name: Validate release assets and run the installed application journey
@@ -172,7 +100,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: invented-installed-797-connected-evidence
+          name: invented-installed-797-activation-evidence
           path: ${{ runner.temp }}/cod752-evidence
           if-no-files-found: ignore
           retention-days: 1

@@ -93,7 +93,31 @@ PROVIDER
     test -n "$build"
     # systemd rereads EnvironmentFile when the native activation starts the service.
     write_provider_environment current
-    "$launcher" activate "$build"
+    printf 'Activation expected build: %s\n' "$build" >&2
+    printf 'Candidate current link: %s\n' "$(readlink "$HOME/.local/lib/cod-workspace-host/current")" >&2
+    systemctl --user show cod-workspace-host.service --property=MainPID,ActiveState,SubState,NRestarts >&2
+    started=$(date +%s%3N)
+    if "$launcher" activate "$build"; then
+      printf 'Activation returned success after %sms\n' "$(( $(date +%s%3N) - started ))" >&2
+    else
+      failure=$?
+      printf 'Activation returned error %s after %sms\n' "$failure" "$(( $(date +%s%3N) - started ))" >&2
+      # Keep the original result. Observe whether that same service becomes ready later.
+      observation_deadline=$(( SECONDS + 14 ))
+      while (( SECONDS < observation_deadline )); do
+        printf 'Post-failure elapsed %sms\n' "$(( $(date +%s%3N) - started ))" >&2
+        systemctl --user show cod-workspace-host.service \
+          --property=MainPID,ActiveState,SubState,NRestarts,Result,ExecMainStatus >&2 || :
+        if endpoint=$(timeout 3 "$launcher" endpoint 2>&1); then
+          printf 'Post-failure endpoint: %s\n' "$endpoint" >&2
+          break
+        fi
+        printf 'Post-failure endpoint: %s\n' "$endpoint" >&2
+        sleep 1
+      done
+      journalctl --user -u cod-workspace-host.service -n 24 --no-pager -o short-monotonic >&2 || :
+      exit "$failure"
+    fi
     ;;
   diagnostics)
     "$node" -e '
