@@ -225,6 +225,7 @@ export interface ProviderAdapter {
     submission?: {
       id: string;
       turnId?: string;
+      clientUserMessageId?: string;
       accepted(): void;
       identifyInput?(nativeTurnId: string, nativeItemId: string): void;
     },

@@ -5,6 +5,7 @@ import {
 } from "../codex-questions";
 import { createAsyncQuestions } from "./async-questions";
 import {
+  detachedMessengerQuestionEnded,
   messengerAnswerPrompt,
   messengerServerName,
   messengerToolName,
@@ -1442,11 +1443,23 @@ export function createConversationViews({
     );
   }
   function messengerOutputTurns(conversation: ConversationState): Set<string> {
-    return new Set(
+    const turns = new Set(
       (conversation.turns ?? [])
         .filter(({ messengerOutput }) => messengerOutput)
         .map(({ id }) => id),
     );
+    // Claude can accept a follow-up as a separate native response after the
+    // earlier turn ends. Its posted final has the turn identity even when that
+    // response started without the Messenger output marker.
+    if (conversation.provider === "claude")
+      for (const {
+        final,
+        nativeId,
+        turnId,
+      } of conversation.messengerMessages ?? [])
+        if (final && nativeId === conversation.nativeId && turnId)
+          turns.add(turnId);
+    return turns;
   }
   function visibleMessagesFor(conversation: ConversationState) {
     const explicit = messengerOutputTurns(conversation);
@@ -2026,6 +2039,8 @@ export function createConversationViews({
                 ) &&
                 !conversation.queuedMessages?.length,
               questionUnavailable,
+              !message.detachedOwnerUnavailable &&
+                detachedMessengerQuestionEnded(conversation, message),
             ),
           );
         }
@@ -2439,6 +2454,58 @@ export function createConversationViews({
               : paneButton("Check delivery", checkDelivery);
             row.append(actionRow(check));
           }
+          target.append(row);
+          continue;
+        }
+        if (
+          conversation.provider === "codex" &&
+          message.status === "uncertain" &&
+          message.codexSubmission
+        ) {
+          if (!presentsPendingPost(message)) {
+            const preview = document.createElement("div");
+            preview.className = "queued-message-text";
+            preview.textContent = message.text || "Image attachment";
+            row.append(preview);
+            if (message.images?.length) row.append(imageStrip(message.images));
+          }
+          const absent = message.codexSubmission?.absent === true;
+          const status = document.createElement("div");
+          status.setAttribute("role", "status");
+          status.textContent = absent
+            ? "Not sent"
+            : "Delivery hasn’t been confirmed";
+          const action = postRecoveryButton(
+            absent ? "Retry" : "Check again",
+            `check-post:${message.id}`,
+            () => {
+              const operation = { id: conversation.id, messageId: message.id };
+              const pending = getState()
+                .conversations.find(({ id }) => id === conversation.id)
+                ?.queuedMessages?.find(({ id }) => id === message.id);
+              return invoke(
+                pending?.codexSubmission?.absent
+                  ? "conversation.retry-post"
+                  : "conversation.check-delivery",
+                operation,
+              );
+            },
+          );
+          const actions = actionRow(action);
+          if (absent) {
+            const discard = postRecoveryButton(
+              "Discard",
+              `discard-post:${message.id}`,
+              () =>
+                invoke("conversation.queue-remove", {
+                  id: conversation.id,
+                  messageId: message.id,
+                }),
+            );
+            discard.classList.add("quiet");
+            actions.append(discard);
+          }
+          row.append(status, actions);
           target.append(row);
           continue;
         }

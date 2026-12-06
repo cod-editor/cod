@@ -17,6 +17,7 @@ import { rollbackState } from "../state-rollback.ts";
 import { requiredString } from "./request.ts";
 import { WorkspaceDatabase } from "./sqlite-state.ts";
 import type { ImageAttachment } from "../providers/types";
+import { detachedMessengerQuestionEnded } from "../messenger.ts";
 import {
   archiveSummary,
   workspacePaneRowId,
@@ -81,9 +82,12 @@ export class ApplicationStateStore {
       if (chat.transfer?.committing === false) delete chat.transfer;
       // The process that was waiting for this native receipt did not survive.
       // Keep the accepted answer and require reconciliation before another send.
-      for (const message of chat.messengerMessages ?? [])
-        if (message.answer?.delivery === "sending")
-          message.answer.delivery = "uncertain";
+      for (const message of chat.messengerMessages ?? []) {
+        if (message.answer?.delivery !== "sending") continue;
+        message.answer.delivery = "uncertain";
+        if (detachedMessengerQuestionEnded(chat, message))
+          this.scheduleConversationCheckpoint(chat.id);
+      }
     }
     for (const archive of saved.closedWorkspaces ?? [])
       this.unloadedArchives.add(archive);

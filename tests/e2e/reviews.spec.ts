@@ -4122,3 +4122,137 @@ for (const view of ["Preview", "Review"]) {
       .toBe(true);
   });
 }
+
+test("Rendered Review guides diagram selections to Source and keeps ordinary comment anchors", async ({}, info) => {
+  const workspace = await shell.create("Invented selection diagnostic");
+  const file = path.join(path.dirname(shell.file), "invented-selection.md");
+  await writeFile(
+    file,
+    "# Invented heading\n\nAnchor one plain paragraph.\n\n```mermaid\ngraph TD\n A[Start] --> B[Finish]\n```\n\nLater plain paragraph.\n",
+  );
+  const review = await open(workspace, file);
+  await pane(review).getByRole("button", { name: "Preview Markdown" }).click();
+  // Hide the source on the next mount without carrying its initial range.
+  await shell.stop();
+  await shell.start();
+  await shell.cli("review", "show", "--id", review.reviewId);
+  const host = pane(review);
+  const preview = host.getByRole("document", { name: "Review preview" });
+  const editor = host.getByRole("textbox", { name: "Comment", exact: true });
+  const menu = shell.page.getByRole("dialog", { name: "Actions" });
+  const add = () =>
+    menu.getByRole("button", { name: "Add comment", exact: true }).click();
+  const actions = () =>
+    host.getByRole("button", { name: "Review actions" }).click();
+  const plain = preview.getByText("Anchor one plain paragraph.", {
+    exact: true,
+  });
+  await expect(plain).toBeVisible();
+  await expect(preview.locator("svg")).toBeVisible();
+  await actions();
+  await add();
+  await expect(
+    host.getByText("Select a text fragment first", { exact: true }),
+  ).toBeVisible();
+  await expect(editor).toBeHidden();
+
+  await preview.focus();
+  const selectedText = () =>
+    shell.page.evaluate(() => window.getSelection()!.toString());
+  const crossesDiagram = await preview.evaluate((node) => {
+    const prose = [...node.querySelectorAll("p")];
+    const first = prose.find((item) => item.textContent.startsWith("Anchor"))!;
+    const last = prose.find((item) => item.textContent.startsWith("Later"))!;
+    const range = document.createRange();
+    range.setStart(first.firstChild!, 0);
+    range.setEnd(last.firstChild!, 5);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return !!range.cloneContents().querySelector("[data-diagram]");
+  });
+  expect(crossesDiagram).toBe(true);
+  await preview.dispatchEvent("mouseup");
+  const diagramStatus = host.getByText(
+    "Select diagram source in Source mode to comment on its code.",
+    { exact: true },
+  );
+  await expect(diagramStatus).toBeVisible();
+  const diagramText = await selectedText();
+  await diagramStatus.evaluate((node) => {
+    node.setAttribute("data-missing-selection-shown", "false");
+    new MutationObserver((records) => {
+      if (
+        records.some((record) =>
+          [...record.addedNodes].some(
+            (added) => added.textContent === "Select a text fragment first",
+          ),
+        )
+      )
+        node.setAttribute("data-missing-selection-shown", "true");
+    }).observe(node, { childList: true });
+  });
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
+  await expect(diagramStatus).toBeVisible();
+  await expect(preview).toBeFocused();
+  expect(await selectedText()).toBe(diagramText);
+  await expect(host.locator("[data-missing-selection-shown]")).toHaveAttribute(
+    "data-missing-selection-shown",
+    "false",
+  );
+  await expect(editor).toBeHidden();
+  await actions();
+  await add();
+  await expect(diagramStatus).toBeVisible();
+  await expect(editor).toBeHidden();
+  await expect(host.getByRole("button", { name: "Show source" })).toBeVisible();
+  await host.screenshot({
+    path: info.outputPath("review-diagram-guidance.png"),
+  });
+
+  const position = { x: 15, y: 8 };
+  await plain.click({ position });
+  await actions();
+  await add();
+  await expect(
+    host.getByText("Select a text fragment first", { exact: true }),
+  ).toBeVisible();
+  await expect(editor).toBeHidden();
+
+  async function selectWord() {
+    await plain.dblclick({ position });
+    expect(
+      await shell.page.evaluate(() => window.getSelection()!.toString()),
+    ).toBe("Anchor");
+  }
+  async function confirmSelection(body: string) {
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveAccessibleDescription("Anchor");
+    await editor.fill(body);
+    await host
+      .getByRole("button", { name: "Save comment", exact: true })
+      .click();
+    await expect(
+      host
+        .getByLabel("Draft comment", { exact: true })
+        .filter({ hasText: body })
+        .locator("blockquote"),
+    ).toHaveText("Anchor");
+  }
+  await selectWord();
+  await actions();
+  await add();
+  await confirmSelection("Toolbar route");
+
+  await selectWord();
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
+  await confirmSelection("Keyboard route");
+
+  await selectWord();
+  await plain.click({ button: "right", position });
+  await add();
+  await confirmSelection("Context route");
+  await host.screenshot({
+    path: info.outputPath("rendered-review-selection.png"),
+  });
+});

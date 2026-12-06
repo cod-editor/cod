@@ -103,6 +103,7 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
       JSON.stringify({
         model: "sonnet",
         env: { ANTHROPIC_BASE_URL: projectModel.endpoint },
+        permissions: { allow: ["AskUserQuestion"] },
         hooks: {
           SessionStart: [
             {
@@ -251,6 +252,16 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
         }),
       ]),
     );
+
+    for (const projectTools of [
+      projectModel.toolOffers[0],
+      projectModel.toolOffers[beforeFresh],
+    ]) {
+      expect(projectTools).toEqual(
+        expect.arrayContaining(["Bash", "mcp__cod_messenger__send_message"]),
+      );
+      expect(projectTools).not.toContain("AskUserQuestion");
+    }
 
     const modelRequests = projectModel.requests;
     await composer.fill("/status");
@@ -1430,6 +1441,130 @@ for (const outcome of [
       await app.cleanup();
     }
   });
+
+test("A late Claude follow-up renders its explicit final once without a turn marker", async ({}, info) => {
+  const app = new WorkspaceApp();
+  const first = "Invented foreground request";
+  const followup = "Invented late Messenger follow-up";
+  const final = "Invented published outcome";
+  const fragments = [
+    final,
+    "Invented private second fragment",
+    "Invented private third fragment",
+  ];
+  try {
+    await app.prepare();
+    const profile = path.join(app.temporary, "native-follow-up");
+    await mkdir(profile);
+    Object.assign(app.environment, {
+      COD_CLAUDE_EXECUTABLE: path.resolve(
+        "tests/e2e/helpers/claude-follow-up.mjs",
+      ),
+      CLAUDE_CONFIG_DIR: profile,
+    });
+    await app.start();
+    const workspace = await app.create("Invented Claude published outcome");
+    await app.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      app.folders[0],
+    );
+    const current = async () =>
+      (await app.cli<AppState>("state")).conversations.find(
+        (chat) => chat.workspaceId === workspace,
+      );
+    const composer = () =>
+      app.page.getByRole("textbox", { name: "Message", exact: true });
+    const send = async (prompt: string) => {
+      await composer().fill(prompt);
+      await composer().press(`${modifier}+Enter`);
+    };
+    await app.page
+      .getByRole("button", { name: "Provider", exact: true })
+      .click();
+    await app.page
+      .getByRole("button", { name: "Claude Code", exact: true })
+      .click();
+    await send(first);
+    const stop = () =>
+      app.page.getByRole("button", { name: "Stop", exact: true });
+    await expect(stop()).toBeVisible();
+    await expect(composer()).toHaveValue("");
+    await send(followup);
+    await expect
+      .poll(
+        async () =>
+          (await current())?.queuedMessages?.at(-1)?.steering?.nativeTurnId,
+      )
+      .toBeTruthy();
+    await writeFile(path.join(profile, "release-follow-up"), "");
+
+    const snapshot = async () => {
+      const chat = await current();
+      const turn = chat?.turns?.at(-1);
+      return {
+        marker: turn?.messengerOutput,
+        native: chat?.messages
+          .filter(
+            ({ role, turnId }) => role === "assistant" && turnId === turn?.id,
+          )
+          .map(({ text }) => text),
+        explicit: chat?.messengerMessages
+          ?.filter(
+            ({ nativeId, turnId, final }) =>
+              nativeId === chat.nativeId && turnId === turn?.id && final,
+          )
+          .map(({ text }) => text),
+      };
+    };
+    await expect
+      .poll(snapshot)
+      .toEqual({ marker: undefined, native: fragments, explicit: [final] });
+    const rows = () =>
+      app.page
+        .getByRole("region", {
+          name: "Conversation transcript",
+          exact: true,
+        })
+        .locator(".chat-message");
+    const verifyVisible = async () => {
+      await expect(rows().filter({ hasText: final })).toHaveCount(1);
+      for (const fragment of fragments.slice(1))
+        await expect(rows().filter({ hasText: fragment })).toHaveCount(0);
+      await expect(rows().filter({ hasText: first })).toHaveCount(1);
+      await expect(rows().filter({ hasText: followup })).toHaveCount(1);
+    };
+    try {
+      await expect(stop()).toBeVisible();
+      await app.page.screenshot({
+        path: info.outputPath("claude-late-final-active.png"),
+      });
+      await verifyVisible();
+    } finally {
+      await writeFile(path.join(profile, "finish-messenger-follow-up"), "");
+    }
+    await expect.poll(async () => (await current())?.status).toBe("ready");
+    await verifyVisible();
+    const saved = await current();
+    await app.stop();
+    await app.start();
+    await verifyVisible();
+    expect((await current())?.nativeId).toBe(saved?.nativeId);
+    expect(await snapshot()).toEqual({
+      marker: undefined,
+      native: fragments,
+      explicit: [final],
+    });
+    await app.page.screenshot({
+      path: info.outputPath("claude-late-final-reopened.png"),
+    });
+  } finally {
+    await app.cleanup();
+  }
+});
 
 for (const scenario of ["combined", "later", "failed"]) {
   test(`Claude priority follow-up is delivered exactly once or retained (${scenario})`, async ({}, info) => {

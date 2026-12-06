@@ -169,6 +169,7 @@ const startsHostChat = new Set([
   "conversation.start",
   "conversation.create",
   "conversation.send",
+  "conversation.retry-post",
   "conversation.queue-resume",
   "review.submit",
   "review.deliver",
