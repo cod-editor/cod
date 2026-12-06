@@ -21,6 +21,7 @@ import {
   type WorkspaceHostSelection,
   type WorkspaceHostTarget,
 } from "./protocol";
+import { WorkspaceHostError, workspaceSshError } from "./recovery-error";
 import { signWorkspaceReview } from "./review-signature";
 import { validWorkspaceSocket } from "./target";
 
@@ -71,11 +72,7 @@ async function discoverWorkspaceSocket(
       throw new Error(
         `Set up the Cod workspace host on "${alias}" first. See the Linux workspace host setup in the Cod guide.`,
       );
-    const diagnostic = failure.stderr?.trim().slice(-2_048);
-    throw new Error(
-      diagnostic ||
-        `Could not discover the Cod workspace host on "${alias}". Check SSH access and the host service.`,
-    );
+    throw workspaceSshError("discovery", failure);
   }
   let response: { socketPath?: unknown } | null;
   try {
@@ -84,7 +81,9 @@ async function discoverWorkspaceSocket(
     response = null;
   }
   if (!validWorkspaceSocket(response?.socketPath))
-    throw new Error("The Linux workspace host returned an invalid endpoint");
+    throw new WorkspaceHostError(
+      "The Linux workspace host returned an invalid endpoint. Check the service before reconnecting.",
+    );
   return response.socketPath;
 }
 
@@ -114,17 +113,17 @@ export async function workspaceHostUpdate(
   ).catch((error: { code?: unknown; stderr?: string }) => {
     if (expectedBuild === undefined && (error.code === 2 || error.code === 127))
       return undefined;
-    throw new Error(
-      error.stderr?.trim().slice(-1_000) ||
-        "Could not check the Linux workspace host update.",
+    throw workspaceSshError(
+      expectedBuild === undefined ? "update-check" : "update-restart",
+      error,
     );
   });
   if (!result) return { state: "installer-required" };
-  let value: WorkspaceHostUpdate;
+  let value: WorkspaceHostUpdate | undefined;
   try {
     value = JSON.parse(result.stdout);
   } catch {
-    throw new Error("The Linux host returned an invalid update status.");
+    // Invalid output follows the same recovery path as an unsupported response.
   }
   if (value?.state === "legacy-profile") return { state: value.state };
   if (value?.state === "current" && isWorkspaceHostBuild(value.build))
@@ -146,7 +145,9 @@ export async function workspaceHostUpdate(
       agents: value.agents,
       terminals: value.terminals,
     };
-  throw new Error("The Linux host returned an invalid update status.");
+  throw new WorkspaceHostError(
+    "Cod could not read the Linux host update status. Check the host version and try again.",
+  );
 }
 
 function readHostProviders(value: unknown): HostProviders {
@@ -248,10 +249,13 @@ export async function attachWorkspaceHost(
       ssh.kill("SIGTERM");
     void rm(directory, { recursive: true, force: true }).catch(() => {});
   };
-  const fail = (message: string) => {
+  let initialFailure: WorkspaceHostError | undefined;
+  const fail = (error: string | WorkspaceHostError) => {
     if (stopped) return;
+    initialFailure =
+      typeof error === "string" ? new WorkspaceHostError(error) : error;
     close();
-    rejectInitial?.(new Error(message));
+    rejectInitial?.(initialFailure);
     if (link) {
       link.connected = false;
       update(link);
@@ -260,17 +264,18 @@ export async function attachWorkspaceHost(
   const cancel = () => fail("Connection canceled");
   if (signal?.aborted) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
-  ssh.once("error", (error) => fail("Cannot start OpenSSH: " + error.message));
-  ssh.once("close", () =>
-    fail(diagnostics.trim() || "The SSH connection closed"),
+  ssh.once("error", (error) =>
+    fail(workspaceSshError("tunnel", error as NodeJS.ErrnoException)),
+  );
+  ssh.once("close", (code, signal) =>
+    fail(workspaceSshError("tunnel", { code, signal, stderr: diagnostics })),
   );
 
   const deadline = Date.now() + 12000;
   try {
     while (true) {
       signal?.throwIfAborted();
-      if (stopped)
-        throw new Error(diagnostics.trim() || "SSH connection failed");
+      if (initialFailure) throw initialFailure;
       const ready = await lstat(socketPath)
         .then((entry) => entry.isSocket())
         .catch((error) => {
@@ -278,17 +283,22 @@ export async function attachWorkspaceHost(
           throw error;
         });
       signal?.throwIfAborted();
-      if (stopped)
-        throw new Error(diagnostics.trim() || "SSH connection failed");
+      if (initialFailure) throw initialFailure;
       if (ready) break;
       if (Date.now() >= deadline)
-        throw new Error("Timed out connecting to the Linux workspace");
+        throw workspaceSshError("tunnel", {
+          code: "ETIMEDOUT",
+          stderr: diagnostics,
+        });
       await delay(40);
     }
     return await new Promise<HostLink>((resolve, reject) => {
       rejectInitial = reject;
       const timeout = setTimeout(
-        () => fail("The Linux workspace did not send its initial state"),
+        () =>
+          fail(
+            "SSH connected, but the Linux workspace did not respond. Check the host service and reconnect.",
+          ),
         Math.max(1, deadline - Date.now()),
       );
       const connection = connect(socketPath);
@@ -507,12 +517,18 @@ export async function attachWorkspaceHost(
           ) {
             pendingReview.complete(frame);
           } else {
-            fail("This socket is not a compatible Cod workspace host");
+            fail(
+              "This socket is not a compatible Cod workspace host. Check the socket and host version, then reconnect.",
+            );
             return;
           }
         }
       });
-      connection.once("error", () => fail("The workspace connection failed"));
+      connection.once("error", () =>
+        fail(
+          "SSH connected, but Cod could not reach the workspace service. Check the service and its socket, then reconnect.",
+        ),
+      );
       connection.once("close", () => {
         clearTimeout(timeout);
         clearTimeout(reviewNegotiation);

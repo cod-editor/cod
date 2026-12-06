@@ -4,6 +4,7 @@
 
 - Claude Code integration previews show Cod’s hook changes and managed files without exposing unrelated settings or quoting malformed files. ([#787](https://github.com/cod-editor/cod/issues/787))
 - Linux workspace host updates wait for the restarted service to report the new build before reconnecting. ([#803](https://github.com/cod-editor/cod/issues/803))
+- Linux workspace recovery explains SSH and host update errors, and reconnects in place when the host is ready. ([#789](https://github.com/cod-editor/cod/issues/789))
 - Claude asks questions through Cod’s chat controls in managed sessions. ([#794](https://github.com/cod-editor/cod/issues/794))
 - Review explains how to comment on a diagram when selected Markdown includes one. ([#795](https://github.com/cod-editor/cod/issues/795))
 - Cod saves answers to detached Codex questions after the original request ends and shows when delivery could not be confirmed. ([#798](https://github.com/cod-editor/cod/issues/798))

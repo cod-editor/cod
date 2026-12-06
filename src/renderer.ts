@@ -13,6 +13,10 @@ import {
   actionButton as paneButton,
   showActionError,
 } from "./ui/action-feedback";
+import {
+  WorkspaceHostError,
+  type WorkspaceHostFailureResult,
+} from "./remote-workspace/recovery-error";
 import { createPaneLayout } from "./ui/pane-layout";
 import { createWorkspaceNavigation } from "./ui/workspace-navigation";
 import { createBrowserViews } from "./ui/browser-views";
@@ -299,14 +303,32 @@ async function invoke<T>(
   const surface =
     document.activeElement?.closest("dialog, [data-pane-id]") ?? null;
   try {
-    return await window.cod.invoke<T>({ op, ...values });
+    const result = await window.cod.invoke<T | WorkspaceHostFailureResult>({
+      op,
+      ...values,
+    });
+    if (
+      (op.startsWith("remote.") ||
+        op === "workspace.connect" ||
+        op === "workspace.reconnect") &&
+      result &&
+      typeof result === "object" &&
+      "workspaceHostFailure" in result
+    ) {
+      const { message, details } = result.workspaceHostFailure;
+      throw new WorkspaceHostError(message, details);
+    }
+    return result as T;
   } catch (cause) {
-    const error = new Error(
-      (cause instanceof Error ? cause.message : String(cause)).replace(
-        /^Error invoking remote method ['"][^'"]+['"]:\s*(?:Error:\s*)?/,
-        "",
-      ),
-    );
+    const error =
+      cause instanceof WorkspaceHostError
+        ? cause
+        : new Error(
+            (cause instanceof Error ? cause.message : String(cause)).replace(
+              /^Error invoking remote method ['"][^'"]+['"]:\s*(?:Error:\s*)?/,
+              "",
+            ),
+          );
     if (options.reportError !== false) {
       if (surface?.isConnected) showActionError(error, surface);
       else setStatus(error instanceof Error ? error.message : String(error));
