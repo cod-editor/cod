@@ -269,6 +269,11 @@ private func restore(_ transaction: InstallTransaction) throws {
         throw UpdateError("Quit the updated Cod before restoring its previous version.")
     }
     try transaction.verify(installed: transaction.installed)
+    // A record whose candidate app is not the installed app belongs to an
+    // update that never finished. It can neither be completed nor restored.
+    guard try FileIdentity(transaction.installed) == transaction.candidate else {
+        throw UpdateError("The saved update is stale.")
+    }
     try transaction.exchange(from: transaction.candidate, to: transaction.previous)
 }
 
@@ -383,9 +388,13 @@ private func complete(receipt: URL, installed: URL, version: String) throws {
     if identity == transaction.candidate, version == transaction.version {
         try transaction.discardStaging(transaction.previous)
     } else if identity == transaction.previous {
+        // The update was rolled back. The staged app is not the installed one
+        // and can no longer be restored, so it is discarded with the record.
         try transaction.discardStaging(transaction.candidate)
     } else {
-        throw UpdateError("The running app did not match the staged update.")
+        // The staged app is neither the installed app nor its backup, so the
+        // record belongs to an update that never finished.
+        throw UpdateError("The saved update is stale.")
     }
     try manager.removeItem(at: receipt)
 }

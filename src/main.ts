@@ -7,12 +7,21 @@ import {
   packagedReleaseTag,
   pollReleaseUpdates,
   releaseImage,
+  releaseNoticeState,
+  releasePreparationReason,
+  type ReleasePreparationFailure,
   type ReleaseUpdate,
   type ReleaseUpdateNotice,
 } from "./release-update";
 import { ReleaseInstaller } from "./release-install";
 import {
+  completeReleaseStartup,
+  prepareReleaseUpdate,
+  type ReleaseRecordOptions,
+} from "./release-update-record";
+import {
   installedApplication,
+  installedBundlePath,
   macReleaseDesktop,
   macReleaseRestart,
   type ReleaseRestart,
@@ -161,25 +170,28 @@ let releaseUpdate: ReleaseUpdate | undefined;
 let releaseNotice: ReleaseUpdateNotice | null = null;
 let releaseInstaller: ReleaseInstaller | undefined;
 let restartInstaller: Awaited<ReturnType<typeof macReleaseRestart>>;
-let restartFallback: { version: string; reason: string } | undefined;
+let restartFallback: ReleasePreparationFailure | undefined;
 let releaseRestart: ReleaseRestart | undefined;
 let releaseStop: AbortController | undefined;
 let releaseWork: Promise<void> | undefined;
 let acknowledgeReleaseStartup: (() => Promise<void>) | undefined;
+let releaseRecordOptions: (() => Promise<ReleaseRecordOptions>) | undefined;
 function publishReleaseNotice(
   status: ReleaseUpdateNotice["status"] = "available",
 ) {
-  const preparationFailure =
-    releaseUpdate?.version === restartFallback?.version
-      ? restartFallback?.reason
-      : undefined;
-  const restarts = !!restartInstaller && !preparationFailure;
+  const state = releaseNoticeState({
+    version: releaseUpdate?.version,
+    restarts: !!restartInstaller,
+    failure: restartFallback,
+  });
   releaseNotice = releaseUpdate
     ? {
         version: releaseUpdate.version,
         status,
-        ...(restarts ? { restarts } : {}),
-        ...(preparationFailure ? { preparationFailure } : {}),
+        ...(state.restarts ? { restarts: true } : {}),
+        ...(state.preparationFailure
+          ? { preparationFailure: state.preparationFailure }
+          : {}),
       }
     : null;
   mainWindow?.webContents.send("cod:release-update", releaseNotice);
@@ -237,18 +249,17 @@ function openReleaseUpdate(): Promise<void> | undefined {
       const image = await installer.prepareUpdate(update, signal);
       let handoff: ReleaseRestart;
       try {
-        handoff = await restart.prepare(
-          image,
-          app.getVersion(),
-          update.version,
+        // The native helper refuses to install while an update record
+        // exists. A record of an update that never finished is discarded
+        // first, so a leftover record never forces the manual fallback.
+        handoff = await prepareReleaseUpdate(
+          () => restart.prepare(image, app.getVersion(), update.version),
+          await releaseRecordOptions?.(),
         );
       } catch (error) {
         restartFallback = {
           version: update.version,
-          reason:
-            error instanceof Error && error.message.trim()
-              ? error.message.trim()
-              : "Could not prepare the update for automatic installation.",
+          reason: releasePreparationReason(error),
         };
         status = "ready";
         throw error;
@@ -301,15 +312,55 @@ function startReleaseChecks(): void {
       restartInstaller = restart;
       return restart;
     });
+  const recordOptions = async (): Promise<ReleaseRecordOptions> => ({
+    profile,
+    installedBundle: await installedBundlePath(process.execPath),
+  });
+  releaseRecordOptions = recordOptions;
+  // The startup handling of the update record runs before the automatic
+  // update path. A leftover record of an update that never finished is
+  // discarded, and the cached disk images are cleaned up even when the
+  // record handling fails. A record of a finished installation keeps its
+  // backup until the app confirms a healthy start.
+  let releaseStartup: Promise<void> | undefined;
+  const startReleaseStartup = () => {
+    releaseStartup ??= (async () => {
+      const restart = await trustedInstallation;
+      if (!(await installedApplication(process.execPath, os.homedir()))) return;
+      await completeReleaseStartup({
+        ...(await recordOptions()),
+        version,
+        runningExecutable: process.execPath,
+        installer,
+        restart,
+        completeFinished: false,
+      });
+    })().catch((error) =>
+      console.error("Could not clear the saved update record", error),
+    );
+    return releaseStartup;
+  };
   acknowledgeReleaseStartup = async () => {
     const restart = await trustedInstallation;
     if (!(await installedApplication(process.execPath, os.homedir()))) return;
-    // Keep the previous bundle and DMG if completing the transaction fails.
-    await restart?.complete(profile, version);
-    await installer.cleanup(version, process.execPath);
+    // The record of a finished installation is completed once the app
+    // confirms a healthy start. The cached disk images are cleaned up even
+    // when the completion fails.
+    await completeReleaseStartup({
+      ...(await recordOptions()),
+      version,
+      runningExecutable: process.execPath,
+      installer,
+      restart,
+    });
   };
+  // The startup handling runs before the automatic update path, so a
+  // leftover record never blocks an update. It also runs on its own, so the
+  // cleanup happens even when the release feed is unreachable.
+  void startReleaseStartup();
   pollReleaseUpdates(async () => {
     await trustedInstallation;
+    await startReleaseStartup();
     const update = await checkForReleaseUpdate(
       current,
       stop.signal,
