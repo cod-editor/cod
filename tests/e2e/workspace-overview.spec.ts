@@ -885,15 +885,13 @@ test("Overview keeps split browser backdrops in their own panes and discards the
     "right",
   );
   const right = await openPage("beta", split.paneId);
-  await expect
-    .poll(async () => {
-      const state = await app.cli<AppState>("state");
-      return [left, right].map(
-        ({ id }) =>
-          !!state.browsers.find((browser) => browser.id === id)?.visible,
-      );
-    })
-    .toEqual([true, true]);
+  const nativeVisibility = async () => {
+    const state = await app.cli<AppState>("state");
+    return [left, right].map(
+      ({ id }) => state.browsers.find((browser) => browser.id === id)?.visible,
+    );
+  };
+  await expect.poll(nativeVisibility).toEqual([true, true]);
   const image = (pane: string) =>
     app.pane(pane).locator(".browser-overview-backdrop");
   await show();
@@ -902,23 +900,19 @@ test("Overview keeps split browser backdrops in their own panes and discards the
     await expect(image(pane)).toBeVisible();
     expect(await image(pane).boundingBox()).toEqual(await view.boundingBox());
   }
-  await expect
-    .poll(async () => {
-      const state = await app.cli<AppState>("state");
-      return [left, right].map(
-        ({ id }) =>
-          state.browsers.find((browser) => browser.id === id)?.visible,
-      );
-    })
-    .toEqual([false, false]);
+  await expect.poll(nativeVisibility).toEqual([false, false]);
   const box = (await image(left.paneId).boundingBox())!;
   await app.page.mouse.click(box.x + 12, box.y + box.height - 12);
   await expect(overview()).toHaveCount(0);
   await expect(app.page.locator(".browser-overview-backdrop")).toHaveCount(0);
   await show();
+  // A rendered still can precede the native cover reply.
+  await expect(overview()).toHaveCSS("opacity", "1");
+  await expect.poll(nativeVisibility).toEqual([false, false]);
   await expect(image(left.paneId)).toBeVisible();
   await app.cli("workspace", "focus", "--id", other);
   await expect(app.page.locator(".browser-overview-backdrop")).toHaveCount(0);
+  await expect(search()).toBeFocused();
   await search().press("Escape");
   await expect(overview()).toHaveCount(0);
   await app.cli("workspace", "focus", "--id", workspace);
@@ -926,15 +920,7 @@ test("Overview keeps split browser backdrops in their own panes and discards the
 
   // A deliberately delayed capture must not hold the other visible pane or input.
   const leftUrl = pathToFileURL(path.join(app.folders[0], "alpha.html")).href;
-  await expect
-    .poll(async () => {
-      const state = await app.cli<AppState>("state");
-      return [left, right].every(
-        ({ id }) =>
-          state.browsers.find((browser) => browser.id === id)?.visible,
-      );
-    })
-    .toBe(true);
+  await expect.poll(nativeVisibility).toEqual([true, true]);
   await app.app!.evaluate(({ webContents }, url) => {
     const contents = webContents
       .getAllWebContents()
@@ -968,11 +954,13 @@ test("Overview keeps split browser backdrops in their own panes and discards the
   await expect(overview()).toHaveCount(0);
 });
 
-test("Overview stages browser pixels before native hide, accepts early input and ignores cancelled handoffs", async ({}, info) => {
+test("Overview stages browser pixels before native hide, accepts early input and ignores cancelled or superseded handoffs", async ({}, info) => {
   test.skip(
     process.platform !== "linux",
     "Actual pointer input uses isolated X11",
   );
+  const destination = await app.create("Invented handoff destination");
+  const destinationPane = (await app.workspace(destination)).activePaneId!;
   const workspace = await app.create("Invented overview handoff");
   const file = path.join(app.folders[0], "overview-handoff.html");
   await writeFile(
@@ -1022,6 +1010,7 @@ test("Overview stages browser pixels before native hide, accepts early input and
       ) as Electron.WebContentsView;
       const gate = {
         pending: false,
+        covered: null as boolean | null,
         release: () => {},
         visible: () => child.getVisible(),
       };
@@ -1041,10 +1030,12 @@ test("Overview stages browser pixels before native hide, accepts early input and
       ipcMain.handle(channel, async (event, cover) => {
         await new Promise<void>((resolve) => {
           gate.pending = true;
+          gate.covered = null;
           gate.release = resolve;
         });
         gate.pending = false;
-        return handler(event, cover);
+        gate.covered = handler(event, cover);
+        return gate.covered;
       });
       Object.assign(globalThis, { overviewHandoffFixture: gate });
       return win.getNativeWindowHandle().readUInt32LE(0);
@@ -1062,13 +1053,18 @@ test("Overview stages browser pixels before native hide, accepts early input and
         globalThis as unknown as {
           overviewHandoffFixture: {
             pending: boolean;
+            covered: boolean | null;
             visible: () => boolean;
             release: () => void;
           };
         }
       ).overviewHandoffFixture;
       if (action === "release") gate.release();
-      return { pending: gate.pending, visible: gate.visible() };
+      return {
+        pending: gate.pending,
+        covered: gate.covered,
+        visible: gate.visible(),
+      };
     }, action);
   const backdrop = app
     .pane(browser.paneId)
@@ -1142,7 +1138,7 @@ test("Overview stages browser pixels before native hide, accepts early input and
   await execute("xdotool", ["key", "--clearmodifiers", "ctrl+shift+o"]);
   await expect
     .poll(() => native("read"))
-    .toEqual({ pending: true, visible: true });
+    .toEqual({ pending: true, covered: null, visible: true });
   await expect(overview()).toHaveCSS("opacity", "0");
   await expect(backdrop).toHaveJSProperty("complete", true);
   await captureScreen("overview-native-handoff-before-hide");
@@ -1175,7 +1171,7 @@ test("Overview stages browser pixels before native hide, accepts early input and
   await expect(overview()).toHaveCSS("opacity", "1");
   await expect
     .poll(() => native("read"))
-    .toEqual({ pending: false, visible: false });
+    .toEqual({ pending: false, covered: true, visible: false });
   await captureScreen("overview-native-handoff-after-hide");
   await clickPagePoint();
   await expect(overview()).toHaveCount(0);
@@ -1193,7 +1189,7 @@ test("Overview stages browser pixels before native hide, accepts early input and
   await app.page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect
     .poll(() => native("read"))
-    .toEqual({ pending: true, visible: true });
+    .toEqual({ pending: true, covered: null, visible: true });
   await expect(overview()).toHaveCSS("opacity", "0");
   await execute("xdotool", ["key", "--clearmodifiers", "Escape"]);
   await expect(overview()).toHaveCount(0);
@@ -1201,12 +1197,36 @@ test("Overview stages browser pixels before native hide, accepts early input and
   await native("release");
   await expect
     .poll(() => native("read"))
-    .toEqual({ pending: false, visible: true });
+    .toMatchObject({ pending: false, visible: true });
   expect(
     await site.evaluate(
       () => (window as Window & { fixtureClicks?: number }).fixtureClicks,
     ),
   ).toBe(0);
+
+  await composer.focus();
+  await expect(composer).toBeFocused();
+  await show();
+  await expect
+    .poll(() => native("read"))
+    .toEqual({ pending: true, covered: null, visible: true });
+  await expect(backdrop).toHaveJSProperty("complete", true);
+  await app.cli("workspace", "focus", "--id", destination);
+  const destinationComposer = app
+    .pane(destinationPane)
+    .getByRole("textbox", { name: "Message" });
+  await expect(destinationComposer).toBeVisible();
+  const backdrops = app.page.locator(".browser-overview-backdrop");
+  await expect(backdrops).toHaveCount(0);
+  await native("release");
+  await expect
+    .poll(() => native("read"))
+    .toEqual({ pending: false, covered: false, visible: false });
+  await expect(overview()).toHaveCount(0);
+  await expect(backdrops).toHaveCount(0);
+  await expect(destinationComposer).toBeFocused();
+  await destinationComposer.pressSequentially("Destination stays editable");
+  await expect(destinationComposer).toHaveValue("Destination stays editable");
 });
 
 test("Overview reconciles review, streaming and removal updates without losing input, selected IDs or closure guards", async () => {
