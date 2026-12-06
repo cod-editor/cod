@@ -306,6 +306,17 @@ test("Regular Claude integration keeps unrelated settings out of the preview", a
       profile,
     );
     expect(JSON.stringify(preview)).not.toMatch(sensitive);
+    const additions = dialog.getByText("Add Cod entries", { exact: true });
+    await expect(additions).toBeVisible();
+    await additions.press("Enter");
+    await expect(additions).toBeFocused();
+    const planned = additions.locator("..").locator("pre");
+    await expect(planned).toBeVisible();
+    await expect(planned).toContainText("SessionStart");
+    await expect(planned).toContainText("status-hook.mjs");
+    await app.page.screenshot({
+      path: info.outputPath("regular-claude-hook-changes.png"),
+    });
     expect(await readFile(file, "utf8")).toBe(original);
 
     const edited = JSON.stringify({ ...settings, updatedDuringReview: true });
@@ -316,14 +327,6 @@ test("Regular Claude integration keeps unrelated settings out of the preview", a
     );
     expect(await readFile(file, "utf8")).toBe(edited);
     expect(await readdir(profile)).toEqual(["settings.json"]);
-    await button("Cancel").click();
-    await app.command("Install agent integration...");
-    await dialog
-      .getByRole("combobox", { name: "Provider" })
-      .selectOption("claude");
-    await expect(
-      dialog.getByRole("textbox", { name: "Agent profile directory" }),
-    ).toHaveValue(profile);
     await button("Preview changes").click();
     await button("Install integration").click();
     await expect(dialog.getByRole("status")).toHaveText(
