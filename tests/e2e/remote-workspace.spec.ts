@@ -7383,6 +7383,11 @@ test("A Linux host update stages, preserves a draft, and enables one desktop sen
     await desktop.page.screenshot({
       path: info.outputPath("linux-host-update-ready.png"),
     });
+    await recovery.getByRole("button", { name: "Close", exact: true }).click();
+    expect(await readFile(activePid, "utf8")).toBe(oldPid);
+    await expect(composer).toHaveValue(prompt);
+    await review.click();
+    await expect(activate).toBeVisible();
     // Work started in another client after review must be caught at activation.
     const late = await linux.cli<{ id: string }>(
       "terminal",

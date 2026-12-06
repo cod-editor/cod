@@ -16,7 +16,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -202,6 +202,101 @@ test(
           await delay(25);
         }
       }
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "Host activation waits for a slow exact endpoint and rejects a different running build",
+  { skip: process.platform !== "linux", timeout: 25000 },
+  async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "cod-activate-"));
+    const profile = path.join(home, ".local/state/cod-host");
+    const socketPath = path.join(profile, "cod.sock");
+    const unit = path.join(
+      home,
+      ".config/systemd/user/cod-workspace-host.service",
+    );
+    const restart = path.join(home, "restart");
+    const shim = path.join(home, "shim");
+    const { build } = JSON.parse(
+      await readFile("dist/build-info.json", "utf8"),
+    );
+    const prior = "0".repeat(64);
+    let firstProbe;
+    let reportExactBuild = true;
+    const server = createServer((connection) => {
+      createInterface({ input: connection }).once("line", async (line) => {
+        const { op } = JSON.parse(line);
+        const restarted = await stat(restart).catch(() => undefined);
+        if (restarted) firstProbe ??= performance.now();
+        const ready =
+          restarted &&
+          reportExactBuild &&
+          performance.now() - firstProbe > 3_000;
+        const result =
+          op === "state"
+            ? { conversations: [], terminals: [] }
+            : { socketPath, build: ready ? build.sourceHash : prior };
+        connection.end(JSON.stringify({ ok: true, result }) + "\n");
+      });
+    });
+    try {
+      await mkdir(profile, { recursive: true, mode: 0o700 });
+      await mkdir(path.dirname(unit), { recursive: true });
+      await mkdir(shim);
+      await writeFile(
+        unit,
+        '[Service]\nExecStart="%h/.local/bin/cod-workspace-host" serve\n',
+      );
+      await writeFile(
+        path.join(shim, "systemctl"),
+        `#!/bin/sh
+set -eu
+case "$*" in
+"--user show --property=FragmentPath --value cod-workspace-host.service")
+  printf '%s\\n' "$HOME/.config/systemd/user/cod-workspace-host.service" ;;
+"--user restart cod-workspace-host.service") printf 'restart\\n' >> "$HOME/restart" ;;
+*) exit 2 ;;
+esac
+`,
+        { mode: 0o700 },
+      );
+      server.listen(socketPath);
+      await once(server, "listening");
+      await chmod(socketPath, 0o600);
+      const activate = (expected = build.sourceHash) =>
+        execute(
+          process.execPath,
+          [hostEntry, "--activate", profile, expected],
+          {
+            env: {
+              ...process.env,
+              HOME: home,
+              PATH: shim + path.delimiter + process.env.PATH,
+            },
+            timeout: 16_000,
+          },
+        );
+
+      await assert.rejects(activate(prior), /staged host build changed/);
+      await assert.rejects(stat(restart), { code: "ENOENT" });
+      assert.deepEqual(JSON.parse((await activate()).stdout), {
+        state: "current",
+        build: build.sourceHash,
+      });
+      assert.equal(await readFile(restart, "utf8"), "restart\n");
+
+      reportExactBuild = false;
+      await assert.rejects(
+        activate(),
+        /staged host build did not become active/,
+      );
+      assert.equal(await readFile(restart, "utf8"), "restart\nrestart\n");
+    } finally {
+      if (server.listening)
+        await new Promise((resolve) => server.close(resolve));
       await rm(home, { recursive: true, force: true });
     }
   },
