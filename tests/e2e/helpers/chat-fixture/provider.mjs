@@ -1943,6 +1943,31 @@ function receive(message, external = false) {
         }
         if (active?.turnId !== turnId) return;
       }
+      if (configuration().backgroundMcpResults) {
+        const { turn, turnId } = active;
+        for (const isError of [false, true]) {
+          const item = {
+            id: `invented-background-mcp-${isError}-${turnId}`,
+            type: "mcpToolCall",
+            server: "invented_background",
+            tool: "invented_lookup",
+            status: "completed",
+            result: {
+              isError,
+              content: [
+                {
+                  type: "text",
+                  text: isError
+                    ? "Invented lookup rejected"
+                    : "Invented lookup ready",
+                },
+              ],
+            },
+          };
+          turn.items.push(item);
+          notify("item/completed", { threadId: nativeId, turnId, item });
+        }
+      }
       for (let index = 0; index < (configuration().extraTools ?? 0); index++) {
         const extra = {
           id: `fixture-extra-${active.turnId}-${index}`,

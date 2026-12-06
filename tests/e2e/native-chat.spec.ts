@@ -2931,6 +2931,76 @@ test("Messenger keeps approved table images after the source moves and the conve
   expect(await shell.prompts()).toHaveLength(5);
 });
 
+test("Background MCP results stay out of an explicit Messenger conversation and its reopened feed", async ({}, info) => {
+  const progress =
+    "I found the report. I’ll check whether the export is ready.";
+  const conclusion = "The report is ready to review.";
+  await shell.startManagedCodex({
+    backgroundMcpResults: true,
+    messengerBetweenTools: progress,
+    messengerActivityFinal: conclusion,
+    finalDelayMs: 3000,
+  });
+  const workspace = await shell.create("Invented report");
+  const chat = await shell.newChat(workspace, "codex");
+  const feed = transcript(chat);
+  const rawTools = feed.locator(".tool-activity");
+  const background = async () =>
+    (await inspectQueuedChat(chat.id)).tools.filter(
+      ({ details }) =>
+        (details as { server?: string }).server === "invented_background",
+    );
+
+  const composer = shell.pane(chat.paneId).getByRole("textbox", {
+    name: "Message",
+    exact: true,
+  });
+  await composer.fill("Check the invented report export.");
+  await composer.press("Enter");
+  await expect(feed.getByText(progress, { exact: true })).toBeVisible();
+  await expect.poll(background).toHaveLength(2);
+  await expect(
+    shell.pane(chat.paneId).getByRole("status", { name: "Turn activity" }),
+  ).toHaveText("Working");
+  await shell.page.screenshot({
+    path: info.outputPath("mcp-background-active.png"),
+  });
+  expect.soft(await rawTools.count()).toBe(0);
+
+  await expect(feed.getByText(conclusion, { exact: true })).toBeVisible();
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const records = await background();
+  expect(records.map(({ details }) => details)).toMatchObject([
+    {
+      result: { isError: false, content: [{ text: "Invented lookup ready" }] },
+    },
+    {
+      result: {
+        isError: true,
+        content: [{ text: "Invented lookup rejected" }],
+      },
+    },
+  ]);
+  await shell.page.screenshot({
+    path: info.outputPath("mcp-background-completed.png"),
+  });
+  expect.soft(await rawTools.count()).toBe(0);
+
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await expect(feed.getByText(progress, { exact: true })).toHaveCount(1);
+  await expect(feed.getByText(conclusion, { exact: true })).toHaveCount(1);
+  expect((await inspectQueuedChat(chat.id)).nativeId).toBe(chat.nativeId);
+  expect((await background()).map(({ id }) => id.split("/").at(-1))).toEqual(
+    records.map(({ id }) => id.split("/").at(-1)),
+  );
+  await shell.page.screenshot({
+    path: info.outputPath("mcp-background-reopened.png"),
+  });
+  await expect(rawTools).toHaveCount(0);
+});
+
 test("Explicit Messenger projection composes the chart, question, work row and final hook with recoverable native history", async ({}, info) => {
   const prompt = "[messenger-media-fixture] Compare the invented dashboard";
   const question = {
