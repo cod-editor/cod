@@ -29,6 +29,8 @@ When presenting an updated HTML mock, reuse its existing Cod page. Reload the kn
 
 For remote Electron verification from macOS, use `artifacts/teamlead-review/run-cod-electron-remote` from the primary checkout when that local launcher exists. Pass the explicit `--source` worktree. The launcher selects the system rsync to avoid a quoted-path upload failure that can leave a runner slot occupied. Without the launcher, use `node scripts/verify-electron-remote.mjs` with the macOS system rsync selected on PATH for that invocation.
 
+Electron suites never run on the user's active macOS desktop. Playwright's `_electron.launch` opens real visible windows on macOS, so it belongs in the Docker/Xvfb runner (`scripts/verify-electron-linux.sh`) or the hosted CI shards, never in a local `npx playwright test` on the host. A delivery owner told to "run the e2e tests" without naming the runner will do this by mistake. Name the runner explicitly in every handoff that asks for Electron verification, and state that a host-side Playwright run is prohibited. `npm run check`, `npm run build` and `npm run test:unit` are safe on the host.
+
 Keep the parent turn open while a needed agent result is pending and use collaboration events. CI jobs, watchers, logs, and retries belong to the delivery owner. If ownership lapses, restore it from the last checkpoint. Teamlead handles prioritization, cross-task dependencies, and escalations that require a coordination or user decision.
 
 For keyboard-first Cod interactions, have the owner verify the frequent end-to-end keyboard path from its normal focus context, including app defaults and relevant local overrides. Repeated navigation actions need a direct command and discoverable shortcut where the surface supports one.
