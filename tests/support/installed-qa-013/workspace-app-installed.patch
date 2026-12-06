@@ -1,0 +1,133 @@
+diff --git a/tests/e2e/helpers/workspace-app.ts b/tests/e2e/helpers/workspace-app.ts
+index 8b8c1336fa..cf47c9d45b 100644
+--- a/tests/e2e/helpers/workspace-app.ts
++++ b/tests/e2e/helpers/workspace-app.ts
+@@ -11,6 +11,7 @@ import {
+   mkdir,
+   mkdtemp,
+   readFile,
++  realpath,
+   rm,
+   writeFile,
+ } from "node:fs/promises";
+@@ -58,10 +59,13 @@ export class WorkspaceApp {
+   environment: Record<string, string> = {};
+   launchArguments: string[] = [];
+   private filterServer?: Server;
++  private installedAudit?: { executable: string; application: string };
+ 
+   async prepare() {
+     // A short path also stays within macOS Unix-domain socket path limits.
+     this.temporary = await mkdtemp(path.join(os.tmpdir(), "cod-e2e-"));
++    if (process.env.COD797_BUNDLE)
++      this.temporary = await realpath(this.temporary);
+     this.data = path.join(this.temporary, "data");
+     this.socket = path.join(this.temporary, "app.sock");
+     this.folders = [
+@@ -109,12 +113,51 @@ export class WorkspaceApp {
+         "no-extension-fixture",
+       ),
+     };
++    if (process.env.COD797_BUNDLE) {
++      const home = path.join(this.temporary, "audit-home");
++      await mkdir(home);
++      for (const key of [
++        "OPENAI_API_KEY",
++        "ANTHROPIC_API_KEY",
++        "ANTHROPIC_AUTH_TOKEN",
++        "CLAUDE_CODE_OAUTH_TOKEN",
++      ])
++        delete this.environment[key];
++      Object.assign(this.environment, {
++        HOME: home,
++        XDG_CONFIG_HOME: path.join(home, ".config"),
++        CODEX_HOME: path.join(home, ".codex"),
++        CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
++      });
++    }
+   }
+ 
+   async start(packaged?: { executable: string; application: string }) {
++    if (process.env.COD797_BUNDLE) {
++      if (process.platform !== "darwin" || process.arch !== "arm64")
++        throw new Error(
++          "Installed UI audit requires isolated Apple Silicon Mac",
++        );
++      const bundle = await realpath(process.env.COD797_BUNDLE);
++      if (packaged)
++        throw new Error("Installed UI audit already binds a bundle");
++      this.installedAudit = packaged = {
++        executable: path.join(bundle, "Contents/MacOS/Cod"),
++        application: path.join(bundle, "Contents/Resources/app"),
++      };
++      if (
++        !process.env.COD797_VERSION ||
++        !/^[a-f0-9]{40}$/.test(process.env.COD797_REVISION ?? "")
++      )
++        throw new Error(
++          "Installed UI audit requires an exact version and revision",
++        );
++    }
+     // Missing scaffold is an execution prerequisite, not an application behavior assertion.
+-    await access(path.join(this.root, "dist/main.cjs"));
+-    await access(path.join(this.root, "dist/cli.cjs"));
++    await access(
++      path.join(packaged?.application ?? this.root, "dist/main.cjs"),
++    );
++    await access(path.join(packaged?.application ?? this.root, "dist/cli.cjs"));
+     this.app = await _electron.launch({
+       executablePath: packaged?.executable,
+       args: [
+@@ -126,6 +169,29 @@ export class WorkspaceApp {
+       env: this.environment,
+       chromiumSandbox: true,
+     });
++    if (this.installedAudit) {
++      const observed = await this.app.evaluate(({ app }) => ({
++        executable: process.execPath,
++        application: app.getAppPath(),
++        packaged: app.isPackaged,
++        version: app.getVersion(),
++      }));
++      expect(observed).toEqual({
++        ...this.installedAudit,
++        packaged: true,
++        version: process.env.COD797_VERSION,
++      });
++      const { build } = JSON.parse(
++        await readFile(
++          path.join(observed.application, "dist/build-info.json"),
++          "utf8",
++        ),
++      );
++      expect(build).toMatchObject({
++        revision: process.env.COD797_REVISION,
++        dirty: false,
++      });
++    }
+     await this.app.evaluate(({ dialog, net }) => {
+       // Tests that exercise autocomplete replace this handler with a local fixture.
+       const request = net.fetch.bind(net);
+@@ -236,11 +302,19 @@ export class WorkspaceApp {
+   async raw(...args: string[]): Promise<CliResult> {
+     try {
+       const result = await execute(
+-        process.execPath,
+-        [path.join(this.root, "dist/cli.cjs"), ...args],
++        this.installedAudit?.executable ?? process.execPath,
++        [
++          path.join(
++            this.installedAudit?.application ?? this.root,
++            "dist/cli.cjs",
++          ),
++          ...args,
++        ],
+         {
+           cwd: this.root,
+-          env: this.environment,
++          env: this.installedAudit
++            ? { ...this.environment, ELECTRON_RUN_AS_NODE: "1" }
++            : this.environment,
+           timeout: 10000,
+           // State includes retained native history and can legitimately exceed
+           // Node's 1 MB stdout default even when each protocol item is small.
