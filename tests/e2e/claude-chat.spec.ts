@@ -103,6 +103,7 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
       JSON.stringify({
         model: "sonnet",
         env: { ANTHROPIC_BASE_URL: projectModel.endpoint },
+        permissions: { allow: ["AskUserQuestion"] },
         hooks: {
           SessionStart: [
             {
@@ -251,6 +252,16 @@ test("Claude applies project settings and skills on trusted fresh and resumed ch
         }),
       ]),
     );
+
+    for (const projectTools of [
+      projectModel.toolOffers[0],
+      projectModel.toolOffers[beforeFresh],
+    ]) {
+      expect(projectTools).toEqual(
+        expect.arrayContaining(["Bash", "mcp__cod_messenger__send_message"]),
+      );
+      expect(projectTools).not.toContain("AskUserQuestion");
+    }
 
     const modelRequests = projectModel.requests;
     await composer.fill("/status");

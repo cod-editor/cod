@@ -48,6 +48,7 @@ export async function loopbackModel(
   let receivedMessengerGuidance = false;
   const turns: Array<{ text: string; model: string; effort?: string }> = [];
   const offeredTools = new Set<string>();
+  const toolOffers: string[][] = [];
   const messengerAnswers: string[] = [];
   let imageSent = false;
   let previousImageSent = false;
@@ -97,6 +98,7 @@ export async function loopbackModel(
     const content = blocks(users.at(-1));
     const text = content.map((block) => block.text ?? "").join("");
     turns.push({ text, model: body.model, effort: body.output_config?.effort });
+    toolOffers.push((body.tools ?? []).map(({ name }: { name: string }) => name));
     const earlierImage = users
       .slice(0, -1)
       .some((message: Parameters<typeof blocks>[0]) =>
@@ -247,6 +249,7 @@ export async function loopbackModel(
   return {
     endpoint: `http://127.0.0.1:${address.port}`,
     turns,
+    toolOffers,
     messengerAnswers,
     get requests() {
       return requests;
