@@ -23,6 +23,19 @@ const inside = (root: string, path: string) =>
   (!relative(root, path).startsWith(`..${sep}`) &&
     relative(root, path) !== ".." &&
     !isAbsolute(relative(root, path)));
+const unavailableCodes = new Set([
+  "EACCES",
+  "EPERM",
+  "ENOENT",
+  "ENOTDIR",
+  "ELOOP",
+  "EIO",
+  "ESTALE",
+]);
+function isUnavailable(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === "string" && unavailableCodes.has(code);
+}
 interface Repository {
   root: string;
   branch: string | null;
@@ -177,16 +190,32 @@ export class ProjectService {
       throw new Error("Project roots must be absolute directories");
     this.configured = [...options.roots];
   }
+  private async resolveRoot(root: string): Promise<string> {
+    const path = await realpath(root);
+    if (!(await stat(path)).isDirectory())
+      throw new Error("Project root is not a directory");
+    return path;
+  }
   private async roots(): Promise<string[]> {
-    const roots = await Promise.all(
-      this.configured.map(async (root) => {
-        const path = await realpath(root);
-        if (!(await stat(path)).isDirectory())
-          throw new Error("Project root is not a directory");
-        return path;
-      }),
+    return [
+      ...new Set(
+        await Promise.all(
+          this.configured.map((root) => this.resolveRoot(root)),
+        ),
+      ),
+    ];
+  }
+  private async availableRoots() {
+    const resolved = await Promise.allSettled(
+      this.configured.map((root) => this.resolveRoot(root)),
     );
-    return [...new Set(roots)];
+    const roots = new Set<string>();
+    let partial = false;
+    for (const result of resolved) {
+      if (result.status === "fulfilled") roots.add(result.value);
+      else partial = true;
+    }
+    return { roots: [...roots], partial };
   }
   private rootFor(roots: string[], path: string): string {
     const root = roots
@@ -196,7 +225,9 @@ export class ProjectService {
     return root;
   }
   async list(directory?: string): Promise<Entry[]> {
-    const roots = await this.roots();
+    const roots = directory
+      ? (await this.availableRoots()).roots
+      : await this.roots();
     const dirs = directory ? [await realpath(directory)] : roots;
     if (directory) {
       const root = this.rootFor(roots, dirs[0]);
@@ -257,11 +288,22 @@ export class ProjectService {
   private async walk(
     roots: string[],
     visit: (path: string, root: string, isDir: boolean) => Promise<void>,
+    onUnavailable?: (path: string) => void,
+    skip?: ReadonlySet<string>,
   ): Promise<boolean> {
     const seen = new Set<string>();
     let count = 0,
       truncated = false;
+    const read = async (path: string, action: () => Promise<void>) => {
+      try {
+        await action();
+      } catch (error) {
+        if (!onUnavailable || !isUnavailable(error)) throw error;
+        onUnavailable(path);
+      }
+    };
     const walk = async (dir: string, root: string): Promise<void> => {
+      if (skip?.has(dir)) return;
       if (relative(root, dir).split(sep).length > 128) {
         truncated = true;
         return;
@@ -283,22 +325,25 @@ export class ProjectService {
           return;
         }
         const path = join(dir, item.name);
-        if (item.isDirectory()) await walk(path, root);
-        else if (item.isFile()) await visit(path, root, false);
+        if (item.isDirectory()) await read(path, () => walk(path, root));
+        else if (item.isFile())
+          await read(path, () => visit(path, root, false));
         if (truncated) return;
       }
     };
     for (const root of roots) {
-      await walk(root, root);
+      await read(root, () => walk(root, root));
       if (truncated) break;
     }
     return truncated;
   }
-  async repositories(): Promise<{
-    repositories: Repository[];
-    truncated: boolean;
-  }> {
-    const roots = await this.roots();
+  async repositories() {
+    return this.discoverRepositories(await this.roots());
+  }
+  private async discoverRepositories(
+    roots: string[],
+    onUnavailable?: (path: string) => void,
+  ): Promise<{ repositories: Repository[]; truncated: boolean }> {
     const repos = new Map<string, Repository>();
     const discover = async (path: string) => {
       let top: string;
@@ -330,15 +375,19 @@ export class ProjectService {
       repos.set(top, { root: top, branch, head });
     };
     for (const root of roots) await discover(root);
-    const truncated = await this.walk(roots, async (path, _root, isDir) => {
-      if (!isDir) return;
-      try {
-        await stat(join(path, ".git"));
-        await discover(path);
-      } catch {
-        /* ordinary folder */
-      }
-    });
+    const truncated = await this.walk(
+      roots,
+      async (path, _root, isDir) => {
+        if (!isDir) return;
+        try {
+          await stat(join(path, ".git"));
+          await discover(path);
+        } catch {
+          /* ordinary folder */
+        }
+      },
+      onUnavailable,
+    );
     return {
       repositories: [...repos.values()].sort((a, b) =>
         a.root.localeCompare(b.root),
@@ -349,14 +398,19 @@ export class ProjectService {
   async search(options: {
     query: string;
     maxResults?: number;
-  }): Promise<{ matches: Match[]; truncated: boolean }> {
+  }): Promise<{ matches: Match[]; truncated: boolean; partial?: true }> {
     if (typeof options.query !== "string" || !options.query.length)
       throw new Error("Search query must not be empty");
     const max = options.maxResults ?? 100;
     if (!Number.isInteger(max) || max < 1 || max > 1000)
       throw new Error("Search result limit must be 1-1000");
-    const roots = await this.roots();
-    const discovery = await this.repositories();
+    const available = await this.availableRoots();
+    const { roots } = available;
+    const unreadable = new Set<string>();
+    const discovery = await this.discoverRepositories(roots, (directory) =>
+      unreadable.add(directory),
+    );
+    let partial = available.partial || unreadable.size > 0;
     let truncated = discovery.truncated,
       bytes = 0;
     const allowed = new Map<string, Set<string>>();
@@ -387,66 +441,77 @@ export class ProjectService {
     const repoRoots = [...allowed.keys()].sort((a, b) => b.length - a.length);
     const matches: Match[] = [];
     const query = options.query.toLowerCase();
-    const walkTruncated = await this.walk(roots, async (path, root, isDir) => {
-      if (isDir) return;
-      const repo = repoRoots.find((repo) => inside(repo, path));
-      if (repo && !allowed.get(repo)!.has(path)) return;
-      // Bound reads themselves, not just a size observed before a concurrent write.
-      if (!inside(root, await realpath(path))) {
-        truncated = true;
-        return;
-      }
-      const handle = await open(
-        path,
-        constants.O_RDONLY | constants.O_NOFOLLOW,
-      );
-      let content: Buffer;
-      try {
-        const size = (await handle.stat()).size;
-        if (size > MAX_FILE || bytes + size > MAX_SEARCH_BYTES) {
+    const walkTruncated = await this.walk(
+      roots,
+      async (path, root, isDir) => {
+        if (isDir) return;
+        const repo = repoRoots.find((repo) => inside(repo, path));
+        if (repo && !allowed.get(repo)!.has(path)) return;
+        // Bound reads themselves, not just a size observed before a concurrent write.
+        if (!inside(root, await realpath(path))) {
           truncated = true;
           return;
         }
-        const buffer = Buffer.alloc(
-          Math.min(MAX_FILE + 1, MAX_SEARCH_BYTES - bytes + 1),
+        const handle = await open(
+          path,
+          constants.O_RDONLY | constants.O_NOFOLLOW,
         );
-        let bytesRead = 0;
-        while (bytesRead < buffer.length) {
-          const chunk = await handle.read(
-            buffer,
-            bytesRead,
-            buffer.length - bytesRead,
-            bytesRead,
-          );
-          if (!chunk.bytesRead) break;
-          bytesRead += chunk.bytesRead;
-        }
-        if (bytesRead > MAX_FILE || bytes + bytesRead > MAX_SEARCH_BYTES) {
-          truncated = true;
-          return;
-        }
-        bytes += bytesRead;
-        content = buffer.subarray(0, bytesRead);
-      } finally {
-        await handle.close();
-      }
-      if (content.includes(0)) return;
-      let text: string;
-      try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(content);
-      } catch {
-        return;
-      }
-      for (const [index, line] of text.split(/\r?\n/).entries())
-        if (line.toLowerCase().includes(query)) {
-          if (matches.length >= max) {
+        let content: Buffer;
+        try {
+          const size = (await handle.stat()).size;
+          if (size > MAX_FILE || bytes + size > MAX_SEARCH_BYTES) {
             truncated = true;
             return;
           }
-          matches.push({ path, root, line: index + 1, text: line });
+          const buffer = Buffer.alloc(
+            Math.min(MAX_FILE + 1, MAX_SEARCH_BYTES - bytes + 1),
+          );
+          let bytesRead = 0;
+          while (bytesRead < buffer.length) {
+            const chunk = await handle.read(
+              buffer,
+              bytesRead,
+              buffer.length - bytesRead,
+              bytesRead,
+            );
+            if (!chunk.bytesRead) break;
+            bytesRead += chunk.bytesRead;
+          }
+          if (bytesRead > MAX_FILE || bytes + bytesRead > MAX_SEARCH_BYTES) {
+            truncated = true;
+            return;
+          }
+          bytes += bytesRead;
+          content = buffer.subarray(0, bytesRead);
+        } finally {
+          await handle.close();
         }
-    });
-    return { matches, truncated: truncated || walkTruncated };
+        if (content.includes(0)) return;
+        let text: string;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true }).decode(content);
+        } catch {
+          return;
+        }
+        for (const [index, line] of text.split(/\r?\n/).entries())
+          if (line.toLowerCase().includes(query)) {
+            if (matches.length >= max) {
+              truncated = true;
+              return;
+            }
+            matches.push({ path, root, line: index + 1, text: line });
+          }
+      },
+      () => {
+        partial = true;
+      },
+      unreadable,
+    );
+    return {
+      matches,
+      truncated: truncated || walkTruncated,
+      ...(partial ? { partial: true as const } : {}),
+    };
   }
   private async repository(repoRoot: string): Promise<Repository> {
     if (!isAbsolute(repoRoot))
