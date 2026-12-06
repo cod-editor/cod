@@ -15,7 +15,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import type { AppState, ConversationState } from "../../src/types";
-import { modifier, WorkspaceApp } from "./helpers/workspace-app";
+import { modifier, tabTo, WorkspaceApp } from "./helpers/workspace-app";
 import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
 import { ChatApp, messengerChart } from "./helpers/chat-fixture/harness";
 import {
@@ -2020,6 +2020,8 @@ test("A new chat keeps its provider menu beside a browser during a shell refresh
     const composer = () =>
       app.page.getByRole("textbox", { name: "Message", exact: true });
     await expect(provider()).toContainText("Codex");
+    // Wait for New chat to finish putting keyboard focus in the new composer.
+    await expect(composer()).toBeFocused();
     await composer().fill("An invented unsent draft");
     const focusedChoice = () =>
       app.app!.evaluate(async ({ BrowserWindow }) => {
@@ -2034,7 +2036,7 @@ test("A new chat keeps its provider menu beside a browser during a shell refresh
         }
         return null;
       });
-    await provider().focus();
+    await tabTo(app.page, provider());
     await app.page.keyboard.press("Enter");
     await expect.poll(focusedChoice).toBe("Codex");
     await app.cli(
@@ -2048,6 +2050,11 @@ test("A new chat keeps its provider menu beside a browser during a shell refresh
     await expect(
       app.page.getByRole("button", { name: "Overview", exact: true }),
     ).toHaveText("Invented split chat updated");
+    await expect.poll(focusedChoice).toBe("Codex");
+    await execute("xdotool", ["key", "Escape"]);
+    await expect.poll(focusedChoice).toBeNull();
+    await expect(provider()).toBeFocused();
+    await app.page.keyboard.press("Enter");
     await expect.poll(focusedChoice).toBe("Codex");
     await execute("xdotool", [
       "key",
