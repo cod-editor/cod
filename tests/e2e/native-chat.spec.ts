@@ -10904,6 +10904,9 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
         .toBe(0);
     } else if (receipt === "not-saved") {
       await expect(retry()).toBeVisible();
+      await expect(
+        bubble().getByRole("button", { name: "Discard", exact: true }),
+      ).toBeVisible();
     } else {
       await expect(check()).toBeVisible();
     }
@@ -10951,6 +10954,9 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     } else {
       await expect(retry()).toHaveCount(0);
       await expect(check()).toBeVisible();
+      await expect(
+        bubble().getByRole("button", { name: "Discard", exact: true }),
+      ).toHaveCount(0);
       await check().click();
       await expect(check()).toBeVisible();
       expect(await submitted()).toEqual([undefined, post.id]);

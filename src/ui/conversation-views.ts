@@ -2444,7 +2444,8 @@ export function createConversationViews({
         }
         if (
           conversation.provider === "codex" &&
-          message.status === "uncertain"
+          message.status === "uncertain" &&
+          message.codexSubmission
         ) {
           if (!presentsPendingPost(message)) {
             const preview = document.createElement("div");
@@ -2475,15 +2476,21 @@ export function createConversationViews({
               }
             },
           );
-          const dismiss = paneButton("Dismiss", () =>
-            invoke("conversation.queue-remove", {
-              id: conversation.id,
-              messageId: message.id,
-            }),
-          );
-          dismiss.setAttribute("aria-label", "Dismiss delivery warning");
-          dismiss.classList.add("quiet");
-          row.append(status, actionRow(action, dismiss));
+          const actions = actionRow(action);
+          if (absent) {
+            const discard = postRecoveryButton(
+              "Discard",
+              `discard-post:${message.id}`,
+              () =>
+                invoke("conversation.queue-remove", {
+                  id: conversation.id,
+                  messageId: message.id,
+                }),
+            );
+            discard.classList.add("quiet");
+            actions.append(discard);
+          }
+          row.append(status, actions);
           target.append(row);
           continue;
         }
