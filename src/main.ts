@@ -8,9 +8,6 @@ import {
   packagedReleaseTag,
   pollReleaseUpdates,
   releaseImage,
-  releaseNoticeState,
-  releasePreparationReason,
-  type ReleasePreparationFailure,
   type ReleaseUpdate,
   type ReleaseUpdateNotice,
 } from "./release-update";
@@ -172,27 +169,24 @@ let releaseUpdate: ReleaseUpdate | undefined;
 let releaseNotice: ReleaseUpdateNotice | null = null;
 let releaseInstaller: ReleaseInstaller | undefined;
 let restartInstaller: Awaited<ReturnType<typeof macReleaseRestart>>;
-let restartFallback: ReleasePreparationFailure | undefined;
+let restartFallbackVersion: string | undefined;
 let releaseRestart: ReleaseRestart | undefined;
 let releaseStop: AbortController | undefined;
 let releaseWork: Promise<void> | undefined;
 let acknowledgeReleaseStartup: (() => Promise<void>) | undefined;
 let releaseRecordOptions: (() => Promise<ReleaseRecordOptions>) | undefined;
+function automaticReleaseInstaller(version: string) {
+  return restartFallbackVersion === version ? undefined : restartInstaller;
+}
 function publishReleaseNotice(
   status: ReleaseUpdateNotice["status"] = "available",
 ) {
-  const state = releaseNoticeState({
-    version: releaseUpdate?.version,
-    restarts: !!restartInstaller,
-    failure: restartFallback,
-  });
   releaseNotice = releaseUpdate
     ? {
         version: releaseUpdate.version,
         status,
-        ...(state.restarts ? { restarts: true } : {}),
-        ...(state.preparationFailure
-          ? { preparationFailure: state.preparationFailure }
+        ...(automaticReleaseInstaller(releaseUpdate.version)
+          ? { restarts: true }
           : {}),
       }
     : null;
@@ -212,38 +206,11 @@ function openReleaseUpdate(): Promise<void> | undefined {
   if (!update.sha256)
     return shell.openExternal(releaseImage(update.version).releaseUrl);
   if (releaseWork) return releaseWork;
-  const previousStatus = releaseNotice?.status ?? "available";
   publishReleaseNotice("downloading");
-  const restart = restartInstaller;
+  const restart = automaticReleaseInstaller(update.version);
   releaseWork = (async () => {
-    let status: ReleaseUpdateNotice["status"] = "retry";
     try {
-      const fallback =
-        restartFallback?.version === update.version
-          ? restartFallback
-          : undefined;
-      if (!restart || fallback) {
-        const options: Electron.MessageBoxOptions = {
-          type: "info",
-          title: "Install Cod manually",
-          message: `Install Cod ${update.version} manually`,
-          detail: [
-            fallback?.reason,
-            "Quit Cod before dragging the app from the installer to Applications.",
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
-          buttons: ["Cancel", "Open installer"],
-          defaultId: 0,
-          cancelId: 0,
-        };
-        const { response } = await (mainWindow
-          ? dialog.showMessageBox(mainWindow, options)
-          : dialog.showMessageBox(options));
-        if (response !== 1) {
-          publishReleaseNotice(previousStatus);
-          return;
-        }
+      if (!restart) {
         await installer.open(update, signal);
         publishReleaseNotice("ready");
         return;
@@ -259,12 +226,10 @@ function openReleaseUpdate(): Promise<void> | undefined {
           await releaseRecordOptions?.(),
         );
       } catch (error) {
-        restartFallback = {
-          version: update.version,
-          reason: releasePreparationReason(error),
-        };
-        status = "ready";
-        throw error;
+        restartFallbackVersion = update.version;
+        console.error("Could not prepare the automatic update", error);
+        publishReleaseNotice("ready");
+        return;
       }
       if (choosingQuit || quitting || shutdown) {
         handoff.cancel();
@@ -274,7 +239,7 @@ function openReleaseUpdate(): Promise<void> | undefined {
       releaseRestart = handoff;
       app.quit();
     } catch (error) {
-      publishReleaseNotice(status);
+      publishReleaseNotice("retry");
       throw error;
     }
   })().finally(() => {
