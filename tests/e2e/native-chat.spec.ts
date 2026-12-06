@@ -10866,10 +10866,25 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     await shell.send(chat.id, "Initial invented request [approve]");
     await expect.poll(() => status(chat.id)).toBe("waiting");
     await composer().fill(prompt);
+    await composer().evaluate((input) => {
+      const pixels = Uint8Array.from(
+        atob(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=",
+        ),
+        (byte) => byte.charCodeAt(0),
+      );
+      const data = new DataTransfer();
+      data.items.add(new File([pixels], "invented.png", { type: "image/png" }));
+      input.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
+      );
+    });
+    await expect(pane().locator(".composer-images img")).toHaveCount(1);
     await composer().press("Enter");
     await expect(bubble()).toHaveCount(1);
     const first = (await inspect()).queuedMessages![0];
     const post = first.post!;
+    expect(first.images).toHaveLength(1);
     expect(first).toMatchObject({
       status: "queued",
       presentPost: true,
@@ -10902,6 +10917,7 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
       "datetime",
       post.postedAt,
     );
+    await expect(bubble().locator("img")).toHaveCount(1);
     await expect(pane().locator(".message-queue")).toHaveCount(0);
     if (receipt === "saved") {
       await expect(check()).toHaveCount(0);
@@ -10913,8 +10929,20 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
       await shell.page.screenshot({
         path: info.outputPath("queued-post-retry.png"),
       });
+      await shell.page.setViewportSize({ width: 640, height: 800 });
+      await expect(retry()).toBeFocused();
+      await shell.page.screenshot({
+        path: info.outputPath("queued-post-retry-narrow.png"),
+      });
       await shell.configureManagedCodex(configure());
       await retry().press("Enter");
+      await shell.page.evaluate(
+        ({ id, messageId }) =>
+          window.cod
+            .invoke({ op: "conversation.retry-post", id, messageId })
+            .catch(() => undefined),
+        { id: chat.id, messageId: post.id },
+      );
       await expectHiddenNativeReply(chat, `DONE ${prompt}`);
       await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
       await expect(retry()).toHaveCount(0);
@@ -10929,6 +10957,12 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
       await shell.page.screenshot({
         path: info.outputPath("queued-post-unknown.png"),
       });
+      await shell.page.setViewportSize({ width: 640, height: 800 });
+      await check().focus();
+      await expect(check()).toBeFocused();
+      await shell.page.screenshot({
+        path: info.outputPath("queued-post-unknown-narrow.png"),
+      });
       await shell.configureManagedCodex(configure());
       await check().click();
       await expect(check()).toHaveCount(0);
@@ -10939,6 +10973,11 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     await expect
       .poll(async () => (await inspect()).queuedMessages?.length ?? 0)
       .toBe(0);
+    const saved = (await inspect()).messages.filter(
+      ({ post: current }) => current?.id === post.id,
+    );
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.images).toEqual(first.images);
     expect(await submitted()).toHaveLength(receipt === "not-saved" ? 3 : 2);
   });
 }

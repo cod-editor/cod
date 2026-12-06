@@ -2584,6 +2584,9 @@ export class ConversationApplicationService {
                   )
                     return;
                   userMessage.nativeMessageId = `codex/${conversation.nativeId}/${nativeTurnId}/${nativeItemId}`;
+                  const pending = queued?.codexSubmission;
+                  if (pending?.localMessageId === userMessage.id)
+                    pending.nativeMessageId = userMessage.nativeMessageId;
                   this.store.scheduleConversationCheckpoint(conversation.id);
                 },
               }),
@@ -3302,7 +3305,11 @@ export class ConversationApplicationService {
     return this.store.change(() => {
       if (!stillCurrent()) return "uncertain";
       if (receipt === null) {
-        if (this.isActive(conversation.id) || !submission.ownerStopped)
+        if (
+          this.isActive(conversation.id) ||
+          !submission.ownerStopped ||
+          submission.nativeMessageId
+        )
           return "uncertain";
         submission.absent = true;
         conversation.messages = conversation.messages.filter(
@@ -3311,6 +3318,8 @@ export class ConversationApplicationService {
         return "absent";
       }
       const id = `codex/${submission.nativeId}/${receipt.turnId}/${receipt.itemId}`;
+      if (submission.nativeMessageId && submission.nativeMessageId !== id)
+        return "uncertain";
       const local = conversation.messages.find(
         (item) => item.id === submission.localMessageId,
       );
@@ -4839,6 +4848,11 @@ export class ConversationApplicationService {
         if (
           !(adapter instanceof NativeAdapter) ||
           !adapter.supportsQueuedReceiptReadback() ||
+          (await this.readQueuedCodexSubmission(
+            conversation,
+            message,
+            adapter,
+          )) !== "absent" ||
           !(await this.drainQueue(id, messageId))
         )
           throw new Error("This message could not be retried yet");
