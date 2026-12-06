@@ -180,6 +180,7 @@ export function reviewDocument(
   }
 
   let selected = initial;
+  let diagramWasSelected = false;
   let renderedOnce = false;
   function remember(fragment: TextFragment) {
     const range = documentFragment(source, fragment);
@@ -198,11 +199,16 @@ export function reviewDocument(
       return range ? { range } : noSelection;
     }
     const selection = window.getSelection();
-    if (!selection?.rangeCount || selection.isCollapsed)
+    const range =
+      selection?.rangeCount && !selection.isCollapsed
+        ? selection.getRangeAt(0)
+        : undefined;
+    if (!range || !rendered.contains(range.commonAncestorContainer)) {
+      // Opening Review actions can move focus out of the preview and clear the
+      // browser selection. Keep the rejection just as we keep a valid anchor.
+      if (diagramWasSelected) return diagramSelection;
       return selected ? { range: selected } : noSelection;
-    const range = selection.getRangeAt(0);
-    if (!rendered.contains(range.commonAncestorContainer))
-      return selected ? { range: selected } : noSelection;
+    }
     const blockFor = (node: Node) =>
       (node instanceof Element
         ? node
@@ -225,6 +231,7 @@ export function reviewDocument(
     };
     const start = endpoint(range.startContainer, range.startOffset, false);
     const end = endpoint(range.endContainer, range.endOffset, true);
+    diagramWasSelected = false;
     if (!start || !end) return noSelection;
     const first = start.block,
       last = end.block;
@@ -232,8 +239,10 @@ export function reviewDocument(
       first.querySelector("[data-diagram]") ||
       last.querySelector("[data-diagram]") ||
       range.cloneContents().querySelector("[data-diagram]")
-    )
+    ) {
+      diagramWasSelected = true;
       return diagramSelection;
+    }
     const offset = (block: HTMLElement, node: Node, count: number) => {
       const prefix = document.createRange();
       prefix.selectNodeContents(block);
@@ -248,7 +257,9 @@ export function reviewDocument(
       }),
     };
   }
-  function capturePreviewInteraction() {
+  function captureInteraction(clearCollapsed = false) {
+    if (clearCollapsed && preview && window.getSelection()?.isCollapsed)
+      diagramWasSelected = false;
     const selection = capture();
     if (selection === diagramSelection) report(diagramSelection.message);
     return selection.range;
@@ -258,15 +269,15 @@ export function reviewDocument(
       event.target instanceof Element &&
       !!event.target.closest("[data-review-annotation]");
     target.addEventListener("keyup", (event) => {
-      if (!fromAnnotation(event)) capturePreviewInteraction();
+      if (!fromAnnotation(event)) captureInteraction(true);
     });
     target.addEventListener("mouseup", (event) => {
-      if (!fromAnnotation(event)) capturePreviewInteraction();
+      if (!fromAnnotation(event)) captureInteraction(true);
     });
     target.addEventListener("contextmenu", (event) => {
       if (fromAnnotation(event)) return;
       event.preventDefault();
-      const range = capturePreviewInteraction();
+      const range = captureInteraction();
       if (range)
         menu({ x: event.clientX, y: event.clientY }, [
           {
@@ -372,8 +383,9 @@ export function reviewDocument(
       positionAnnotations();
     },
     toggle() {
-      capturePreviewInteraction();
+      captureInteraction();
       preview = !preview;
+      if (!preview) diagramWasSelected = false;
       show();
       positionAnnotations();
       updateDraftMark();

@@ -4211,6 +4211,14 @@ test("Rendered Review guides diagram selections to Source and keeps ordinary com
   });
 
   const position = { x: 15, y: 8 };
+  await plain.click({ position });
+  await actions();
+  await add();
+  await expect(
+    host.getByText("Select a text fragment first", { exact: true }),
+  ).toBeVisible();
+  await expect(editor).toBeHidden();
+
   async function selectWord() {
     await plain.dblclick({ position });
     expect(
