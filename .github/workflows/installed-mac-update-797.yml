@@ -51,6 +51,30 @@ jobs:
             hdiutil detach "$scratch/mount" -quiet
           done
           codesign --verify --deep --strict /Applications/Cod.app
+      - name: Fetch and verify published metadata for the loopback transport
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$COD797_UPDATE_SCRATCH/verified-feed"
+          mkdir -m 700 "$fixture"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.1.12" --jq '[.]' > "$fixture/feed.json"
+          jq -e 'length == 1 and (.[0] | .draft == false and .prerelease == false and any(.assets[]; .name == "Cod-0.1.12-macOS-arm64.dmg" and .digest == "sha256:a69396cef7843cd2d1244604775dffeca80295085b96600cfb85f6ffe9a8077c" and .browser_download_url == "https://github.com/cod-editor/cod/releases/download/v0.1.12/Cod-0.1.12-macOS-arm64.dmg"))' "$fixture/feed.json" >/dev/null
+          cat > "$fixture/openssl.cnf" <<'CONFIG'
+          [req]
+          distinguished_name = subject
+          prompt = no
+          x509_extensions = extensions
+          [subject]
+          CN = api.github.com
+          [extensions]
+          subjectAltName = DNS:api.github.com
+          basicConstraints = CA:FALSE
+          CONFIG
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -config "$fixture/openssl.cnf" -keyout "$fixture/feed-key.pem" -out "$fixture/feed-cert.pem"
+          chmod 600 "$fixture/feed-key.pem"
+          echo "COD797_FEED_FIXTURE=$fixture" >> "$GITHUB_ENV"
       - run: npm ci --ignore-scripts
       - name: Exercise the installed update and restart
         env:

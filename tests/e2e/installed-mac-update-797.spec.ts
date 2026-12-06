@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
+import { createServer } from "node:https";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -76,8 +78,55 @@ test("A genuine installed Mac update quits the old process and restores the draf
         })
       ).stdout,
     ) as T;
+  // This one runner cannot use its exhausted anonymous release-feed quota.
+  // Serve authenticated public metadata from a pinned loopback endpoint. The app
+  // still downloads the image from the real release URL and verifies its digest.
+  const feedFixture = process.env.COD797_FEED_FIXTURE;
+  if (!feedFixture) throw new Error("Missing verified release-feed fixture");
+  const [certificate, key, feedBody] = await Promise.all([
+    readFile(path.join(feedFixture, "feed-cert.pem")),
+    readFile(path.join(feedFixture, "feed-key.pem")),
+    readFile(path.join(feedFixture, "feed.json")),
+  ]);
+  let feedRequests = 0;
+  const server = createServer(
+    { cert: certificate, key },
+    (request, response) => {
+      if (
+        request.method !== "GET" ||
+        request.url !== "/repos/cod-editor/cod/releases?per_page=30"
+      ) {
+        response.writeHead(404).end();
+        return;
+      }
+      feedRequests++;
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(feedBody);
+    },
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing release-feed loopback port");
+  const spki = createHash("sha256")
+    .update(
+      new X509Certificate(certificate).publicKey.export({
+        type: "spki",
+        format: "der",
+      }),
+    )
+    .digest("base64");
   const launch = () =>
-    electron.launch({ executablePath: executable, env, chromiumSandbox: true });
+    electron.launch({
+      executablePath: executable,
+      env,
+      chromiumSandbox: true,
+      args: [
+        `--host-resolver-rules=MAP api.github.com 127.0.0.1:${address.port}`,
+        `--ignore-certificate-errors-spki-list=${spki}`,
+      ],
+    });
   const initial = await bundleIdentity();
   expect(initial).toMatchObject({
     version: "0.1.9",
@@ -133,6 +182,11 @@ test("A genuine installed Mac update quits the old process and restores the draf
     const update = page.getByRole("button", { name: label, exact: true });
     try {
       await expect(update).toBeVisible({ timeout: 35_000 });
+      expect(feedRequests).toBeGreaterThan(0);
+      events.push({
+        phase: "pinned authoritative release feed read",
+        feedRequests,
+      });
     } catch (error) {
       const button = page.locator(".release-update");
       const updateState = await button
@@ -293,5 +347,7 @@ test("A genuine installed Mac update quits the old process and restores the draf
     console.log(JSON.stringify({ audit797: events }));
     if (reopened) await reopened.close().catch(() => {});
     if (alive(originalPid)) await app.close().catch(() => {});
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
