@@ -86,6 +86,8 @@ const pairedDesktopOperations = new Set<string>([
   "conversation.messenger-image",
   "conversation.send",
   "conversation.check-steer",
+  "conversation.check-delivery",
+  "conversation.retry-post",
   "conversation.accept-transfer",
   "workspace-host.artifact-read",
   "workspace-host.artifact-submit",

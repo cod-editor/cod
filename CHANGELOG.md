@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Cod checks interrupted queued Codex messages against native history. A confirmed delivery keeps one message in the chat. Retry is available once Cod confirms the message was unsent. ([#783](https://github.com/cod-editor/cod/issues/783))
+- Claude chats show the published reply once when the same turn also contains native response text. ([#792](https://github.com/cod-editor/cod/issues/792))
+- Claude asks questions through Cod’s chat controls in managed sessions. ([#794](https://github.com/cod-editor/cod/issues/794))
+- Review explains how to comment on a diagram when selected Markdown includes one. ([#795](https://github.com/cod-editor/cod/issues/795))
 - The chat composer clears and stays ready for the next draft when a sent message appears, even while Claude Code is confirming receipt. ([#782](https://github.com/cod-editor/cod/issues/782))
 - Chat timestamps follow the Mac’s 12-hour or 24-hour clock setting, including in connected Linux workspaces. ([#777](https://github.com/cod-editor/cod/issues/777))
 - Codex and Claude chats no longer show background tool cards beneath messages. Current work, questions, approvals and send errors remain available. ([#779](https://github.com/cod-editor/cod/issues/779))

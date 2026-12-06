@@ -338,14 +338,16 @@ function receive(message, external = false) {
             message,
             provider === "kimi"
               ? { protocolVersion: 1 }
-              : config.linkedTransfer
-                ? {
-                    userAgent:
-                      "cod/" +
-                      config.linkedTransfer.version +
-                      " (invented relay)",
-                  }
-                : {},
+              : config.queuedReceiptProbe
+                ? { userAgent: "cod/0.174.0 (invented queued receipt)" }
+                : config.linkedTransfer
+                  ? {
+                      userAgent:
+                        "cod/" +
+                        config.linkedTransfer.version +
+                        " (invented relay)",
+                    }
+                  : {},
           );
     if (config.initializeDelayMs) later(initialize, config.initializeDelayMs);
     else initialize();
@@ -590,7 +592,12 @@ function receive(message, external = false) {
       return;
     }
     const offset = params.cursor ? Number(params.cursor.split("-").at(-1)) : 0;
-    const data = history
+    // Hide the latest page from replay while the explicit receipt read fails.
+    const visibleHistory =
+      configuration().probeQueuedStartDisconnect === "unknown"
+        ? history.slice(0, -1)
+        : history;
+    const data = visibleHistory
       .slice()
       .reverse()
       .slice(offset, offset + params.limit);
@@ -600,7 +607,7 @@ function receive(message, external = false) {
         params.itemsView === "notLoaded"
           ? data.map(({ id, status }) => ({ id, status, items: [] }))
           : data,
-      nextCursor: next < history.length ? "fixture-turns-" + next : null,
+      nextCursor: next < visibleHistory.length ? "fixture-turns-" + next : null,
     });
     return;
   }
@@ -610,6 +617,50 @@ function receive(message, external = false) {
       .filter(({ id }) => params.itemIds.includes(id))
       .map((item) => ({ turnId: turn.id, item, outputDeferred: false }));
     reply(message, { data });
+    return;
+  }
+  if (
+    message.method === "thread/queue/list" &&
+    configuration().queuedReceiptProbe
+  ) {
+    if (params.threadId !== nativeId) throw new Error("Wrong fixture thread");
+    const pending = configuration().probeQueuedReceiptPending;
+    reply(message, {
+      data: pending ? [{ clientUserMessageId: pending }] : [],
+      nextCursor: null,
+    });
+    return;
+  }
+  if (message.method === "thread/read" && configuration().queuedReceiptProbe) {
+    if (params.threadId !== nativeId) throw new Error("Wrong fixture thread");
+    reply(message, {
+      thread: { id: nativeId, status: { type: active ? "active" : "idle" } },
+    });
+    return;
+  }
+  if (
+    message.method === "thread/items/list" &&
+    !params.turnId &&
+    configuration().queuedReceiptProbe
+  ) {
+    if (configuration().probeQueuedStartDisconnect === "unknown") {
+      write({
+        id: message.id,
+        error: { code: -32000, message: "Invented history read failure" },
+      });
+      return;
+    }
+    if (params.threadId !== nativeId) throw new Error("Wrong fixture thread");
+    const offset = params.cursor ? Number(params.cursor.split("-").at(-1)) : 0;
+    const items = history
+      .flatMap((turn) => turn.items.map((item) => ({ turnId: turn.id, item })))
+      .reverse();
+    const data = items.slice(offset, offset + 1);
+    const next = offset + data.length;
+    reply(message, {
+      data,
+      nextCursor: next < items.length ? "receipt-" + next : null,
+    });
     return;
   }
   if (message.method === "thread/items/list" && params.turnId) {
@@ -1074,6 +1125,10 @@ function receive(message, external = false) {
           {
             type: "userMessage",
             id: `user-${active.turnId}`,
+            ...(configuration().queuedReceiptProbe &&
+              params.clientUserMessageId && {
+                clientId: params.clientUserMessageId,
+              }),
             content:
               provider === "codex" && configuration().echoUserInput
                 ? params.input
@@ -1081,6 +1136,18 @@ function receive(message, external = false) {
           },
         ],
   };
+  const queueDisconnect = configuration().probeQueuedStartDisconnect;
+  if (
+    provider === "codex" &&
+    prompt.startsWith("Invented queued admission probe") &&
+    ["saved", "not-saved", "unknown"].includes(queueDisconnect)
+  ) {
+    if (queueDisconnect !== "not-saved") {
+      history.push(active.turn);
+      persist();
+    }
+    process.exit(1);
+  }
   history.push(active.turn);
   persist();
   if (provider === "kimi" && configuration().emptyReply) {
