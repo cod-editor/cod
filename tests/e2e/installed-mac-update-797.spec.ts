@@ -107,9 +107,9 @@ test("A genuine installed Mac update quits the old process and restores the draf
       "create",
       "--name",
       "Invented update workspace",
-      "--folders",
-      JSON.stringify([folder]),
     );
+    await cli("workspace", "add-folder", "--id", workspace, "--path", folder);
+    await cli("workspace", "focus", "--id", workspace);
     const { paneId } = await cli<{ paneId: string }>(
       "conversation",
       "draft",
@@ -202,7 +202,9 @@ test("A genuine installed Mac update quits the old process and restores the draf
       revision: targetRevision,
       dirty: false,
     });
-    await expect.poll(readDraft, { timeout: 35_000 }).toBe(draft);
+    await expect
+      .poll(() => readDraft().catch(() => undefined), { timeout: 35_000 })
+      .toBe(draft);
     if (route === "automatic") {
       const receipt = path.join(
         defaultProfile,
