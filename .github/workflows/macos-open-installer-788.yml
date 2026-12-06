@@ -1,0 +1,114 @@
+name: Disposable installed manual fallback QA 788
+on:
+  push:
+    branches: [audit/macos-open-installer-788]
+permissions:
+  contents: read
+  actions: read
+env:
+  COD797_REVISION: 0942a6c2a0c6e697bf733fe6e0e511de24cc2110
+  COD797_TREE: 81c9891061ffc292c715042397faf8a810a1ce44
+  COD797_VERSION: "0.0.0"
+jobs:
+  installed:
+    name: Installed Mac manual fallback and active quit
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COD797_REVISION }}
+          path: selected-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+          cache-dependency-path: selected-source/package-lock.json
+      - uses: actions/download-artifact@v7
+        with:
+          name: product-qa-797-desktop-v2-mac-arm64
+          run-id: 47705057907
+          github-token: ${{ github.token }}
+          path: incoming-artifact
+      - name: Install and verify the unchanged shared package
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == arm64 ]]
+          [[ ! -e /Applications/Cod.app && ! -e "$HOME/Library/Application Support/Cod" ]]
+          scratch="$(mktemp -d "$RUNNER_TEMP/cod797-v2.XXXXXX")"
+          scratch="$(cd "$scratch" && pwd -P)"
+          evidence="$RUNNER_TEMP/cod797-evidence"
+          mkdir "$scratch/mount" "$evidence"
+          sw_vers | tee "$evidence/macos.txt"
+          git -C selected-source rev-parse HEAD HEAD^{tree} > "$evidence/test-source.txt"
+          printf '%s\n%s\n' "$COD797_REVISION" "$COD797_TREE" | cmp - "$evidence/test-source.txt"
+          cmp "$evidence/test-source.txt" incoming-artifact/source-identity.txt
+          [[ -z "$(git -C selected-source status --porcelain)" ]]
+          candidate="Cod-$COD797_VERSION-macOS-arm64.dmg"
+          (cd incoming-artifact && shasum -a 256 -c "$candidate.sha256")
+          [[ "$(shasum -a 256 "incoming-artifact/$candidate" | awk '{print $1}')" == d38472646129eb454d778bb8faad47966d173435136174a531b922bbbf319f54 ]]
+          cp "incoming-artifact/$candidate.sha256" "$evidence/dmg.sha256"
+          trap 'hdiutil detach "$scratch/mount" -quiet 2>/dev/null || true' EXIT
+          hdiutil attach "$PWD/incoming-artifact/$candidate" -readonly -nobrowse -noautoopen -mountpoint "$scratch/mount" -quiet
+          codesign --verify --deep --strict "$scratch/mount/Cod.app"
+          mkdir -p "$scratch/home/Applications"
+          bundle="$scratch/home/Applications/Cod.app"
+          ditto "$scratch/mount/Cod.app" "$bundle"
+          chmod 555 "$scratch/home/Applications"
+          [[ ! -w "$scratch/home/Applications" ]]
+          hdiutil detach "$scratch/mount" -quiet
+          codesign --verify --deep --strict "$bundle"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")" == "$COD797_VERSION" ]]
+          cp "$bundle/Contents/Resources/app/dist/build-info.json" "$evidence/build-info.json"
+          node -e 'const b=require(process.argv[1]).build;if(b.revision!==process.env.COD797_REVISION||b.dirty!==false)process.exit(1)' "$evidence/build-info.json"
+          echo "COD797_UPDATE_SCRATCH=$scratch" >> "$GITHUB_ENV"
+          echo "COD797_BUNDLE=$bundle" >> "$GITHUB_ENV"
+      - name: Prepare exact source tests and isolated-only harness
+        working-directory: selected-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          cp ../tests/e2e/installed-manual-update-788.spec.ts tests/e2e/
+          npm run typecheck
+      - name: Fetch and verify published metadata for the loopback transport
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$COD797_UPDATE_SCRATCH/verified-feed"
+          mkdir -m 700 "$fixture"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.1.12" --jq '[.]' > "$fixture/feed.json"
+          jq -e 'length == 1 and (.[0] | .draft == false and .prerelease == false and any(.assets[]; .name == "Cod-0.1.12-macOS-arm64.dmg" and .digest == "sha256:a69396cef7843cd2d1244604775dffeca80295085b96600cfb85f6ffe9a8077c" and .browser_download_url == "https://github.com/cod-editor/cod/releases/download/v0.1.12/Cod-0.1.12-macOS-arm64.dmg"))' "$fixture/feed.json" >/dev/null
+          cat > "$fixture/openssl.cnf" <<'CONFIG'
+          [req]
+          distinguished_name = subject
+          prompt = no
+          x509_extensions = extensions
+          [subject]
+          CN = api.github.com
+          [extensions]
+          subjectAltName = DNS:api.github.com
+          basicConstraints = CA:FALSE
+          CONFIG
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -config "$fixture/openssl.cnf" -keyout "$fixture/feed-key.pem" -out "$fixture/feed-cert.pem"
+          chmod 600 "$fixture/feed-key.pem"
+          echo "COD797_FEED_FIXTURE=$fixture" >> "$GITHUB_ENV"
+      - name: Verify manual image handoff and independent active Quit
+        working-directory: selected-source
+        env:
+          COD788_BUNDLE_REVISION: ${{ env.COD797_REVISION }}
+        run: npx playwright test tests/e2e/installed-manual-update-788.spec.ts --output "$RUNNER_TEMP/cod797-evidence/test-results"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: invented-macos-open-installer-788
+          path: ${{ runner.temp }}/cod797-evidence
+          if-no-files-found: ignore
+          retention-days: 2
