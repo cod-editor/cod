@@ -10920,6 +10920,7 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
       "datetime",
       post.postedAt,
     );
+    await expect(bubble().locator(".message-text")).toHaveText(prompt);
     await expect(bubble().locator("img")).toHaveCount(1);
     await expect(pane().locator(".message-queue")).toHaveCount(0);
     if (receipt === "saved") {
@@ -10964,13 +10965,14 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
         path: info.outputPath("queued-post-unknown.png"),
       });
       await shell.page.setViewportSize({ width: 640, height: 800 });
-      await check().focus();
+      await composer().focus();
+      await tabTo(shell.page, check());
       await expect(check()).toBeFocused();
       await shell.page.screenshot({
         path: info.outputPath("queued-post-unknown-narrow.png"),
       });
       await shell.configureManagedCodex(configure());
-      await check().click();
+      await check().press("Enter");
       await expect(check()).toHaveCount(0);
       await expect(bubble()).toHaveCount(1);
       await expect(bubble()).toHaveAttribute("data-message-id", post.id);

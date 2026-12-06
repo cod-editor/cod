@@ -592,7 +592,12 @@ function receive(message, external = false) {
       return;
     }
     const offset = params.cursor ? Number(params.cursor.split("-").at(-1)) : 0;
-    const data = history
+    // Hide the latest page from replay while the explicit receipt read fails.
+    const visibleHistory =
+      configuration().probeQueuedStartDisconnect === "unknown"
+        ? history.slice(0, -1)
+        : history;
+    const data = visibleHistory
       .slice()
       .reverse()
       .slice(offset, offset + params.limit);
@@ -602,7 +607,7 @@ function receive(message, external = false) {
         params.itemsView === "notLoaded"
           ? data.map(({ id, status }) => ({ id, status, items: [] }))
           : data,
-      nextCursor: next < history.length ? "fixture-turns-" + next : null,
+      nextCursor: next < visibleHistory.length ? "fixture-turns-" + next : null,
     });
     return;
   }

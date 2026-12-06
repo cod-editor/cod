@@ -2906,6 +2906,25 @@ export class ConversationApplicationService {
     const identities = staged.codexUserIdentities;
     if (!identities) return;
     for (const queued of conversation.queuedMessages ?? []) {
+      const submission = queued.codexSubmission;
+      if (
+        submission?.workspaceId === conversation.workspaceId &&
+        submission.nativeId === conversation.nativeId &&
+        queued.status === "uncertain" &&
+        !queued.steering
+      ) {
+        const matches = conversation.messages.filter(
+          (message) => identities.get(message.id)?.clientId === queued.id,
+        );
+        if (matches.length === 1)
+          this.settleQueuedCodexReceipt(
+            conversation,
+            queued,
+            submission,
+            matches[0]!.id,
+          );
+        continue;
+      }
       const steering = queued.steering;
       if (
         queued.presentPost === undefined ||
@@ -3318,41 +3337,55 @@ export class ConversationApplicationService {
         return "absent";
       }
       const id = `codex/${submission.nativeId}/${receipt.turnId}/${receipt.itemId}`;
-      if (submission.nativeMessageId && submission.nativeMessageId !== id)
-        return "uncertain";
-      const local = conversation.messages.find(
-        (item) => item.id === submission.localMessageId,
-      );
-      if (local?.nativeMessageId && local.nativeMessageId !== id)
-        return "uncertain";
-      const item = conversation.messages.find((item) => item.id === id);
-      if (item) {
-        item.post = message.post ?? item.post;
-        item.images = message.images;
-        item.text = message.text;
-        item.order = message.post?.order ?? item.order;
-        if (local)
-          conversation.messages = conversation.messages.filter(
-            (entry) => entry !== local,
-          );
-      } else if (local) {
-        local.nativeMessageId = id;
-      } else {
-        conversation.messages.push({
-          id,
-          role: "user",
-          text: message.text,
-          images: message.images,
-          ...(message.post && { post: message.post }),
-          order: message.post?.order ?? this.nextOrder(conversation),
-        });
-      }
-      conversation.queuedMessages = conversation.queuedMessages!.filter(
-        (item) => item !== message,
-      );
-      if (!conversation.queuedMessages.length) conversation.queuePaused = false;
-      return "delivered";
+      return this.settleQueuedCodexReceipt(
+        conversation,
+        message,
+        submission,
+        id,
+      )
+        ? "delivered"
+        : "uncertain";
     });
+  }
+
+  private settleQueuedCodexReceipt(
+    conversation: ConversationState,
+    message: QueuedMessage,
+    submission: NonNullable<QueuedMessage["codexSubmission"]>,
+    id: string,
+  ): boolean {
+    const local = conversation.messages.find(
+      (item) => item.id === submission.localMessageId,
+    );
+    const knownId = submission.nativeMessageId ?? local?.nativeMessageId;
+    if (knownId && knownId !== id) return false;
+    const item = conversation.messages.find((item) => item.id === id);
+    if (item) {
+      item.post = message.post ?? item.post;
+      item.images = message.images;
+      item.text = message.text;
+      item.order = message.post?.order ?? item.order;
+      if (local)
+        conversation.messages = conversation.messages.filter(
+          (entry) => entry !== local,
+        );
+    } else if (local) {
+      local.nativeMessageId = id;
+    } else {
+      conversation.messages.push({
+        id,
+        role: "user",
+        text: message.text,
+        images: message.images,
+        ...(message.post && { post: message.post }),
+        order: message.post?.order ?? this.nextOrder(conversation),
+      });
+    }
+    conversation.queuedMessages = conversation.queuedMessages!.filter(
+      (item) => item !== message,
+    );
+    if (!conversation.queuedMessages.length) conversation.queuePaused = false;
+    return true;
   }
 
   private async checkQueuedCodexSubmission(request: OperationRequest) {
