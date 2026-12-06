@@ -1,0 +1,49 @@
+name: Disposable macOS browser suggestion shutdown QA 785
+on:
+  push:
+    branches: [audit/macos-browser-suggestions-785]
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: Chromium suggestions and desktop Quit on Apple Silicon
+    runs-on: macos-26
+    timeout-minutes: 10
+    env:
+      AUDIT_REVISION: 7b8810b23ece08bb26e445c891d4586de5670bd0
+      AUDIT_TREE: dad78ee85a89ab7f1d81a2a15380bb308b065e9e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.AUDIT_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+      - name: Verify exact source and exercise native desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == arm64 ]]
+          [[ "$(git rev-parse HEAD)" == "$AUDIT_REVISION" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$AUDIT_TREE" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
+          npm run build
+          evidence="$RUNNER_TEMP/cod785-evidence"
+          mkdir -p "$evidence"
+          sw_vers > "$evidence/macos.txt"
+          git rev-parse HEAD HEAD^{tree} > "$evidence/test-source.txt"
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$evidence/report.json"
+          npx playwright test tests/e2e/browser.spec.ts tests/e2e/release-quit.spec.ts \
+            --grep 'Google autocomplete supplements|Address suggestions discard dismissed|desktop process leaves after the update flow' \
+            --workers=1 --output "$evidence/test-results" --reporter=list,json
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: invented-browser-suggestion-shutdown-785
+          path: ${{ runner.temp }}/cod785-evidence
+          if-no-files-found: ignore
+          retention-days: 2
