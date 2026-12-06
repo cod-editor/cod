@@ -299,6 +299,9 @@ export async function openClaudeSession(
         },
         allowedTools: [`mcp__${messengerServerName}__${messengerToolName}`],
       }),
+      ...(options.persistSession !== false && {
+        disallowedTools: ["AskUserQuestion"],
+      }),
       tools: { type: "preset", preset: "claude_code" },
       permissionMode: "default",
       ...(options.allowBypass && { allowDangerouslySkipPermissions: true }),

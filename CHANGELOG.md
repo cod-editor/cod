@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Claude asks questions through Cod’s chat controls in managed sessions. ([#794](https://github.com/cod-editor/cod/issues/794))
 - Chat timestamps follow the Mac’s 12-hour or 24-hour clock setting, including in connected Linux workspaces. ([#777](https://github.com/cod-editor/cod/issues/777))
 - Codex and Claude chats no longer show background tool cards beneath messages. Current work, questions, approvals and send errors remain available. ([#779](https://github.com/cod-editor/cod/issues/779))
 - Tab menus show the **Close tab** shortcut only when it would close that tab. ([#766](https://github.com/cod-editor/cod/issues/766))
