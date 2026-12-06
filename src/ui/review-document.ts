@@ -5,6 +5,12 @@ import { menu } from "./controls";
 import { createReviewSource, reviewTextPoint } from "./review-source";
 
 const draftHighlight = "cod-review-draft";
+const noSelection = { message: "Select a text fragment first" };
+const diagramSelection = {
+  message: "Select diagram source in Source mode to comment on its code.",
+};
+type CapturedSelection =
+  { range: CommentRange; message?: never } | { range?: never; message: string };
 
 function renderedRanges(
   rendered: HTMLElement,
@@ -181,7 +187,7 @@ export function reviewDocument(
     changed(selected);
     return selected;
   }
-  function capture(): CommentRange | undefined {
+  function capture(): CapturedSelection {
     if (!preview) {
       const range =
         sourceView.readSelection() ?? selected ?? sourceView.firstRange();
@@ -189,12 +195,14 @@ export function reviewDocument(
         selected = range;
         changed(range);
       }
-      return range;
+      return range ? { range } : noSelection;
     }
     const selection = window.getSelection();
-    if (!selection?.rangeCount || selection.isCollapsed) return selected;
+    if (!selection?.rangeCount || selection.isCollapsed)
+      return selected ? { range: selected } : noSelection;
     const range = selection.getRangeAt(0);
-    if (!rendered.contains(range.commonAncestorContainer)) return selected;
+    if (!rendered.contains(range.commonAncestorContainer))
+      return selected ? { range: selected } : noSelection;
     const blockFor = (node: Node) =>
       (node instanceof Element
         ? node
@@ -217,43 +225,48 @@ export function reviewDocument(
     };
     const start = endpoint(range.startContainer, range.startOffset, false);
     const end = endpoint(range.endContainer, range.endOffset, true);
-    if (!start || !end) return undefined;
+    if (!start || !end) return noSelection;
     const first = start.block,
       last = end.block;
     if (
       first.querySelector("[data-diagram]") ||
       last.querySelector("[data-diagram]") ||
       range.cloneContents().querySelector("[data-diagram]")
-    ) {
-      report("Select diagram source in Source mode to comment on its code.");
-      return undefined;
-    }
+    )
+      return diagramSelection;
     const offset = (block: HTMLElement, node: Node, count: number) => {
       const prefix = document.createRange();
       prefix.selectNodeContents(block);
       prefix.setEnd(node, count);
       return Number(block.dataset.textStart) + prefix.toString().length;
     };
-    return remember({
-      view: "markdown",
-      start: offset(first, start.node, start.count),
-      end: offset(last, end.node, end.count),
-    });
+    return {
+      range: remember({
+        view: "markdown",
+        start: offset(first, start.node, start.count),
+        end: offset(last, end.node, end.count),
+      }),
+    };
+  }
+  function capturePreviewInteraction() {
+    const selection = capture();
+    if (selection === diagramSelection) report(diagramSelection.message);
+    return selection.range;
   }
   for (const target of [sourceView.editor, rendered]) {
     const fromAnnotation = (event: Event) =>
       event.target instanceof Element &&
       !!event.target.closest("[data-review-annotation]");
     target.addEventListener("keyup", (event) => {
-      if (!fromAnnotation(event)) capture();
+      if (!fromAnnotation(event)) capturePreviewInteraction();
     });
     target.addEventListener("mouseup", (event) => {
-      if (!fromAnnotation(event)) capture();
+      if (!fromAnnotation(event)) capturePreviewInteraction();
     });
     target.addEventListener("contextmenu", (event) => {
       if (fromAnnotation(event)) return;
       event.preventDefault();
-      const range = capture();
+      const range = capturePreviewInteraction();
       if (range)
         menu({ x: event.clientX, y: event.clientY }, [
           {
@@ -359,7 +372,7 @@ export function reviewDocument(
       positionAnnotations();
     },
     toggle() {
-      capture();
+      capturePreviewInteraction();
       preview = !preview;
       show();
       positionAnnotations();

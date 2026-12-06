@@ -423,6 +423,12 @@ export function reviewPane(
       focusSelection();
     }
   });
+  function captureCommentRange(anchor?: Range): Range | undefined {
+    if (anchor || !documentView) return anchor;
+    const selection = documentView.capture();
+    if (selection.message) status.textContent = selection.message;
+    return selection.range;
+  }
   function openComment(commentId?: string, body = "", anchor?: Range) {
     if (editorFence.isActive(id)) {
       status.textContent = "Wait for Review completion before adding notes";
@@ -430,10 +436,9 @@ export function reviewPane(
     }
     if (pending?.body.trim()) {
       if (staleEditor && !commentId) {
-        if (documentView) textRange = anchor ?? documentView.capture();
-        if (documentView && !textRange) {
-          status.textContent = "Select a text fragment first.";
-          return;
+        if (documentView) {
+          textRange = captureCommentRange(anchor);
+          if (!textRange) return;
         }
         editing = undefined;
         staleEditor = false;
@@ -456,11 +461,8 @@ export function reviewPane(
       return;
     }
     if (!commentId && documentView) {
-      textRange = anchor ?? documentView.capture();
-      if (!textRange) {
-        status.textContent = "Select a text fragment first";
-        return;
-      }
+      textRange = captureCommentRange(anchor);
+      if (!textRange) return;
     }
     const existingComment = detail?.rounds
       .find((r) => r.id === selectedRound)
@@ -518,9 +520,10 @@ export function reviewPane(
   }
   function selectedRange(): Range {
     if (documentView) {
-      const range = textRange ?? documentView.capture();
-      if (!range) throw new Error("Select a text fragment first");
-      return range;
+      if (textRange) return textRange;
+      const selection = documentView.capture();
+      if (!selection.range) throw new Error(selection.message);
+      return selection.range;
     }
     if (diffAnchors.length) {
       const fragment = captureGitSelection();
