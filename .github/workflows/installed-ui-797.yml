@@ -1,15 +1,15 @@
-name: "Disposable installed UI comparison #797"
+name: "Disposable installed chat comparison #797"
 
 on:
   push:
-    branches: [audit/installed-ui-797]
+    branches: [audit/installed-chat-797]
 
 permissions:
   contents: read
   actions: read
 
 jobs:
-  installed-ui:
+  installed-chat:
     runs-on: macos-26
     timeout-minutes: 18
     strategy:
@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(uname -m)" == arm64 ]]
-          COD797_EVIDENCE="$RUNNER_TEMP/installed-ui-evidence"
+          COD797_EVIDENCE="$RUNNER_TEMP/installed-chat-evidence"
           mkdir -p "$COD797_EVIDENCE"
           sw_vers | tee "$COD797_EVIDENCE/macos.txt"
           scratch="$(mktemp -d "$RUNNER_TEMP/cod797-ui.XXXXXX")"
@@ -98,14 +98,14 @@ jobs:
           [[ "$(git rev-parse 'HEAD^{tree}')" == "$COD797_TREE" ]]
           [[ -z "$(git status --porcelain)" ]]
           printf '%s\n%s\n' "$COD797_REVISION" "$COD797_TREE" > "$COD797_EVIDENCE/test-source.txt"
-          git apply "$tests/workspace-app-installed.patch" "$tests/settings-geometry.patch"
+          git apply "$tests/workspace-app-installed.patch" "$tests/mac-native-claude.patch"
           npm ci --ignore-scripts
           npm run typecheck
-          COD797_CASE=settings-geometry bash "$tests/run-797-installed-ui.sh" "$COD797_LANE" "$COD797_EVIDENCE"
+          bash "$tests/run-797-installed-chat.sh" "$COD797_EVIDENCE"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: product-qa-797-installed-settings-${{ matrix.lane }}
-          path: ${{ runner.temp }}/installed-ui-evidence
+          name: product-qa-797-installed-chat-${{ matrix.lane }}
+          path: ${{ runner.temp }}/installed-chat-evidence
           if-no-files-found: ignore
           retention-days: 2

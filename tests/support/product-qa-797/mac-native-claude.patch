@@ -1,0 +1,27 @@
+diff --git a/tests/e2e/claude-chat.spec.ts b/tests/e2e/claude-chat.spec.ts
+index c8fdb1e5dc..0e2651aaa2 100644
+--- a/tests/e2e/claude-chat.spec.ts
++++ b/tests/e2e/claude-chat.spec.ts
+@@ -832,7 +832,10 @@ for (const scenario of [
+   });
+
+ test("Claude native messenger keeps a pending question across a full process restart", async () => {
+-  test.skip(process.platform !== "linux", "Uses isolated native Claude");
++  test.skip(
++    process.platform !== "linux" && !process.env.COD797_BUNDLE,
++    "Uses an isolated native Claude runtime",
++  );
+   const app = new WorkspaceApp();
+   const model = await loopbackModel(
+     undefined,
+@@ -2116,8 +2119,8 @@ test("Claude failure closes approvals without restoring an active turn", async (
+
+ test("Claude Code picker and chat reopen the same native conversation without sending", async ({}, info) => {
+   test.skip(
+-    process.platform !== "linux",
+-    "The scoped acceptance runner uses glibc Linux",
++    process.platform !== "linux" && !process.env.COD797_BUNDLE,
++    "Uses an isolated native Claude runtime",
+   );
+   test.setTimeout(60_000);
+   const app = new WorkspaceApp();
