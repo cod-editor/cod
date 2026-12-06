@@ -1,0 +1,65 @@
+name: Installed Mac update QA 797
+on:
+  push:
+    branches: [audit/installed-mac-update-797]
+permissions:
+  contents: read
+jobs:
+  update:
+    name: Published Mac ${{ matrix.route }} update
+    strategy:
+      fail-fast: false
+      matrix:
+        route: [automatic, manual]
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Acquire and validate both exact release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == arm64 ]]
+          [[ ! -e /Applications/Cod.app && ! -e "$HOME/Library/Application Support/Cod" ]]
+          sw_vers
+          scratch="$(mktemp -d "$RUNNER_TEMP/cod797.XXXXXX")"
+          scratch="$(cd "$scratch" && pwd -P)"
+          echo "COD797_UPDATE_SCRATCH=$scratch" >> "$GITHUB_ENV"
+          mkdir "$scratch/mount"
+          trap 'hdiutil detach "$scratch/mount" -quiet 2>/dev/null || true' EXIT
+          for version in 0.1.9 0.1.12; do
+            asset="Cod-$version-macOS-arm64.dmg"
+            curl -fsSL --retry 2 --max-time 120 -o "$scratch/$asset" "https://github.com/cod-editor/cod/releases/download/v$version/$asset"
+            hash=a69396cef7843cd2d1244604775dffeca80295085b96600cfb85f6ffe9a8077c
+            if [[ "$version" == 0.1.9 ]]; then hash=6759b5ec51dd9bac4d2c5ff7dec857508eb862ab7d561c796f97f20ef48e772b; fi
+            printf '%s  %s\n' "$hash" "$scratch/$asset" | shasum -a 256 -c
+            hdiutil attach "$scratch/$asset" -readonly -nobrowse -noautoopen -mountpoint "$scratch/mount" -quiet
+            codesign --verify --deep --strict "$scratch/mount/Cod.app"
+            if [[ "$version" == 0.1.9 ]]; then
+              sudo ditto "$scratch/mount/Cod.app" /Applications/Cod.app
+              sudo chown -R "$(id -u):$(id -g)" /Applications/Cod.app
+            else
+              mkdir "$scratch/verified-release"
+              ditto "$scratch/mount/Cod.app" "$scratch/verified-release/Cod.app"
+            fi
+            hdiutil detach "$scratch/mount" -quiet
+          done
+          codesign --verify --deep --strict /Applications/Cod.app
+      - run: npm ci --ignore-scripts
+      - name: Exercise the installed update and restart
+        env:
+          COD797_UPDATE_ROUTE: ${{ matrix.route }}
+        run: npx playwright test tests/e2e/installed-mac-update-797.spec.ts --output "$RUNNER_TEMP/cod797-evidence"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: invented-installed-update-${{ matrix.route }}
+          path: ${{ runner.temp }}/cod797-evidence
+          if-no-files-found: ignore
+          retention-days: 1
