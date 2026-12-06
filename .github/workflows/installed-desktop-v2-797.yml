@@ -1,0 +1,147 @@
+name: Disposable installed macOS follow-up 797
+on:
+  push:
+    branches: [audit/installed-desktop-v2-797]
+permissions:
+  contents: read
+env:
+  COD797_REVISION: 0942a6c2a0c6e697bf733fe6e0e511de24cc2110
+  COD797_TREE: 81c9891061ffc292c715042397faf8a810a1ce44
+  COD797_VERSION: "0.0.0"
+jobs:
+  package:
+    name: Build and verify one exact Apple Silicon package
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COD797_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+      - name: Build and verify the exact candidate preview package
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == arm64 ]]
+          [[ "$(git rev-parse HEAD)" == "$COD797_REVISION" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$COD797_TREE" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
+          npm run build
+          npm run prepare:bitwarden
+          node tests/support/electron/check-update-helper.mjs
+          scripts/macos-preview.sh "v$COD797_VERSION"
+          git rev-parse HEAD HEAD^{tree} > release/source-identity.txt
+          cat "release/Cod-$COD797_VERSION-macOS-arm64.dmg.sha256"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: product-qa-797-desktop-v2-mac-arm64
+          path: |
+            release/Cod-0.0.0-macOS-arm64.dmg
+            release/Cod-0.0.0-macOS-arm64.dmg.sha256
+            release/source-identity.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  installed:
+    name: Installed Mac v2 ${{ matrix.lane }}
+    needs: [package]
+    runs-on: macos-26
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [active-update, chat]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COD797_REVISION }}
+          path: selected-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+          cache: npm
+          cache-dependency-path: selected-source/package-lock.json
+      - uses: actions/download-artifact@v7
+        with:
+          name: product-qa-797-desktop-v2-mac-arm64
+          path: incoming-artifact
+      - name: Install and verify the unchanged shared package
+        env:
+          AUDIT_LANE: ${{ matrix.lane }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == arm64 ]]
+          [[ ! -e /Applications/Cod.app && ! -e "$HOME/Library/Application Support/Cod" ]]
+          scratch="$(mktemp -d "$RUNNER_TEMP/cod797-v2.XXXXXX")"
+          scratch="$(cd "$scratch" && pwd -P)"
+          evidence="$RUNNER_TEMP/cod797-evidence"
+          mkdir "$scratch/mount" "$evidence"
+          sw_vers | tee "$evidence/macos.txt"
+          git -C selected-source rev-parse HEAD HEAD^{tree} > "$evidence/test-source.txt"
+          printf '%s\n%s\n' "$COD797_REVISION" "$COD797_TREE" | cmp - "$evidence/test-source.txt"
+          cmp "$evidence/test-source.txt" incoming-artifact/source-identity.txt
+          [[ -z "$(git -C selected-source status --porcelain)" ]]
+          candidate="Cod-$COD797_VERSION-macOS-arm64.dmg"
+          (cd incoming-artifact && shasum -a 256 -c "$candidate.sha256")
+          cp "incoming-artifact/$candidate.sha256" "$evidence/dmg.sha256"
+          trap 'hdiutil detach "$scratch/mount" -quiet 2>/dev/null || true' EXIT
+          hdiutil attach "$PWD/incoming-artifact/$candidate" -readonly -nobrowse -noautoopen -mountpoint "$scratch/mount" -quiet
+          codesign --verify --deep --strict "$scratch/mount/Cod.app"
+          if [[ "$AUDIT_LANE" == active-update ]]; then
+            bundle=/Applications/Cod.app
+            sudo ditto "$scratch/mount/Cod.app" "$bundle"
+            sudo chown -R "$(id -u):$(id -g)" "$bundle"
+          else
+            bundle="$scratch/Cod.app"
+            ditto "$scratch/mount/Cod.app" "$bundle"
+          fi
+          hdiutil detach "$scratch/mount" -quiet
+          codesign --verify --deep --strict "$bundle"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")" == "$COD797_VERSION" ]]
+          cp "$bundle/Contents/Resources/app/dist/build-info.json" "$evidence/build-info.json"
+          node -e 'const b=require(process.argv[1]).build;if(b.revision!==process.env.COD797_REVISION||b.dirty!==false)process.exit(1)' "$evidence/build-info.json"
+          echo "COD797_UPDATE_SCRATCH=$scratch" >> "$GITHUB_ENV"
+          echo "COD797_BUNDLE=$bundle" >> "$GITHUB_ENV"
+      - name: Prepare exact source tests and isolated-only harness
+        working-directory: selected-source
+        env:
+          AUDIT_LANE: ${{ matrix.lane }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          if [[ "$AUDIT_LANE" == active-update ]]; then
+            cp ../tests/e2e/installed-mac-update-797.spec.ts tests/e2e/
+          else
+            git apply ../tests/support/product-qa-797/workspace-app-installed.patch
+          fi
+          npm run typecheck
+      - name: Verify native Stop and real public update and relaunch
+        if: matrix.lane == 'active-update'
+        working-directory: selected-source
+        env:
+          COD797_UPDATE_ROUTE: active
+          COD797_PROVIDER_SOURCE: ${{ github.workspace }}/selected-source
+        run: npx playwright test tests/e2e/installed-mac-update-797.spec.ts --output "$RUNNER_TEMP/cod797-evidence/test-results"
+      - name: Verify installed detached question recovery and queued delivery
+        if: matrix.lane == 'chat'
+        working-directory: selected-source
+        run: bash ../tests/support/product-qa-797/run-797-v2-chat.sh "$RUNNER_TEMP/cod797-evidence"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: product-qa-797-desktop-v2-${{ matrix.lane }}
+          path: ${{ runner.temp }}/cod797-evidence
+          if-no-files-found: ignore
+          retention-days: 2
