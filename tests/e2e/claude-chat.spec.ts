@@ -1662,6 +1662,25 @@ test("Claude failure closes approvals without restoring an active turn", async (
 
     await signal("fail-turn");
     await expect.poll(async () => (await current())?.status).toBe("failed");
+    const rawTools = () => app.page.locator(".transcript .tool-activity");
+    const failedTool = async () =>
+      (await current())?.tools.find(
+        ({ details }) =>
+          (details as { toolCallId?: string }).toolCallId ===
+          "invented-background-lookup",
+      );
+    await expect.poll(failedTool).toMatchObject({
+      details: {
+        status: "failed",
+        output: "Invented background lookup failure",
+      },
+    });
+    await expect(rawTools()).toHaveCount(0);
+    await expect(
+      app.page.getByRole("status", { name: "Conversation status" }),
+    ).toContainText(
+      "Provider failed: Claude Code could not complete the turn.",
+    );
     await signal("cancel-permissions");
     await expect
       .poll(() =>
@@ -1686,6 +1705,8 @@ test("Claude failure closes approvals without restoring an active turn", async (
     await app.stop();
     await app.start();
     await expect(composer()).toHaveValue(draft);
+    await expect(rawTools()).toHaveCount(0);
+    expect(await failedTool()).toBeTruthy();
     await expect(button("Resume sending")).toBeVisible();
     expect(await received()).toEqual([first]);
     await button("Resume sending").click();

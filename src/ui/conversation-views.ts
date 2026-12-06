@@ -34,7 +34,6 @@ import {
   toolCaption,
   compactToolCaption,
   currentWorkCalls,
-  isRoutineCodexCommand,
   toolFailed,
   toolRequestsAnswer,
   turnWorkStatus,
@@ -1536,19 +1535,7 @@ export function createConversationViews({
     const work = canStopResponse(conversation)
       ? currentWorkCalls(conversation, tools)
       : [];
-    if (conversation.provider !== "kimi") {
-      return {
-        work,
-        transcript: tools.filter(({ details }) => {
-          const info = details as Record<string, unknown> | null;
-          return (
-            toolRequestsAnswer(info) ||
-            (toolFailed(info) &&
-              !isRoutineCodexCommand(conversation.provider, info))
-          );
-        }),
-      };
-    }
+    if (conversation.provider !== "kimi") return { work, transcript: [] };
     if (!work.length) return { work, transcript: tools };
     const workIds = new Set(work.map(({ id }) => id));
     return { work, transcript: tools.filter(({ id }) => !workIds.has(id)) };

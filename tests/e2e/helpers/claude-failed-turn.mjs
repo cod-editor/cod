@@ -96,6 +96,23 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   for (const id of permissionIds) ask(id);
   whenSignalled("fail-turn", () => {
+    emit({
+      type: "user",
+      session_id: nativeId,
+      uuid: randomUUID(),
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "invented-background-lookup",
+            content: "Invented background lookup failure",
+            is_error: true,
+          },
+        ],
+      },
+    });
     result(true, incoming.uuid);
     whenSignalled("cancel-permissions", () => {
       for (const id of permissionIds)

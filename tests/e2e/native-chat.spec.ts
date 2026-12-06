@@ -2931,6 +2931,91 @@ test("Messenger keeps approved table images after the source moves and the conve
   expect(await shell.prompts()).toHaveLength(5);
 });
 
+test("Background MCP results stay out of an explicit Messenger conversation and its reopened feed", async ({}, info) => {
+  const progress =
+    "I found the report. I’ll check whether the export is ready.";
+  const conclusion = "The report is ready to review.";
+  await shell.startManagedCodex({
+    backgroundMcpResults: true,
+    messengerBetweenTools: progress,
+    messengerActivityFinal: conclusion,
+    finalDelayMs: 3000,
+  });
+  const workspace = await shell.create("Invented report");
+  const chat = await shell.newChat(workspace, "codex");
+  const feed = () => transcript(chat);
+  const rawTools = () => feed().locator(".tool-activity");
+  const background = async () =>
+    (await inspectQueuedChat(chat.id)).tools.filter(
+      ({ details }) =>
+        (details as { server?: string }).server === "invented_background",
+    );
+
+  const composer = shell.pane(chat.paneId).getByRole("textbox", {
+    name: "Message",
+    exact: true,
+  });
+  await composer.fill("Check the invented report export.");
+  await composer.press("Enter");
+  await expect(feed().getByText(progress, { exact: true })).toBeVisible();
+  await expect.poll(background).toHaveLength(2);
+  await expect(
+    shell.pane(chat.paneId).getByRole("status", { name: "Turn activity" }),
+  ).toHaveText("Working");
+  await shell.page.screenshot({
+    path: info.outputPath("mcp-background-active.png"),
+  });
+  expect.soft(await rawTools().count()).toBe(0);
+
+  await expect(feed().getByText(conclusion, { exact: true })).toBeVisible();
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  const records = await background();
+  const expectedResults = [
+    {
+      result: { isError: false, content: [{ text: "Invented lookup ready" }] },
+    },
+    {
+      result: {
+        isError: true,
+        content: [{ text: "Invented lookup rejected" }],
+      },
+    },
+  ];
+  expect(records.map(({ details }) => details)).toMatchObject(expectedResults);
+  await shell.page.screenshot({
+    path: info.outputPath("mcp-background-completed.png"),
+  });
+  expect.soft(await rawTools().count()).toBe(0);
+
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await expect(feed().getByText(progress, { exact: true })).toHaveCount(1);
+  await expect(feed().getByText(conclusion, { exact: true })).toHaveCount(1);
+  expect((await inspectQueuedChat(chat.id)).nativeId).toBe(chat.nativeId);
+  const restored = await background();
+  expect(restored.map(({ id }) => id.split("/").at(-1))).toEqual(
+    records.map(({ id }) => id.split("/").at(-1)),
+  );
+  for (const { id } of restored)
+    await shell.page.evaluate(
+      ({ conversationId, toolId }) =>
+        window.cod.invoke({
+          op: "conversation.history-output",
+          id: conversationId,
+          toolId,
+        }),
+      { conversationId: chat.id, toolId: id },
+    );
+  expect((await background()).map(({ details }) => details)).toMatchObject(
+    expectedResults,
+  );
+  await shell.page.screenshot({
+    path: info.outputPath("mcp-background-reopened.png"),
+  });
+  await expect(rawTools()).toHaveCount(0);
+});
+
 test("Explicit Messenger projection composes the chart, question, work row and final hook with recoverable native history", async ({}, info) => {
   const prompt = "[messenger-media-fixture] Compare the invented dashboard";
   const question = {
@@ -2975,10 +3060,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
     )!;
   const card = () =>
     transcript(chat).getByRole("form", { name: question.prompt });
-  const reportTool = () =>
-    transcript(chat)
-      .locator(".tool-activity")
-      .filter({ hasText: "Mcp tool call" });
+  const rawTools = () => transcript(chat).locator(".tool-activity");
   const input = pane().getByRole("textbox", { name: "Message", exact: true });
   await input.fill(prompt);
   await input.press("Enter");
@@ -3013,7 +3095,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   expect(callId).toBeTruthy();
   const delivery = before.tools.find(({ id }) => id.endsWith(`/${callId}`));
   expect(delivery?.phase).toBe("started");
-  await expect(reportTool()).toHaveCount(0);
+  await expect(rawTools()).toHaveCount(0);
   const work = pane().getByRole("status", { name: "Turn activity" });
   await expect(work).toHaveText("Working");
   await expect(pane().locator(".chat-work-calls-trigger")).toHaveCount(0);
@@ -3042,7 +3124,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   expect(finished.tools.find(({ id }) => id === delivery?.id)?.phase).toBe(
     "completed",
   );
-  await expect(reportTool()).toHaveCount(0);
+  await expect(rawTools()).toHaveCount(0);
   const turn = finished.turns?.at(-1);
   expect(turn?.messengerCompletion).toEqual({
     inputId: turn?.acceptedInputId,
@@ -3069,7 +3151,19 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   await expect(transcript(chat).locator(".tool-activity")).toHaveCount(0);
   await shell.send(chat.id, rejectedPrompt);
   await expect.poll(() => status(chat.id)).toBe("ready");
-  await expect(reportTool()).toContainText(/mcp tool call · failed/i);
+  await expect(rawTools()).toHaveCount(0);
+  expect((await current()).tools).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        details: expect.objectContaining({
+          type: "mcpToolCall",
+          server: "cod_messenger",
+          tool: "send_message",
+          status: "failed",
+        }),
+      }),
+    ]),
+  );
   expect((await current()).messengerMessages).toHaveLength(2);
   await shell.send(chat.id, "[crash] Invented provider stop");
   await expect.poll(() => status(chat.id)).toBe("failed");
@@ -3087,7 +3181,7 @@ test("Explicit Messenger projection composes the chart, question, work row and f
   );
   await expect(transcript(chat)).toContainText(final);
   await expect(card()).toContainText("Your answer — Keep the overview");
-  await expect(reportTool()).toContainText(/mcp tool call · failed/i);
+  await expect(rawTools()).toHaveCount(0);
   expect(recovered.nativeId).toBe(chat.nativeId);
 });
 
@@ -3263,18 +3357,19 @@ test("The plugin closes only its target Review, preserves comments and leaves ch
   await shell.cli("conversation", "interrupt", "--id", chat.id);
 });
 
-test("Routine collaboration stays in Work while failures remain readable through reopen", async ({}, info) => {
+test("Routine collaboration stays in Work while failures remain in inspection through reopen", async ({}, info) => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Invented collaboration workspace");
   const chat = await shell.newChat(workspace, "codex");
   const pane = () => shell.pane(chat.paneId);
-  const activity = () => transcript(chat).locator("details.turn-activity");
-  const failed = () =>
-    transcript(chat)
-      .locator(".tool-activity")
-      .filter({
-        has: shell.page.getByText("sendInput · failed", { exact: true }),
-      });
+  const activity = () =>
+    transcript(chat).locator(".tool-activity, .turn-activity");
+  const failed = async () =>
+    (await inspectQueuedChat(chat.id)).tools.find(
+      ({ details }) =>
+        (details as { error?: string }).error ===
+        "Invented agent call rejected",
+    );
 
   await shell.send(chat.id, "[collab-details] Coordinate invented work");
   await expect.poll(() => status(chat.id)).toBe("working");
@@ -3294,14 +3389,7 @@ test("Routine collaboration stays in Work while failures remain readable through
   await shell.configureManagedCodex({ showMixedCollaboration: true });
   await expect(activity()).toHaveCount(0);
   await expect(pane().locator(".chat-work-calls-trigger")).toHaveCount(0);
-  await failed().locator("summary").click();
-  await expect(failed().locator("pre")).toContainText(
-    "Invented agent call rejected",
-  );
-  await pane().screenshot({
-    path: info.outputPath("active-collaboration-expanded.png"),
-  });
-  await failed().locator("summary").click();
+  await expect.poll(failed).toBeTruthy();
 
   await shell.configureManagedCodex({
     showMixedCollaboration: true,
@@ -3313,7 +3401,6 @@ test("Routine collaboration stays in Work while failures remain readable through
     transcript(chat).getByText("Invented final reply"),
   ).toBeVisible();
   await expect(activity()).toHaveCount(0);
-  await expect(failed()).toBeVisible();
   const original = (await inspectQueuedChat(chat.id)).tools;
   expect(original).toHaveLength(4);
   await shell.stop();
@@ -3323,11 +3410,7 @@ test("Routine collaboration stays in Work while failures remain readable through
     transcript(chat).getByText("Invented final reply"),
   ).toBeVisible();
   await expect(activity()).toHaveCount(0);
-  await expect(transcript(chat).locator(".tool-activity")).toHaveCount(1);
-  await failed().locator("summary").click();
-  await expect(failed().locator("pre")).toContainText(
-    "Invented agent call rejected",
-  );
+  await expect.poll(failed).toBeTruthy();
   expect(
     (await inspectQueuedChat(chat.id)).tools.map(({ id }) =>
       id.split("/").at(-1),
