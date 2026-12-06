@@ -854,6 +854,36 @@ export class NativeAdapter implements ProviderAdapter {
 
   async findSubmittedItem(clientId: string, ownerStopped: boolean) {
     if (!this.supportsQueuedReceiptReadback()) return undefined;
+    const idleNative = async () => {
+      if (this.active || !this.id) return false;
+      const threadId = this.id;
+      const [queue, result] = await Promise.all([
+        this.rpc!.request(
+          "thread/queue/list",
+          { threadId, limit: 1 },
+          undefined,
+          "read-only",
+        ),
+        this.rpc!.request(
+          "thread/read",
+          { threadId, includeTurns: false },
+          undefined,
+          "read-only",
+        ),
+      ]);
+      const queued = object(queue);
+      const thread = object(object(result).thread);
+      return (
+        !this.active &&
+        thread.id === threadId &&
+        object(thread.status).type === "idle" &&
+        Array.isArray(queued.data) &&
+        queued.data.length === 0 &&
+        queued.nextCursor === null
+      );
+    };
+    const canEstablishAbsence =
+      ownerStopped && (await idleNative().catch(() => false));
     const match = await this.findInCodexHistory(
       "thread/items/list",
       { sortDirection: "desc" },
@@ -869,14 +899,16 @@ export class NativeAdapter implements ProviderAdapter {
         throw new Error("Codex omitted the message identity");
       return { turnId, itemId };
     }
-    if (!ownerStopped || this.active) return undefined;
+    if (!canEstablishAbsence || this.active) return undefined;
     const unsettled = await this.findInCodexHistory(
       "thread/turns/list",
       { itemsView: "summary" },
       (row) =>
         !["completed", "interrupted", "failed"].includes(String(row.status)),
     );
-    return unsettled || this.active ? undefined : null;
+    return !unsettled && (await idleNative().catch(() => false))
+      ? null
+      : undefined;
   }
 
   private identifyCodexInput(

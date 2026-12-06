@@ -10920,7 +10920,7 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
       "datetime",
       post.postedAt,
     );
-    await expect(bubble().locator(".message-text")).toHaveText(prompt);
+    await expect(bubble().locator(".message-text")).toHaveText(first.text);
     await expect(bubble().locator("img")).toHaveCount(1);
     await expect(pane().locator(".message-queue")).toHaveCount(0);
     if (receipt === "saved") {
@@ -10938,15 +10938,28 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
       await shell.page.screenshot({
         path: info.outputPath("queued-post-retry-narrow.png"),
       });
+      await shell.configureManagedCodex({
+        ...configure(),
+        probeQueuedReceiptPending: post.id,
+      });
+      const retryRequest = () =>
+        shell.page.evaluate(
+          ({ id, messageId }) =>
+            window.cod
+              .invoke({ op: "conversation.retry-post", id, messageId })
+              .then(
+                () => "sent",
+                (error: Error) => error.message,
+              ),
+          { id: chat.id, messageId: post.id },
+        );
+      expect(await retryRequest()).toContain(
+        "This message could not be retried yet",
+      );
+      expect(await submitted()).toEqual([undefined, post.id]);
       await shell.configureManagedCodex(configure());
       await retry().press("Enter");
-      await shell.page.evaluate(
-        ({ id, messageId }) =>
-          window.cod
-            .invoke({ op: "conversation.retry-post", id, messageId })
-            .catch(() => undefined),
-        { id: chat.id, messageId: post.id },
-      );
+      await retryRequest();
       await expectHiddenNativeReply(chat, `DONE ${prompt}`);
       await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
       await expect(retry()).toHaveCount(0);
