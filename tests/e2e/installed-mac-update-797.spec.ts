@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createServer } from "node:https";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { _electron as electron, expect, test } from "@playwright/test";
 import { readProtocolRecords } from "./helpers/chat-fixture/protocol-records";
@@ -131,8 +134,55 @@ test("A genuine installed Mac update quits the old process and restores the draf
         })
       ).stdout,
     ) as T;
+  // This one runner cannot use its exhausted anonymous release-feed quota.
+  // Serve authenticated public metadata from a pinned loopback endpoint. The app
+  // still downloads the image from the real release URL and verifies its digest.
+  const feedFixture = process.env.COD797_FEED_FIXTURE;
+  if (!feedFixture) throw new Error("Missing verified release-feed fixture");
+  const [certificate, key, feedBody] = await Promise.all([
+    readFile(path.join(feedFixture, "feed-cert.pem")),
+    readFile(path.join(feedFixture, "feed-key.pem")),
+    readFile(path.join(feedFixture, "feed.json")),
+  ]);
+  let feedRequests = 0;
+  const server = createServer(
+    { cert: certificate, key },
+    (request, response) => {
+      if (
+        request.method !== "GET" ||
+        request.url !== "/repos/cod-editor/cod/releases?per_page=30"
+      ) {
+        response.writeHead(404).end();
+        return;
+      }
+      feedRequests++;
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(feedBody);
+    },
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing release-feed loopback port");
+  const spki = createHash("sha256")
+    .update(
+      new X509Certificate(certificate).publicKey.export({
+        type: "spki",
+        format: "der",
+      }),
+    )
+    .digest("base64");
   const launch = () =>
-    electron.launch({ executablePath: executable, env, chromiumSandbox: true });
+    electron.launch({
+      executablePath: executable,
+      env,
+      chromiumSandbox: true,
+      args: [
+        `--host-resolver-rules=MAP api.github.com 127.0.0.1:${address.port}`,
+        `--ignore-certificate-errors-spki-list=${spki}`,
+      ],
+    });
   const initial = await bundleIdentity();
   const candidate = route === "stale" || active;
   expect(initial).toMatchObject({
@@ -251,6 +301,33 @@ test("A genuine installed Mac update quits the old process and restores the draf
       )?.chatDrafts?.[paneId]?.text;
     await expect.poll(readDraft).toBe(draft);
     events.push({ phase: "draft persisted", workspace: true, pane: true });
+    if (chat) {
+      await app.evaluate(({ dialog }, evidence) => {
+        const show = dialog.showMessageBox.bind(dialog);
+        dialog.showMessageBox = ((
+          ...args: Parameters<typeof dialog.showMessageBox>
+        ) => {
+          const options = args.at(-1) as import("electron").MessageBoxOptions;
+          if (options.title !== "Quit Cod") return show(...args);
+          const fs = process.getBuiltinModule(
+            "node:fs",
+          ) as typeof import("node:fs");
+          const response = options.buttons!.indexOf("Stop");
+          fs.writeFileSync(
+            evidence,
+            JSON.stringify({
+              buttons: options.buttons,
+              message: options.message,
+              selected: response < 0 ? null : "Stop",
+            }),
+          );
+          return Promise.resolve({
+            response: response < 0 ? options.cancelId! : response,
+            checkboxChecked: false,
+          });
+        }) as typeof dialog.showMessageBox;
+      }, choiceReceipt);
+    }
     const label =
       route !== "manual"
         ? "Install and restart Cod 0.1.12"
@@ -258,6 +335,11 @@ test("A genuine installed Mac update quits the old process and restores the draf
     const update = page.getByRole("button", { name: label, exact: true });
     try {
       await expect(update).toBeVisible({ timeout: 35_000 });
+      expect(feedRequests).toBeGreaterThan(0);
+      events.push({
+        phase: "pinned authoritative metadata received",
+        feedRequests,
+      });
     } catch (error) {
       const button = page.locator(".release-update");
       const updateState = await button
@@ -316,33 +398,6 @@ test("A genuine installed Mac update quits the old process and restores the draf
       });
       throw error;
     }
-    if (chat) {
-      await app.evaluate(({ dialog }, evidence) => {
-        const show = dialog.showMessageBox.bind(dialog);
-        dialog.showMessageBox = ((
-          ...args: Parameters<typeof dialog.showMessageBox>
-        ) => {
-          const options = args.at(-1) as import("electron").MessageBoxOptions;
-          if (options.title !== "Quit Cod") return show(...args);
-          const fs = process.getBuiltinModule(
-            "node:fs",
-          ) as typeof import("node:fs");
-          const response = options.buttons!.indexOf("Stop");
-          fs.writeFileSync(
-            evidence,
-            JSON.stringify({
-              buttons: options.buttons,
-              message: options.message,
-              selected: response < 0 ? null : "Stop",
-            }),
-          );
-          return Promise.resolve({
-            response: response < 0 ? options.cancelId! : response,
-            checkboxChecked: false,
-          });
-        }) as typeof dialog.showMessageBox;
-      }, choiceReceipt);
-    }
     if (route === "manual") {
       await app.evaluate(({ dialog }) => {
         const show = dialog.showMessageBox.bind(dialog);
@@ -373,22 +428,45 @@ test("A genuine installed Mac update quits the old process and restores the draf
           app.quit();
         })
         .catch(() => undefined);
-    } else
+    } else {
       await update.click().catch((error) => {
         if (!/closed/.test(String(error))) throw error;
       });
+      events.push({ phase: "clicked actual automatic update control" });
+    }
     if (chat) {
-      await expect
-        .poll(
-          async () =>
-            readFile(choiceReceipt, "utf8").then(JSON.parse, () => undefined),
-          { timeout: 160_000 },
-        )
-        .toEqual({
-          buttons: ["Stop", "Cancel"],
-          message: "One local agent is active",
-          selected: "Stop",
+      try {
+        await expect
+          .poll(
+            async () =>
+              readFile(choiceReceipt, "utf8").then(JSON.parse, () => undefined),
+            { timeout: 120_000 },
+          )
+          .toEqual({
+            buttons: ["Stop", "Cancel"],
+            message: "One local agent is active",
+            selected: "Stop",
+          });
+      } catch (error) {
+        const updateState = await page
+          .locator(".release-update")
+          .evaluate((element) => ({
+            hidden: (element as HTMLElement).hidden,
+            label: element.getAttribute("aria-label"),
+            title: element.getAttribute("title"),
+          }))
+          .catch(() => undefined);
+        events.push({
+          phase: "active Quit confirmation absent after update click",
+          updateState,
+          alive: alive(originalPid),
+          transactionPresent: await access(receipt).then(
+            () => true,
+            () => false,
+          ),
         });
+        throw error;
+      }
       events.push({ phase: "normal active-agent dialog selected Stop" });
     }
     try {
@@ -486,6 +564,14 @@ test("A genuine installed Mac update quits the old process and restores the draf
     await writeFile(receiptFile, JSON.stringify(events, null, 2));
     console.log(JSON.stringify({ audit797: events }));
     if (reopened) await reopened.close().catch(() => {});
-    if (alive(originalPid)) await app.close().catch(() => {});
+    if (alive(originalPid)) {
+      await Promise.race([
+        app.close().catch(() => {}),
+        delay(8_000, undefined, { ref: false }),
+      ]);
+      if (alive(originalPid)) app.process().kill("SIGKILL");
+    }
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
