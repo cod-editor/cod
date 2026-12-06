@@ -87,6 +87,8 @@ const layout = createPaneLayout(() => state, invoke, {
   saveFile: documents.save,
   documentModified: documents.modified,
   conversationActions: (c, rename) => commands.conversationActions(c, rename),
+  tabCloseShortcutSurface: (workspace, pane) =>
+    commands.tabCloseShortcutSurface(workspace, pane),
   nativeLayout: browsers.layout,
 });
 let releaseNotice: import("./release-update").ReleaseUpdateNotice | null = null;

@@ -1,5 +1,9 @@
 import { orderedGroups } from "../workspace-layout";
-import { isPlainEscape, type CommandId } from "../keyboard";
+import {
+  isPlainEscape,
+  type CommandId,
+  type KeyboardSurface,
+} from "../keyboard";
 import { documentKey, isTextDocument } from "../text-document";
 import { createTabDrag } from "./tab-drag";
 import { shortcutTitle } from "./keyboard-ui";
@@ -35,6 +39,10 @@ interface LayoutActions {
     conversation: ConversationState,
     rename: () => void,
   ) => MenuAction[];
+  tabCloseShortcutSurface: (
+    workspace: string,
+    pane: string,
+  ) => KeyboardSurface | undefined;
   nativeLayout: () => void;
 }
 export function createPaneLayout(
@@ -657,7 +665,16 @@ export function createPaneLayout(
       item.draggable = !item.querySelector(".tab-title-editor");
       item.ondragstart = (e) => drag.start(e, item, workspace.id, id);
       item.ondragend = drag.end;
-      const actions: MenuAction[] = [
+      const closeAction: Exclude<MenuAction, null> = {
+        label: "Close tab",
+        run: () =>
+          void invoke("pane.close", {
+            workspace: workspace.id,
+            id,
+            includePinned: true,
+          }),
+      };
+      const menuActions: MenuAction[] = [
         {
           label: pane.pinned ? "Unpin tab" : "Pin tab",
           command: "tab.togglePin",
@@ -668,16 +685,7 @@ export function createPaneLayout(
               pinned: !pane.pinned,
             }),
         },
-        {
-          label: "Close tab",
-          command: pane.pinned ? undefined : "tab.close",
-          run: () =>
-            void invoke("pane.close", {
-              workspace: workspace.id,
-              id,
-              includePinned: true,
-            }),
-        },
+        closeAction,
         ...(["others", "left", "right", "all"] as const).map((scope) => ({
           command: (scope === "others"
             ? "tab.closeOthers"
@@ -737,7 +745,7 @@ export function createPaneLayout(
         },
       ];
       if (pane.kind === "untitled")
-        actions.unshift(
+        menuActions.unshift(
           {
             label: "Save as...",
             command: "files.save",
@@ -747,7 +755,7 @@ export function createPaneLayout(
           null,
         );
       if (pane.kind === "document" && pane.filePath)
-        actions.unshift(
+        menuActions.unshift(
           {
             label: "Save",
             command: "files.save",
@@ -779,6 +787,10 @@ export function createPaneLayout(
           null,
         );
       const showTabMenu = (anchor: { x: number; y: number }) => {
+        closeAction.surface = pane.pinned
+          ? undefined
+          : actions.tabCloseShortcutSurface(workspace.id, id);
+        closeAction.command = closeAction.surface ? "tab.close" : undefined;
         const conversation =
           pane.kind === "conversation"
             ? getState().conversations.find((c) => c.id === pane.conversationId)
@@ -791,9 +803,9 @@ export function createPaneLayout(
                   renameConversationTab(item, tab, label, conversation.id),
                 ),
                 null,
-                ...actions,
+                ...menuActions,
               ]
-            : actions,
+            : menuActions,
           { origin: item },
         );
       };

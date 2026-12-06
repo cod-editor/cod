@@ -56,6 +56,7 @@ import { actionButton as paneButton, showActionError } from "./action-feedback";
 import { menu, type MenuAction } from "./controls";
 import type {
   AppState,
+  BrowserState,
   PaneState,
   WorkspaceState,
   ConversationState,
@@ -1032,6 +1033,30 @@ export function createCommands(
     const w = activeWorkspace();
     return w?.panes.find((p) => p.id === w.activePaneId);
   };
+  function commandTarget(browser?: BrowserState, context?: CommandContext) {
+    if (context) {
+      const workspace = getState().workspaces.find(
+        (item) => item.id === context.workspaceId,
+      );
+      return {
+        workspace,
+        pane: workspace?.panes.find((item) => item.id === context.paneId),
+      };
+    }
+    const focusedPaneId =
+      document.activeElement?.closest<HTMLElement>("[data-pane-id]")?.dataset
+        .paneId;
+    const workspace = browser
+      ? getState().workspaces.find((item) => item.id === browser.workspaceId)
+      : (getState().workspaces.find((item) =>
+          item.panes.some((pane) => pane.id === focusedPaneId),
+        ) ?? activeWorkspace());
+    const pane = browser
+      ? workspace?.panes.find((item) => item.id === browser.paneId)
+      : (workspace?.panes.find((item) => item.id === focusedPaneId) ??
+        currentPane());
+    return { workspace, pane };
+  }
   function reviewHost(pane?: PaneState | null) {
     return pane?.kind === "review"
       ? panes.querySelector<HTMLElement>(
@@ -1232,6 +1257,27 @@ export function createCommands(
   let pendingPaneSwitch: PaneSwitch | undefined;
   let committingPaneSwitch: Promise<unknown> | undefined;
 
+  function pendingCloseTarget() {
+    return pendingPaneSwitch?.intent.signal.aborted
+      ? undefined
+      : pendingPaneSwitch;
+  }
+
+  function tabCloseShortcutSurface(workspaceId: string, paneId: string) {
+    const browserId = focus.capture().browserId;
+    const browser = getState().browsers.find((item) => item.id === browserId);
+    if (browserId && !browser) return;
+    const switching = pendingCloseTarget();
+    if (switching && activeWorkspace()?.id !== switching.workspaceId) return;
+    const { workspace, pane } = commandTarget(browser, switching);
+    if (workspace?.id !== workspaceId || pane?.id !== paneId) return;
+    return browser
+      ? browser.agentPage
+        ? "agent-page"
+        : "browser"
+      : shortcutSurface();
+  }
+
   async function applyPaneSwitch(
     switching: PaneSwitch,
     focusIntent: AbortController,
@@ -1267,10 +1313,7 @@ export function createCommands(
   ): Promise<void> {
     // macOS forwards Close tab from Electron before the DOM key handler runs.
     if (isCloseCommand(id) && overview.handleCloseShortcut(id)) return;
-    const pending =
-      !context && !pendingPaneSwitch?.intent.signal.aborted
-        ? pendingPaneSwitch
-        : undefined;
+    const pending = context ? undefined : pendingCloseTarget();
     const switching = isCloseCommand(id) ? pending : undefined;
     const focusIntent = keys.beginFocus();
     if (switching) {
@@ -1306,21 +1349,7 @@ export function createCommands(
       ? getState().browsers.find((b) => b.id === browserId)
       : undefined;
     if (browserId && !browser) return;
-    const focusedPaneId =
-      document.activeElement?.closest<HTMLElement>("[data-pane-id]")?.dataset
-        .paneId;
-    let w = browser
-      ? getState().workspaces.find((w) => w.id === browser.workspaceId)
-      : (getState().workspaces.find((w) =>
-          w.panes.some((p) => p.id === focusedPaneId),
-        ) ?? activeWorkspace());
-    let pane = browser
-      ? w?.panes.find((p) => p.id === browser.paneId)
-      : (w?.panes.find((p) => p.id === focusedPaneId) ?? currentPane());
-    if (context) {
-      w = getState().workspaces.find((item) => item.id === context.workspaceId);
-      pane = w?.panes.find((item) => item.id === context.paneId);
-    }
+    const { workspace: w, pane } = commandTarget(browser, context);
     const conversation = context?.conversationId
       ? (getState().conversations.find(
           (item) => item.id === context.conversationId,
@@ -2179,6 +2208,7 @@ export function createCommands(
   return {
     settings: () => execute("settings"),
     execute,
+    tabCloseShortcutSurface,
     refresh: () => {
       refreshPalette?.();
       overview.refresh();
