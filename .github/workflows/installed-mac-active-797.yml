@@ -1,18 +1,23 @@
-name: Installed Mac candidate updater QA 797
+name: Installed Mac active agent updater QA 797
 on:
   push:
-    branches: [audit/installed-candidate-update-797]
+    branches: [audit/installed-candidate-active-797]
 permissions:
   actions: read
   contents: read
 jobs:
-  stale:
-    name: Exact candidate with stale update record
+  active:
+    name: Stop active agent during exact candidate update
     runs-on: macos-26
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b1e32b6b2266c5836ad933ffa6820d708a18cf24
+          path: provider-source
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -43,18 +48,16 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" /Applications/Cod.app
           hdiutil detach "$scratch/mount" -quiet
           codesign --verify --deep --strict /Applications/Cod.app
-          sudo /usr/bin/install -d -m 700 -o "$(id -u)" -g "$(id -g)" /Applications/.cod-update-invented-stale-797/Cod.app
-          sudo chown "$(id -u):$(id -g)" /Applications/.cod-update-invented-stale-797
-          sudo chmod 700 /Applications/.cod-update-invented-stale-797
       - run: npm ci --ignore-scripts
-      - name: Verify native startup cleanup and actual automatic update
+      - name: Verify Stop and actual automatic update
         env:
-          COD797_UPDATE_ROUTE: stale
+          COD797_UPDATE_ROUTE: active
+          COD797_PROVIDER_SOURCE: ${{ github.workspace }}/provider-source
         run: npx playwright test tests/e2e/installed-mac-update-797.spec.ts --output "$RUNNER_TEMP/cod797-evidence"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: invented-installed-candidate-stale-update
+          name: invented-installed-candidate-active-update
           path: ${{ runner.temp }}/cod797-evidence
           if-no-files-found: ignore
           retention-days: 1

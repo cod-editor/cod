@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { _electron as electron, expect, test } from "@playwright/test";
+import { readProtocolRecords } from "./helpers/chat-fixture/protocol-records";
 import type { AppState } from "../../src/types";
 
 const run = promisify(execFile);
@@ -52,7 +53,10 @@ test("A genuine installed Mac update quits the old process and restores the draf
   const route = process.env.COD797_UPDATE_ROUTE;
   if (
     !slot ||
-    (route !== "automatic" && route !== "manual" && route !== "stale")
+    (route !== "automatic" &&
+      route !== "manual" &&
+      route !== "stale" &&
+      route !== "active")
   )
     throw new Error("Missing disposable Mac audit settings");
   await expect(access(defaultProfile)).rejects.toMatchObject({
@@ -91,6 +95,33 @@ test("A genuine installed Mac update quits the old process and restores the draf
     )
       delete env[key];
   if (route === "manual") env.COD_DATA_DIR = path.join(slot, "manual-profile");
+  const active = route === "active";
+  const providerProfile = path.join(slot, "invented-provider-profile");
+  const recording = path.join(slot, "invented-native-protocol.jsonl");
+  const choiceReceipt = path.join(slot, "invented-stop-choice.json");
+  if (active) {
+    const source = process.env.COD797_PROVIDER_SOURCE;
+    if (!source) throw new Error("Missing pinned native fixture");
+    const fixture = path.join(
+      source,
+      "tests/e2e/helpers/chat-fixture/provider.mjs",
+    );
+    await access(fixture);
+    await mkdir(providerProfile, { mode: 0o700 });
+    await writeFile(recording, "", { mode: 0o600 });
+    await writeFile(
+      recording + ".config.json",
+      JSON.stringify({ codex: { managedMessengerTrust: "trusted" } }),
+      { mode: 0o600 },
+    );
+    env.CODEX_HOME = providerProfile;
+    env.COD_CODEX_EXECUTABLE = process.execPath;
+    env.COD_CODEX_ARGS = JSON.stringify([fixture, "codex", recording]);
+  }
+  const fixtureCalls = async (method: string) =>
+    (await readProtocolRecords(recording)).filter(
+      (entry) => entry.message?.method === method,
+    ).length;
   const cli = async <T>(...args: string[]) =>
     JSON.parse(
       (
@@ -103,12 +134,12 @@ test("A genuine installed Mac update quits the old process and restores the draf
   const launch = () =>
     electron.launch({ executablePath: executable, env, chromiumSandbox: true });
   const initial = await bundleIdentity();
+  const candidate = route === "stale" || active;
   expect(initial).toMatchObject({
-    version: route === "stale" ? "0.0.0" : "0.1.9",
-    revision:
-      route === "stale"
-        ? candidateRevision
-        : "b86a81154b7fcaf3ed8752c34c294969576d2a70",
+    version: candidate ? "0.0.0" : "0.1.9",
+    revision: candidate
+      ? candidateRevision
+      : "b86a81154b7fcaf3ed8752c34c294969576d2a70",
     dirty: false,
   });
   const events: Array<Record<string, unknown>> = [
@@ -158,15 +189,61 @@ test("A genuine installed Mac update quits the old process and restores the draf
     );
     await cli("workspace", "add-folder", "--id", workspace, "--path", folder);
     await cli("workspace", "focus", "--id", workspace);
-    const { paneId } = await cli<{ paneId: string }>(
-      "conversation",
-      "draft",
-      "--workspace",
-      workspace,
-    );
+    if (active) {
+      await page.evaluate(async (profilePath) => {
+        const preview = (await window.cod.invoke({
+          op: "agent-integration.inspect",
+          provider: "codex",
+          profilePath,
+        })) as { previewHash: string };
+        await window.cod.invoke({
+          op: "agent-integration.install",
+          provider: "codex",
+          profilePath,
+          expectedPreviewHash: preview.previewHash,
+        });
+      }, providerProfile);
+    }
+    const chat = active
+      ? await cli<{ id: string; paneId: string; nativeId: string }>(
+          "conversation",
+          "create",
+          "--workspace",
+          workspace,
+          "--provider",
+          "codex",
+          "--cwd",
+          folder,
+        )
+      : undefined;
+    const { paneId } =
+      chat ??
+      (await cli<{ paneId: string }>(
+        "conversation",
+        "draft",
+        "--workspace",
+        workspace,
+      ));
+    const inspect = async () => {
+      if (!chat) throw new Error("Missing active test chat");
+      return (await cli<AppState>("state")).conversations.find(
+        ({ id }) => id === chat.id,
+      );
+    };
     const composer = page
       .locator(`[data-pane-id="${paneId}"]`)
-      .getByRole("textbox", { name: "Message", exact: true });
+      .getByRole("textbox", {
+        name: chat ? /Message/ : "Message",
+        exact: !chat,
+      });
+    if (chat) {
+      expect(chat.nativeId).toBeTruthy();
+      await composer.fill("Invented active update [hold]");
+      await composer.press("Enter");
+      await expect.poll(async () => (await inspect())?.status).toBe("working");
+      await expect.poll(() => fixtureCalls("turn/start")).toBe(1);
+      events.push({ phase: "one native Codex turn held during update" });
+    }
     await composer.fill(draft);
     const readDraft = async () =>
       (await cli<AppState>("state")).workspaces.find(
@@ -239,6 +316,33 @@ test("A genuine installed Mac update quits the old process and restores the draf
       });
       throw error;
     }
+    if (chat) {
+      await app.evaluate(({ dialog }, evidence) => {
+        const show = dialog.showMessageBox.bind(dialog);
+        dialog.showMessageBox = ((
+          ...args: Parameters<typeof dialog.showMessageBox>
+        ) => {
+          const options = args.at(-1) as import("electron").MessageBoxOptions;
+          if (options.title !== "Quit Cod") return show(...args);
+          const fs = process.getBuiltinModule(
+            "node:fs",
+          ) as typeof import("node:fs");
+          const response = options.buttons!.indexOf("Stop");
+          fs.writeFileSync(
+            evidence,
+            JSON.stringify({
+              buttons: options.buttons,
+              message: options.message,
+              selected: response < 0 ? null : "Stop",
+            }),
+          );
+          return Promise.resolve({
+            response: response < 0 ? options.cancelId! : response,
+            checkboxChecked: false,
+          });
+        }) as typeof dialog.showMessageBox;
+      }, choiceReceipt);
+    }
     if (route === "manual") {
       await app.evaluate(({ dialog }) => {
         const show = dialog.showMessageBox.bind(dialog);
@@ -273,6 +377,20 @@ test("A genuine installed Mac update quits the old process and restores the draf
       await update.click().catch((error) => {
         if (!/closed/.test(String(error))) throw error;
       });
+    if (chat) {
+      await expect
+        .poll(
+          async () =>
+            readFile(choiceReceipt, "utf8").then(JSON.parse, () => undefined),
+          { timeout: 160_000 },
+        )
+        .toEqual({
+          buttons: ["Stop", "Cancel"],
+          message: "One local agent is active",
+          selected: "Stop",
+        });
+      events.push({ phase: "normal active-agent dialog selected Stop" });
+    }
     try {
       await expect
         .poll(() => alive(originalPid), { timeout: 200_000 })
@@ -312,6 +430,38 @@ test("A genuine installed Mac update quits the old process and restores the draf
     await expect
       .poll(() => readDraft().catch(() => undefined), { timeout: 35_000 })
       .toBe(draft);
+    if (chat) {
+      await expect
+        .poll(() => inspect().catch(() => undefined))
+        .toMatchObject({
+          nativeId: chat.nativeId,
+          paneId,
+          provider: "codex",
+          status: "failed",
+          error: "Turn interrupted by app shutdown; send explicitly to resume.",
+        });
+      expect(await fixtureCalls("turn/start")).toBe(1);
+      await expect
+        .poll(async () =>
+          (
+            await run("/usr/bin/pgrep", ["-x", "Cod"]).catch(() => ({
+              stdout: "",
+            }))
+          ).stdout
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean)
+            .map(Number),
+        )
+        .toEqual([expect.any(Number)]);
+      events.push({
+        phase:
+          "single restarted desktop retains native session and separate draft",
+        sameNativeId: true,
+        submittedOnce: true,
+        stillWorking: false,
+      });
+    }
     if (route !== "manual") {
       await expect
         .poll(
