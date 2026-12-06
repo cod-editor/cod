@@ -1253,6 +1253,184 @@ test("Claude permission Settings apply on the first safe local send", async ({},
   }
 });
 
+for (const outcome of [
+  "saved",
+  "not saved",
+  "newer draft",
+  "saved without reply",
+] as const)
+  test(`Claude clears the admitted draft while waiting for the native receipt (${outcome})`, async ({}, info) => {
+    const app = new ChatApp();
+    const submitted = "Invented delayed composer receipt";
+    const newer = "Invented draft for the next turn";
+    await app.prepare();
+    const profile = path.join(app.temporary, "delayed-composer");
+    const control = path.join(profile, "composer-receipt");
+    const fails = outcome === "not saved" || outcome === "newer draft";
+    const hasNewerDraft = outcome === "saved" || outcome === "newer draft";
+    try {
+      await mkdir(profile);
+      Object.assign(app.environment, {
+        COD_CLAUDE_EXECUTABLE: path.resolve(
+          "tests/e2e/helpers/claude-follow-up.mjs",
+        ),
+        CLAUDE_CONFIG_DIR: profile,
+      });
+      await app.start();
+      const workspace = await app.create("Invented composer receipt");
+      const chat = await app.cli<{
+        id: string;
+        paneId: string;
+        nativeId: string;
+      }>(
+        "conversation",
+        "create",
+        "--workspace",
+        workspace,
+        "--provider",
+        "claude",
+        "--cwd",
+        app.folders[0],
+      );
+      const pane = () => app.pane(chat.paneId);
+      const composer = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      const bubble = () =>
+        pane().locator(".chat-message.user").filter({ hasText: submitted });
+      const intake = async () =>
+        (await readFile(path.join(profile, "follow-ups.jsonl"), "utf8"))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as { id: string; text: string; images: number },
+          )
+          .filter(({ text }) => text === submitted);
+      const images = () => pane().locator(".composer-images img");
+      const send = async () => {
+        await pane().locator(".composer-actions").click({ button: "right" });
+        await app.page
+          .getByRole("button", { name: "Send message", exact: true })
+          .click();
+      };
+      await composer().fill("Invented separate unsent draft");
+      await composer().press("Enter");
+      await expect(composer()).toHaveValue("");
+      await expect
+        .poll(async () => (await app.inspect(chat.id)).status)
+        .toBe("ready");
+      await app.cli(
+        "conversation",
+        "composer",
+        "--workspace",
+        workspace,
+        "--pane-id",
+        chat.paneId,
+        "--text",
+        submitted,
+        "--images",
+        JSON.stringify([{ reference: 1, mimeType: "image/png", data: pixel }]),
+      );
+      await expect(composer()).toHaveValue(submitted);
+      await expect(images()).toHaveCount(1);
+      await pane().evaluate((element, submitted) => {
+        const rendered = new MutationObserver(() => {
+          const post = [...element.querySelectorAll(".chat-message.user")].find(
+            ({ textContent }) => textContent?.includes(submitted),
+          );
+          const input =
+            element.querySelector<HTMLTextAreaElement>(".composer textarea");
+          if (!post || !input) return;
+          rendered.disconnect();
+          Reflect.set(window, "firstRenderedPostComposer", {
+            text: input.value,
+            focused: document.activeElement === input,
+          });
+        });
+        rendered.observe(element, { childList: true, subtree: true });
+      }, submitted);
+      if (outcome === "saved") await composer().press("Enter");
+      else await send();
+      await expect
+        .poll(async () => (await intake()).map(({ images }) => images))
+        .toEqual([1]);
+      await expect(bubble()).toHaveCount(1);
+      await expect
+        .poll(() =>
+          app.page.evaluate(() =>
+            Reflect.get(window, "firstRenderedPostComposer"),
+          ),
+        )
+        .toEqual({ text: "", focused: true });
+      await expect(pane().getByText(/^Working\b/)).toBeVisible();
+      await app.page.screenshot({
+        path: info.outputPath("claude-composer-awaiting-receipt.png"),
+      });
+      await expect(composer()).toHaveValue("");
+      await expect(composer()).toBeFocused();
+      await expect(images()).toHaveCount(0);
+      if (hasNewerDraft) {
+        await composer().fill(newer);
+        await expect
+          .poll(
+            async () =>
+              (await app.cli<AppState>("state")).workspaces.find(
+                ({ id }) => id === workspace,
+              )?.chatDrafts?.[chat.paneId]?.text,
+          )
+          .toBe(newer);
+      }
+      await writeFile(control, fails ? "fail" : outcome);
+      if (outcome === "saved without reply") {
+        const history = path.join(
+          profile,
+          "projects",
+          app.folders[0].replace(/[^a-zA-Z0-9-]/g, "-"),
+          chat.nativeId + ".jsonl",
+        );
+        await expect
+          .poll(() => readFile(history, "utf8"))
+          .toContain((await intake())[0].id);
+        expect((await app.inspect(chat.id)).status).toBe("working");
+      } else if (fails) {
+        await expect(pane()).toContainText(
+          "Claude Code did not save this prompt.",
+        );
+        await expect(bubble()).toHaveCount(0);
+      } else {
+        await expect
+          .poll(async () => (await app.inspect(chat.id)).status)
+          .toBe("ready");
+        await expect(bubble()).toHaveCount(1);
+      }
+      const nextDraft = hasNewerDraft ? newer : fails ? submitted : "";
+      const restoredImages = outcome === "not saved" ? 1 : 0;
+      await expect(composer()).toHaveValue(nextDraft);
+      await expect(images()).toHaveCount(restoredImages);
+      await app.stop();
+      await app.start();
+      await expect(bubble()).toHaveCount(fails ? 0 : 1);
+      await expect(composer()).toHaveValue(nextDraft);
+      await expect(images()).toHaveCount(restoredImages);
+      expect((await app.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+      expect(await intake()).toHaveLength(1);
+      if (outcome === "not saved") {
+        await writeFile(control, "saved");
+        await send();
+        await expect(bubble()).toHaveCount(1);
+        await expect(composer()).toHaveValue("");
+        await expect
+          .poll(async () => (await app.inspect(chat.id)).status)
+          .toBe("ready");
+        const attempts = await intake();
+        expect(attempts.map(({ images }) => images)).toEqual([1, 1]);
+        expect(attempts[1].id).not.toBe(attempts[0].id);
+      }
+    } finally {
+      await app.cleanup();
+    }
+  });
+
 for (const scenario of ["combined", "later", "failed"]) {
   test(`Claude priority follow-up is delivered exactly once or retained (${scenario})`, async ({}, info) => {
     test.skip(process.platform !== "linux", "Uses isolated native Claude");
