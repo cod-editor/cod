@@ -1,0 +1,69 @@
+diff --git a/tests/e2e/navigation-settings.spec.ts b/tests/e2e/navigation-settings.spec.ts
+index f89e03ea2e..075b880712 100644
+--- a/tests/e2e/navigation-settings.spec.ts
++++ b/tests/e2e/navigation-settings.spec.ts
+@@ -198,15 +198,59 @@ test("Settings adjust the actual interface, editor and chat text and survive res
+       "16px",
+     );
+     await app.page.keyboard.press(`${modifier}+Shift+P`);
+-    const palette = app.page.getByRole("dialog");
++    const palette = app.page.getByRole("dialog", {
++      name: "Command palette",
++      exact: true,
++    });
+     await expect(palette).toBeVisible();
+-    const box = (await palette.boundingBox())!;
+-    const height = await app.page.evaluate(() => innerHeight);
+-    expect(box.y).toBeLessThan(height * 0.15);
+-    expect(box.height).toBeLessThan(height * 0.65);
++    const filter = palette.getByRole("textbox", { name: "Filter commands" });
++    await expect(filter).toBeFocused();
++    const layout = await palette.evaluate((element) => {
++      const input = element.querySelector("input")!;
++      const results = element.querySelector<HTMLElement>(".command-list")!;
++      const footer = element.querySelector(".picker-footer")!;
++      const dialog = element.getBoundingClientRect();
++      const inputBox = input.getBoundingClientRect();
++      const listBox = results.getBoundingClientRect();
++      const footerBox = footer.getBoundingClientRect();
++      return {
++        viewportHeight: innerHeight,
++        top: dialog.top,
++        bottom: dialog.bottom,
++        height: dialog.height,
++        inputBottom: inputBox.bottom,
++        listTop: listBox.top,
++        listHeight: listBox.height,
++        listBottom: listBox.bottom,
++        listClientHeight: results.clientHeight,
++        listScrollHeight: results.scrollHeight,
++        footerTop: footerBox.top,
++        footerBottom: footerBox.bottom,
++        footerHeight: footerBox.height,
++      };
++    });
++    console.log("Installed command palette geometry", JSON.stringify(layout));
+     await app.page.screenshot({
+       path: info.outputPath("compact-command-palette.png"),
+     });
++    expect(layout.top).toBeLessThan(layout.viewportHeight * 0.15);
++    expect(layout.bottom).toBeLessThan(layout.viewportHeight);
++    expect(layout.listHeight).toBeLessThanOrEqual(
++      Math.min(400, layout.viewportHeight * 0.55) + 1,
++    );
++    expect(layout.listScrollHeight).toBeGreaterThan(layout.listClientHeight);
++    expect(layout.listTop).toBeGreaterThanOrEqual(layout.inputBottom);
++    expect(layout.footerTop).toBeGreaterThanOrEqual(layout.listBottom);
++    expect(layout.footerBottom).toBeLessThanOrEqual(layout.bottom);
++    expect(layout.footerHeight).toBeGreaterThan(0);
++    await filter.fill("Settings...");
++    await expect(
++      palette.getByRole("button", { name: "Settings...", exact: true }),
++    ).toBeVisible();
++    await filter.press("Enter");
++    await expect(
++      app.page.getByRole("dialog", { name: "Settings", exact: true }),
++    ).toBeVisible();
+   } finally {
+     await app.cleanup();
+   }

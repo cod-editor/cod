@@ -40,6 +40,9 @@ cases=(
 if [[ "$mode" == candidate ]]; then
   cases+=('Rendered Review guides diagram selections to Source')
 fi
+if [[ "${COD797_CASE:-}" == settings-geometry ]]; then
+  cases=('Settings adjust the actual interface, editor and chat text')
+fi
 regex="$(IFS='|'; printf '%s' "${cases[*]}")"
 export PLAYWRIGHT_JSON_OUTPUT_FILE="$evidence/report.json"
 node node_modules/@playwright/test/cli.js test   tests/e2e/reviews.spec.ts tests/e2e/files.spec.ts   tests/e2e/terminals.spec.ts tests/e2e/browser.spec.ts   tests/e2e/navigation-settings.spec.ts   "${arguments[@]}" --grep "$regex" --output "$evidence/test-results" --reporter=list,json   2>&1 | tee "$evidence/run.log"

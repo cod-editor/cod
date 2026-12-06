@@ -98,14 +98,14 @@ jobs:
           [[ "$(git rev-parse 'HEAD^{tree}')" == "$COD797_TREE" ]]
           [[ -z "$(git status --porcelain)" ]]
           printf '%s\n%s\n' "$COD797_REVISION" "$COD797_TREE" > "$COD797_EVIDENCE/test-source.txt"
-          git apply "$tests/workspace-app-installed.patch"
+          git apply "$tests/workspace-app-installed.patch" "$tests/settings-geometry.patch"
           npm ci --ignore-scripts
           npm run typecheck
-          bash "$tests/run-797-installed-ui.sh" "$COD797_LANE" "$COD797_EVIDENCE"
+          COD797_CASE=settings-geometry bash "$tests/run-797-installed-ui.sh" "$COD797_LANE" "$COD797_EVIDENCE"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: product-qa-797-installed-ui-${{ matrix.lane }}
+          name: product-qa-797-installed-settings-${{ matrix.lane }}
           path: ${{ runner.temp }}/installed-ui-evidence
           if-no-files-found: ignore
           retention-days: 2
