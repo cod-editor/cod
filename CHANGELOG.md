@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- Tab menus show the **Close tab** shortcut only when it would close that tab. ([#766](https://github.com/cod-editor/cod/issues/766))
+
 ## 0.1.12
 
 Claude chats use the settings and skills from your trusted projects, including in connected Linux workspaces. ([#762](https://github.com/cod-editor/cod/pull/762))

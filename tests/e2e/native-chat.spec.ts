@@ -11066,7 +11066,16 @@ test("Chat tab menu keeps its Cod rows and focus beside a live browser", async (
     const before = await browserState();
     await openFromKeyboard();
     await expect.poll(async () => (await overlay())?.focused).toBe("Rename");
-    expect((await overlay()).rows).toEqual(baseline);
+    expect((await shell.workspace(workspace)).activePaneId).toBe(
+      browser.paneId,
+    );
+    expect((await overlay()).rows).toEqual(
+      baseline.map((row) =>
+        row.label === "Close tab"
+          ? { ...row, shortcut: "", hintRight: null }
+          : row,
+      ),
+    );
     expect(await browserState()).toEqual(before);
     const capture = await overlay("capture");
     await writeFile(
@@ -11106,8 +11115,17 @@ test("Chat tab menu keeps its Cod rows and focus beside a live browser", async (
     await expect.poll(overlay).toBeNull();
     expect(await browserState()).toEqual(before);
 
+    await shell.cli(
+      "pane",
+      "focus",
+      "--workspace",
+      workspace,
+      "--id",
+      chat.paneId,
+    );
     await openFromKeyboard();
     await expect.poll(async () => (await overlay())?.focused).toBe("Rename");
+    expect((await overlay()).rows).toEqual(baseline);
     await overlay({ key: "Enter" });
     const rename = shell.page.getByRole("textbox", {
       name: "Conversation name",

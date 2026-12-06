@@ -691,3 +691,68 @@ test("New file replaces the exact blank tab and rejects a changed or closed targ
     (await state()).panes.find((p) => p.id === moved.paneId),
   ).toMatchObject({ kind: "empty", launcher: true });
 });
+
+test("Close tab menus hint only the keyboard target in one or two groups", async ({}, info) => {
+  const initial = await state();
+  const first = initial.activePaneId!;
+  const second = (await blank(initial.activeGroupId)).paneId;
+  const tab = (id: string) =>
+    app.page.locator(`[role=tab][data-tab-id="${id}"]`);
+  const menu = app.page.getByRole("dialog", { name: "Actions", exact: true });
+  const close = menu.getByRole("button", { name: "Close tab", exact: true });
+  const hint = close.locator("kbd");
+  const keymap = path.join(app.data, "keymap.json");
+  const defaultHint = process.platform === "darwin" ? "⌘W" : "Ctrl+W";
+  const remappedHint = process.platform === "darwin" ? "⌥F7" : "Alt+F7";
+  const open = async (target: string, active: string) => {
+    await tab(target).click({ button: "right" });
+    await expect(menu).toBeVisible();
+    expect((await state()).activePaneId).toBe(active);
+  };
+  const dismiss = async () => {
+    await app.page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  };
+
+  await open(first, second);
+  await expect(tab(first)).toHaveAttribute("aria-selected", "false");
+  await expect(close).toBeEnabled();
+  await expect(hint).toHaveCount(0);
+  await app.page.screenshot({
+    path: info.outputPath("inactive-close-hint.png"),
+  });
+  await dismiss();
+
+  await open(second, second);
+  await expect(hint).toHaveText(defaultHint);
+  await app.page.screenshot({ path: info.outputPath("active-close-hint.png") });
+  await writeFile(keymap, JSON.stringify({ "tab.close": ["Alt+F7"] }));
+  await expect(hint).toHaveText(remappedHint);
+  await writeFile(keymap, JSON.stringify({ "tab.close": null }));
+  await expect(hint).toBeEmpty();
+  await writeFile(keymap, JSON.stringify({ "tab.close": ["Alt+F7"] }));
+  await expect(hint).toHaveText(remappedHint);
+  await dismiss();
+  await app.page.keyboard.press("Alt+F7");
+  await expect(tab(second)).toHaveCount(0);
+  await expect(tab(first)).toHaveAttribute("aria-selected", "true");
+
+  await app.page.keyboard.press("Shift+Escape");
+  const [left, right] = orderedGroups(await state());
+  expect(left.activePaneId).toBe(first);
+  const split = (await blank(right.id)).paneId;
+  await open(first, split);
+  // Both group-local tabs are selected. Only the focused group's tab owns
+  // the keyboard shortcut.
+  await expect(tab(first)).toHaveAttribute("aria-selected", "true");
+  await expect(tab(split)).toHaveAttribute("aria-selected", "true");
+  await expect(close).toBeEnabled();
+  await expect(hint).toHaveCount(0);
+  await app.page.screenshot({
+    path: info.outputPath("split-inactive-close-hint.png"),
+  });
+  await close.click();
+  await expect(tab(first)).toHaveCount(0);
+  await expect(tab(split)).toBeVisible();
+  expect((await state()).activePaneId).toBe(split);
+});
