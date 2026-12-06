@@ -671,7 +671,7 @@ test("The release update notice prepares, retries and opens only on explicit act
     await expect(ready).toBeFocused();
     await expect(ready).toBeEnabled();
     const status = app.page.locator("#status");
-    await expect(status).toHaveText("Quit Cod first.");
+    await expect(status).toHaveText("Quit Cod before replacing it.");
     expect(
       await status.evaluate(
         (element) => element.scrollWidth <= element.clientWidth,
@@ -1877,16 +1877,11 @@ test("Install and restart uses its own title bar action and keeps an explicit in
     await app.app!.evaluate(({ BrowserWindow, ipcMain }) => {
       const window = BrowserWindow.getAllWindows()[0];
       let activation = 0;
-      const publish = (
-        status: string,
-        restarts = true,
-        preparationFailure?: string,
-      ) =>
+      const publish = (status: string, restarts = true) =>
         window.webContents.send("cod:release-update", {
           version: "0.1.1",
           status,
           restarts,
-          preparationFailure,
         });
       ipcMain.removeHandler("cod:release-update-open");
       ipcMain.handle("cod:release-update-open", async () => {
@@ -1895,8 +1890,7 @@ test("Install and restart uses its own title bar action and keeps an explicit in
           // The user canceled the ordinary quit confirmation.
           publish("ready");
         } else if (activation === 2) {
-          publish("ready", false, "Applications is not writable.");
-          throw new Error("Invented replacement permission denial");
+          publish("ready", false);
         }
       });
       publish("available");
@@ -1920,7 +1914,9 @@ test("Install and restart uses its own title bar action and keeps an explicit in
     });
     await install.press("Enter");
     await expect(install).toBeFocused();
-    await expect(app.page.locator("#status")).not.toHaveText("Quit Cod first.");
+    await expect(app.page.locator("#status")).not.toHaveText(
+      "Quit Cod before replacing it.",
+    );
     await install.press("Enter");
     const fallback = app.page.getByRole("button", {
       name: "Open installer for Cod 0.1.1",
@@ -1928,15 +1924,13 @@ test("Install and restart uses its own title bar action and keeps an explicit in
     });
     await expect(fallback).toBeFocused();
     const status = app.page.locator("#status");
-    await expect(status).toHaveText(
-      "Quit before replacing Cod. Applications is not writable.",
-    );
+    await expect(status).toHaveText("Quit Cod before replacing it.");
     await expect(
       app.page.getByRole("button", { name: "Overview" }),
     ).toBeVisible();
     await expect(fallback).toHaveAttribute(
       "title",
-      /Applications is not writable\.\nQuit Cod before replacing it\./,
+      "Open installer for Cod 0.1.1\nQuit Cod before replacing it.",
     );
     expect(
       await status.evaluate(
@@ -1947,9 +1941,7 @@ test("Install and restart uses its own title bar action and keeps an explicit in
       path: info.outputPath("release-install-fallback.png"),
     });
     await fallback.press("Enter");
-    await expect(status).toHaveText(
-      "Quit before replacing Cod. Applications is not writable.",
-    );
+    await expect(status).toHaveText("Quit Cod before replacing it.");
   } finally {
     await app.cleanup();
   }

@@ -99,7 +99,12 @@ const layout = createPaneLayout(() => state, invoke, {
     commands.tabCloseShortcutSurface(workspace, pane),
   nativeLayout: browsers.layout,
 });
-let releaseNotice: import("./release-update").ReleaseUpdateNotice | null = null;
+type ReleaseUpdateNotice = import("./release-update").ReleaseUpdateNotice;
+let releaseNotice: ReleaseUpdateNotice | null = null;
+const manualReplacementHint = "Quit Cod before replacing it.";
+function manualInstallerReady(notice: ReleaseUpdateNotice | null): boolean {
+  return notice?.status === "ready" && !notice.restarts;
+}
 const downloadUpdate = uiButton("", "quiet", icon("download"));
 const updateLabel = document.createElement("span");
 updateLabel.className = "ui-button-label";
@@ -114,14 +119,10 @@ downloadUpdate.onclick = async () => {
   )
     return;
   activatingUpdate = true;
-  const { restarts, status } = releaseNotice;
   try {
     await window.cod.openReleaseUpdate();
-    if (status !== "manual" && !restarts && !releaseNotice?.preparationFailure)
-      setStatus("Quit Cod first.");
   } catch {
-    if (!releaseNotice?.preparationFailure)
-      setStatus("Could not prepare the update. Try again.");
+    setStatus("Could not prepare the update. Try again.");
   } finally {
     activatingUpdate = false;
   }
@@ -130,10 +131,8 @@ downloadUpdate.classList.add("release-update", "compact-text");
 downloadUpdate.hidden = true;
 document.querySelector("#pane-visibility")!.prepend(downloadUpdate);
 window.cod.onReleaseUpdate((notice) => {
-  if (
-    notice?.preparationFailure &&
-    notice.preparationFailure !== releaseNotice?.preparationFailure
-  ) {
+  const installerReady = manualInstallerReady(notice);
+  if (installerReady && !manualInstallerReady(releaseNotice)) {
     window.clearTimeout(statusTimeout);
     statusTimeout = undefined;
   }
@@ -175,10 +174,9 @@ window.cod.onReleaseUpdate((notice) => {
   const busy = String(status === "downloading");
   downloadUpdate.setAttribute("aria-disabled", busy);
   downloadUpdate.setAttribute("aria-busy", busy);
-  downloadUpdate.title =
-    notice.preparationFailure && status !== "downloading"
-      ? `${title}\n${notice.preparationFailure}\nQuit Cod before replacing it.`
-      : title;
+  downloadUpdate.title = installerReady
+    ? `${title}\n${manualReplacementHint}`
+    : title;
 });
 const navigation = createWorkspaceNavigation(() => state, invoke, {
   folderDialog: (workspace, restoreFocus) =>
@@ -277,8 +275,9 @@ function activeWorkspace(): WorkspaceState | undefined {
 
 let statusTimeout: number | undefined;
 function renderStatus(message = "", keepOverview = false): void {
-  const reason = releaseNotice?.preparationFailure;
-  const fallback = reason ? `Quit before replacing Cod. ${reason}` : "";
+  const fallback = manualInstallerReady(releaseNotice)
+    ? manualReplacementHint
+    : "";
   status.classList.toggle("with-overview", message ? keepOverview : !!fallback);
   status.textContent = message || fallback;
   status.title = message || fallback;

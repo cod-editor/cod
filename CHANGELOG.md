@@ -17,6 +17,7 @@
 - Open file and Search workspace keep showing results from readable folders when part of the workspace is unavailable. ([#790](https://github.com/cod-editor/cod/issues/790))
 - A leftover macOS update record no longer blocks later updates or shows the "Install Cod manually" dialog. ([#774](https://github.com/cod-editor/cod/issues/774))
 - Quitting Cod during an update no longer leaves a Cod process running without a window. ([#775](https://github.com/cod-editor/cod/issues/775))
+- Mac updates open the verified installer directly when automatic installation is unavailable. ([#788](https://github.com/cod-editor/cod/issues/788))
 
 ## 0.1.12
 
