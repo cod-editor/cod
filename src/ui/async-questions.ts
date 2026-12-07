@@ -307,7 +307,8 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
     requestEnded = false,
   ) {
     const form = document.createElement("form");
-    form.className = "async-question-card async-question-group";
+    form.className =
+      "async-question-card async-question-messenger async-question-group";
     form.dataset.focusKey = key;
     form.setAttribute("aria-label", "Questions from the agent");
     const draft: GroupDraft = groups.get(key) ?? {
@@ -641,12 +642,14 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
           unavailable,
           requestEnded,
         );
-      return render(key, message.question!, enabled, sendAnswer, {
+      const card = render(key, message.question!, enabled, sendAnswer, {
         answer: message.answer,
         canRetry,
         unavailable,
         requestEnded,
       });
+      card.classList.add("async-question-messenger");
+      return card;
     },
   };
 }

@@ -611,22 +611,22 @@ body {
   content: " ✓";
   color: var(--text-accent);
 }
-.async-question-group .async-question-options {
+.async-question-messenger .async-question-options {
   gap: 2px;
 }
-.async-question-group .async-question-options label {
+.async-question-messenger .async-question-options label {
   align-items: center;
   min-height: var(--control-height);
   border-radius: var(--radius);
   cursor: pointer;
 }
-.async-question-group .async-question-options label:has(input:checked) {
+.async-question-messenger .async-question-options label:has(input:checked) {
   background: var(--element-selected);
 }
-.async-question-group .async-question-options label:hover {
+.async-question-messenger .async-question-options label:hover {
   background: var(--element-hover);
 }
-.async-question-group .async-question-options input {
+.async-question-messenger .async-question-options input {
   accent-color: var(--text-accent);
   margin: 0;
 }
