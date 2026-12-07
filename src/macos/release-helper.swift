@@ -125,6 +125,18 @@ private func hasQuarantine(_ url: URL) -> Bool {
     getxattr(url.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) > 0
 }
 
+private func runsInstalledExecutable(_ pid: pid_t, installed: URL) -> Bool {
+    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    let length = buffer.withUnsafeMutableBytes { bytes in
+        proc_pidpath(pid, bytes.baseAddress, UInt32(bytes.count))
+    }
+    var caller = stat()
+    var binary = stat()
+    return length > 0 && stat(String(cString: buffer), &caller) == 0 &&
+        stat(installed.appendingPathComponent("Contents/MacOS/Cod").path, &binary) == 0 &&
+        caller.st_dev == binary.st_dev && caller.st_ino == binary.st_ino
+}
+
 #if !COD_UPDATE_FIXTURE
 private func verifyCaller(_ installed: URL) throws {
     let applications = ["/Applications", manager.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
@@ -132,15 +144,7 @@ private func verifyCaller(_ installed: URL) throws {
     guard applications.contains(where: { canonicalPath($0) == parent }) else {
         throw UpdateError("Cod must be installed in Applications to restart automatically.")
     }
-    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-    let length = buffer.withUnsafeMutableBytes { bytes in
-        proc_pidpath(getppid(), bytes.baseAddress, UInt32(bytes.count))
-    }
-    var caller = stat()
-    var binary = stat()
-    guard length > 0, stat(String(cString: buffer), &caller) == 0,
-          stat(installed.appendingPathComponent("Contents/MacOS/Cod").path, &binary) == 0,
-          caller.st_dev == binary.st_dev, caller.st_ino == binary.st_ino else {
+    guard runsInstalledExecutable(getppid(), installed: installed) else {
         throw UpdateError("The updater was not started by this Cod installation.")
     }
 }
@@ -252,20 +256,39 @@ private func showMessage(_ title: String, _ detail: String, buttons: [String]) -
     return alert.runModal()
 }
 
+private func installedLaunchOptions(replacement: Bool) -> NSWorkspace.OpenConfiguration {
+    let options = NSWorkspace.OpenConfiguration()
+    options.promptsUserIfNeeded = !replacement
+    options.allowsRunningApplicationSubstitution = false
+    // A replacement may have the same registered URL as the exited process.
+    // Ask Launch Services to start it without sending that process a reopen event.
+    options.createsNewApplicationInstance = replacement
+    return options
+}
+
+private func liveInstalledApp(_ installed: URL) -> NSRunningApplication? {
+    runningApplications(at: installed).first {
+        runsInstalledExecutable($0.processIdentifier, installed: installed)
+    }
+}
+
 private func openInstalledApp(
     _ installed: URL,
+    replacement: Bool = false,
     completion: @escaping (NSRunningApplication?) -> Void
 ) {
-    let options = NSWorkspace.OpenConfiguration()
-    options.promptsUserIfNeeded = true
-    options.allowsRunningApplicationSubstitution = false
-    NSWorkspace.shared.openApplication(at: installed, configuration: options) { app, error in
+    if replacement, let running = liveInstalledApp(installed) {
+        completion(running)
+        return
+    }
+    NSWorkspace.shared.openApplication(at: installed,
+                                       configuration: installedLaunchOptions(replacement: replacement)) { app, error in
         DispatchQueue.main.async { completion(error == nil ? app : nil) }
     }
 }
 
 private func restore(_ transaction: InstallTransaction) throws {
-    guard !isRunning(transaction.installed), !hasTranslocatedCod() else {
+    guard runningApplications(at: transaction.installed).isEmpty, !hasTranslocatedCod() else {
         throw UpdateError("Quit the updated Cod before restoring its previous version.")
     }
     try transaction.verify(installed: transaction.installed)
@@ -295,13 +318,16 @@ private func resolveLaunchFailure(_ transaction: InstallTransaction) {
 }
 
 private func awaitHealth(
-    _ app: NSRunningApplication,
+    _ app: NSRunningApplication?,
     transaction: InstallTransaction,
     receipt: URL,
     deadline: Date
 ) {
     if !manager.fileExists(atPath: receipt.path) { exit(0) }
-    if app.isTerminated {
+    // A concurrent manual open can own the single-instance lock before the
+    // helper’s new process. Adopt the live installation if that process exits.
+    guard let running = app.flatMap({ $0.isTerminated ? nil : $0 }) ??
+            liveInstalledApp(transaction.installed) else {
         resolveLaunchFailure(transaction)
         return
     }
@@ -309,7 +335,7 @@ private func awaitHealth(
     // renderer is independently able to complete the transaction.
     if Date() >= deadline { exit(0) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-        awaitHealth(app, transaction: transaction, receipt: receipt, deadline: deadline)
+        awaitHealth(running, transaction: transaction, receipt: receipt, deadline: deadline)
     }
 }
 
@@ -320,11 +346,7 @@ private func launchUpdate(_ transaction: InstallTransaction, receipt: URL) -> Ne
     exit(0)
     #else
     DispatchQueue.main.async {
-        openInstalledApp(transaction.installed) { app in
-            guard let app else {
-                resolveLaunchFailure(transaction)
-                return
-            }
+        openInstalledApp(transaction.installed, replacement: true) { app in
             awaitHealth(app, transaction: transaction, receipt: receipt,
                         deadline: Date().addingTimeInterval(90))
         }
@@ -333,8 +355,8 @@ private func launchUpdate(_ transaction: InstallTransaction, receipt: URL) -> Ne
     #endif
 }
 
-private func isRunning(_ installed: URL, excluding parent: pid_t? = nil) -> Bool {
-    NSWorkspace.shared.runningApplications.contains {
+private func runningApplications(at installed: URL, excluding parent: pid_t? = nil) -> [NSRunningApplication] {
+    NSWorkspace.shared.runningApplications.filter {
         $0.processIdentifier != parent &&
             $0.bundleURL.flatMap { canonicalPath($0.path) } == installed.path && !$0.isTerminated
     }
@@ -428,7 +450,7 @@ private func install(receipt: URL, installed: URL, version: String, image: URL) 
 
     do {
         try waitForExit(queue, parent: parent)
-        guard !isRunning(installed, excluding: parent), !hasTranslocatedCod() else {
+        guard runningApplications(at: installed, excluding: parent).isEmpty, !hasTranslocatedCod() else {
             throw UpdateError("Another Cod window is still running from this installation.")
         }
         try transaction.verify(installed: installed)
@@ -464,6 +486,22 @@ private func readCommit() -> Bool {
 
 do {
     let args = CommandLine.arguments
+    #if COD_UPDATE_FIXTURE
+    if args.count == 4, args[1] == "launch-policy", let pid = pid_t(args[3]) {
+        let installed = URL(fileURLWithPath: args[2], isDirectory: true)
+        let replacement = installedLaunchOptions(replacement: true)
+        let ordinary = installedLaunchOptions(replacement: false)
+        let result = [
+            "freshReplacement": replacement.createsNewApplicationInstance,
+            "replacementPrompts": replacement.promptsUserIfNeeded,
+            "ordinaryPrompts": ordinary.promptsUserIfNeeded,
+            "ordinaryFresh": ordinary.createsNewApplicationInstance,
+            "matchesInstalledExecutable": runsInstalledExecutable(pid, installed: installed)
+        ]
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result))
+        exit(0)
+    }
+    #endif
     guard args.count >= 5 else { throw UpdateError("Missing update arguments.") }
     let receipt = try receiptURL(args[2])
     let installed = URL(fileURLWithPath: args[3], isDirectory: true)

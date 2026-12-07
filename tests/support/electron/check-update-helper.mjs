@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmod,
   copyFile,
@@ -9,6 +10,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -132,7 +134,16 @@ try {
   await mkdir(storage, { mode: 0o700 });
   await mkdir(cache);
   const source = path.join(directory, "fixture.c");
-  await writeFile(source, "int main(void) { return 0; }\n");
+  await writeFile(
+    source,
+    `
+#include <unistd.h>
+int main(int argc, char **argv) {
+  if (argc > 1) pause();
+  return 0;
+}
+`,
+  );
   await createBundle(installed, source, "1.0.0");
   await createBundle(path.join(imageRoot, "Cod.app"), source, "2.0.0");
   await run("/usr/bin/xcrun", [
@@ -144,6 +155,53 @@ try {
     "-o",
     helper,
   ]);
+  const launchPolicy = async (pid) =>
+    JSON.parse(
+      (await run(helper, ["launch-policy", installed, String(pid)])).stdout,
+    );
+  const launchPolicyWithoutInstalledProcess = {
+    freshReplacement: true,
+    replacementPrompts: false,
+    ordinaryPrompts: true,
+    ordinaryFresh: false,
+    matchesInstalledExecutable: false,
+  };
+  const existing = spawn(binary(installed), ["hold"], { stdio: "ignore" });
+  const launched = once(existing, "spawn");
+  const exited = once(existing, "exit");
+  try {
+    await launched;
+    assert.deepEqual(await launchPolicy(existing.pid), {
+      ...launchPolicyWithoutInstalledProcess,
+      matchesInstalledExecutable: true,
+    });
+    assert.deepEqual(
+      await launchPolicy(process.pid),
+      launchPolicyWithoutInstalledProcess,
+    );
+    const previousExecutable = path.join(directory, "previous-executable");
+    await rename(binary(installed), previousExecutable);
+    try {
+      await copyFile(previousExecutable, binary(installed));
+      assert.deepEqual(
+        await launchPolicy(existing.pid),
+        launchPolicyWithoutInstalledProcess,
+      );
+    } finally {
+      await rename(previousExecutable, binary(installed));
+    }
+  } finally {
+    existing.kill();
+    await exited;
+  }
+  assert.deepEqual(
+    await launchPolicy(existing.pid),
+    launchPolicyWithoutInstalledProcess,
+  );
+  console.log(
+    "PASS fresh replacement launch, helper-owned errors and exact live executable identity",
+  );
+
   const installedHelper = path.join(
     path.dirname(binary(installed)),
     "cod-update-helper",
