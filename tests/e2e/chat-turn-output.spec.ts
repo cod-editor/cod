@@ -3,6 +3,10 @@ import { test, expect } from "@playwright/test";
 import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { ChatApp } from "./helpers/chat-fixture/harness";
+import {
+  readWorkspaceState,
+  writeWorkspaceState,
+} from "../support/workspace-state";
 
 let shell: ChatApp;
 test.beforeEach(async () => {
@@ -12,6 +16,139 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => {
   await shell?.cleanup();
+});
+
+test("Chat uses shared row spacing and keeps dated reply history after reopening", async ({}, info) => {
+  await shell.startManagedCodex({
+    steeringReply: true,
+    holdSteeringReply: true,
+  });
+  const workspace = await shell.create("Invented date spacing");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = () => shell.pane(chat.paneId);
+  const transcript = () =>
+    pane().getByRole("region", {
+      name: "Conversation transcript",
+      exact: true,
+    });
+  const composer = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const ready = () =>
+    expect
+      .poll(async () => (await shell.inspect(chat.id)).status)
+      .toBe("ready");
+  const first = "First invented task [hold]";
+  const second = "Second invented task.";
+  const nextDay = "Assess the invented timeline.";
+  const progress =
+    "First invented reply.\n\nOne more paragraph in the same reply.";
+  const final = "Second invented reply.";
+  await shell.send(chat.id, first);
+  await expect(
+    pane().getByRole("button", { name: "Working", exact: true }),
+  ).toBeVisible();
+  await composer().fill(second);
+  await composer().press("Enter");
+  await expect(transcript().getByText(second, { exact: true })).toBeVisible();
+  await pane().getByRole("button", { name: "Stop", exact: true }).click();
+  await ready();
+  await shell.configureManagedCodex({
+    messengerBetweenTools: progress,
+    messengerActivityFinal: final,
+  });
+  await shell.send(chat.id, nextDay);
+  await expect(transcript().getByText(final, { exact: true })).toBeVisible();
+  await ready();
+  await composer().fill("Keep this invented draft.");
+  await shell.stop();
+
+  const state = readWorkspaceState(shell.data);
+  const saved = state.conversations.find(({ id }) => id === chat.id)!;
+  const at = (day: number, second: number) =>
+    new Date(2026, 11, day, 14, 27, second).toISOString();
+  const postTimes = new Map([
+    [first, at(6, 1)],
+    [second, at(6, 12)],
+    [nextDay, at(7, 1)],
+  ]);
+  for (const [text, date] of postTimes) {
+    const post = saved.messages.find((message) => message.text === text)?.post;
+    expect(post).toBeDefined();
+    post!.postedAt = date;
+  }
+  for (const [text, date] of [
+    [progress, at(7, 25)],
+    [final, at(7, 39)],
+  ]) {
+    const message = saved.messengerMessages?.find(
+      (message) => message.text === text,
+    );
+    expect(message).toBeDefined();
+    message!.postedAt = date;
+  }
+  writeWorkspaceState(shell.data, state);
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  const user = (label: string) =>
+    transcript().locator(".chat-message.user").filter({ hasText: label });
+  const assistant = transcript().locator(".chat-message.assistant");
+  const firstClock = user(first).locator("time");
+  const nextClock = user(nextDay).locator("time");
+  const history = assistant
+    .filter({ hasText: final })
+    .getByRole("button", { name: /command history/ });
+  const days = transcript().getByRole("separator");
+  const dayFormat = new Intl.DateTimeFormat(undefined, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+  await expect(days).toHaveText([
+    dayFormat.format(new Date(at(6, 0))),
+    dayFormat.format(new Date(at(7, 0))),
+  ]);
+  await expect(firstClock).toBeVisible();
+  await expect(nextClock).toBeVisible();
+  await expect(nextClock).toHaveText((await firstClock.textContent())!);
+  await expect(user(second).locator("time")).toHaveAttribute(
+    "datetime",
+    at(6, 12),
+  );
+  await expect(user(second).locator("time")).toBeHidden();
+  await expect(assistant.locator("time:visible")).toHaveCount(0);
+  await expect(history.locator("time")).toHaveAttribute("datetime", at(7, 39));
+  await expect(history.locator("time")).toBeHidden();
+  for (const width of [1280, 640]) {
+    await shell.page.setViewportSize({ width, height: 800 });
+    const gaps = await transcript()
+      .locator(":scope > .chat-message + .chat-message")
+      .evaluateAll((rows) =>
+        rows.map(
+          (row) =>
+            row.getBoundingClientRect().top -
+            row.previousElementSibling!.getBoundingClientRect().bottom,
+        ),
+      );
+    expect(gaps.length).toBeGreaterThanOrEqual(3);
+    for (const gap of gaps) expect(gap).toBeCloseTo(22, 1);
+    await shell.page.screenshot({
+      path: info.outputPath(`date-spacing-${width}.png`),
+    });
+    await history.press("Enter");
+    const list = assistant
+      .filter({ hasText: final })
+      .getByRole("list", { name: /^Commands for Codex/ });
+    await expect(list).toContainText("echo invented-tool");
+    await list.focus();
+    await shell.page.screenshot({
+      path: info.outputPath(`date-spacing-history-${width}.png`),
+    });
+    await shell.page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(history).toBeFocused();
+  }
+  await expect(composer()).toHaveValue("Keep this invented draft.");
 });
 
 test("Saved Kimi completion retains its last text outside collapsed tools even when cleanup tools follow", async () => {

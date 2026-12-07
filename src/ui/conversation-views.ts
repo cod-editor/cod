@@ -1618,12 +1618,13 @@ export function createConversationViews({
     if (!transcript?.isConnected) return;
     const { top: viewportTop, bottom: viewportBottom } =
       transcript.getBoundingClientRect();
-    const anchor = [...transcript.children].find((row) => {
+    const anchorRow = [...transcript.children].find((row) => {
       if (!row.matches(".chat-message,.tool-activity,.turn-activity"))
         return false;
       const { top, bottom, height } = row.getBoundingClientRect();
       return height > 0 && bottom > viewportTop && top < viewportBottom;
     });
+    const anchor = anchorRow?.querySelector(".message-text") ?? anchorRow;
     const offset = anchor?.getBoundingClientRect().top ?? 0;
     const top = transcript.scrollTop;
     const height = transcript.scrollHeight;
@@ -1923,9 +1924,10 @@ export function createConversationViews({
     const oldText = new Map<string, HTMLElement>();
     if (previous && old?.workspace === conversation.workspaceId)
       for (const text of previous.querySelectorAll<HTMLElement>(
-        ".chat-message > .message-text",
+        ".chat-message > .message-text, .chat-user-bubble > .message-text",
       )) {
-        const id = text.parentElement?.dataset.messageId;
+        const id =
+          text.closest<HTMLElement>(".chat-message")?.dataset.messageId;
         if (id) oldText.set(id, text);
       }
     const contents = new Map<string, MessageContent>();
@@ -2028,32 +2030,65 @@ export function createConversationViews({
       }
       body.append(feedback);
     }
-    const timeLabel = (postedAt: string) => {
-      const time = document.createElement("time");
-      time.dateTime = postedAt;
-      time.textContent = new Date(postedAt).toLocaleTimeString([], {
+    let previousDay: string | undefined;
+    let previousMinute: number | undefined;
+    let dayFormat: Intl.DateTimeFormat | undefined;
+    let clockFormat: Intl.DateTimeFormat | undefined;
+    const messageTime = (postedAt: string | undefined, key: string) => {
+      const date = postedAt ? new Date(postedAt) : undefined;
+      if (!date || !postedAt || !Number.isFinite(date.getTime())) {
+        previousMinute = undefined;
+        return;
+      }
+      const day = date.toDateString();
+      if (day !== previousDay) {
+        dayFormat ??= new Intl.DateTimeFormat(undefined, {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        });
+        const divider = document.createElement("div");
+        divider.className = "chat-day-divider";
+        divider.dataset.focusKey = `chat-day:${key}`;
+        divider.textContent = dayFormat.format(date);
+        divider.setAttribute("role", "separator");
+        divider.setAttribute("aria-label", divider.textContent);
+        transcript.append(divider);
+        previousDay = day;
+      }
+      const minute = Math.floor(date.getTime() / 60_000);
+      clockFormat ??= new Intl.DateTimeFormat(undefined, {
         hourCycle: hourCycle(),
         hour: "2-digit",
         minute: "2-digit",
       });
+      const time = document.createElement("time");
+      time.dateTime = postedAt;
+      time.hidden = minute === previousMinute;
+      time.textContent = clockFormat.format(date);
+      previousMinute = minute;
       return time;
     };
     const assistantRole = (
-      postedAt: string | undefined,
+      time: HTMLTimeElement | undefined,
       messageId: string,
       turnId?: string,
     ) => {
       const role = document.createElement("div");
       role.className = "message-role";
       const author = providerLabel(conversation.provider);
-      const time = postedAt ? timeLabel(postedAt) : undefined;
       const commands =
         turnId &&
         (!responding || turnId !== activeTurnId || workTurn?.finishedAt)
           ? commandHistory.get(turnId)
           : undefined;
       if (!commands?.length) {
-        if (time) role.append(author, " ", time);
+        if (time) {
+          role.append(author);
+          if (!time.hidden) role.append(" ");
+          role.append(time);
+        }
         return time ? role : undefined;
       }
       const id = `reply-commands-${conversation.id}-${messageId}`;
@@ -2069,7 +2104,10 @@ export function createConversationViews({
       const label = time ? `${author} · ${time.textContent}` : author;
       trigger.setAttribute("aria-label", `${label} command history`);
       trigger.append(author);
-      if (time) trigger.append(" · ", time);
+      if (time) {
+        if (!time.hidden) trigger.append(" · ");
+        trigger.append(time);
+      }
       role.append(trigger);
       if (expanded) {
         const list = commandHistoryList(id, `Commands for ${label}`, commands);
@@ -2088,7 +2126,7 @@ export function createConversationViews({
         if (message.question && !message.answer)
           row.dataset.actionRequired = "true";
         const header = assistantRole(
-          message.postedAt,
+          messageTime(message.postedAt, `messenger:${message.id}`),
           message.id,
           message.final && !message.question ? message.turnId : undefined,
         );
@@ -2162,6 +2200,12 @@ export function createConversationViews({
         const post =
           entry.message.role === "user" ? entry.message.post : undefined;
         const messageId = post?.id ?? entry.message.id;
+        const time = messageTime(
+          entry.message.role === "system"
+            ? undefined
+            : (post?.postedAt ?? entry.message.postedAt),
+          `message:${messageId}`,
+        );
         row.dataset.messageId = messageId;
         if (entry.message.turnId) row.dataset.turnId = entry.message.turnId;
         if (entry.message.interactive) row.dataset.actionRequired = "true";
@@ -2224,21 +2268,26 @@ export function createConversationViews({
           );
         if (entry.message.role === "system") row.append(role);
         if (entry.message.role === "assistant") {
-          const { postedAt, id, turnId } = entry.message;
+          const { id, turnId } = entry.message;
           const header = assistantRole(
-            postedAt,
+            time,
             id,
             turnId && lastNativeReply.get(turnId) === id ? turnId : undefined,
           );
           if (header) row.append(header);
         }
-        if (post) {
-          postRows.set(post.id, row);
-          const time = timeLabel(post.postedAt);
-          time.className = "chat-post-time";
-          row.append(time);
+        let content = row;
+        if (entry.message.role === "user") {
+          if (time) {
+            time.className = "chat-post-time";
+            row.append(time);
+          }
+          content = document.createElement("div");
+          content.className = "chat-user-bubble";
+          row.append(content);
+          if (post) postRows.set(post.id, content);
         }
-        row.append(text);
+        content.append(text);
         for (const question of entry.message.questions ?? []) {
           const status = questions?.wasAnswered(question)
             ? "Answered"
@@ -2247,7 +2296,7 @@ export function createConversationViews({
               : entry.message.order < (questions?.latestPrompt ?? -1)
                 ? "Question closed"
                 : "";
-          row.append(
+          content.append(
             renderQuestion(
               conversation.id,
               question,
@@ -2258,7 +2307,7 @@ export function createConversationViews({
           );
         }
         if (entry.message.images?.length)
-          row.append(imageStrip(entry.message.images));
+          content.append(imageStrip(entry.message.images));
         transcript.append(row);
       } else {
         const tool = document.createElement("details");
