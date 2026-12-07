@@ -595,6 +595,72 @@ body {
 .async-question-status {
   color: var(--text-muted);
 }
+.async-question-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-1);
+}
+.async-question-tabs .ui-button[aria-selected="true"] {
+  background: var(--element-selected);
+}
+.async-question-tabs button[data-complete="true"]::after {
+  content: " ✓";
+  color: var(--text-accent);
+}
+.async-question-group .async-question-options {
+  gap: 2px;
+}
+.async-question-group .async-question-options label {
+  align-items: center;
+  min-height: var(--control-height);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.async-question-group .async-question-options label:has(input:checked) {
+  background: var(--element-selected);
+}
+.async-question-group .async-question-options label:hover {
+  background: var(--element-hover);
+}
+.async-question-group .async-question-options input {
+  accent-color: var(--text-accent);
+  margin: 0;
+}
+.async-question-card.async-question-group .ui-actions {
+  justify-content: flex-end;
+}
+.async-question-summary {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0;
+}
+.async-question-summary > div {
+  display: grid;
+  grid-template-columns: minmax(0, 7em) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.async-question-summary dt {
+  color: var(--text-muted);
+}
+.async-question-summary dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.async-question-summary button.ui-button {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  text-align: start;
+  color: var(--text-accent);
+}
+.async-question-group [data-question-receipt] {
+  width: fit-content;
+}
 .permission-card {
   flex: none;
   max-width: var(--chat-max-width);

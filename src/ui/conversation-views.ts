@@ -6,7 +6,7 @@ import {
 import { createAsyncQuestions } from "./async-questions";
 import {
   detachedMessengerQuestionEnded,
-  messengerAnswerPrompt,
+  messengerSavedAnswerPrompt,
   messengerServerName,
   messengerToolName,
 } from "../messenger";
@@ -1497,13 +1497,7 @@ export function createConversationViews({
     }
     const messenger = conversation.messengerMessages;
     if (!messenger?.length) return messages;
-    const answerPrompts = new Set(
-      messenger.flatMap(({ id, question, answer }) =>
-        question && answer
-          ? [messengerAnswerPrompt(id, question, answer.value)]
-          : [],
-      ),
-    );
+    const answerPrompts = new Set(messenger.map(messengerSavedAnswerPrompt));
     return messages.filter(
       (message) => message.role !== "user" || !answerPrompts.has(message.text),
     );
@@ -2119,16 +2113,16 @@ export function createConversationViews({
     for (const entry of timeline.slice(start)) {
       if (entry.type === "messenger") {
         const { message } = entry;
+        const question = message.question || message.questions;
         const row = document.createElement("div");
         row.className = "chat-message assistant";
         row.dataset.messageId = message.id;
         if (message.turnId) row.dataset.turnId = message.turnId;
-        if (message.question && !message.answer)
-          row.dataset.actionRequired = "true";
+        if (question && !message.answer) row.dataset.actionRequired = "true";
         const header = assistantRole(
           messageTime(message.postedAt, `messenger:${message.id}`),
           message.id,
-          message.final && !message.question ? message.turnId : undefined,
+          message.final && !question ? message.turnId : undefined,
         );
         if (header) row.append(header);
         if (message.text) {
@@ -2167,7 +2161,7 @@ export function createConversationViews({
           }
           row.append(text);
         }
-        if (message.question) {
+        if (question) {
           const enabled =
             !conversation.handoffTerminalId &&
             !conversation.transfer &&
