@@ -14,11 +14,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 18
     env:
-      COD797_REVISION: 7989a7590af576b0f6db703693e44e562d7cba98
+      COD797_REVISION: 84736fda80f1c0c29bc31e7b6a5913ea7042ddce
       COD797_VERSION: "0.1.13"
-      COD013_TREE: 4a13963d90bd6668dd0934fb55e82d17d7960391
-      COD013_PRODUCER: "47724609593"
-      COD013_DMG_SHA256: 65c35ade9547a069d68befcfa86dff324fe81ef5b49862c9b608436ed5e9d000
+      COD013_TREE: 76717b8af51bddea90cf0e75582c65d03fd90d1a
+      COD013_PRODUCER: "47731171041"
+      COD013_DMG_SHA256: 9538d35dc16fb8cd7ab8bc30c30c88218b802e4181ebdbf35ba73bf4c7b51444
+      COD013_NOTES_SHA256: c635ed26a70b41cbc0431b009f721a2f1d0332dea765e4f799a139a01680521c
     steps:
       - name: Validate inputs and runner
         shell: bash
@@ -85,6 +86,7 @@ jobs:
           node -e 'const b=require(process.argv[1]).build;if(b.revision!==process.env.COD797_REVISION||b.dirty!==false)process.exit(1)' "$app/dist/build-info.json"
           node selected-source/scripts/release-notes.mjs selected-source/CHANGELOG.md "$COD797_VERSION" > "$evidence/release-notes.md"
           test -s "$evidence/release-notes.md"
+          printf '%s  %s\n' "$COD013_NOTES_SHA256" "$evidence/release-notes.md" | shasum -a 256 -c
           cmp incoming-artifact/release-notes.md "$evidence/release-notes.md"
           cmp "$app/release-notes.md" "$evidence/release-notes.md"
           node -e 'if(require(process.argv[1]).version!==process.env.COD797_VERSION)process.exit(1)' "$app/package.json"
