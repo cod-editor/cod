@@ -1,24 +1,36 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.13
 
-- Claude Code integration previews show Cod’s hook changes and managed files without exposing unrelated settings or quoting malformed files. ([#787](https://github.com/cod-editor/cod/issues/787))
-- Linux workspace host updates wait for the restarted service to report the new build before reconnecting. ([#803](https://github.com/cod-editor/cod/issues/803))
-- Linux workspace recovery explains SSH and host update errors, and reconnects in place when the host is ready. ([#789](https://github.com/cod-editor/cod/issues/789))
-- Claude asks questions through Cod’s chat controls in managed sessions. ([#794](https://github.com/cod-editor/cod/issues/794))
-- Review explains how to comment on a diagram when selected Markdown includes one. ([#795](https://github.com/cod-editor/cod/issues/795))
-- Cod saves answers to detached Codex questions after the original request ends and shows when delivery could not be confirmed. ([#798](https://github.com/cod-editor/cod/issues/798))
-- Claude chats show the published reply once when the same turn also contains native response text. ([#792](https://github.com/cod-editor/cod/issues/792))
+Cod restores chat and Linux workspace sessions more reliably, keeps more of the workspace usable when something goes offline, and opens the verified Mac installer in one step. ([Chat and Review](https://github.com/cod-editor/cod/pull/805), [Linux host readiness](https://github.com/cod-editor/cod/pull/804), [Workspace recovery](https://github.com/cod-editor/cod/pull/810), [Linux connection recovery](https://github.com/cod-editor/cod/pull/812))
+
+If you use connected Linux workspaces, [update the workspace host](https://github.com/cod-editor/cod/blob/v0.1.13/README.md#linux-workspace-host) and reconnect to get the host-side fixes.
+
+### Chat and Review
+
 - The chat composer clears and stays ready for the next draft when a sent message appears, even while Claude Code is confirming receipt. ([#782](https://github.com/cod-editor/cod/issues/782))
 - Cod checks interrupted queued Codex messages against native history. A confirmed delivery keeps one message in the chat. Retry is available once Cod confirms the message was unsent. ([#783](https://github.com/cod-editor/cod/issues/783))
-- Chat timestamps follow the Mac’s 12-hour or 24-hour clock setting, including in connected Linux workspaces. ([#777](https://github.com/cod-editor/cod/issues/777))
+- Cod saves answers to detached Codex questions after the original request ends and shows when delivery could not be confirmed. ([#798](https://github.com/cod-editor/cod/issues/798))
+- Claude chats show the published reply once when the same turn also contains native response text. ([#792](https://github.com/cod-editor/cod/issues/792))
+- Claude asks questions through Cod’s chat controls in managed sessions. ([#794](https://github.com/cod-editor/cod/issues/794))
 - Codex and Claude chats no longer show background tool cards beneath messages. Current work, questions, approvals and send errors remain available. ([#779](https://github.com/cod-editor/cod/issues/779))
+- Chat timestamps follow the Mac’s 12-hour or 24-hour clock setting, including in connected Linux workspaces. ([#777](https://github.com/cod-editor/cod/issues/777))
+- Review explains how to comment on a diagram when selected Markdown includes one. ([#795](https://github.com/cod-editor/cod/issues/795))
+- Claude Code integration previews show Cod’s hook changes and managed files without exposing unrelated settings or quoting malformed files. ([#787](https://github.com/cod-editor/cod/issues/787))
+
+### Workspaces
+
+- Linux workspace host updates wait for the restarted service to report the new build before reconnecting. ([#803](https://github.com/cod-editor/cod/issues/803))
+- Linux workspace recovery explains SSH and host update errors, and reconnects in place when the host is ready. ([#789](https://github.com/cod-editor/cod/issues/789))
+- Open file and Search workspace keep showing results from readable folders when part of the workspace is unavailable. ([#790](https://github.com/cod-editor/cod/issues/790))
 - Terminal and Quick Terminal recover output after a temporary read failure. Use **Retry output** if automatic recovery cannot restore the display. ([#791](https://github.com/cod-editor/cod/issues/791))
 - Tab menus show the **Close tab** shortcut only when it would close that tab. ([#766](https://github.com/cod-editor/cod/issues/766))
-- Open file and Search workspace keep showing results from readable folders when part of the workspace is unavailable. ([#790](https://github.com/cod-editor/cod/issues/790))
+
+### macOS updates
+
+- Mac updates open the verified installer directly when automatic installation is unavailable. ([#788](https://github.com/cod-editor/cod/issues/788))
 - A leftover macOS update record no longer blocks later updates or shows the "Install Cod manually" dialog. ([#774](https://github.com/cod-editor/cod/issues/774))
 - Quitting Cod during an update no longer leaves a Cod process running without a window. ([#775](https://github.com/cod-editor/cod/issues/775))
-- Mac updates open the verified installer directly when automatic installation is unavailable. ([#788](https://github.com/cod-editor/cod/issues/788))
 
 ## 0.1.12
 
