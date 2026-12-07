@@ -7,11 +7,11 @@ permissions:
   actions: read
 env:
   COD752_EXPECTED_REVISION: 84736fda80f1c0c29bc31e7b6a5913ea7042ddce
-  COD813_DMG_SHA: pending
+  COD813_DMG_SHA: 9538d35dc16fb8cd7ab8bc30c30c88218b802e4181ebdbf35ba73bf4c7b51444
   COD813_PREVIOUS_HOST_REVISION: 950d9ab0bc88a4a525c77f14eed525bc0f315e14
 jobs:
   linux-hosts:
-    if: ${{ true }}
+    if: ${{ false }}
     strategy:
       matrix:
         side: [current]
@@ -55,7 +55,7 @@ jobs:
           retention-days: 1
 
   installed:
-    if: ${{ false }}
+    if: ${{ true }}
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 0
+          run-id: 47731171041
           name: cod-0.1.13-final-mac-arm64
           path: ${{ runner.temp }}/cod813-candidate-mac
       - uses: actions/download-artifact@v7
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 0
+          run-id: 47730933359
           name: isolated-0.1.13-linux-host-current
           path: ${{ runner.temp }}/cod752-current
       - name: Verify the shared signed DMG and exercise actual installed recovery
