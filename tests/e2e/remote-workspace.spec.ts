@@ -6164,12 +6164,89 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       }),
     ).rejects.toThrow(/Pair this desktop/);
     await observer.stop();
-    await open(key + ".pub");
-    await expect(composer()).toHaveValue(separateDraft);
-    const input = question().getByRole("textbox", { name: "Your answer" });
-    await input.fill(answer);
-    await writeFile(dropReply, "conversation.messenger-answer");
-    await input.press("Enter");
+    await desktop.start();
+    await installWorkspaceRelay(desktop, dropReply);
+    await desktop.app!.evaluate(({ ipcMain }, chatId) => {
+      const channel = "cod:invoke";
+      const handlers = (
+        ipcMain as unknown as {
+          _invokeHandlers: Map<
+            string,
+            (
+              event: Electron.IpcMainInvokeEvent,
+              request: { op: string; id?: string },
+            ) => unknown
+          >;
+        }
+      )._invokeHandlers;
+      const original = handlers.get(channel)!;
+      ipcMain.removeHandler(channel);
+      const gate = { held: false, release: () => {} };
+      Object.assign(globalThis, { answerFocusGate: gate });
+      const wait = new Promise<void>((resolve) => {
+        gate.release = resolve;
+      });
+      ipcMain.handle(channel, async (event, request) => {
+        const result = await original(event, request);
+        if (
+          request.op === "conversation.acknowledge" &&
+          request.id === chatId &&
+          !gate.held
+        ) {
+          gate.held = true;
+          await wait;
+        }
+        return result;
+      });
+    }, chat.id);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    const focusGate = () => ({
+      app: desktop.app!,
+      release: async () => {
+        await desktop.app!.evaluate(() => {
+          (
+            globalThis as typeof globalThis & {
+              answerFocusGate: { release(): void };
+            }
+          ).answerFocusGate.release();
+        });
+      },
+    });
+    try {
+      await expect
+        .poll(() =>
+          focusGate().app.evaluate(
+            () =>
+              (
+                globalThis as typeof globalThis & {
+                  answerFocusGate: { held: boolean };
+                }
+              ).answerFocusGate.held,
+          ),
+        )
+        .toBe(true);
+      await expect(composer()).toHaveValue(separateDraft);
+      const input = question().getByRole("textbox", { name: "Your answer" });
+      await input.focus();
+      const prefix = "Keep the";
+      await desktop.page.keyboard.type(prefix);
+      await expect(input).toHaveValue(prefix);
+      await focusGate().release();
+      await desktop.page.evaluate(async () => {
+        await window.cod.invoke({ op: "state" });
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      });
+      await expect(input).toBeFocused();
+      await desktop.page.keyboard.type(answer.slice(prefix.length));
+      await expect(input).toHaveValue(answer);
+      await expect(composer()).toHaveValue(separateDraft);
+      await writeFile(dropReply, "conversation.messenger-answer");
+      await desktop.page.keyboard.press("Enter");
+    } finally {
+      await focusGate().release();
+    }
     await expect
       .poll(() =>
         desktop.page.evaluate(
