@@ -12564,11 +12564,19 @@ test("Codex async questions retain structured replies and composer draft across 
   await expect(first()).toBeVisible();
   await draft().fill("Keep this draft intact");
   const staging = first().getByRole("radio", { name: "Staging" });
-  await expect(
-    shell.pane(chat.paneId).locator(".chat-work-calls-trigger"),
-  ).toHaveCount(0);
-  for (let i = 0; i < 4; i++) await shell.page.keyboard.press("Shift+Tab");
-  await expect(staging).toBeFocused();
+  const working = shell
+    .pane(chat.paneId)
+    .getByRole("button", { name: "Working", exact: true });
+  for (const control of [
+    working,
+    second().getByRole("button", { name: "Send answer" }),
+    second().getByRole("radio", { name: "Project" }),
+    first().getByRole("button", { name: "Send answer" }),
+    staging,
+  ]) {
+    await shell.page.keyboard.press("Shift+Tab");
+    await expect(control).toBeFocused();
+  }
   await shell.page.keyboard.press("ArrowDown");
   await expect(first().getByRole("radio", { name: "Preview" })).toBeChecked();
   await expect(
