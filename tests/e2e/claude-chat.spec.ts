@@ -1,3 +1,4 @@
+import { openWorkspaceState } from "../support/workspace-state";
 import {
   messengerGroupAnswer,
   messengerQuestionGroup,
@@ -968,22 +969,54 @@ test("Claude native messenger keeps a pending question across a full process res
         .poll(async () => (await messages())[index]?.questions)
         .toEqual(messengerQuestionGroup);
       const group = (await messages())[index];
+      const submit = (sendSaved = false) =>
+        app.page.evaluate(
+          (request) =>
+            window.cod.invoke({
+              op: "conversation.messenger-answer",
+              ...request,
+            }),
+          {
+            id: chat.id,
+            messageId: group.id,
+            answer: messengerGroupAnswer,
+            sendSaved,
+          },
+        );
       if (route === "restart") {
         await app.quitWithChoice("Stop");
         const afterShutdown = model.requests;
+        const recorded = {
+          value: messengerGroupAnswer,
+          submittedAt: new Date().toISOString(),
+          delivery: "recorded",
+        };
+        {
+          using database = openWorkspaceState(app.data);
+          const update = database.prepare(
+            "UPDATE records SET body = json_set(body, ?, json(?)) WHERE kind = 'conversation' AND id = ?",
+          );
+          expect(
+            Number(
+              update.run(
+                `$.messengerMessages[${index}].answer`,
+                JSON.stringify(recorded),
+                chat.id,
+              ).changes,
+            ),
+          ).toBe(1);
+        }
         await app.start();
         expect((await current()).nativeId).toBe(chat.nativeId);
-        expect((await messages())[index]).toEqual(group);
+        expect((await messages())[index]).toEqual({
+          ...group,
+          answer: recorded,
+        });
+        expect(model.requests).toBe(afterShutdown);
+        expect(await submit()).toMatchObject({ answer: recorded });
         expect(model.requests).toBe(afterShutdown);
       }
-      await app.page.evaluate(
-        (request) =>
-          window.cod.invoke({
-            op: "conversation.messenger-answer",
-            ...request,
-          }),
-        { id: chat.id, messageId: group.id, answer: messengerGroupAnswer },
-      );
+      await submit(route === "restart");
       await expect
         .poll(async () => (await messages())[index]?.answer)
         .toMatchObject({

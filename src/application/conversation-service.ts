@@ -3144,11 +3144,13 @@ export class ConversationApplicationService {
         conversation.messengerMessages?.find((item) => item.id === id) ?? saved,
       );
     }
-    const saved = await this.messenger.answer(
+    const { saved, newlyRecorded } = await this.messenger.answer(
       conversation.id,
       id,
       request.answer,
     );
+    if (saved.questions && !newlyRecorded && request.sendSaved !== true)
+      return saved;
     return this.sendRecordedMessengerAnswer(
       conversation,
       saved,
