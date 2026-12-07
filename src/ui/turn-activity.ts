@@ -1,4 +1,10 @@
 import { icon, uiButton } from "../ui-kit";
+import { canStopResponse } from "../conversation-actions";
+import {
+  activityList,
+  activityRow,
+  activityTrigger,
+} from "./background-activity";
 
 type Conversation = import("../types").ConversationState;
 type ToolActivity = import("../types").ToolActivity;
@@ -173,11 +179,95 @@ export function currentWorkCalls(
     : [];
 }
 
+type TurnCommand = {
+  id: string;
+  order: number;
+  caption: string;
+  details: string;
+};
+
+export function turnCommandHistory(conversation: Conversation) {
+  const history = new Map<string, TurnCommand[]>();
+  if (conversation.provider !== "codex" && conversation.provider !== "claude")
+    return history;
+  const turns = new Map(conversation.turns?.map((turn) => [turn.id, turn]));
+  const current = conversation.turns?.at(-1);
+  for (const tool of conversation.tools) {
+    const { turnId, id, order } = tool;
+    const info = tool.details as ToolDetails;
+    if (!turnId || turnId.endsWith("/unknown-turn") || !info) continue;
+    const bash =
+      info.kind === "Bash" && conversation.provider === "claude"
+        ? (info.input as Record<string, unknown> | undefined)
+        : undefined;
+    if (bash?.run_in_background === true) continue;
+    const command =
+      conversation.provider === "codex" && info.type === "commandExecution"
+        ? info.command
+        : bash?.command;
+    if (typeof command !== "string" || !command.trim()) continue;
+    const failed =
+      toolFailed(info) ||
+      (typeof info.exitCode === "number" && info.exitCode !== 0);
+    const completed = tool.phase === "completed";
+    const state = failed
+      ? "Failed"
+      : info.status === "declined"
+        ? "Declined"
+        : info.status === "interrupted" ||
+            (!completed && turns.get(turnId)?.outcome === "cancelled")
+          ? "Interrupted"
+          : completed
+            ? "Completed"
+            : current?.id === turnId &&
+                !current.finishedAt &&
+                canStopResponse(conversation)
+              ? "Running"
+              : "State unknown";
+    const duration =
+      typeof info.durationMs === "number" &&
+      Number.isFinite(info.durationMs) &&
+      info.durationMs >= 0
+        ? `${Math.floor(info.durationMs / 1000)}s`
+        : undefined;
+    const details = [
+      state,
+      duration,
+      typeof info.exitCode === "number" ? `Exit ${info.exitCode}` : undefined,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const row = { id, order, caption: command, details };
+    const rows = history.get(turnId);
+    if (rows) rows.push(row);
+    else history.set(turnId, [row]);
+  }
+  for (const rows of history.values()) rows.sort((a, b) => a.order - b.order);
+  return history;
+}
+
+export function commandHistoryList(
+  id: string,
+  label: string,
+  commands: TurnCommand[],
+): HTMLUListElement {
+  const list = activityList(id, label);
+  if (!commands.length) {
+    const empty = document.createElement("li");
+    empty.textContent = "No commands yet.";
+    list.append(empty);
+  }
+  for (const { id, caption, details } of commands)
+    list.append(activityRow(id, caption, details));
+  return list;
+}
+
 export function turnWorkStatus(
   conversation: Conversation,
   calls: ReturnType<typeof currentWorkCalls>,
   expanded: boolean,
   choose: (open: boolean) => void,
+  commandHistory?: TurnCommand[],
 ): HTMLElement {
   const turn = conversation.turns?.at(-1);
   const currentCommand = calls
@@ -199,6 +289,27 @@ export function turnWorkStatus(
     status.append(elapsed);
   }
   updateLiveActivity(status);
+  if (commandHistory && conversation.status === "working") {
+    const id = `work-calls-${conversation.id}`;
+    const trigger = activityTrigger("", id, expanded, () =>
+      choose(trigger.getAttribute("aria-expanded") !== "true"),
+    );
+    trigger.classList.add("chat-work-history-trigger");
+    trigger.dataset.focusKey = "work-calls";
+    trigger.setAttribute("aria-label", "Working");
+    trigger.append(...status.childNodes);
+    status.append(trigger);
+    if (expanded) {
+      const list = commandHistoryList(
+        id,
+        "Current command history",
+        commandHistory,
+      );
+      list.classList.add("chat-work-calls");
+      status.append(list);
+    }
+    return status;
+  }
   if (!calls.length) return status;
   const activity =
     currentCommand ?? calls.filter(({ active }) => active).at(-1);

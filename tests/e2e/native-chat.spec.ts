@@ -3601,7 +3601,7 @@ test("The plugin closes only its target Review, preserves comments and leaves ch
   await shell.cli("conversation", "interrupt", "--id", chat.id);
 });
 
-test("Routine collaboration stays in Work while failures remain in inspection through reopen", async ({}, info) => {
+test("Routine collaboration stays with Agents while failures remain in inspection through reopen", async ({}, info) => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Invented collaboration workspace");
   const chat = await shell.newChat(workspace, "codex");
@@ -3617,10 +3617,19 @@ test("Routine collaboration stays in Work while failures remain in inspection th
 
   await shell.send(chat.id, "[collab-details] Coordinate invented work");
   await expect.poll(() => status(chat.id)).toBe("working");
-  const work = () => pane().getByRole("list", { name: "Current calls" });
+  const work = () =>
+    pane().getByRole("list", { name: "Current command history" });
   await expect(activity()).toHaveCount(0);
-  await pane().getByRole("button", { name: "sendInput", exact: true }).click();
-  await expect(work().locator("li")).toHaveText(["spawnAgent", "sendInput"]);
+  const working = pane().getByRole("button", { name: "Working", exact: true });
+  await working.click();
+  await expect(work()).toHaveText("No commands yet.");
+  const collabNames = async () =>
+    (await inspectQueuedChat(chat.id)).tools.map(
+      ({ details }) => (details as { tool?: string } | null)?.tool,
+    );
+  await expect
+    .poll(collabNames)
+    .toEqual(expect.arrayContaining(["spawnAgent", "sendInput"]));
   await shell.page.keyboard.press("Escape");
   await expect(
     pane().getByRole("button", { name: "Agents, 1 running" }),
@@ -7139,7 +7148,7 @@ async function backgroundFixture(
   await rename(destination + ".tmp", destination);
 }
 
-test("A recovered detached Codex shows its explicit post time and one current command control", async ({}, info) => {
+test("A recovered detached Codex shows its explicit post time and Working history", async ({}, info) => {
   const owner = new LocalProviderOwner(shell.data);
   const command = "npm install --prefix invented-project --ignore-scripts";
   const prompt = "[hold] Inspect the invented build";
@@ -7163,7 +7172,7 @@ test("A recovered detached Codex shows its explicit post time and one current co
       pane().getByRole("textbox", { name: "Message", exact: true });
     const work = () => pane().locator(".chat-work-row");
     const activeCommand = () =>
-      work().getByRole("button", { name: "npm install", exact: true });
+      work().getByRole("button", { name: "Working", exact: true });
     const assistant = () =>
       transcript(chat).locator(".chat-message.assistant").filter({
         hasText: post,
@@ -7214,7 +7223,7 @@ test("A recovered detached Codex shows its explicit post time and one current co
     await activeCommand().focus();
     await activeCommand().press("Enter");
     await expect(
-      work().getByRole("list", { name: "Current calls" }),
+      work().getByRole("list", { name: "Current command history" }),
     ).toContainText(command);
     await shell.page.screenshot({
       path: info.outputPath("detached-chat-current-command-open.png"),
@@ -7251,7 +7260,11 @@ test("A recovered detached Codex shows its explicit post time and one current co
     await shell.page.screenshot({
       path: info.outputPath("detached-chat-thinking.png"),
     });
-    await expect(work().locator(".chat-work-calls-trigger")).toHaveCount(0);
+    await activeCommand().click();
+    await expect(
+      work().getByRole("list", { name: "Current command history" }),
+    ).toHaveText("No commands yet.");
+    await shell.page.keyboard.press("Escape");
     await expect(calls()).toHaveCount(0);
     await expect(transcript(chat)).toContainText("Turn interrupted.");
     await expect(input()).toHaveValue(draft);
@@ -7300,15 +7313,15 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   });
   await shell.send(chat.id, "[hold] Prepare the invented release");
   const work = row.getByRole("status", { name: "Turn activity" });
-  const calls = row.getByRole("button", { name: "npm install", exact: true });
+  const calls = row.getByRole("button", { name: "Working", exact: true });
   await expect(work).toHaveText("Working");
   await expect(calls).toBeVisible();
   await expect(row.locator(".chat-work-clock")).toHaveText(/\d+s/);
   await expect(row).not.toContainText("invented-directory");
   await expect(stop).toBeVisible();
-  expect(text(await shell.inspect(chat.id))).toContain(
-    "STREAM [hold] Prepare the invented release",
-  );
+  await expect
+    .poll(async () => text(await shell.inspect(chat.id)))
+    .toContain("STREAM [hold] Prepare the invented release");
   await expect(transcript(chat)).not.toContainText("STREAM [hold]");
   await expect(transcript(chat).locator(".turn-progress")).toHaveCount(0);
   await expect(transcript(chat)).not.toContainText("Worked for");
@@ -7338,7 +7351,7 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   });
   await calls.focus();
   await calls.press("Enter");
-  const list = row.getByRole("list", { name: "Current calls" });
+  const list = row.getByRole("list", { name: "Current command history" });
   await expect(list).toContainText(command);
   await expect(list).toContainText(
     "git clone https://example.invalid/invented",
@@ -7359,6 +7372,13 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await calls.click();
   await list.click();
   await expect(list).toBeVisible();
+  await shells.click();
+  const shellList = row.getByRole("list", { name: "Background shells" });
+  await expect(shellList).toBeVisible();
+  await expect(list).toHaveCount(0);
+  await calls.click();
+  await expect(list).toBeVisible();
+  await expect(shellList).toHaveCount(0);
   await clickEmptyTranscript();
   await expect(list).toHaveCount(0);
   await expect(stop).toBeVisible();
@@ -12544,11 +12564,19 @@ test("Codex async questions retain structured replies and composer draft across 
   await expect(first()).toBeVisible();
   await draft().fill("Keep this draft intact");
   const staging = first().getByRole("radio", { name: "Staging" });
-  await expect(
-    shell.pane(chat.paneId).locator(".chat-work-calls-trigger"),
-  ).toHaveCount(0);
-  for (let i = 0; i < 4; i++) await shell.page.keyboard.press("Shift+Tab");
-  await expect(staging).toBeFocused();
+  const working = shell
+    .pane(chat.paneId)
+    .getByRole("button", { name: "Working", exact: true });
+  for (const control of [
+    working,
+    second().getByRole("button", { name: "Send answer" }),
+    second().getByRole("radio", { name: "Project" }),
+    first().getByRole("button", { name: "Send answer" }),
+    staging,
+  ]) {
+    await shell.page.keyboard.press("Shift+Tab");
+    await expect(control).toBeFocused();
+  }
   await shell.page.keyboard.press("ArrowDown");
   await expect(first().getByRole("radio", { name: "Preview" })).toBeChecked();
   await expect(

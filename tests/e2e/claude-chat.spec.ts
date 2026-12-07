@@ -3538,10 +3538,13 @@ test("Local macOS Claude Bash uses login PATH across desktop restart", async () 
   }
 });
 
-test("Claude Messenger work row keeps Bash arguments in Calls", async ({}, info) => {
+test("Claude keeps Bash arguments in Working and the reopened reply history", async ({}, info) => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
   const app = new WorkspaceApp();
   const prompt = "Inspect the invented shell work row";
+  const reply = "The invented shell finished.";
+  const plainPrompt = "Reply without an invented command";
+  const plainReply = "This reply did not need a command.";
   const command =
     "printf invented > invented-marker; for step in $(seq 1 50); do test -f invented-finish && exit 0; sleep 0.1; done; exit 1";
   const model = await loopbackModel(
@@ -3557,6 +3560,10 @@ test("Claude Messenger work row keeps Bash arguments in Calls", async ({}, info)
         },
       ],
     },
+    new Map([
+      [prompt, { text: reply, final: true }],
+      [plainPrompt, { text: plainReply, final: true }],
+    ]),
   );
   try {
     await app.prepare();
@@ -3631,8 +3638,8 @@ test("Claude Messenger work row keeps Bash arguments in Calls", async ({}, info)
         ]),
       );
     const row = app.page.locator(".chat-work-row");
-    const calls = row.getByRole("button", { name: "printf", exact: true });
-    await expect(calls).toBeVisible();
+    const calls = row.getByRole("button", { name: "Working", exact: true });
+    await expect(calls).toHaveCount(0);
     await expect(row).not.toContainText("invented-marker");
     await approval
       .getByRole("button", { name: "Allow once", exact: true })
@@ -3642,7 +3649,7 @@ test("Claude Messenger work row keeps Bash arguments in Calls", async ({}, info)
     );
     await expect(calls).toBeVisible();
     await calls.press("Enter");
-    const details = row.getByRole("list", { name: "Current calls" });
+    const details = row.getByRole("list", { name: "Current command history" });
     await expect(details).toContainText(command);
     await app.page.screenshot({
       path: info.outputPath("claude-short-shell-call.png"),
@@ -3651,6 +3658,23 @@ test("Claude Messenger work row keeps Bash arguments in Calls", async ({}, info)
     await expect.poll(async () => (await chat())?.status).toBe("ready");
     await expect(row).toHaveCount(0);
     const transcript = () => app.page.locator(".transcript");
+    const replyHistory = () =>
+      transcript()
+        .locator(".chat-message.assistant")
+        .filter({ hasText: reply })
+        .getByRole("button", { name: /Claude Code · .* command history/ });
+    await expect(replyHistory()).toBeVisible();
+    await input.fill(plainPrompt);
+    await input.press("Enter");
+    await expect.poll(async () => (await chat())?.status).toBe("ready");
+    const plain = () =>
+      transcript()
+        .locator(".chat-message.assistant")
+        .filter({ hasText: plainReply });
+    await expect(plain()).toBeVisible();
+    await expect(
+      plain().getByRole("button", { name: /command history/ }),
+    ).toHaveCount(0);
     await expect(
       transcript().locator(".tool-activity, .turn-activity"),
     ).toHaveCount(0);
@@ -3670,12 +3694,21 @@ test("Claude Messenger work row keeps Bash arguments in Calls", async ({}, info)
     await app.cli("conversation", "show", "--id", saved!.id);
     await expect.poll(async () => (await chat())?.status).toBe("ready");
     await expect(transcript().getByText(prompt, { exact: true })).toBeVisible();
+    await replyHistory().press("Enter");
+    const history = transcript().getByRole("list", {
+      name: /^Commands for Claude Code/,
+    });
+    await expect(history).toContainText(command);
+    await expect(history).toContainText("Completed");
     await expect(
       transcript().locator(".tool-activity, .turn-activity"),
     ).toHaveCount(0);
     await app.page.screenshot({
-      path: info.outputPath("claude-reopened-without-call-disclosure.png"),
+      path: info.outputPath("claude-reopened-reply-history.png"),
     });
+    await history.focus();
+    await app.page.keyboard.press("Escape");
+    await expect(replyHistory()).toBeFocused();
   } finally {
     try {
       await app.cleanup();

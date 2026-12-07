@@ -1,4 +1,4 @@
-import type { AppState } from "../../src/types";
+import type { AppState, ConversationState } from "../../src/types";
 import { test, expect } from "@playwright/test";
 import {
   lstat,
@@ -908,13 +908,22 @@ test("Pressed Stop, tab close and menu triggers survive streamed and background 
     const stop = app.page.getByRole("button", { name: "Stop", exact: true });
     await stop.hover();
     const pressed = await stop.elementHandle();
-    const runningCall = app.page.getByRole("button", {
-      name: "echo",
-      exact: true,
-    });
-    await expect(runningCall).toHaveCount(0);
+    const commandObserved = async () =>
+      (
+        await app.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        )
+      ).tools.some(
+        ({ details }) =>
+          (details as { command?: string } | null)?.command ===
+          "echo invented-tool",
+      );
+    expect(await commandObserved()).toBe(false);
     await app.page.mouse.down();
-    await expect(runningCall).toBeVisible();
+    await expect.poll(commandObserved).toBe(true);
     expect(await pressed!.evaluate((node) => node.isConnected)).toBe(true);
     await app.page.screenshot({
       path: info.outputPath("stop-held-through-stream.png"),

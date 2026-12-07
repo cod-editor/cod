@@ -13,6 +13,54 @@ export function isRunningActivity(activity: BackgroundActivity): boolean {
   return activity.state === "running";
 }
 
+export function activityTrigger(
+  caption: string,
+  id: string,
+  expanded: boolean,
+  toggle: () => void,
+): HTMLButtonElement {
+  const trigger = uiButton(caption, "quiet");
+  trigger.classList.add(
+    "composer-background-trigger",
+    "embedded",
+    "compact-text",
+  );
+  trigger.setAttribute("aria-expanded", String(expanded));
+  if (expanded) trigger.setAttribute("aria-controls", id);
+  trigger.onclick = toggle;
+  return trigger;
+}
+
+export function activityList(id: string, label: string): HTMLUListElement {
+  const list = document.createElement("ul");
+  list.className = "composer-background-list";
+  list.id = id;
+  list.setAttribute("aria-label", label);
+  list.tabIndex = 0;
+  return list;
+}
+
+export function activityRow(
+  id: string,
+  caption: string,
+  details: string,
+  result?: string,
+): HTMLLIElement {
+  const row = document.createElement("li");
+  row.dataset.toolId = id;
+  const label = document.createElement("strong");
+  label.textContent = caption;
+  const status = document.createElement("div");
+  status.textContent = details;
+  row.append(label, status);
+  if (result) {
+    const output = document.createElement("pre");
+    output.textContent = result;
+    row.append(output);
+  }
+  return row;
+}
+
 export function backgroundActivity(
   conversationId: string,
   activities: BackgroundActivity[] | undefined,
@@ -33,28 +81,21 @@ export function backgroundActivity(
     if (!running.length) continue;
     const count = running.length;
     const id = `background-${conversationId}-${kind}`;
-    const trigger = uiButton(`${label} ${count}`, "quiet");
-    trigger.classList.add(
-      "composer-background-trigger",
-      "embedded",
-      "compact-text",
+    const trigger = activityTrigger(
+      `${label} ${count}`,
+      id,
+      expanded === kind,
+      () =>
+        choose(
+          trigger.getAttribute("aria-expanded") === "true" ? undefined : kind,
+        ),
     );
     trigger.dataset.activityKind = kind;
     trigger.dataset.focusKey = `background:${kind}`;
     trigger.setAttribute("aria-label", `${label}, ${count} running`);
-    trigger.setAttribute("aria-expanded", String(expanded === kind));
-    if (expanded === kind) trigger.setAttribute("aria-controls", id);
-    trigger.onclick = (event) =>
-      choose(
-        (event.currentTarget as HTMLButtonElement).getAttribute(
-          "aria-expanded",
-        ) === "true"
-          ? undefined
-          : kind,
-      );
     host.append(trigger);
     if (expanded === kind) {
-      const list = activityList(
+      const list = backgroundList(
         id,
         `Background ${label.toLowerCase()}`,
         items,
@@ -81,27 +122,18 @@ export function dismissBackgroundActivity(target: Element): boolean {
   return true;
 }
 
-function activityList(
+function backgroundList(
   id: string,
   label: string,
   activities: BackgroundActivity[],
   running: BackgroundActivity[],
 ): HTMLUListElement {
-  const list = document.createElement("ul");
-  list.className = "composer-background-list";
-  list.id = id;
-  list.setAttribute("aria-label", label);
-  list.tabIndex = 0;
+  const list = activityList(id, label);
   const ordered = [
     ...running,
     ...activities.filter((item) => item.state !== "running").reverse(),
   ];
   for (const item of ordered) {
-    const row = document.createElement("li");
-    row.dataset.toolId = item.id;
-    const label = document.createElement("strong");
-    label.textContent = item.label;
-    const status = document.createElement("div");
     const seconds = Math.max(
       0,
       Math.floor(((item.finishedAt ?? Date.now()) - item.startedAt) / 1000),
@@ -114,18 +146,12 @@ function activityList(
     ]
       .filter(Boolean)
       .join(" · ");
-    status.textContent = parts;
+    const row = activityRow(item.id, item.label, parts, item.result);
     if (item.state === "running") {
       const elapsed = document.createElement("span");
       elapsed.dataset.backgroundStarted = String(item.startedAt);
       elapsed.textContent = ` · ${seconds}s`;
-      status.append(elapsed);
-    }
-    row.append(label, status);
-    if (item.result) {
-      const output = document.createElement("pre");
-      output.textContent = item.result;
-      row.append(output);
+      row.querySelector("div")!.append(elapsed);
     }
     list.append(row);
   }

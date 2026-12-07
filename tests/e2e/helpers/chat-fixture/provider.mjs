@@ -224,7 +224,10 @@ function complete(cancelled = false) {
   const tool = active.turn.items.find(
     (item) => item.type === "commandExecution",
   );
-  if (tool) {
+  if (
+    tool &&
+    !(configuration().completeForegroundCommand && tool.status === "completed")
+  ) {
     tool.status = cancelled ? "failed" : "completed";
     tool.aggregatedOutput = "invented-output";
     if (provider === "codex")
@@ -2091,6 +2094,14 @@ function receive(message, external = false) {
           threadId: nativeId,
           turnId: active.turnId,
           item: extra,
+        });
+      }
+      if (configuration().completeForegroundCommand) {
+        tool.status = "completed";
+        notify("item/completed", {
+          threadId: nativeId,
+          turnId: active.turnId,
+          item: tool,
         });
       }
       persist();

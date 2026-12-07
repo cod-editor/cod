@@ -860,7 +860,7 @@ test("Fresh workspace opens an empty right pane without duplicating its existing
   }
 });
 
-test("Explicit agent messages stay visible with calls only in current work", async ({}, info) => {
+test("Explicit agent messages keep their own command history through reopen", async ({}, info) => {
   const app = new ChatApp();
   const instruction = "Choose Keep Open to continue.";
   const nativeInstruction = "Read the provider-only scope note.";
@@ -869,6 +869,7 @@ test("Explicit agent messages stay visible with calls only in current work", asy
   try {
     await app.startManagedCodex({
       extraTools: 3,
+      completeForegroundCommand: true,
       commentaryBetweenTools: nativeInstruction,
       messengerBetweenTools: instruction,
       messengerActivityFinal: reply,
@@ -894,7 +895,10 @@ test("Explicit agent messages stay visible with calls only in current work", asy
     });
     const groups = transcript.locator(":scope > details.turn-activity");
     await expect(groups).toHaveCount(0);
-    const command = workRow.getByRole("button", { name: "echo", exact: true });
+    const command = workRow.getByRole("button", {
+      name: "Working",
+      exact: true,
+    });
     await expect(progressText).toBeVisible();
     await expect(
       transcript
@@ -906,13 +910,21 @@ test("Explicit agent messages stay visible with calls only in current work", asy
       false,
     );
     await command.press("Enter");
-    const calls = workRow.getByRole("list", { name: "Current calls" });
-    await expect(calls.locator("li")).toHaveText([
+    const calls = workRow.getByRole("list", {
+      name: "Current command history",
+    });
+    await expect(calls.locator("li > strong")).toHaveText([
       "echo invented-tool",
       "echo invented-extra-0",
       "echo invented-extra-1",
       "echo invented-extra-2",
     ]);
+    await expect(calls.locator("li > div")).toHaveText(
+      Array(4).fill("Completed"),
+    );
+    await app.page.screenshot({
+      path: info.outputPath("working-between-commands.png"),
+    });
     await expect(command).toBeFocused();
     await expect(progressText).toBeVisible();
     await expect(workRow.locator(".chat-work-clock")).toHaveText(/[1-9]\d*s/);
@@ -942,6 +954,15 @@ test("Explicit agent messages stay visible with calls only in current work", asy
     ]);
     await expect(transcript.getByText(reply, { exact: true })).toBeVisible();
     await expect(progressText).toBeVisible();
+    const replyHistory = (message: string) =>
+      app.page
+        .locator(".chat-message.assistant")
+        .filter({ hasText: message })
+        .getByRole("button", { name: /Codex · .* command history/ });
+    const previousCommands = () =>
+      app.page.getByRole("list", { name: /^Commands for Codex/ });
+    await expect(replyHistory(instruction)).toHaveCount(0);
+    await expect(replyHistory(reply)).toBeVisible();
     const question = app.page.getByText(
       "Should the report include archived rows?",
       { exact: true },
@@ -998,6 +1019,7 @@ test("Explicit agent messages stay visible with calls only in current work", asy
       app.page.getByRole("button", { name: /Allow once/ }),
     ).toBeVisible();
     await expect(working).toHaveText("Waiting for your response");
+    await expect(command).toHaveCount(0);
     await expect(
       app.page.locator(".chat-body > .conversation-status"),
     ).toBeHidden();
@@ -1044,14 +1066,18 @@ test("Explicit agent messages stay visible with calls only in current work", asy
     const failedCall = calls.getByRole("listitem").filter({
       hasText: failedCommand,
     });
-    await expect(failedCall).toContainText("failed");
-    await expect(failedCall.locator("pre")).toContainText(
-      "Invented tool failed",
-    );
+    await expect(failedCall).toContainText("Failed");
+    await expect(failedCall.locator("pre")).toHaveCount(0);
+    await expect(failedCall).not.toContainText("Invented tool failed");
     await expect(failedRows).toHaveCount(0);
     await app.page.screenshot({
       path: info.outputPath("active-command-failure-history.png"),
     });
+    await replyHistory(reply).click();
+    await expect(calls).toHaveCount(0);
+    await expect(previousCommands()).toContainText("echo invented-extra-2");
+    await expect(previousCommands()).not.toContainText(failedCommand);
+    await app.page.keyboard.press("Escape");
     await expect(
       transcript.getByText(recovered, { exact: true }),
     ).toBeVisible();
@@ -1060,6 +1086,10 @@ test("Explicit agent messages stay visible with calls only in current work", asy
       .toBe("ready");
     await expect(calls).toHaveCount(0);
     await expect(groups).toHaveCount(0);
+    await replyHistory(recovered).press("Enter");
+    await expect(previousCommands()).toContainText(failedCommand);
+    await expect(previousCommands()).not.toContainText("echo invented-extra-2");
+    await app.page.keyboard.press("Escape");
     await app.page.screenshot({
       path: info.outputPath("completed-command-failure-feed.png"),
     });
@@ -1080,7 +1110,7 @@ test("Explicit agent messages stay visible with calls only in current work", asy
       .locator(`.tool-activity[data-turn-id="${running.id}"]`)
       .filter({ has: app.page.locator('summary[title="echo invented-tool"]') });
     const currentCommand = workRow.getByRole("button", {
-      name: "echo",
+      name: "Working",
       exact: true,
     });
     await expect(currentCommand).toBeVisible();
@@ -1090,7 +1120,7 @@ test("Explicit agent messages stay visible with calls only in current work", asy
     });
     await currentCommand.click();
     await expect(
-      workRow.getByRole("list", { name: "Current calls" }),
+      workRow.getByRole("list", { name: "Current command history" }),
     ).toContainText("echo invented-tool");
     await app.page.screenshot({
       path: info.outputPath("live-expanded-actions.png"),
@@ -1151,6 +1181,33 @@ test("Explicit agent messages stay visible with calls only in current work", asy
     ).toHaveCount(0);
     await expect(reopened.getByText(recovered, { exact: true })).toBeVisible();
     await expect(reopened.getByText(reply, { exact: true })).toBeVisible();
+    await expect(replyHistory(instruction)).toHaveCount(0);
+    await app.page.setViewportSize({ width: 640, height: 800 });
+    await replyHistory(recovered).scrollIntoViewIfNeeded();
+    const before = await reopened
+      .getByText(recovered, { exact: true })
+      .boundingBox();
+    await replyHistory(recovered).press("Enter");
+    await expect(previousCommands()).toContainText(failedCommand);
+    await expect(previousCommands()).not.toContainText("echo invented-extra-2");
+    expect(
+      await reopened.getByText(recovered, { exact: true }).boundingBox(),
+    ).toEqual(before);
+    const listBounds = (await previousCommands().boundingBox())!;
+    expect(listBounds.x).toBeGreaterThanOrEqual(0);
+    expect(listBounds.x + listBounds.width).toBeLessThanOrEqual(640);
+    await previousCommands().focus();
+    await app.page.screenshot({
+      path: info.outputPath("reopened-reply-history-narrow.png"),
+    });
+    await app.page.keyboard.press("Escape");
+    await expect(previousCommands()).toHaveCount(0);
+    await expect(replyHistory(recovered)).toBeFocused();
+    await replyHistory(reply).click();
+    await expect(previousCommands()).toContainText("echo invented-extra-2");
+    await expect(previousCommands()).not.toContainText(failedCommand);
+    await reopened.click({ position: { x: 4, y: 4 } });
+    await expect(previousCommands()).toHaveCount(0);
     await reopenedInstruction.scrollIntoViewIfNeeded();
     await app.page.screenshot({
       path: info.outputPath("reopened-in-turn-activity.png"),
@@ -1384,9 +1441,32 @@ test("Imported native history does not invent duration and final-only live repli
         }),
       ]),
     );
+    const imported = pane
+      .locator(".chat-message.assistant")
+      .filter({ hasText: "Imported final answer." });
+    const commentary = pane
+      .locator(".chat-message.assistant")
+      .filter({ hasText: "I inspected the old fixture files." });
+    const oldReply = imported.getByRole("button", {
+      name: "Codex command history",
+      exact: true,
+    });
+    await expect(imported.locator("time")).toHaveCount(0);
+    await expect(
+      commentary.getByRole("button", { name: /command history/ }),
+    ).toHaveCount(0);
+    await oldReply.press("Enter");
+    const oldCommands = imported.getByRole("list", {
+      name: "Commands for Codex",
+      exact: true,
+    });
+    await expect(oldCommands.getByRole("listitem")).toHaveText(
+      "echo old-fixtureCompleted",
+    );
     await app.page.screenshot({
       path: info.outputPath("imported-history-unknown-duration.png"),
     });
+    await app.page.keyboard.press("Escape");
     await app.send(chat.id, draft);
     await expect(pane.getByText(reply, { exact: true })).toBeVisible();
     await expect
@@ -1394,6 +1474,12 @@ test("Imported native history does not invent duration and final-only live repli
       .toBe("ready");
     await expect(pane.locator("div.turn-activity")).toHaveCount(0);
     await expect(pane.locator("details.turn-activity")).toHaveCount(0);
+    await expect(
+      pane
+        .locator(".chat-message.assistant")
+        .filter({ hasText: reply })
+        .getByRole("button", { name: /command history/ }),
+    ).toHaveCount(0);
     await app.page.screenshot({
       path: info.outputPath("final-only-turn-duration.png"),
     });
