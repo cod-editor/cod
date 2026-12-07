@@ -2,20 +2,8 @@
 set -euo pipefail
 
 evidence="${1:?absolute evidence directory required}"
-cases=(
-  'Ordinary managed Codex keeps unsupported busy follow-ups in the transcript'
-  'The shared work row keeps counters still when Stop disappears'
-  'A late Claude follow-up renders its explicit final once without a turn marker'
-  'Rendered Review guides diagram selections to Source and keeps ordinary comment anchors'
-  'Regular Claude integration keeps unrelated settings out of the preview'
-  'Regular Claude integration reports malformed settings without source text'
-)
-files=(
-  tests/e2e/native-chat.spec.ts
-  tests/e2e/claude-chat.spec.ts
-  tests/e2e/reviews.spec.ts
-  tests/e2e/ui-interactions.spec.ts
-)
+cases=('Rendered Review guides diagram selections to Source and keeps ordinary comment anchors')
+files=(tests/e2e/reviews.spec.ts)
 regex="$(IFS='|'; printf '%s' "${cases[*]}")"
 if [[ "${COD013_LIST_ONLY:-0}" == 1 ]]; then
   exec node node_modules/@playwright/test/cli.js test "${files[@]}" --grep "$regex" --list

@@ -99,6 +99,7 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts
           git apply ../tests/support/installed-qa-013/workspace-app-installed.patch
+          git apply ../tests/support/installed-qa-013/review-observer.patch
           npm run typecheck
       - name: Exercise installed chat, Claude setup and Review
         working-directory: selected-source

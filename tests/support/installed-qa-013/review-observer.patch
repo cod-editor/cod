@@ -1,0 +1,59 @@
+--- a/tests/e2e/reviews.spec.ts
++++ b/tests/e2e/reviews.spec.ts
+@@ -4172,6 +4172,30 @@
+     return !!range.cloneContents().querySelector("[data-diagram]");
+   });
+   expect(crossesDiagram).toBe(true);
++  // Observe the pane before the action. The disk-status poll can clear
++  // the diagram guidance while a locator resolves its current text.
++  await host.evaluate((node) => {
++    node.setAttribute("data-missing-selection-shown", "false");
++    const noSelection = "Select a text fragment first";
++    new MutationObserver((records) => {
++      if (
++        records.some(
++          (record) =>
++            (record.type === "characterData" &&
++              record.target.textContent === noSelection) ||
++            [...record.addedNodes].some(
++              (added) =>
++                added.textContent === noSelection ||
++                (added instanceof Element &&
++                  [...added.querySelectorAll('[role="status"]')].some(
++                    (status) => status.textContent === noSelection,
++                  )),
++            ),
++        )
++      )
++        node.setAttribute("data-missing-selection-shown", "true");
++    }).observe(node, { childList: true, subtree: true, characterData: true });
++  });
+   await preview.dispatchEvent("mouseup");
+   const diagramStatus = host.getByText(
+     "Select diagram source in Source mode to comment on its code.",
+@@ -4179,24 +4203,11 @@
+   );
+   await expect(diagramStatus).toBeVisible();
+   const diagramText = await selectedText();
+-  await diagramStatus.evaluate((node) => {
+-    node.setAttribute("data-missing-selection-shown", "false");
+-    new MutationObserver((records) => {
+-      if (
+-        records.some((record) =>
+-          [...record.addedNodes].some(
+-            (added) => added.textContent === "Select a text fragment first",
+-          ),
+-        )
+-      )
+-        node.setAttribute("data-missing-selection-shown", "true");
+-    }).observe(node, { childList: true });
+-  });
+   await shell.page.keyboard.press(`${modifier}+Shift+M`);
+   await expect(diagramStatus).toBeVisible();
+   await expect(preview).toBeFocused();
+   expect(await selectedText()).toBe(diagramText);
+-  await expect(host.locator("[data-missing-selection-shown]")).toHaveAttribute(
++  await expect(host).toHaveAttribute(
+     "data-missing-selection-shown",
+     "false",
+   );
