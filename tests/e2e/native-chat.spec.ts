@@ -47,7 +47,7 @@ import {
 } from "./helpers/chat-fixture/harness";
 import { kimiChatPaused } from "../../src/providers/types";
 import { questionAnswers } from "../../src/codex-questions";
-import { messengerGuidance } from "../../src/messenger";
+import { messengerAnswerPrompt, messengerGuidance } from "../../src/messenger";
 import { modifier, tabTo } from "./helpers/workspace-app";
 import {
   createCodexAdapter,
@@ -1114,6 +1114,33 @@ for (const phase of [
         await expect.poll(() => status(chat.id)).toBe("working");
       else await expect.poll(() => status(chat.id)).toBe("ready");
       if (!loseConfirmation) await submit();
+      if (!expiredWhileRunning) {
+        await expect.poll(async () => (await shell.prompts()).length).toBe(2);
+        expect((await shell.prompts())[1].message?.params).toMatchObject({
+          threadId: chat.nativeId,
+          input: [
+            {
+              type: "text",
+              text: messengerAnswerPrompt(original.id, original.question!, {
+                kind: "text",
+                text: answerText,
+              }),
+            },
+          ],
+        });
+        await expect
+          .poll(() => saved()?.messengerMessages?.[0]?.answer?.delivery)
+          .toBe("delivered");
+        await expect(card()).toContainText(answerText);
+        await expect(draft()).toHaveValue(draftText);
+        await expect.poll(() => status(chat.id)).toBe("ready");
+        await shell.stop();
+        await shell.start();
+        await expect(card()).toContainText(answerText);
+        await expect(draft()).toHaveValue(draftText);
+        expect(await shell.prompts()).toHaveLength(2);
+        return;
+      }
       const hint = loseConfirmation
         ? "Answer delivery unconfirmed."
         : "Answer saved. The original request ended.";
