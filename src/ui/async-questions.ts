@@ -22,7 +22,10 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
     key: string,
     question: MessengerQuestion,
     enabled: boolean,
-    sendAnswer: (answer: MessengerAnswer) => Promise<unknown>,
+    sendAnswer: (
+      answer: MessengerAnswer,
+      sendSaved: boolean,
+    ) => Promise<unknown>,
     state: {
       selected?: string;
       status?: string;
@@ -61,13 +64,17 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       text: "",
     };
     drafts.set(key, draft);
-    const submit = (answer: MessengerAnswer, current: HTMLFormElement) => {
+    const submit = (
+      answer: MessengerAnswer,
+      current: HTMLFormElement,
+      sendSaved = false,
+    ) => {
       if (draft.sending) return;
       const pane = current.closest(".chat-body");
       const restore = current.contains(document.activeElement);
       draft.sending = true;
       draft.error = undefined;
-      void sendAnswer(answer)
+      void sendAnswer(answer, sendSaved)
         .then(() => {
           if (restore) restoreQuestionFocus(pane);
         })
@@ -101,15 +108,18 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
             ].join(", ");
       reply.append(caption, answer);
       field.append(reply);
-      if (delivery === "recorded" && state.requestEnded) {
-        status("Answer saved. The original request ended.");
-      } else if (delivery === "recorded") {
-        status("Answer saved. Delivery is pending.");
+      if (delivery === "recorded") {
+        status(
+          state.requestEnded
+            ? "Answer saved. The original request ended."
+            : "Answer saved. Delivery is pending.",
+        );
         const retry = uiButton("Send saved answer");
+        retry.dataset.focusKey = `${key}:send-saved`;
         retry.disabled = !state.canRetry || !!draft.sending;
         retry.onclick = (event) => {
           const current = (event.currentTarget as HTMLButtonElement).form;
-          if (current) submit(value, current);
+          if (current) submit(value, current, true);
         };
         field.append(actionRow(retry));
       } else if (delivery === "sending") {
@@ -280,10 +290,15 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
         JSON.stringify([conversationId, message.id]),
         message.question!,
         enabled,
-        (answer) =>
+        (answer, sendSaved) =>
           invoke(
             "conversation.messenger-answer",
-            { id: conversationId, messageId: message.id, answer },
+            {
+              id: conversationId,
+              messageId: message.id,
+              answer,
+              ...(sendSaved && { sendSaved }),
+            },
             { reportError: false },
           ),
         { answer: message.answer, canRetry, unavailable, requestEnded },

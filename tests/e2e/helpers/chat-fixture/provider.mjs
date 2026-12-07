@@ -1724,6 +1724,7 @@ function receive(message, external = false) {
     return;
   }
   if (provider === "codex" && prompt.startsWith("Cod question answer:")) {
+    if (configuration().holdMessengerAnswerContinuation) return;
     text("Recovered messenger answer received");
     complete();
     return;

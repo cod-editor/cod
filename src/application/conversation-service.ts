@@ -59,6 +59,7 @@ import {
   messengerToolName,
   nextConversationOrder,
   type MessengerMcpConfig,
+  type MessengerMessage,
 } from "../messenger";
 
 import {
@@ -582,12 +583,17 @@ export class ConversationApplicationService {
       turn.finishedAt = new Date(at).toISOString();
       turn.outcome = outcome;
       if (outcome !== "completed") delete turn.messengerCompletion;
-      this.settleEndedDetachedAnswers(conversation);
+      this.settleEndedDetachedAnswers(conversation, turn.id);
     }
   }
-  private settleEndedDetachedAnswers(conversation: ConversationState): void {
+  private settleEndedDetachedAnswers(
+    conversation: ConversationState,
+    turnId: string | undefined,
+  ): void {
+    if (!turnId) return;
     for (const message of conversation.messengerMessages ?? [])
       if (
+        message.turnId === turnId &&
         message.answer?.delivery === "sending" &&
         !message.detachedOwnerUnavailable &&
         detachedMessengerQuestionEnded(conversation, message)
@@ -2173,6 +2179,7 @@ export class ConversationApplicationService {
     trustedUi = false,
     questionId?: string,
     answerReceipt?: (received: boolean) => void,
+    expectedNativeId?: string,
   ): Promise<{ id: string; status: string; messageId?: string }> {
     const conversation = this.store.conversation(requiredString(request, "id"));
     this.assertCanSend(conversation);
@@ -2407,6 +2414,19 @@ export class ConversationApplicationService {
       adapter = await this.ensureMessengerReady(conversation, adapter);
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
+      const assertAnswerThread = () => {
+        if (expectedNativeId === undefined) return;
+        this.assertReservedDispatch(conversation, adapter);
+        if (
+          conversation.nativeId !== expectedNativeId ||
+          adapter.nativeId !== expectedNativeId ||
+          adapter.activeTurnIdentity() ||
+          conversation.handoffTerminalId ||
+          conversation.transfer
+        )
+          throw new Error("The agent chat changed. Your answer was not sent.");
+      };
+      assertAnswerThread();
       if (fromQueue && conversation.pendingPermissions.length)
         throw queuedApprovalPending;
       if (this.externalTurns.has(conversation.id))
@@ -2576,6 +2596,12 @@ export class ConversationApplicationService {
         (!questionId || this.detachedMessengerEnabled(conversation, turnId));
       const identifyCodexPost =
         (!!post || queuedCodexSubmission) && canIdentifyCodexInput;
+      try {
+        assertAnswerThread();
+      } catch (error) {
+        this.discardUnsentInput(conversation, turnId, userMessage.id);
+        throw error;
+      }
       const turn = adapter.send(
         text,
         images,
@@ -3063,17 +3089,29 @@ export class ConversationApplicationService {
       !this.detachedMessengerEnabled(conversation, message.turnId)
     )
       throw new Error("The originating detached agent is unavailable");
-    if (message?.detachedOwnerGeneration && !message.detachedOwnerUnavailable) {
+    const ended =
+      message && detachedMessengerQuestionEnded(conversation, message);
+    if (
+      message?.detachedOwnerGeneration &&
+      (ended || !message.detachedOwnerUnavailable)
+    ) {
       if (message.nativeId !== conversation.nativeId)
         throw new Error("The originating detached agent is unavailable");
-      const saved = await this.messenger.ledger.answer(
+      const { saved, newlyRecorded } = await this.messenger.ledger.answer(
         conversation.id,
         id,
         request.answer,
       );
+      if (detachedMessengerQuestionEnded(conversation, message)) {
+        if (!newlyRecorded && request.sendSaved !== true) return saved;
+        return this.sendRecordedMessengerAnswer(
+          conversation,
+          saved,
+          message.nativeId,
+        );
+      }
       const adapter = this.controllers.get(conversation.id);
       if (
-        detachedMessengerQuestionEnded(conversation, message) ||
         this.currentTurn(conversation) !== message.turnId ||
         !(adapter instanceof DetachedProviderAdapter) ||
         adapter.cursor.generation !== message.detachedOwnerGeneration ||
@@ -3111,8 +3149,21 @@ export class ConversationApplicationService {
       id,
       request.answer,
     );
-    if (saved.answer?.delivery !== "recorded" || this.isActive(conversation.id))
+    return this.sendRecordedMessengerAnswer(conversation, saved);
+  }
+
+  private async sendRecordedMessengerAnswer(
+    conversation: ConversationState,
+    saved: MessengerMessage,
+    expectedNativeId?: string,
+  ) {
+    if (
+      saved.answer?.delivery !== "recorded" ||
+      this.isActive(conversation.id) ||
+      (expectedNativeId !== undefined && conversation.queuedMessages?.length)
+    )
       return saved;
+    const id = saved.id;
     if (
       !(await this.messenger.ledger.delivery(
         conversation.id,
@@ -3144,6 +3195,7 @@ export class ConversationApplicationService {
             )
             .catch(() => undefined);
         },
+        expectedNativeId,
       );
       saved.answer.delivery = "sending";
       return saved;
@@ -3972,7 +4024,11 @@ export class ConversationApplicationService {
               details.server === messengerServerName &&
               details.tool === messengerToolName;
             const callId = codex ? details.id : details.toolCallId;
-            if (codex) this.settleEndedDetachedAnswers(conversation);
+            if (codex)
+              this.settleEndedDetachedAnswers(
+                conversation,
+                this.currentTurn(conversation),
+              );
             if (details.status === "completed" && typeof callId === "string")
               void this.messenger
                 .acknowledge(

@@ -173,7 +173,9 @@ test("messenger deduplicates native calls and restores the original question and
       ledger.answer("first", first.id, value),
       ledger.answer("first", first.id, value),
     ]);
-    assert.deepEqual(repeated, answered);
+    assert.deepEqual(repeated.saved, answered.saved);
+    assert.equal(answered.newlyRecorded, true);
+    assert.equal(repeated.newlyRecorded, false);
     await assert.rejects(
       ledger.answer("first", first.id, { ...value, text: "Different" }),
     );
@@ -194,7 +196,7 @@ test("messenger deduplicates native calls and restores the original question and
     assert.equal(record?.postedAt, first.postedAt);
     assert.deepEqual(record?.question, first.question);
     assert.deepEqual(record?.answer, {
-      ...answered.answer,
+      ...answered.saved.answer,
       delivery: "uncertain",
     });
     assert.equal(reopened.conversation("second").messengerMessages, undefined);

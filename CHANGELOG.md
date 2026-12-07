@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cod can deliver an answer to a finished Codex Messenger question in the same chat and lets you send an eligible answer saved earlier. ([#819](https://github.com/cod-editor/cod/issues/819))
 - Cod opens a fresh instance after an automatic macOS update so the new version is ready to use. ([#817](https://github.com/cod-editor/cod/issues/817))
 
 ## 0.1.13

@@ -2039,8 +2039,7 @@ export function createConversationViews({
                 ) &&
                 !conversation.queuedMessages?.length,
               questionUnavailable,
-              !message.detachedOwnerUnavailable &&
-                detachedMessengerQuestionEnded(conversation, message),
+              detachedMessengerQuestionEnded(conversation, message),
             ),
           );
         }

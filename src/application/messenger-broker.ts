@@ -200,7 +200,11 @@ export class MessengerBroker {
   }
 
   async answer(conversationId: string, messageId: string, answer: unknown) {
-    const saved = await this.ledger.answer(conversationId, messageId, answer);
+    const { saved } = await this.ledger.answer(
+      conversationId,
+      messageId,
+      answer,
+    );
     if (await this.deliverWaiting(conversationId, saved))
       saved.answer!.delivery = "sending";
     return saved;

@@ -47,7 +47,7 @@ import {
 } from "./helpers/chat-fixture/harness";
 import { kimiChatPaused } from "../../src/providers/types";
 import { questionAnswers } from "../../src/codex-questions";
-import { messengerGuidance } from "../../src/messenger";
+import { messengerAnswerPrompt, messengerGuidance } from "../../src/messenger";
 import { modifier, tabTo } from "./helpers/workspace-app";
 import {
   createCodexAdapter,
@@ -1032,9 +1032,11 @@ for (const phase of [
   "after the turn ends",
   "during a tool timeout",
   "when native confirmation is lost",
+  "when the continuation is interrupted",
 ]) {
   test(`A detached Messenger answer is retained ${phase}`, async ({}, info) => {
     const loseConfirmation = phase === "when native confirmation is lost";
+    const interrupted = phase === "when the continuation is interrupted";
     await shell.startManagedCodex({
       offerDetachedQuestion: true,
       holdDetachedQuestionConfirmation: loseConfirmation,
@@ -1068,8 +1070,21 @@ for (const phase of [
       expect(original.detachedOwnerGeneration).toBeTruthy();
       const draftText = "Invented independent draft";
       await draft().fill(draftText);
-      const expiredWhileRunning = phase !== "after the turn ends";
+      const expiredWhileRunning =
+        loseConfirmation || phase === "during a tool timeout";
       const answerText = "Keep the invented answer";
+      const answer = { kind: "text", text: answerText } as const;
+      const sendSaved = () =>
+        card().getByRole("button", { name: "Send saved answer" });
+      const submitAgain = () =>
+        shell.page.evaluate(
+          (request) =>
+            window.cod.invoke({
+              op: "conversation.messenger-answer",
+              ...request,
+            }),
+          { id: chat.id, messageId: original.id, answer, sendSaved: true },
+        );
       const submit = async () => {
         await card()
           .getByRole("textbox", { name: "Your answer" })
@@ -1088,6 +1103,7 @@ for (const phase of [
         expireDetachedQuestion: true,
         holdDetachedQuestionConfirmation: loseConfirmation,
         holdDetachedQuestionAfterDeadline: expiredWhileRunning,
+        holdMessengerAnswerContinuation: interrupted,
       });
       await expect
         .poll(() => events("detached-question-fixture-failed"))
@@ -1113,7 +1129,51 @@ for (const phase of [
       if (expiredWhileRunning)
         await expect.poll(() => status(chat.id)).toBe("working");
       else await expect.poll(() => status(chat.id)).toBe("ready");
+      const expectContinuation = async () => {
+        await expect.poll(async () => (await shell.prompts()).length).toBe(2);
+        expect((await shell.prompts())[1].message?.params).toMatchObject({
+          threadId: chat.nativeId,
+          input: [
+            {
+              type: "text",
+              text: messengerAnswerPrompt(
+                original.id,
+                original.question!,
+                answer,
+              ),
+            },
+          ],
+        });
+      };
       if (!loseConfirmation) await submit();
+      if (!expiredWhileRunning) {
+        await expectContinuation();
+        if (interrupted) {
+          const stop = pane().getByRole("button", {
+            name: "Stop",
+            exact: true,
+          });
+          await expect(stop).toBeVisible();
+          await expect(card()).toContainText("Sending answer…");
+          await submitAgain();
+          await stop.click();
+        }
+        const delivery = interrupted ? "uncertain" : "delivered";
+        await expect
+          .poll(() => saved()?.messengerMessages?.[0]?.answer?.delivery)
+          .toBe(delivery);
+        await expect(card()).toContainText(answerText);
+        await expect(draft()).toHaveValue(draftText);
+        await expect.poll(() => status(chat.id)).toBe("ready");
+        await shell.stop();
+        await shell.start();
+        await expect(card()).toContainText(answerText);
+        await expect(draft()).toHaveValue(draftText);
+        await expect(sendSaved()).toHaveCount(0);
+        await submitAgain();
+        expect(await shell.prompts()).toHaveLength(2);
+        return;
+      }
       const hint = loseConfirmation
         ? "Answer delivery unconfirmed."
         : "Answer saved. The original request ended.";
@@ -1137,9 +1197,8 @@ for (const phase of [
           visible: expect.stringContaining(answerText),
         });
       await expect(card()).toContainText(hint);
-      await expect(
-        card().getByRole("button", { name: "Send saved answer" }),
-      ).toHaveCount(0);
+      if (loseConfirmation) await expect(sendSaved()).toHaveCount(0);
+      else await expect(sendSaved()).toBeDisabled();
       expect(await events("detached-question-fixture-answer")).toHaveLength(
         loseConfirmation ? 1 : 0,
       );
@@ -1183,8 +1242,26 @@ for (const phase of [
         pane().getByRole("button", { name: "Stop", exact: true }),
       ).toHaveCount(0);
       expect(await shell.prompts()).toHaveLength(1);
+      if (!loseConfirmation) {
+        await expect(sendSaved()).toBeEnabled();
+        await sendSaved().focus();
+        await shell.page.screenshot({
+          path: info.outputPath("saved-answer-ready.png"),
+        });
+        await shell.page.keyboard.press("Enter");
+        await expectContinuation();
+        await expect
+          .poll(() => saved()?.messengerMessages?.[0]?.answer?.delivery)
+          .toBe("delivered");
+        await expect(draft()).toHaveValue(draftText);
+        await expect.poll(() => status(chat.id)).toBe("ready");
+        await submitAgain();
+        expect(await shell.prompts()).toHaveLength(2);
+      }
       await draft().press("Enter");
-      await expect.poll(() => shell.prompts()).toHaveLength(2);
+      await expect
+        .poll(() => shell.prompts())
+        .toHaveLength(loseConfirmation ? 2 : 3);
       expect((await shell.inspect(chat.id)).nativeId).toBe(chat.nativeId);
       expect(await events("detached-question-fixture-answer")).toHaveLength(
         loseConfirmation ? 1 : 0,
