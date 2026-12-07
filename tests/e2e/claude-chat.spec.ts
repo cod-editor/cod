@@ -1,3 +1,7 @@
+import {
+  messengerGroupAnswer,
+  messengerQuestionGroup,
+} from "./helpers/chat-fixture/messenger-group";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -839,10 +843,20 @@ test("Claude native messenger keeps a pending question across a full process res
     undefined,
     undefined,
     undefined,
-    new Map([
+    new Map<string, string | { questions: typeof messengerQuestionGroup }>([
       ["Invented live chat question", "What did you choose?"],
       ["Invented restart chat question", "What should happen after restart?"],
+      [
+        "Invented live grouped chat question",
+        { questions: messengerQuestionGroup },
+      ],
+      [
+        "Invented restart grouped chat question",
+        { questions: messengerQuestionGroup },
+      ],
     ]),
+    undefined,
+    20,
   );
   try {
     await app.prepare();
@@ -945,6 +959,46 @@ test("Claude native messenger keeps a pending question across a full process res
       app.page.getByText("Cod question answer:", { exact: false }),
     ).toHaveCount(0);
     expect((await messages()).length).toBe(2);
+
+    for (const route of ["live", "restart"]) {
+      await expect.poll(async () => (await current()).status).toBe("ready");
+      const index = (await messages()).length;
+      await send(`Invented ${route} grouped chat question`);
+      await expect
+        .poll(async () => (await messages())[index]?.questions)
+        .toEqual(messengerQuestionGroup);
+      const group = (await messages())[index];
+      if (route === "restart") {
+        await app.quitWithChoice("Stop");
+        const afterShutdown = model.requests;
+        await app.start();
+        expect((await current()).nativeId).toBe(chat.nativeId);
+        expect((await messages())[index]).toEqual(group);
+        expect(model.requests).toBe(afterShutdown);
+      }
+      await app.page.evaluate(
+        (request) =>
+          window.cod.invoke({
+            op: "conversation.messenger-answer",
+            ...request,
+          }),
+        { id: chat.id, messageId: group.id, answer: messengerGroupAnswer },
+      );
+      await expect
+        .poll(async () => (await messages())[index]?.answer)
+        .toMatchObject({
+          delivery: "delivered",
+          value: messengerGroupAnswer,
+        });
+      const result = () =>
+        model.messengerAnswers.some(
+          (item) =>
+            item.includes(group.id) &&
+            item.includes("An invented grouped reply"),
+        );
+      await expect.poll(result).toBe(true);
+    }
+    expect((await messages()).length).toBe(4);
   } finally {
     try {
       await app.cleanup();

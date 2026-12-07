@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   readMessengerAnswer,
+  readMessengerAnswerValue,
   readMessengerInput,
 } from "../../src/messenger.ts";
 
@@ -105,4 +106,55 @@ test("messenger answers preserve choice IDs and enforce Other and free-text cons
     },
   );
   assert.throws(() => readMessengerAnswer(free, { kind: "text", text: " " }));
+});
+
+test("Messenger question groups validate atomically and order answers by stable ID", () => {
+  const first = {
+    id: "platform",
+    label: "Platform",
+    kind: "single",
+    prompt: "Platform?",
+    options,
+  };
+  const last = { id: "note", label: "Note", kind: "text", prompt: "Note?" };
+  const question = { kind: "text", prompt: "Singleton?" };
+  const input = readMessengerInput({ questions: [first, last] });
+  assert.equal(input.text, "");
+  assert.equal(input.final, false);
+  assert.deepEqual(
+    input.questions?.map(({ id }) => id),
+    ["platform", "note"],
+  );
+  for (const bad of [
+    { question, questions: [first, last] },
+    { final: true, questions: [first, last] },
+    { questions: [first] },
+    { questions: [first, first] },
+    { questions: [first, { ...last, questions: [first] }] },
+    { questions: [first, { ...last, label: "a".repeat(25) }] },
+  ])
+    assert.throws(() => readMessengerInput(bad));
+
+  const choose = {
+    id: "platform",
+    answer: { kind: "single", selected: ["linux"] },
+  };
+  const text = { id: "note", answer: { kind: "text", text: "Invented" } };
+  const group = (answers: unknown[]) => ({ kind: "group", answers });
+  assert.deepEqual(
+    readMessengerAnswerValue(input, group([text, choose])),
+    group([choose, text]),
+  );
+  for (const bad of [
+    group([choose]),
+    group([choose, choose]),
+    group([choose, { ...text, id: "another" }]),
+    group([choose, { ...text, answer: { kind: "text", text: " " } }]),
+    group([
+      choose,
+      { ...text, answer: { kind: "text", text: "".repeat(16_384) } },
+    ]),
+    choose.answer,
+  ])
+    assert.throws(() => readMessengerAnswerValue(input, bad));
 });
