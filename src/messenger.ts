@@ -152,7 +152,7 @@ export const messengerGuidance = [
   "Use send_message for user-visible replies and questions in Cod's asynchronous work chat with a person. Every post costs the reader attention.",
   "Work independently as long as practical and combine related findings into one update. Before sending, check that it conveys a useful outcome, a material change in direction, or a specific blocker, decision, or question that needs attention.",
   "Write in concise, natural work-chat language. Say what matters, why the reader is receiving it, and what action or decision they can take, if any. Skip routine progress, action narration, and details the reader does not need.",
-  "Use question for one question or questions for two to four related questions answered together. Give each grouped question a stable ID and short tab label. A message that asks questions must omit final or set it to false. Send the conclusion with final=true once you have a final outcome and no answer is needed.",
+  "Use question for one question or questions for two to four related questions answered together. Give each grouped question a stable ID and short tab label. A message with a question must omit final or set it to false. Send the conclusion with final=true once you have a final outcome and no answer is needed.",
 ].join(" ");
 export const messengerMcpArgument = "--cod-messenger-mcp";
 export const messengerStopArgument = "--cod-messenger-stop";
