@@ -869,6 +869,7 @@ test("Explicit agent messages keep their own command history through reopen", as
   try {
     await app.startManagedCodex({
       extraTools: 3,
+      completeForegroundCommand: true,
       commentaryBetweenTools: nativeInstruction,
       messengerBetweenTools: instruction,
       messengerActivityFinal: reply,
@@ -921,6 +922,9 @@ test("Explicit agent messages keep their own command history through reopen", as
     await expect(calls.locator("li > div")).toHaveText(
       Array(4).fill("Completed"),
     );
+    await app.page.screenshot({
+      path: info.outputPath("working-between-commands.png"),
+    });
     await expect(command).toBeFocused();
     await expect(progressText).toBeVisible();
     await expect(workRow.locator(".chat-work-clock")).toHaveText(/[1-9]\d*s/);

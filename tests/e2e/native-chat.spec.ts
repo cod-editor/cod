@@ -7319,9 +7319,9 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(row.locator(".chat-work-clock")).toHaveText(/\d+s/);
   await expect(row).not.toContainText("invented-directory");
   await expect(stop).toBeVisible();
-  expect(text(await shell.inspect(chat.id))).toContain(
-    "STREAM [hold] Prepare the invented release",
-  );
+  await expect
+    .poll(async () => text(await shell.inspect(chat.id)))
+    .toContain("STREAM [hold] Prepare the invented release");
   await expect(transcript(chat)).not.toContainText("STREAM [hold]");
   await expect(transcript(chat).locator(".turn-progress")).toHaveCount(0);
   await expect(transcript(chat)).not.toContainText("Worked for");
@@ -7372,6 +7372,13 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await calls.click();
   await list.click();
   await expect(list).toBeVisible();
+  await shells.click();
+  const shellList = row.getByRole("list", { name: "Background shells" });
+  await expect(shellList).toBeVisible();
+  await expect(list).toHaveCount(0);
+  await calls.click();
+  await expect(list).toBeVisible();
+  await expect(shellList).toHaveCount(0);
   await clickEmptyTranscript();
   await expect(list).toHaveCount(0);
   await expect(stop).toBeVisible();
