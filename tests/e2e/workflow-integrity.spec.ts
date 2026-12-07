@@ -1067,9 +1067,8 @@ test("Explicit agent messages keep their own command history through reopen", as
       hasText: failedCommand,
     });
     await expect(failedCall).toContainText("Failed");
-    await expect(failedCall.locator("pre")).toContainText(
-      "Invented tool failed",
-    );
+    await expect(failedCall.locator("pre")).toHaveCount(0);
+    await expect(failedCall).not.toContainText("Invented tool failed");
     await expect(failedRows).toHaveCount(0);
     await app.page.screenshot({
       path: info.outputPath("active-command-failure-history.png"),
@@ -1442,9 +1441,32 @@ test("Imported native history does not invent duration and final-only live repli
         }),
       ]),
     );
+    const imported = pane
+      .locator(".chat-message.assistant")
+      .filter({ hasText: "Imported final answer." });
+    const commentary = pane
+      .locator(".chat-message.assistant")
+      .filter({ hasText: "I inspected the old fixture files." });
+    const oldReply = imported.getByRole("button", {
+      name: "Codex command history",
+      exact: true,
+    });
+    await expect(imported.locator("time")).toHaveCount(0);
+    await expect(
+      commentary.getByRole("button", { name: /command history/ }),
+    ).toHaveCount(0);
+    await oldReply.press("Enter");
+    const oldCommands = imported.getByRole("list", {
+      name: "Commands for Codex",
+      exact: true,
+    });
+    await expect(oldCommands.getByRole("listitem")).toHaveText(
+      "echo old-fixtureCompleted",
+    );
     await app.page.screenshot({
       path: info.outputPath("imported-history-unknown-duration.png"),
     });
+    await app.page.keyboard.press("Escape");
     await app.send(chat.id, draft);
     await expect(pane.getByText(reply, { exact: true })).toBeVisible();
     await expect
@@ -1452,6 +1474,12 @@ test("Imported native history does not invent duration and final-only live repli
       .toBe("ready");
     await expect(pane.locator("div.turn-activity")).toHaveCount(0);
     await expect(pane.locator("details.turn-activity")).toHaveCount(0);
+    await expect(
+      pane
+        .locator(".chat-message.assistant")
+        .filter({ hasText: reply })
+        .getByRole("button", { name: /command history/ }),
+    ).toHaveCount(0);
     await app.page.screenshot({
       path: info.outputPath("final-only-turn-duration.png"),
     });

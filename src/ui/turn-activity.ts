@@ -184,7 +184,6 @@ type TurnCommand = {
   order: number;
   caption: string;
   details: string;
-  result?: string;
 };
 
 export function turnCommandHistory(conversation: Conversation) {
@@ -238,11 +237,7 @@ export function turnCommandHistory(conversation: Conversation) {
     ]
       .filter(Boolean)
       .join(" · ");
-    const result =
-      failed && typeof info.aggregatedOutput === "string"
-        ? info.aggregatedOutput.slice(-8192)
-        : undefined;
-    const row = { id, order, caption: command, details, result };
+    const row = { id, order, caption: command, details };
     const rows = history.get(turnId);
     if (rows) rows.push(row);
     else history.set(turnId, [row]);
@@ -262,8 +257,8 @@ export function commandHistoryList(
     empty.textContent = "No commands yet.";
     list.append(empty);
   }
-  for (const { id, caption, details, result } of commands)
-    list.append(activityRow(id, caption, details, result));
+  for (const { id, caption, details } of commands)
+    list.append(activityRow(id, caption, details));
   return list;
 }
 
