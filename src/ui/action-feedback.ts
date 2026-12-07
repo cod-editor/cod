@@ -1,3 +1,4 @@
+import { WorkspaceHostError } from "../remote-workspace/recovery-error";
 import { uiButton } from "../ui-kit";
 export function actionButton(
   label: string,
@@ -35,4 +36,13 @@ export function showActionError(error: unknown, surface: Element | null): void {
     else (surface.querySelector(".ui-dialog-body") ?? surface).append(message);
   }
   message.textContent = error instanceof Error ? error.message : String(error);
+  if (error instanceof WorkspaceHostError && error.details) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Technical details";
+    const text = document.createElement("p");
+    text.textContent = error.details;
+    details.append(summary, text);
+    message.append(details);
+  }
 }

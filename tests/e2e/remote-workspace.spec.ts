@@ -9,7 +9,7 @@ import {
   imageReply,
   loopbackModel,
 } from "./helpers/chat-fixture/claude-model";
-import { expect, test } from "@playwright/test";
+import { expect, test, type TestInfo } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -68,7 +68,11 @@ async function installWorkspaceRelay(
   desktop: ChatApp,
   dropReply?: string,
   discoverySocket?: string,
-  hostUpdate?: { launcher: string; environment: NodeJS.ProcessEnv },
+  hostUpdate?: {
+    launcher: string;
+    environment: NodeJS.ProcessEnv;
+    statusErrorPath?: string;
+  },
 ) {
   const forwarder = path.resolve("tests/e2e/helpers/unix-socket-forward.mjs");
   await desktop.app!.evaluate(
@@ -82,6 +86,17 @@ async function installWorkspaceRelay(
           "node:util",
         ) as typeof import("node:util");
         const exec = promisify(childProcess.execFile);
+        const discoveryFailures = new Map([
+          [
+            "denied-linux",
+            "invented-user@fixture.internal: Permission denied (publickey).",
+          ],
+          [
+            "unknown-linux",
+            "ssh: Could not resolve hostname fixture.internal: Name or service not known",
+          ],
+          ["unverified-linux", "Host key verification failed."],
+        ]);
         // Bind the callable so the original immutable promisifier stays intact.
         childProcess.execFile = new Proxy(childProcess.execFile.bind(null), {
           get(target, property, receiver) {
@@ -103,6 +118,19 @@ async function installWorkspaceRelay(
                   );
                 if (!accepted)
                   throw new Error("Unexpected Linux host management command");
+                const fs = process.getBuiltinModule(
+                  "node:fs",
+                ) as typeof import("node:fs");
+                if (
+                  accepted[1] === "status" &&
+                  hostUpdate.statusErrorPath &&
+                  fs.existsSync(hostUpdate.statusErrorPath)
+                )
+                  return Promise.reject({
+                    code: 255,
+                    stderr:
+                      "ssh: connect to host invented-network port 22: Connection refused",
+                  });
                 return exec(hostUpdate.launcher, accepted[1].split(" "), {
                   ...options,
                   env: hostUpdate.environment,
@@ -122,15 +150,18 @@ async function installWorkspaceRelay(
                 options.maxBuffer === 4_096 &&
                 options.timeout === 12_000 &&
                 options.signal instanceof AbortSignal;
+              const failure = discoveryFailures.get(host ?? "");
               const fixture = !checkedArguments
                 ? 'process.stderr.write("Unexpected discovery invocation"); process.exitCode = 2'
-                : host === "missing-linux"
-                  ? "process.exitCode = 127"
-                  : host === "invalid-linux"
-                    ? 'process.stdout.write(JSON.stringify({ socketPath: "/invalid:forward" }))'
-                    : host === "waiting-linux"
-                      ? "setTimeout(() => {}, 10_000)"
-                      : `process.stdout.write(${JSON.stringify(JSON.stringify({ socketPath: discoverySocket }))})`;
+                : failure
+                  ? `process.stderr.write(${JSON.stringify(failure)}); process.exitCode = 255`
+                  : host === "missing-linux"
+                    ? "process.exitCode = 127"
+                    : host === "invalid-linux"
+                      ? 'process.stdout.write(JSON.stringify({ socketPath: "/invalid:forward" }))'
+                      : host === "waiting-linux"
+                        ? "setTimeout(() => {}, 10_000)"
+                        : `process.stdout.write(${JSON.stringify(JSON.stringify({ socketPath: discoverySocket }))})`;
               return exec(process.execPath, ["-e", fixture], {
                 ...options,
                 env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
@@ -3223,6 +3254,42 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
       BrowserWindow.getAllWindows()[0].setContentSize(760, 650);
     });
     await expect.poll(() => desktop.page.evaluate(() => innerWidth)).toBe(760);
+    for (const [host, message, detail] of [
+      [
+        "denied-linux",
+        /rejected SSH authentication/,
+        "Permission denied (publickey)",
+      ],
+      [
+        "unknown-linux",
+        /could not find this Linux host/,
+        "Could not resolve hostname",
+      ],
+      [
+        "unverified-linux",
+        /could not verify the Linux host/,
+        "Host key verification failed",
+      ],
+    ] as const) {
+      await alias().fill(host);
+      await connect().click();
+      const alert = dialog().getByRole("alert");
+      await expect(alert).toContainText(message);
+      await expect(alias()).toHaveValue(host);
+      const disclosure = alert.getByText("Technical details", { exact: true });
+      const diagnostic = alert.getByText(detail, { exact: false });
+      await expect(diagnostic).not.toBeVisible();
+      if (host === "denied-linux")
+        await desktop.page.screenshot({
+          path: info.outputPath("ssh-authentication-error.png"),
+        });
+      await disclosure.click();
+      await expect(diagnostic).toBeVisible();
+      if (host === "denied-linux")
+        await desktop.page.screenshot({
+          path: info.outputPath("ssh-authentication-details.png"),
+        });
+    }
     await alias().fill("missing-linux");
     await connect().click();
     await expect(
@@ -7229,7 +7296,16 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
   }
 });
 
-test("A Linux host update stages, preserves a draft, and enables one desktop send after restart", async ({}, info) => {
+test("A Linux host update stages, preserves a draft, and enables one desktop send after restart", ({}, info) =>
+  checkInstalledHostUpdate("from the dialog", info));
+
+test("An already updated Linux host reconnects in place after a failed status check", ({}, info) =>
+  checkInstalledHostUpdate("before checking again", info));
+
+async function checkInstalledHostUpdate(
+  activation: "from the dialog" | "before checking again",
+  info: TestInfo,
+) {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(75_000);
   const desktop = new ChatApp();
@@ -7313,9 +7389,14 @@ test("A Linux host update stages, preserves a draft, and enables one desktop sen
     );
     await linux.cli("conversation", "show", "--id", chat.id);
     await desktop.start();
+    const statusErrorPath = path.join(
+      linux.temporary,
+      "invented-status-failure",
+    );
     await installWorkspaceRelay(desktop, undefined, linux.socket, {
       launcher,
       environment: linux.environment,
+      statusErrorPath,
     });
     await connectWorkspace(desktop, undefined);
     const pane = desktop.pane(chat.paneId);
@@ -7340,6 +7421,31 @@ test("A Linux host update stages, preserves a draft, and enables one desktop sen
     await desktop.page.screenshot({
       path: info.outputPath("linux-host-incompatible.png"),
     });
+    if (activation === "before checking again") {
+      await writeFile(statusErrorPath, "connection refused");
+      await review.click();
+      const recovery = desktop.page.getByRole("dialog", {
+        name: "Linux host update",
+      });
+      await expect(recovery.getByRole("alert")).toContainText(
+        "OpenSSH could not reach the Linux host",
+      );
+      await expect(recovery.getByText(/Checking invented-linux/)).toHaveCount(
+        0,
+      );
+      await expect(
+        recovery.getByText("Technical details", { exact: true }),
+      ).toBeVisible();
+      expect(await readFile(activePid, "utf8")).toBe(oldPid);
+      await desktop.page.screenshot({
+        path: info.outputPath("linux-host-update-status-error.png"),
+      });
+      await rm(statusErrorPath);
+      await recovery
+        .getByRole("button", { name: "Close", exact: true })
+        .click();
+      await expect(composer).toHaveValue(prompt);
+    }
     if (oldRelease) {
       await review.click();
       const recovery = desktop.page.getByRole("dialog", {
@@ -7401,7 +7507,25 @@ test("A Linux host update stages, preserves a draft, and enables one desktop sen
     await linux.cli("terminal", "close", "--id", late.id);
     await recovery.getByRole("button", { name: "Check again" }).click();
     await expect(activate).toBeVisible();
-    await activate.click();
+    if (activation === "from the dialog") {
+      await activate.click();
+    } else {
+      const current = JSON.parse(
+        execFileSync(launcher, ["status"], {
+          env: linux.environment,
+          encoding: "utf8",
+        }),
+      );
+      execFileSync(launcher, ["activate", current.build], {
+        env: linux.environment,
+        timeout: 15_000,
+      });
+      const newPid = await readFile(activePid, "utf8");
+      expect(newPid).not.toBe(oldPid);
+      await recovery.getByRole("button", { name: "Check again" }).click();
+      await expect(recovery).not.toBeVisible();
+      expect(await readFile(activePid, "utf8")).toBe(newPid);
+    }
     await expect(recovery).not.toBeVisible();
     await expect(review).not.toBeVisible();
     expect(await readFile(activePid, "utf8")).not.toBe(oldPid);
@@ -7459,4 +7583,4 @@ test("A Linux host update stages, preserves a draft, and enables one desktop sen
       .toBe(false);
     await Promise.all([desktop.cleanup(), linux.cleanup()]);
   }
-});
+}

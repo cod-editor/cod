@@ -29,13 +29,24 @@ export function linuxHostUpdateButton(
     const update = actionButton("Restart host and reconnect", async () => {
       if (result?.state !== "staged") return;
       await saveDraft();
-      const refreshed = await invoke<WorkspaceHostUpdate>(
-        "remote.activate-update",
-        { alias, build: result.build },
-        { reportError: false },
-      );
-      if (refreshed.state === "current") dialog.close();
-      else show(refreshed);
+      status.textContent = `Restarting the workspace host on ${alias}…`;
+      instructions.textContent = "";
+      recheck.hidden = true;
+      try {
+        const refreshed = await invoke<WorkspaceHostUpdate>(
+          "remote.activate-update",
+          { alias, build: result.build },
+          { reportError: false },
+        );
+        show(refreshed);
+      } catch (error) {
+        status.textContent = "";
+        update.hidden = true;
+        result = undefined;
+        throw error;
+      } finally {
+        recheck.hidden = false;
+      }
     });
     update.classList.add("primary");
     const guide = actionButton("Open host setup guide", async () => {
@@ -48,18 +59,13 @@ export function linuxHostUpdateButton(
       );
     });
     const close = actionButton("Close", async () => dialog.close());
-    const reconnect = actionButton("Reconnect", async () => {
-      await invoke("remote.reconnect-current", {}, { reportError: false });
-      dialog.close();
-    });
     const recheck = actionButton("Check again", async () => check());
-    actions.append(close, guide, recheck, reconnect, update);
+    actions.append(close, guide, recheck, update);
     let result: WorkspaceHostUpdate | undefined;
     function show(value: WorkspaceHostUpdate) {
       result = value;
       update.hidden =
         value.state !== "staged" || !!(value.agents || value.terminals);
-      reconnect.hidden = value.state !== "current";
       guide.hidden =
         value.state !== "installer-required" &&
         value.state !== "legacy-profile";
@@ -87,22 +93,25 @@ export function linuxHostUpdateButton(
             : "Restart to activate this update. Cod checks for active work again and keeps your saved draft. Avoid starting work from another client until Cod reconnects.";
           break;
         case "current":
-          status.textContent = `The updated host is running on ${alias}.`;
-          instructions.textContent =
-            "Reconnect to refresh this window's connection.";
+          dialog.close();
           break;
       }
     }
     async function check() {
-      update.hidden = reconnect.hidden = guide.hidden = true;
+      update.hidden = guide.hidden = true;
       status.textContent = `Checking ${alias}…`;
       instructions.textContent = "";
-      const value = await invoke<WorkspaceHostUpdate>(
-        "remote.update-status",
-        { alias },
-        { reportError: false },
-      );
-      if (dialog.open) show(value);
+      try {
+        const value = await invoke<WorkspaceHostUpdate>(
+          "remote.update-status",
+          { alias },
+          { reportError: false },
+        );
+        if (dialog.open) show(value);
+      } catch (error) {
+        status.textContent = "";
+        throw error;
+      }
     }
     dialog.onclose = () => {
       dialog.remove();

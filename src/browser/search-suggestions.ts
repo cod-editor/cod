@@ -7,13 +7,13 @@ const maxRows = 4;
 export async function googleSearchSuggestions(
   query: string,
   signal: AbortSignal,
-  request = fetch,
+  request: (url: string, options: RequestInit) => Promise<Response>,
 ): Promise<string[]> {
   if (!eligibleSearchPhrase(query) || signal.aborted) return [];
   const url = new URL(endpoint);
   url.searchParams.set("output", "chrome");
   url.searchParams.set("q", query);
-  const response = await request(url, {
+  const response = await request(url.toString(), {
     credentials: "omit",
     redirect: "error",
     signal: AbortSignal.any([signal, AbortSignal.timeout(1_200)]),

@@ -31,7 +31,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { realpath } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { app, shell, type BrowserWindow, type Session } from "electron";
+import { app, net, shell, type BrowserWindow, type Session } from "electron";
 import { BrowserService, type BrowserEvent } from "../browser";
 import type { CertificateIdentity } from "../browser/temporary-certificate";
 import { faviconOrigin } from "../browser/favicon-origin";
@@ -1958,7 +1958,11 @@ export class BrowserApplicationService {
     try {
       const { searchEngine } = await this.library.settings();
       if (searchEngine !== "google" || pending.signal.aborted) return [];
-      const terms = await googleSearchSuggestions(query, pending.signal);
+      const terms = await googleSearchSuggestions(
+        query,
+        pending.signal,
+        (url, options) => net.fetch(url, options),
+      );
       return pending.signal.aborted ? [] : terms;
     } catch {
       return [];

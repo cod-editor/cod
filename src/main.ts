@@ -94,6 +94,7 @@ import {
   workspaceHostUpdate,
   type HostLink,
 } from "./remote-workspace/client";
+import { WorkspaceHostError } from "./remote-workspace/recovery-error";
 import {
   readWorkspaceHostTarget,
   stageWorkspaceHostTarget,
@@ -857,12 +858,24 @@ async function displayCommand(
       ? requiredString(request, "build")
       : undefined;
     const result = await workspaceHostUpdate(link.selection, expectedBuild);
-    if (activating && result.state === "current" && remoteWorkspace === link) {
-      const refreshed = await connectRemoteWorkspace(link.selection, {
-        select: false,
-      });
-      if (!refreshed.chatReady)
-        throw new Error("This Linux host is still too old to send messages.");
+    if (result.state === "current") {
+      if (activating && result.build !== expectedBuild)
+        throw new WorkspaceHostError(
+          "The staged host update changed. Check again before restarting.",
+        );
+      if (remoteWorkspace !== link)
+        throw new WorkspaceHostError(
+          "The selected Linux connection changed. Open the host update again.",
+        );
+      if (activating || !link.connected || !link.chatReady) {
+        const refreshed = await connectRemoteWorkspace(link.selection, {
+          select: false,
+        });
+        if (!refreshed.chatReady)
+          throw new WorkspaceHostError(
+            "This Linux host is connected but still too old to send messages. Update the host and check again.",
+          );
+      }
     }
     return result;
   }
@@ -1670,6 +1683,13 @@ async function start(): Promise<void> {
           runtimeJournal?.record("close-tab-error", {
             elapsedMs: Date.now() - started,
           });
+        if (error instanceof WorkspaceHostError)
+          return {
+            workspaceHostFailure: {
+              message: error.message,
+              details: error.details,
+            },
+          };
         throw error;
       }
     });

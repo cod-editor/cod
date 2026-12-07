@@ -72,15 +72,19 @@ async function observeInvocations(page: Page) {
   const { scriptSource } = await session.send("Debugger.getScriptSource", {
     scriptId: renderer.scriptId,
   });
-  const lineNumber = scriptSource
-    .split("\n")
-    .findIndex((line) => line.includes("return await window.cod.invoke("));
-  if (lineNumber < 0) throw new Error("Trusted invocation boundary missing");
-  const operationName = /\{\s*op:\s*([\w$]+)/.exec(
-    scriptSource.split("\n")[lineNumber],
-  )?.[1];
-  if (!operationName)
-    throw new Error("Trusted invocation operation binding missing");
+  const boundaries = [
+    ...scriptSource.matchAll(
+      /\bawait window\.cod\.invoke\(\{\s*op:\s*([\w$]+),\s*\.\.\.[\w$]+\s*\}\)/g,
+    ),
+  ];
+  if (boundaries.length !== 1)
+    throw new Error(
+      `Expected one trusted invocation boundary, found ${boundaries.length}`,
+    );
+  const [boundary] = boundaries;
+  const lineNumber =
+    scriptSource.slice(0, boundary.index).split("\n").length - 1;
+  const operationName = boundary[1];
   const { breakpointId } = await session.send("Debugger.setBreakpoint", {
     location: { scriptId: renderer.scriptId, lineNumber },
   });

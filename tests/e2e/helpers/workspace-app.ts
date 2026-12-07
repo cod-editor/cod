@@ -126,10 +126,10 @@ export class WorkspaceApp {
       env: this.environment,
       chromiumSandbox: true,
     });
-    await this.app.evaluate(({ dialog }) => {
+    await this.app.evaluate(({ dialog, net }) => {
       // Tests that exercise autocomplete replace this handler with a local fixture.
-      const request = globalThis.fetch;
-      globalThis.fetch = (target, options) => {
+      const request = net.fetch.bind(net);
+      net.fetch = (target, options) => {
         const address = target instanceof Request ? target.url : String(target);
         if (address.startsWith("https://www.google.com/complete/search?"))
           return Promise.resolve(new Response(null, { status: 503 }));
