@@ -5786,10 +5786,19 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
   const nativeId = "codex-fixture-older-items";
   const nativeHistory = shell.recording + ".sessions";
   await mkdir(nativeHistory, { recursive: true });
-  const assistant = (id: string, text: string) => ({
+  const dayAt = (day: number) => new Date(2026, 11, day, 14, 27);
+  const dateLabel = (day: number) =>
+    new Intl.DateTimeFormat(undefined, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(dayAt(day));
+  const assistant = (id: string, text: string, day: number) => ({
     id,
     type: "agentMessage",
     text,
+    startedAtMs: dayAt(day).getTime(),
   });
   await writeFile(
     path.join(nativeHistory, nativeId + ".json"),
@@ -5810,7 +5819,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
             status: "completed",
             aggregatedOutput: "Earlier output loaded on expansion",
           },
-          assistant("old-answer", "Earlier fixture answer"),
+          assistant("old-answer", "Earlier fixture answer", 6),
         ],
       },
       {
@@ -5822,7 +5831,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
             type: "userMessage",
             content: [{ type: "text", text: "Latest fixture prompt" }],
           },
-          assistant("new-answer", "Latest fixture answer"),
+          assistant("new-answer", "Latest fixture answer", 7),
         ],
       },
     ]),
@@ -5874,6 +5883,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
         record.message.params?.turnId === "older-turn",
     );
   await expect(view).toContainText("Latest fixture answer");
+  await expect(view.locator(".chat-day-divider")).toHaveText([dateLabel(7)]);
   await expect(view).not.toContainText("Cached fixture note 0");
   const feedback = pane.locator(".history-feedback");
   await expect(feedback).toBeEmpty();
@@ -5941,6 +5951,10 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
   await composer.press("End");
   await composer.press("!");
   await expect(view).toContainText("Earlier fixture answer");
+  await expect(view.locator(".chat-day-divider")).toHaveText([
+    dateLabel(6),
+    dateLabel(7),
+  ]);
   await expect(view).not.toContainText("Earlier fixture prompt");
   expect(
     Math.abs((await visibleAnchor.boundingBox())!.y - topBefore),
@@ -10531,6 +10545,7 @@ test("Ordinary chat shows settled owner timestamps across restart and keeps pend
   await ready();
   const accepted = await inspectQueuedChat(chat.id);
   const checkPosts = async (clock: RegExp) => {
+    let previousMinute: number | undefined;
     for (const prompt of [typed, fromCli]) {
       const post = accepted.messages.find(
         ({ role, text }) => role === "user" && text === prompt,
@@ -10542,12 +10557,22 @@ test("Ordinary chat shows settled owner timestamps across restart and keeps pend
       const time = row.locator("time");
       await expect(time).toHaveAttribute("datetime", post!.postedAt);
       await expect(time).toHaveText(clock);
-      const timeBox = (await time.boundingBox())!;
-      const rowBox = (await row.boundingBox())!;
-      expect(timeBox.y + timeBox.height).toBeLessThanOrEqual(rowBox.y);
-      expect(
-        Math.abs(timeBox.x + timeBox.width - rowBox.x - rowBox.width),
-      ).toBeLessThanOrEqual(1);
+      const minute = Math.floor(Date.parse(post!.postedAt) / 60_000);
+      if (minute === previousMinute) await expect(time).toBeHidden();
+      else {
+        await expect(time).toBeVisible();
+        const timeBox = (await time.boundingBox())!;
+        const rowBox = (await row.boundingBox())!;
+        const bubbleBox = (await row
+          .locator(".chat-user-bubble")
+          .boundingBox())!;
+        expect(timeBox.y).toBeGreaterThanOrEqual(rowBox.y);
+        expect(timeBox.y + timeBox.height).toBeLessThanOrEqual(bubbleBox.y);
+        expect(
+          Math.abs(timeBox.x + timeBox.width - bubbleBox.x - bubbleBox.width),
+        ).toBeLessThanOrEqual(1);
+      }
+      previousMinute = minute;
     }
   };
   await checkPosts(/^\d{2}:\d{2}$/);
@@ -10644,6 +10669,16 @@ test("Desktop clock format takes precedence for new and restored chat timestamps
         }).format(new Date(stored[index])),
       );
     }
+    const dayFormat = new Intl.DateTimeFormat(locale, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      timeZone: "America/Los_Angeles",
+    });
+    await expect(transcript(chat).locator(".chat-day-divider")).toHaveText([
+      ...new Set(stored.map((at) => dayFormat.format(new Date(at)))),
+    ]);
   };
   await checkClock("h23", "en-US");
   await shell.page.screenshot({
@@ -10743,12 +10778,22 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
   expect(Date.parse(original!.postedAt)).toBeGreaterThanOrEqual(
     Date.parse(firstTime!),
   );
-  const timeBox = (await time().boundingBox())!;
-  const bubbleBox = (await bubble().boundingBox())!;
-  expect(timeBox.y + timeBox.height).toBeLessThanOrEqual(bubbleBox.y);
-  expect(
-    Math.abs(timeBox.x + timeBox.width - bubbleBox.x - bubbleBox.width),
-  ).toBeLessThanOrEqual(1);
+  if (
+    Math.floor(Date.parse(original!.postedAt) / 60_000) ===
+    Math.floor(Date.parse(firstTime!) / 60_000)
+  ) {
+    await expect(time()).toBeHidden();
+  } else {
+    await expect(time()).toBeVisible();
+    const timeBox = (await time().boundingBox())!;
+    const bubbleBox = (await bubble()
+      .locator(".chat-user-bubble")
+      .boundingBox())!;
+    expect(timeBox.y + timeBox.height).toBeLessThanOrEqual(bubbleBox.y);
+    expect(
+      Math.abs(timeBox.x + timeBox.width - bubbleBox.x - bubbleBox.width),
+    ).toBeLessThanOrEqual(1);
+  }
 
   await pane().getByRole("button", { name: "Allow once" }).click();
   await expectHiddenNativeReply(chat, `ALLOWED ${first}`);
