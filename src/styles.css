@@ -2652,8 +2652,37 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   max-width: 64ch;
 }
 
-.chat-work-calls-trigger[aria-expanded="true"] {
+.chat-work-calls-trigger[aria-expanded="true"],
+.chat-work-history-trigger[aria-expanded="true"] {
   anchor-name: --chat-work-calls;
+}
+
+.chat-work-status .chat-work-history-trigger {
+  gap: var(--space-1);
+  margin-inline-start: calc(-1 * var(--space-1));
+  justify-content: flex-start;
+  color: var(--text-muted);
+}
+
+.chat-work-history-trigger + .chat-work-calls {
+  inset-inline-end: auto;
+  width: min(320px, calc(100% - 2 * var(--space-2)));
+}
+
+.message-role .reply-command-trigger {
+  display: inline;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+}
+
+.reply-command-trigger + .reply-command-list {
+  position: fixed;
+  inset: auto;
+  z-index: 3;
 }
 
 .chat-work-calls code {

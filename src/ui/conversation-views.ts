@@ -11,6 +11,7 @@ import {
   messengerToolName,
 } from "../messenger";
 import {
+  activityTrigger,
   backgroundActivity,
   dismissBackgroundActivity,
   isRunningActivity,
@@ -31,12 +32,14 @@ import {
 import { showActionError } from "./action-feedback";
 import { permissionContent } from "./permission-content";
 import {
+  commandHistoryList,
   groupTurnActivity,
   toolCaption,
   compactToolCaption,
   currentWorkCalls,
   toolFailed,
   toolRequestsAnswer,
+  turnCommandHistory,
   turnWorkStatus,
 } from "./turn-activity";
 import {
@@ -1544,11 +1547,11 @@ export function createConversationViews({
     });
   }
   function projectedTools(conversation: ConversationState) {
+    if (conversation.provider !== "kimi") return { work: [], transcript: [] };
     const tools = visibleToolsFor(conversation);
     const work = canStopResponse(conversation)
       ? currentWorkCalls(conversation, tools)
       : [];
-    if (conversation.provider !== "kimi") return { work, transcript: [] };
     if (!work.length) return { work, transcript: tools };
     const workIds = new Set(work.map(({ id }) => id));
     return { work, transcript: tools.filter(({ id }) => !workIds.has(id)) };
@@ -1728,6 +1731,7 @@ export function createConversationViews({
       lastTop = transcript.scrollTop;
     });
     transcript.onscroll = () => {
+      positionReplyHistory(transcript);
       const top = transcript.scrollTop;
       const upward = top < lastTop;
       lastTop = top;
@@ -1794,16 +1798,19 @@ export function createConversationViews({
     { workspace: string; contents: ReadonlyMap<string, MessageContent> }
   >();
 
-  type ActivityKind = BackgroundActivity["kind"] | "calls";
+  type ActivityKind = BackgroundActivity["kind"] | "calls" | "reply";
   let expandedActivity:
-    { conversationId: string; kind: ActivityKind } | undefined;
+    | { conversationId: string; kind: ActivityKind; replyId?: string }
+    | undefined;
   const activityEvents = new AbortController();
   dismissOnOutsideClick(
     () => expandedActivity,
     ({ conversationId }) => {
       const trigger = views
         .get("chat:" + conversationId)
-        ?.querySelector('.chat-work-row [aria-expanded="true"][aria-controls]');
+        ?.querySelector(
+          ':is(.composer-background-trigger, .chat-work-calls-trigger)[aria-expanded="true"][aria-controls]',
+        );
       const controls = trigger?.getAttribute("aria-controls");
       return [trigger, controls ? document.getElementById(controls) : null];
     },
@@ -1813,6 +1820,46 @@ export function createConversationViews({
     },
     activityEvents.signal,
   );
+
+  window.addEventListener(
+    "resize",
+    () => {
+      if (expandedActivity?.kind !== "reply") return;
+      const transcript = views
+        .get("chat:" + expandedActivity.conversationId)
+        ?.querySelector<HTMLElement>(".transcript");
+      if (transcript) positionReplyHistory(transcript);
+    },
+    { signal: activityEvents.signal },
+  );
+
+  function positionReplyHistory(transcript: HTMLElement) {
+    const list = transcript.querySelector<HTMLElement>(".reply-command-list");
+    const trigger = list?.previousElementSibling;
+    const reply = trigger?.closest(".chat-message");
+    if (!list || !trigger || !reply) return;
+    const bounds = transcript.getBoundingClientRect();
+    const anchor = trigger.getBoundingClientRect();
+    const bottom = bounds.top + transcript.clientHeight;
+    list.style.visibility =
+      anchor.bottom <= bounds.top || anchor.top >= bottom ? "hidden" : "";
+    const edge = bounds.left + transcript.clientWidth;
+    const width = Math.min(320, Math.max(0, transcript.clientWidth - 16));
+    list.style.width = `${width}px`;
+    list.style.left = `${Math.max(bounds.left + 4, Math.min(anchor.left, edge - width - 4))}px`;
+    const above = anchor.top - bounds.top - 4;
+    const belowTop = reply.getBoundingClientRect().bottom + 4;
+    const below = bottom - belowTop;
+    const preferredHeight = Math.min(
+      list.scrollHeight + 2,
+      240,
+      innerHeight * 0.35,
+    );
+    const placeAbove =
+      above >= preferredHeight || (below < preferredHeight && above > below);
+    list.style.maxHeight = `${Math.max(0, Math.min(preferredHeight, placeAbove ? above : below))}px`;
+    list.style.top = `${placeAbove ? anchor.top - list.offsetHeight - 4 : belowTop}px`;
+  }
 
   async function stopResponse(id: string) {
     if (
@@ -1895,7 +1942,31 @@ export function createConversationViews({
       ? conversation.turns?.at(-1)?.id
       : undefined;
     const tools = projectedTools(conversation);
+    const commandHistory = turnCommandHistory(conversation);
+    const workTurn = conversation.turns?.at(-1);
+    const selection =
+      expandedActivity?.conversationId === conversation.id
+        ? expandedActivity
+        : undefined;
+    const chooseActivity = (kind?: ActivityKind, replyId?: string) => {
+      expandedActivity = kind
+        ? { conversationId: conversation.id, kind, replyId }
+        : undefined;
+      invalidate();
+    };
     const timeline = timelineFor(conversation, tools.transcript);
+    const lastNativeReply = new Map<string, string>();
+    for (const entry of timeline) {
+      if (entry.type !== "message") continue;
+      const { id, role, phase, turnId, interactive } = entry.message;
+      if (
+        turnId &&
+        role === "assistant" &&
+        !interactive &&
+        (phase == null || phase === "final")
+      )
+        lastNativeReply.set(turnId, id);
+    }
     const postRows = new Map<string, HTMLElement>();
     const count = Math.max(
       historyCounts.get(conversation.id) ?? 0,
@@ -1967,14 +2038,44 @@ export function createConversationViews({
       });
       return time;
     };
-    const assistantRole = (postedAt: string) => {
+    const assistantRole = (
+      postedAt: string | undefined,
+      messageId: string,
+      turnId?: string,
+    ) => {
       const role = document.createElement("div");
       role.className = "message-role";
-      role.append(
-        providerLabel(conversation.provider),
-        " ",
-        timeLabel(postedAt),
+      const author = providerLabel(conversation.provider);
+      const time = postedAt ? timeLabel(postedAt) : undefined;
+      const commands =
+        turnId &&
+        (!responding || turnId !== activeTurnId || workTurn?.finishedAt)
+          ? commandHistory.get(turnId)
+          : undefined;
+      if (!commands?.length) {
+        if (time) role.append(author, " ", time);
+        return time ? role : undefined;
+      }
+      const id = `reply-commands-${conversation.id}-${messageId}`;
+      const expanded =
+        selection?.kind === "reply" && selection.replyId === messageId;
+      const trigger = activityTrigger("", id, expanded, () =>
+        trigger.getAttribute("aria-expanded") === "true"
+          ? chooseActivity()
+          : chooseActivity("reply", messageId),
       );
+      trigger.classList.add("reply-command-trigger");
+      trigger.dataset.focusKey = `reply-commands:${messageId}`;
+      const label = time ? `${author} · ${time.textContent}` : author;
+      trigger.setAttribute("aria-label", `${label} command history`);
+      trigger.append(author);
+      if (time) trigger.append(" · ", time);
+      role.append(trigger);
+      if (expanded) {
+        const list = commandHistoryList(id, `Commands for ${label}`, commands);
+        list.classList.add("reply-command-list");
+        role.append(list);
+      }
       return role;
     };
     for (const entry of timeline.slice(start)) {
@@ -1986,7 +2087,12 @@ export function createConversationViews({
         if (message.turnId) row.dataset.turnId = message.turnId;
         if (message.question && !message.answer)
           row.dataset.actionRequired = "true";
-        row.append(assistantRole(message.postedAt));
+        const header = assistantRole(
+          message.postedAt,
+          message.id,
+          message.final && !message.question ? message.turnId : undefined,
+        );
+        if (header) row.append(header);
         if (message.text) {
           const text = document.createElement("div");
           text.className = "message-text";
@@ -2117,8 +2223,15 @@ export function createConversationViews({
             entry.message.role === "assistant",
           );
         if (entry.message.role === "system") row.append(role);
-        if (entry.message.role === "assistant" && entry.message.postedAt)
-          row.append(assistantRole(entry.message.postedAt));
+        if (entry.message.role === "assistant") {
+          const { postedAt, id, turnId } = entry.message;
+          const header = assistantRole(
+            postedAt,
+            id,
+            turnId && lastNativeReply.get(turnId) === id ? turnId : undefined,
+          );
+          if (header) row.append(header);
+        }
         if (post) {
           postRows.set(post.id, row);
           const time = timeLabel(post.postedAt);
@@ -2678,20 +2791,13 @@ export function createConversationViews({
       actions.append(modelChoices(conversation));
     const end = document.createElement("span");
     end.className = "composer-end";
-    const activityKind =
-      expandedActivity?.conversationId === conversation.id
-        ? expandedActivity.kind
-        : undefined;
-    const chooseActivity = (kind: ActivityKind | undefined) => {
-      expandedActivity = kind
-        ? { conversationId: conversation.id, kind }
-        : undefined;
-      invalidate();
-    };
+    const activityKind = selection?.kind;
     const activity = backgroundActivity(
       conversation.id,
       conversation.backgroundActivities,
-      activityKind === "calls" ? undefined : activityKind,
+      activityKind === "calls" || activityKind === "reply"
+        ? undefined
+        : activityKind,
       chooseActivity,
     );
     if (responding) {
@@ -2742,6 +2848,9 @@ export function createConversationViews({
             (open) => {
               chooseActivity(open ? "calls" : undefined);
             },
+            conversation.provider === "kimi"
+              ? undefined
+              : (commandHistory.get(workTurn?.id ?? "") ?? []),
           ),
         );
       if (activity) workRow.append(activity);
@@ -3225,6 +3334,8 @@ export function createConversationViews({
         previous,
       );
       const view = stable(id, body, retained);
+      const transcript = view.querySelector<HTMLElement>(".transcript");
+      if (transcript) positionReplyHistory(transcript);
       if (
         document.activeElement === document.body &&
         ((focusedActivity &&
@@ -3259,12 +3370,18 @@ export function createConversationViews({
           (item) =>
             item.id === expandedActivity?.conversationId &&
             (expandedActivity.kind === "calls"
-              ? canStopResponse(item) && projectedTools(item).work.length
-              : item.backgroundActivities?.some(
-                  (activity) =>
-                    activity.kind === expandedActivity?.kind &&
-                    isRunningActivity(activity),
-                )),
+              ? item.provider === "kimi"
+                ? canStopResponse(item) && projectedTools(item).work.length
+                : canStopResponse(item) && item.status === "working"
+              : expandedActivity.kind === "reply"
+                ? [...item.messages, ...(item.messengerMessages ?? [])].some(
+                    ({ id }) => id === expandedActivity?.replyId,
+                  )
+                : item.backgroundActivities?.some(
+                    (activity) =>
+                      activity.kind === expandedActivity?.kind &&
+                      isRunningActivity(activity),
+                  )),
         )
       )
         expandedActivity = undefined;

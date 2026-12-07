@@ -210,8 +210,8 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
       item.text.includes(text),
     );
   const activity = transcript.locator(":scope > details.turn-activity");
-  const trigger = pane.locator(".chat-work-calls-trigger");
-  const calls = pane.getByRole("list", { name: "Current calls" });
+  const trigger = pane.getByRole("button", { name: "Working", exact: true });
+  const calls = pane.getByRole("list", { name: "Current command history" });
   const expectStoredOrder = async () => {
     const saved = await shell.cli<ConversationState>(
       "conversation",
@@ -240,7 +240,7 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   };
 
   await shell.send(chat.id, "Run the demo export [hold]");
-  await expect(trigger).toHaveText("echo");
+  await expect(trigger).toContainText("Working");
   await expect(activity).toHaveCount(0);
   await expect(progress).toHaveText(/^Working/);
   await input.fill(user);
@@ -259,7 +259,7 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   });
 
   await trigger.press("Enter");
-  await expect(calls.locator("li")).toHaveText([
+  await expect(calls.locator("li > strong")).toHaveText([
     "echo invented-tool",
     "echo before-follow-up-reply",
   ]);
@@ -278,7 +278,7 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
     "Inspecting the generated sample.",
   );
   await expect(activity).toHaveCount(0);
-  await expect(calls.locator("li")).toHaveText([
+  await expect(calls.locator("li > strong")).toHaveText([
     "echo invented-tool",
     "echo before-follow-up-reply",
     "node examples/export.mjs",
