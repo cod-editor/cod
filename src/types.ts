@@ -249,7 +249,7 @@ export interface ConversationState {
   claudeSelection?: import("./providers/types").ProviderOptions["current"];
   queuedMessages?: QueuedMessage[];
   reservedQuestionAnswers?: string[];
-  messengerMessages?: import("./messenger").MessengerMessage[];
+  messengerMessages?: import("./messenger").MessengerEntry[];
   queuePaused?: boolean;
   claudeSubmission?: { messageId: string; draftVersion?: string };
   displayName?: string;

@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { messengerGuidance } from "../../../../src/messenger";
+import {
+  messengerGuidance,
+  type MessengerQuestionItem,
+} from "../../../../src/messenger";
 
 export const firstPrompt = "Name the invented image";
 export const imageReply = "The invented pixel is green.";
@@ -38,7 +41,9 @@ export async function loopbackModel(
   fixtureBackground?: BackgroundFixture,
   fixtureMessenger?: ReadonlyMap<
     string,
-    string | { text: string; final: true }
+    | string
+    | { text: string; final: true }
+    | { questions: MessengerQuestionItem[] }
   >,
   responseGate?: { prompt: string; release: Promise<void> },
   requestLimit = 12,

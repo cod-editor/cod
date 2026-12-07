@@ -47,7 +47,15 @@ import {
 } from "./helpers/chat-fixture/harness";
 import { kimiChatPaused } from "../../src/providers/types";
 import { questionAnswers } from "../../src/codex-questions";
-import { messengerAnswerPrompt, messengerGuidance } from "../../src/messenger";
+import {
+  messengerAnswerPrompt,
+  messengerGuidance,
+  messengerSavedAnswerPrompt,
+} from "../../src/messenger";
+import {
+  messengerGroupAnswer,
+  messengerQuestionGroup,
+} from "./helpers/chat-fixture/messenger-group";
 import { modifier, tabTo } from "./helpers/workspace-app";
 import {
   createCodexAdapter,
@@ -1589,6 +1597,123 @@ for (const delivery of ["recorded", "sending"] as const) {
       );
     } finally {
       await new LocalProviderOwner(shell.data).stop();
+    }
+  });
+}
+
+for (const route of ["direct", "detached live", "detached ended"] as const) {
+  test(`Managed Codex submits one Messenger question group (${route})`, async () => {
+    await shell.startManagedCodex({
+      messengerQuestionGroup,
+      offerDetachedQuestion: true,
+    });
+    try {
+      if (route !== "direct")
+        await shell.cli(
+          "settings",
+          "update",
+          "--values",
+          '{"chat.detachedSessions":true}',
+        );
+      const workspace = await shell.create("Invented grouped question");
+      const chat = await shell.newChat(workspace, "codex");
+      const inspect = async () =>
+        (await shell.cli<AppState>("state")).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      const message = async () => (await inspect()).messengerMessages?.[0];
+      const draft = () =>
+        shell
+          .pane(chat.paneId)
+          .getByRole("textbox", { name: "Message", exact: true });
+      const submit = (answer: unknown) =>
+        shell.page.evaluate(
+          (request) =>
+            window.cod.invoke({
+              op: "conversation.messenger-answer",
+              ...request,
+            }),
+          { id: chat.id, messageId: original.id, answer },
+        );
+      await shell.send(
+        chat.id,
+        route === "direct"
+          ? "[messenger-group]"
+          : "[detached-question-fixture]",
+      );
+      await expect
+        .poll(message)
+        .toMatchObject({ text: "", questions: messengerQuestionGroup });
+      const original = (await message())!;
+      await draft().fill("Invented independent composer draft");
+      await expect(
+        submit({
+          kind: "group",
+          answers: messengerGroupAnswer.answers.slice(1),
+        }),
+      ).rejects.toThrow("Answer every question");
+      expect((await message())?.answer).toBeUndefined();
+      if (route === "detached ended") {
+        await shell.configureManagedCodex({
+          messengerQuestionGroup,
+          offerDetachedQuestion: true,
+          expireDetachedQuestion: true,
+        });
+        await expect.poll(() => status(chat.id)).toBe("ready");
+        await shell.stop();
+        await shell.start();
+        expect(await message()).toMatchObject({
+          id: original.id,
+          questions: messengerQuestionGroup,
+        });
+      }
+      await submit({
+        kind: "group",
+        answers: [...messengerGroupAnswer.answers].reverse(),
+      });
+      await expect.poll(message).toMatchObject({
+        id: original.id,
+        answer: { value: messengerGroupAnswer, delivery: "delivered" },
+      });
+      await expect.poll(() => status(chat.id)).toBe("ready");
+      const prompts = await shell.prompts();
+      if (route === "detached ended") {
+        expect(prompts).toHaveLength(2);
+        expect(prompts[1].message?.params).toMatchObject({
+          threadId: chat.nativeId,
+          input: [
+            {
+              type: "text",
+              text: messengerSavedAnswerPrompt((await message())!),
+            },
+          ],
+        });
+      } else {
+        expect(prompts).toHaveLength(1);
+        if (route === "detached live") {
+          expect(
+            (await shell.records()).filter(
+              ({ event }) => event === "detached-question-fixture-answer",
+            ),
+          ).toMatchObject([
+            { messageId: original.id, answer: messengerGroupAnswer },
+          ]);
+        }
+      }
+      await expect(draft()).toHaveValue("Invented independent composer draft");
+      await shell.stop();
+      await shell.start();
+      await expect.poll(message).toMatchObject({
+        id: original.id,
+        answer: { value: messengerGroupAnswer, delivery: "delivered" },
+      });
+      await submit(messengerGroupAnswer);
+      expect((await inspect()).nativeId).toBe(chat.nativeId);
+      expect(await shell.prompts()).toHaveLength(prompts.length);
+      expect((await inspect()).messengerMessages).toHaveLength(1);
+      await expect(draft()).toHaveValue("Invented independent composer draft");
+    } finally {
+      if (route !== "direct") await new LocalProviderOwner(shell.data).stop();
     }
   });
 }

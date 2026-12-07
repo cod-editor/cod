@@ -27,7 +27,24 @@ export type MessengerAnswer =
   | { kind: "text"; text: string }
   | { kind: "single" | "multiple"; selected: string[]; other?: string };
 
-export interface MessengerMessage {
+export type MessengerQuestionItem = MessengerQuestion & {
+  id: string;
+  label: string;
+};
+
+export type MessengerGroupAnswer = {
+  kind: "group";
+  answers: Array<{ id: string; answer: MessengerAnswer }>;
+};
+export type MessengerAnswerValue = MessengerAnswer | MessengerGroupAnswer;
+
+type MessengerAnswerState<Value> = {
+  value: Value;
+  submittedAt: string;
+  delivery: "recorded" | "sending" | "delivered" | "uncertain";
+};
+
+interface MessengerMessageFields {
   id: string;
   nativeId: string;
   callId: string;
@@ -40,17 +57,26 @@ export interface MessengerMessage {
   text: string;
   final: boolean;
   images?: Array<{ id: string; reference: string }>;
-  question?: MessengerQuestion;
-  answer?: {
-    value: MessengerAnswer;
-    submittedAt: string;
-    delivery: "recorded" | "sending" | "delivered" | "uncertain";
-  };
 }
+
+export interface MessengerMessage extends MessengerMessageFields {
+  question?: MessengerQuestion;
+  questions?: never;
+  answer?: MessengerAnswerState<MessengerAnswer>;
+}
+
+export interface GroupedMessengerMessage extends MessengerMessageFields {
+  question?: never;
+  questions: MessengerQuestionItem[];
+  answer?: MessengerAnswerState<MessengerGroupAnswer>;
+}
+
+export type MessengerEntry = MessengerMessage | GroupedMessengerMessage;
+type QuestionFields = Pick<MessengerEntry, "question" | "questions">;
 
 export function detachedMessengerQuestionEnded(
   conversation: ConversationState,
-  message: MessengerMessage,
+  message: MessengerEntry,
 ): boolean {
   if (
     !message.detachedOwnerGeneration ||
@@ -89,17 +115,44 @@ export function messengerAnswerPrompt(
   })}`;
 }
 
-export type MessengerInput = Pick<
-  MessengerMessage,
-  "text" | "final" | "question"
->;
+export function messengerSavedAnswerPrompt(
+  message: MessengerEntry,
+): string | undefined {
+  if (message.questions) {
+    if (!message.answer) return;
+    const { answers } = message.answer.value;
+    if (
+      answers.length !== message.questions.length ||
+      message.questions.some(({ id }, index) => id !== answers[index]?.id)
+    )
+      return;
+    return `Cod question answer: ${JSON.stringify({
+      questionId: message.id,
+      answers: message.questions.map(({ id, prompt }, index) => ({
+        id,
+        prompt,
+        answer: answers[index]?.answer,
+      })),
+    })}`;
+  }
+  if (message.question && message.answer)
+    return messengerAnswerPrompt(
+      message.id,
+      message.question,
+      message.answer.value,
+    );
+}
+
+export type MessengerInput =
+  | Pick<MessengerMessage, "text" | "final" | "question" | "questions">
+  | Pick<GroupedMessengerMessage, "text" | "final" | "question" | "questions">;
 
 export const messengerServerName = "cod_messenger";
 export const messengerGuidance = [
   "Use send_message for user-visible replies and questions in Cod's asynchronous work chat with a person. Every post costs the reader attention.",
   "Work independently as long as practical and combine related findings into one update. Before sending, check that it conveys a useful outcome, a material change in direction, or a specific blocker, decision, or question that needs attention.",
   "Write in concise, natural work-chat language. Say what matters, why the reader is receiving it, and what action or decision they can take, if any. Skip routine progress, action narration, and details the reader does not need.",
-  "A message can ask one question. Send the conclusion with final=true once you have a final outcome and no answer is needed. A message with a question must omit final or set it to false.",
+  "Use question for one question or questions for two to four related questions answered together. Give each grouped question a stable ID and short tab label. A message with a question must omit final or set it to false. Send the conclusion with final=true once you have a final outcome and no answer is needed.",
 ].join(" ");
 export const messengerMcpArgument = "--cod-messenger-mcp";
 export const messengerStopArgument = "--cod-messenger-stop";
@@ -118,9 +171,29 @@ export interface MessengerMcpConfig {
   args: string[];
   env: Record<string, string>;
 }
+const messengerQuestionProperties = {
+  kind: { enum: ["text", "single", "multiple"] },
+  prompt: { type: "string", maxLength: 4_096 },
+  options: {
+    type: "array",
+    maxItems: 12,
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "label"],
+      properties: {
+        id: { type: "string", maxLength: 128 },
+        label: { type: "string", maxLength: 512 },
+      },
+    },
+  },
+  allowOther: { type: "boolean" },
+} as const;
+
 export const messengerToolSchema = {
   type: "object",
   additionalProperties: false,
+  not: { required: ["question", "questions"] },
   properties: {
     text: { type: "string", maxLength: 65_536 },
     final: { type: "boolean" },
@@ -128,23 +201,21 @@ export const messengerToolSchema = {
       type: "object",
       additionalProperties: false,
       required: ["kind", "prompt"],
-      properties: {
-        kind: { enum: ["text", "single", "multiple"] },
-        prompt: { type: "string", maxLength: 4_096 },
-        options: {
-          type: "array",
-          maxItems: 12,
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["id", "label"],
-            properties: {
-              id: { type: "string", maxLength: 128 },
-              label: { type: "string", maxLength: 512 },
-            },
-          },
+      properties: messengerQuestionProperties,
+    },
+    questions: {
+      type: "array",
+      minItems: 2,
+      maxItems: 4,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "label", "kind", "prompt"],
+        properties: {
+          ...messengerQuestionProperties,
+          id: { type: "string", maxLength: 128 },
+          label: { type: "string", maxLength: 24 },
         },
-        allowOther: { type: "boolean" },
       },
     },
   },
@@ -193,21 +264,78 @@ function readQuestion(value: unknown): MessengerQuestion {
   };
 }
 
+function boundedGroup(value: unknown, label: string): void {
+  if (new TextEncoder().encode(JSON.stringify(value)).length > 65_536)
+    throw new Error(`${label} exceeds 64 KiB`);
+}
+
 export function readMessengerInput(value: unknown): MessengerInput {
-  const { text, final, question } = record(value);
+  const { text, final, question, questions } = record(value);
   if (final !== undefined && typeof final !== "boolean")
     throw new Error("final must be a boolean");
-  if (question !== undefined && final === true)
+  if (question !== undefined && questions !== undefined)
+    throw new Error("Use either question or questions");
+  const asking = question !== undefined || questions !== undefined;
+  if (asking && final === true)
     throw new Error("A final message cannot ask a question");
   const body =
-    text === undefined && question !== undefined
-      ? ""
-      : boundedText(text, 65_536, "Message");
-  return {
-    text: body,
-    final: final === true,
-    ...(question !== undefined ? { question: readQuestion(question) } : {}),
-  };
+    text === undefined && asking ? "" : boundedText(text, 65_536, "Message");
+  const post = { text: body, final: final === true };
+  if (questions === undefined)
+    return question === undefined
+      ? post
+      : { ...post, question: readQuestion(question) };
+  if (!Array.isArray(questions) || questions.length < 2 || questions.length > 4)
+    throw new Error("Provide between two and four questions");
+  const items = questions.map((item: unknown) => {
+    const entry = record(item);
+    if ("question" in entry || "questions" in entry)
+      throw new Error("Question groups cannot be nested");
+    const { id, label } = entry;
+    return {
+      id: boundedText(id, 128, "Question ID"),
+      label: boundedText(label, 24, "Question label"),
+      ...readQuestion(item),
+    };
+  });
+  if (new Set(items.map(({ id }) => id)).size !== items.length)
+    throw new Error("Question IDs must be unique");
+  boundedGroup(items, "Questions");
+  return { ...post, questions: items };
+}
+
+export function readMessengerAnswerValue(
+  message: QuestionFields,
+  value: unknown,
+): MessengerAnswerValue {
+  if (!message.questions) {
+    if (!message.question) throw new Error("This message has no question");
+    return readMessengerAnswer(message.question, value);
+  }
+  const { kind, answers } = record(value);
+  if (
+    kind !== "group" ||
+    !Array.isArray(answers) ||
+    answers.length !== message.questions.length
+  )
+    throw new Error("Answer every question in the group");
+  const values = new Map<string, unknown>();
+  for (const entry of answers) {
+    const { id, answer } = record(entry);
+    if (typeof id !== "string" || values.has(id))
+      throw new Error("Answer each question exactly once");
+    values.set(id, answer);
+  }
+  const ordered = message.questions.map((question) => {
+    if (!values.has(question.id))
+      throw new Error("The answer does not match these questions");
+    return {
+      id: question.id,
+      answer: readMessengerAnswer(question, values.get(question.id)),
+    };
+  });
+  boundedGroup(ordered, "Answers");
+  return { kind, answers: ordered };
 }
 
 export function readMessengerAnswer(

@@ -95,7 +95,12 @@ export async function messengerCall(
       listing.result.tools[0].name !== "send_message"
     )
       throw new Error("Unexpected messenger tool listing");
-    const { description } = listing.result.tools[0];
+    const { description, inputSchema } = listing.result.tools[0];
+    if (args.questions) {
+      const group = inputSchema?.properties?.questions;
+      if (group?.minItems !== 2 || group.maxItems !== 4)
+        throw new Error("Missing bounded Messenger question groups");
+    }
     if (
       description !== initialization.result.instructions ||
       !description.includes("asynchronous work chat with a person") ||

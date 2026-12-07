@@ -7,10 +7,10 @@ import {
 import { maximumWorkspaceImageBytes } from "./workspace-image.ts";
 import {
   nextConversationOrder,
-  readMessengerAnswer,
+  readMessengerAnswerValue,
   readMessengerInput,
 } from "../messenger.ts";
-import type { MessengerMessage } from "../messenger.ts";
+import type { MessengerAnswerValue, MessengerEntry } from "../messenger.ts";
 import type { ConversationState } from "../types";
 import type {
   DetachedFinalReceipt,
@@ -29,9 +29,24 @@ export interface MessengerSource {
   finalCoverage?: { turnId: string; inputId: string };
 }
 
-export type AnswerDelivery = NonNullable<
-  MessengerMessage["answer"]
->["delivery"];
+export type AnswerDelivery = NonNullable<MessengerEntry["answer"]>["delivery"];
+
+function saveAnswer(
+  message: MessengerEntry,
+  value: MessengerAnswerValue,
+  submittedAt: string,
+  delivery: AnswerDelivery,
+): void {
+  if (message.questions) {
+    if (value.kind !== "group")
+      throw new Error("The answer format has changed");
+    message.answer = { value, submittedAt, delivery };
+  } else {
+    if (value.kind === "group")
+      throw new Error("The answer format has changed");
+    message.answer = { value, submittedAt, delivery };
+  }
+}
 
 export type ReadWorkspaceImage = (
   workspaceId: string,
@@ -57,7 +72,7 @@ export class MessengerLedger {
     source: MessengerSource,
     value: unknown,
     assertOwner: () => void,
-  ): Promise<MessengerMessage> {
+  ): Promise<MessengerEntry> {
     const input = readMessengerInput(value);
     if (!source.callId || source.callId.length > 256)
       throw new Error("Missing native tool call identity");
@@ -78,7 +93,8 @@ export class MessengerLedger {
           if (
             previous.text !== input.text ||
             previous.final !== input.final ||
-            !isDeepStrictEqual(previous.question, input.question)
+            !isDeepStrictEqual(previous.question, input.question) ||
+            !isDeepStrictEqual(previous.questions, input.questions)
           )
             throw new Error("The native tool call was already used");
           return structuredClone(previous);
@@ -87,7 +103,7 @@ export class MessengerLedger {
         const activeTurnId = turn?.finishedAt ? undefined : turn?.id;
         const coverage = source.finalCoverage;
         const id = randomUUID();
-        const images: NonNullable<MessengerMessage["images"]> = [];
+        const images: NonNullable<MessengerEntry["images"]> = [];
         if (this.readWorkspaceImage) {
           const references = messengerImageReferences(input.text);
           const paths = references.map(messengerImagePath);
@@ -251,6 +267,7 @@ export class MessengerLedger {
         previous.id === post.messageId &&
         !previous.final &&
         !previous.question &&
+        !previous.questions &&
         previous.text === input.text
       );
     const laterTurns = new Set(turns.slice(turnIndex + 1).map(({ id }) => id));
@@ -312,8 +329,9 @@ export class MessengerLedger {
     )
       return false;
     const input = readMessengerInput({
-      text: receipt.text,
+      text: receipt.text === "" ? undefined : receipt.text,
       question: receipt.question,
+      questions: receipt.questions,
     });
     const messages = (conversation.messengerMessages ??= []);
     const previous = messages.find(
@@ -325,7 +343,8 @@ export class MessengerLedger {
         previous.id === receipt.messageId &&
         previous.detachedOwnerGeneration === generation &&
         previous.text === input.text &&
-        isDeepStrictEqual(previous.question, input.question)
+        isDeepStrictEqual(previous.question, input.question) &&
+        isDeepStrictEqual(previous.questions, input.questions)
       );
     messages.push({
       id: receipt.messageId,
@@ -389,16 +408,16 @@ export class MessengerLedger {
         candidate.nativeId === question.nativeId &&
         candidate.detachedOwnerGeneration === cursor.generation,
     );
-    if (!message?.question || message.answer?.delivery === "delivered")
-      return imported;
-    const value = readMessengerAnswer(message.question, answer.value);
+    if (!message || message.answer?.delivery === "delivered") return imported;
+    const value = readMessengerAnswerValue(message, answer.value);
     if (message.answer && !isDeepStrictEqual(message.answer.value, value))
       return imported;
-    message.answer = {
+    saveAnswer(
+      message,
       value,
-      submittedAt: message.answer?.submittedAt ?? answer.submittedAt,
-      delivery: answer.delivery === "delivered" ? "delivered" : "uncertain",
-    };
+      message.answer?.submittedAt ?? answer.submittedAt,
+      answer.delivery === "delivered" ? "delivered" : "uncertain",
+    );
     return true;
   }
 
@@ -418,18 +437,13 @@ export class MessengerLedger {
   answer(conversationId: string, messageId: string, value: unknown) {
     return this.store.change(() => {
       const message = this.find(conversationId, messageId);
-      if (!message.question) throw new Error("This message has no question");
-      const answer = readMessengerAnswer(message.question, value);
+      const answer = readMessengerAnswerValue(message, value);
       const newlyRecorded = !message.answer;
       if (message.answer) {
         if (!isDeepStrictEqual(message.answer.value, answer))
           throw new Error("An answer was already saved");
       } else {
-        message.answer = {
-          value: answer,
-          submittedAt: new Date().toISOString(),
-          delivery: "recorded",
-        };
+        saveAnswer(message, answer, new Date().toISOString(), "recorded");
       }
       return { saved: structuredClone(message), newlyRecorded };
     });
@@ -449,7 +463,7 @@ export class MessengerLedger {
     });
   }
 
-  private find(conversationId: string, messageId: string): MessengerMessage {
+  private find(conversationId: string, messageId: string): MessengerEntry {
     const conversation = this.store.conversation(conversationId);
     const message = conversation.messengerMessages?.find(
       (candidate) =>

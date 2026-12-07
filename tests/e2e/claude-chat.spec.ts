@@ -1,3 +1,8 @@
+import { openWorkspaceState } from "../support/workspace-state";
+import {
+  messengerGroupAnswer,
+  messengerQuestionGroup,
+} from "./helpers/chat-fixture/messenger-group";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -839,10 +844,20 @@ test("Claude native messenger keeps a pending question across a full process res
     undefined,
     undefined,
     undefined,
-    new Map([
+    new Map<string, string | { questions: typeof messengerQuestionGroup }>([
       ["Invented live chat question", "What did you choose?"],
       ["Invented restart chat question", "What should happen after restart?"],
+      [
+        "Invented live grouped chat question",
+        { questions: messengerQuestionGroup },
+      ],
+      [
+        "Invented restart grouped chat question",
+        { questions: messengerQuestionGroup },
+      ],
     ]),
+    undefined,
+    20,
   );
   try {
     await app.prepare();
@@ -945,6 +960,78 @@ test("Claude native messenger keeps a pending question across a full process res
       app.page.getByText("Cod question answer:", { exact: false }),
     ).toHaveCount(0);
     expect((await messages()).length).toBe(2);
+
+    for (const route of ["live", "restart"]) {
+      await expect.poll(async () => (await current()).status).toBe("ready");
+      const index = (await messages()).length;
+      await send(`Invented ${route} grouped chat question`);
+      await expect
+        .poll(async () => (await messages())[index]?.questions)
+        .toEqual(messengerQuestionGroup);
+      const group = (await messages())[index];
+      const submit = (sendSaved = false) =>
+        app.page.evaluate(
+          (request) =>
+            window.cod.invoke({
+              op: "conversation.messenger-answer",
+              ...request,
+            }),
+          {
+            id: chat.id,
+            messageId: group.id,
+            answer: messengerGroupAnswer,
+            sendSaved,
+          },
+        );
+      if (route === "restart") {
+        await app.quitWithChoice("Stop");
+        const afterShutdown = model.requests;
+        const recorded = {
+          value: messengerGroupAnswer,
+          submittedAt: new Date().toISOString(),
+          delivery: "recorded",
+        };
+        {
+          using database = openWorkspaceState(app.data);
+          const update = database.prepare(
+            "UPDATE records SET body = json_set(body, ?, json(?)) WHERE kind = 'conversation' AND id = ?",
+          );
+          expect(
+            Number(
+              update.run(
+                `$.messengerMessages[${index}].answer`,
+                JSON.stringify(recorded),
+                chat.id,
+              ).changes,
+            ),
+          ).toBe(1);
+        }
+        await app.start();
+        expect((await current()).nativeId).toBe(chat.nativeId);
+        expect((await messages())[index]).toEqual({
+          ...group,
+          answer: recorded,
+        });
+        expect(model.requests).toBe(afterShutdown);
+        expect(await submit()).toMatchObject({ answer: recorded });
+        expect(model.requests).toBe(afterShutdown);
+      }
+      await submit(route === "restart");
+      await expect
+        .poll(async () => (await messages())[index]?.answer)
+        .toMatchObject({
+          delivery: "delivered",
+          value: messengerGroupAnswer,
+        });
+      const result = () =>
+        model.messengerAnswers.some(
+          (item) =>
+            item.includes(group.id) &&
+            item.includes("An invented grouped reply"),
+        );
+      await expect.poll(result).toBe(true);
+    }
+    expect((await messages()).length).toBe(4);
   } finally {
     try {
       await app.cleanup();

@@ -1279,10 +1279,15 @@ function receive(message, external = false) {
       const reply = await messengerCall(
         nativeId,
         callId,
-        {
-          text: "Invented question from the retained owner",
-          question: { kind: "text", prompt: "What should the fixture keep?" },
-        },
+        configuration().messengerQuestionGroup
+          ? { questions: configuration().messengerQuestionGroup }
+          : {
+              text: "Invented question from the retained owner",
+              question: {
+                kind: "text",
+                prompt: "What should the fixture keep?",
+              },
+            },
         undefined,
         timeout.signal,
       ).finally(() => clearTimeout(checking));
@@ -1653,7 +1658,14 @@ function receive(message, external = false) {
   const messengerMedia = prompt.startsWith("[messenger-media-fixture]")
     ? configuration().messengerMedia?.[prompt]
     : undefined;
-  if (provider === "codex" && (messengerQuestion || messengerMedia)) {
+  const messengerGroup =
+    prompt === "[messenger-group]"
+      ? configuration().messengerQuestionGroup
+      : undefined;
+  if (
+    provider === "codex" &&
+    (messengerQuestion || messengerMedia || messengerGroup)
+  ) {
     const turnId = active.turnId;
     const [, format, title] = messengerQuestion ?? [];
     const question =
@@ -1674,10 +1686,11 @@ function receive(message, external = false) {
       server: "cod_messenger",
       tool: "send_message",
       status: "inProgress",
-      arguments: messengerMedia ?? {
-        text: "Describe the selected platform.",
-        question,
-      },
+      arguments:
+        messengerMedia ??
+        (messengerGroup
+          ? { questions: messengerGroup }
+          : { text: "Describe the selected platform.", question }),
     };
     text("Ordinary assistant output still visible");
     active.turn.items.push(tool);
