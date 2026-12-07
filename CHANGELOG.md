@@ -11,6 +11,7 @@ If you use connected Linux workspaces, [update the workspace host](https://githu
 - The chat composer clears and stays ready for the next draft when a sent message appears, even while Claude Code is confirming receipt. ([#782](https://github.com/cod-editor/cod/issues/782))
 - Cod checks interrupted queued Codex messages against native history. A confirmed delivery keeps one message in the chat. Retry is available once Cod confirms the message was unsent. ([#783](https://github.com/cod-editor/cod/issues/783))
 - Cod saves answers to detached Codex questions after the original request ends and shows when delivery could not be confirmed. ([#798](https://github.com/cod-editor/cod/issues/798))
+- Cod keeps focus in the answer field when a connected Linux chat finishes opening. ([#815](https://github.com/cod-editor/cod/issues/815))
 - Claude chats show the published reply once when the same turn also contains native response text. ([#792](https://github.com/cod-editor/cod/issues/792))
 - Claude asks questions through Cod’s chat controls in managed sessions. ([#794](https://github.com/cod-editor/cod/issues/794))
 - Codex and Claude chats no longer show background tool cards beneath messages. Current work, questions, approvals and send errors remain available. ([#779](https://github.com/cod-editor/cod/issues/779))

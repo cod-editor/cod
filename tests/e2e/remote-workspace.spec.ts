@@ -5978,7 +5978,7 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
     }
   });
 
-test("Installed Linux Claude preserves one paired Messenger answer and native Stop final", async () => {
+test("Installed Linux Claude preserves one paired Messenger answer and native Stop final", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(75_000);
   const desktop = new ChatApp();
@@ -6112,6 +6112,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     const question = () => pane().getByRole("form", { name: questionTitle });
     expect(model.requests).toBe(0);
     await open(key + ".pub");
+    await expect(composer()).toBeFocused();
     await composer().fill(prompt);
     await composer().press(`${modifier}+Enter`);
     await expect(question()).toBeVisible();
@@ -6164,12 +6165,88 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       }),
     ).rejects.toThrow(/Pair this desktop/);
     await observer.stop();
-    await open(key + ".pub");
-    await expect(composer()).toHaveValue(separateDraft);
-    const input = question().getByRole("textbox", { name: "Your answer" });
-    await input.fill(answer);
-    await writeFile(dropReply, "conversation.messenger-answer");
-    await input.press("Enter");
+    await desktop.start();
+    await installWorkspaceRelay(desktop, dropReply);
+    await desktop.app!.evaluate(({ ipcMain }, chatId) => {
+      const channel = "cod:invoke";
+      const handlers = (
+        ipcMain as unknown as {
+          _invokeHandlers: Map<
+            string,
+            (
+              event: Electron.IpcMainInvokeEvent,
+              request: { op: string; id?: string },
+            ) => unknown
+          >;
+        }
+      )._invokeHandlers;
+      const original = handlers.get(channel)!;
+      ipcMain.removeHandler(channel);
+      const gate = { held: false, release: () => {} };
+      Object.assign(globalThis, { answerFocusGate: gate });
+      const wait = new Promise<void>((resolve) => {
+        gate.release = resolve;
+      });
+      ipcMain.handle(channel, async (event, request) => {
+        const result = await original(event, request);
+        if (
+          request.op === "conversation.acknowledge" &&
+          request.id === chatId &&
+          !gate.held
+        ) {
+          gate.held = true;
+          await wait;
+        }
+        return result;
+      });
+    }, chat.id);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    const releaseFocus = () =>
+      desktop.app!.evaluate(() => {
+        (
+          globalThis as typeof globalThis & {
+            answerFocusGate: { release(): void };
+          }
+        ).answerFocusGate.release();
+      });
+    try {
+      await expect
+        .poll(() =>
+          desktop.app!.evaluate(
+            () =>
+              (
+                globalThis as typeof globalThis & {
+                  answerFocusGate: { held: boolean };
+                }
+              ).answerFocusGate.held,
+          ),
+        )
+        .toBe(true);
+      await expect(composer()).toHaveValue(separateDraft);
+      const input = question().getByRole("textbox", { name: "Your answer" });
+      await input.focus();
+      const prefix = "Keep the";
+      await desktop.page.keyboard.type(prefix);
+      await expect(input).toHaveValue(prefix);
+      await releaseFocus();
+      await desktop.page.evaluate(async () => {
+        await window.cod.invoke({ op: "state" });
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      });
+      await expect(input).toBeFocused();
+      await desktop.page.keyboard.type(answer.slice(prefix.length));
+      await expect(input).toHaveValue(answer);
+      await expect(composer()).toHaveValue(separateDraft);
+      await desktop.page.screenshot({
+        path: info.outputPath("paired-claude-answer-focus.png"),
+      });
+      await writeFile(dropReply, "conversation.messenger-answer");
+      await desktop.page.keyboard.press("Enter");
+    } finally {
+      await releaseFocus();
+    }
     await expect
       .poll(() =>
         desktop.page.evaluate(

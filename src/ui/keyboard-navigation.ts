@@ -101,6 +101,7 @@ export function createKeyboardNavigation(
     id: string,
     intent = beginFocus(),
     matchesPane: (pane: PaneState) => boolean = () => true,
+    preservePaneFocus = false,
   ): Promise<void> {
     const expectedWorkspace = workspace()?.id;
     if (!expectedWorkspace) return;
@@ -126,17 +127,30 @@ export function createKeyboardNavigation(
       await invoke("conversation.acknowledge", { id: pane.conversationId });
       if (!(await whenRendered(ready, intent.signal))) return;
     }
+    // A connected pane can be usable while its initial focus request is
+    // still waiting for the host. Preserve a control already focused there.
+    if (
+      preservePaneFocus &&
+      document.activeElement?.parentElement?.closest<HTMLElement>(
+        "[data-pane-id]",
+      )?.dataset.paneId === id
+    )
+      return;
     const selected = workspace()?.panes.find((pane) => pane.id === id);
     if (selected && !intent.signal.aborted) await content(selected, intent);
   }
-  async function focusPane(id: string, intent = beginFocus()): Promise<void> {
+  async function focusPane(
+    id: string,
+    intent = beginFocus(),
+    { preservePaneFocus = false } = {},
+  ): Promise<void> {
     const w = getState().workspaces.find((w) =>
       w.panes.some((p) => p.id === id),
     );
     if (!w || intent.signal.aborted) return;
     await invoke("pane.focus", { workspace: w.id, id });
     if (workspace()?.id !== w.id) return;
-    await focusActiveContent(id, intent);
+    await focusActiveContent(id, intent, undefined, preservePaneFocus);
   }
   function adjacentPane(
     w: WorkspaceState,
