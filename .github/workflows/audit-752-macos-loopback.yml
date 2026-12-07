@@ -1,50 +1,61 @@
-name: Disposable installed Mac and Linux product QA 797
+name: Disposable joined Cod 0.1.13 release smoke
 on:
   push:
-    branches: [audit/product-qa-connected-797]
+    branches: [audit/final-joined-0.1.13]
 permissions:
   contents: read
   actions: read
 env:
-  COD752_EXPECTED_REVISION: b1e32b6b2266c5836ad933ffa6820d708a18cf24
-  COD797_HOST_REVISION: f12df2b092d3acd32aa28d2d86daaedb38c45e0d
+  COD752_EXPECTED_REVISION: 7989a7590af576b0f6db703693e44e562d7cba98
+  COD813_DMG_SHA: pending
+  COD813_PREVIOUS_HOST_REVISION: 950d9ab0bc88a4a525c77f14eed525bc0f315e14
 jobs:
-  repaired-linux-host:
+  linux-hosts:
+    if: ${{ true }}
+    strategy:
+      matrix:
+        side: [prior, current]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.COD797_HOST_REVISION }}
+          ref: ${{ matrix.side == 'prior' && env.COD813_PREVIOUS_HOST_REVISION || env.COD752_EXPECTED_REVISION }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24.20.0
           cache: npm
-      - name: Build the exact repaired Linux host
+      - name: Build exact installed Linux artifact
         shell: bash
+        env:
+          EXPECTED_REVISION: ${{ matrix.side == 'prior' && env.COD813_PREVIOUS_HOST_REVISION || env.COD752_EXPECTED_REVISION }}
         run: |
           set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$COD797_HOST_REVISION" && -z "$(git status --porcelain)" ]]
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_REVISION" && -z "$(git status --porcelain)" ]]
           test "$(uname -m)" = aarch64
           npm ci --ignore-scripts
           npm run build
           node --input-type=module -e 'import "@homebridge/node-pty-prebuilt-multiarch"; import "@anthropic-ai/claude-agent-sdk";'
+          node -e 'const {build} = require("./dist/build-info.json"); if(build.revision !== process.argv[1] || build.dirty !== false) process.exit(1); console.log(build.sourceHash)' "$EXPECTED_REVISION" > "$RUNNER_TEMP/host-build.txt"
+          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/source-identity.txt"
           tar -czf "$RUNNER_TEMP/host.tar.gz" src assets plugins scripts dist package.json package-lock.json tsconfig.json \
             tests/e2e/helpers/chat-fixture node_modules/@homebridge/node-pty-prebuilt-multiarch \
             node_modules/node-addon-api node_modules/@anthropic-ai/claude-agent-sdk
           (cd "$RUNNER_TEMP" && sha256sum host.tar.gz > host.tar.gz.sha256)
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: isolated-linux-host-current
+          name: isolated-0.1.13-linux-host-${{ matrix.side }}
           path: |
             ${{ runner.temp }}/host.tar.gz
             ${{ runner.temp }}/host.tar.gz.sha256
+            ${{ runner.temp }}/host-build.txt
+            ${{ runner.temp }}/source-identity.txt
           if-no-files-found: error
           retention-days: 1
 
   installed:
-    needs: repaired-linux-host
+    if: ${{ false }}
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -66,27 +77,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$COD752_EXPECTED_REVISION" ]]
-          [[ -z "$(git status --porcelain)" ]]
+          [[ "$(git rev-parse HEAD)" == "$COD752_EXPECTED_REVISION" && -z "$(git status --porcelain)" ]]
           npm ci --ignore-scripts
           npm run build
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 47700975935
-          name: product-qa-797-candidate-mac-arm64
-          path: ${{ runner.temp }}/cod797-candidate-mac
+          run-id: 0
+          name: cod-0.1.13-final-mac-arm64
+          path: ${{ runner.temp }}/cod813-candidate-mac
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 47700975935
-          name: isolated-linux-host-prior
+          run-id: 0
+          name: isolated-0.1.13-linux-host-prior
           path: ${{ runner.temp }}/cod752-prior
       - uses: actions/download-artifact@v7
         with:
-          name: isolated-linux-host-current
+          github-token: ${{ github.token }}
+          run-id: 0
+          name: isolated-0.1.13-linux-host-current
           path: ${{ runner.temp }}/cod752-current
-      - name: Validate release assets and run the installed application journey
+      - name: Verify the shared signed DMG and exercise actual installed recovery
         shell: bash
         run: |
           set -euo pipefail
@@ -100,41 +112,45 @@ jobs:
             rm -r "$scratch"
           }
           trap cleanup EXIT
-          mkdir "$scratch/volume" "$RUNNER_TEMP/cod752-evidence"
+          evidence="$RUNNER_TEMP/cod752-evidence"
+          mkdir "$scratch/volume" "$scratch/installed" "$evidence"
           ln -s "$PWD/candidate-source/node_modules" node_modules
           ln -s "$PWD/candidate-source/dist" dist
-          previous="$scratch/Cod-0.1.12-macOS-arm64.dmg"
-          curl -fsSL --retry 2 --max-time 95 -o "$previous" https://github.com/cod-editor/cod/releases/download/v0.1.12/Cod-0.1.12-macOS-arm64.dmg
-          echo "a69396cef7843cd2d1244604775dffeca80295085b96600cfb85f6ffe9a8077c  $previous" | shasum -a 256 -c
-          candidate="$RUNNER_TEMP/cod797-candidate-mac"
-          diff -u <(git -C candidate-source rev-parse HEAD HEAD^{tree}) "$candidate/source-identity.txt"
-          (cd "$candidate" && shasum -a 256 -c Cod-0.0.0-macOS-arm64.dmg.sha256)
-          cp "$candidate"/{source-identity.txt,Cod-0.0.0-macOS-arm64.dmg.sha256} "$RUNNER_TEMP/cod752-evidence/"
-          copy_package() {
-            local version="$1" file="$2" slot="$3"
-            hdiutil attach "$file" -readonly -nobrowse -noautoopen -mountpoint "$scratch/volume" -quiet
-            /usr/bin/codesign --verify --deep --strict "$scratch/volume/Cod.app"
-            mkdir "$scratch/$slot"
-            ditto "$scratch/volume/Cod.app" "$scratch/$slot/Cod.app"
-            hdiutil detach "$scratch/volume" -quiet
-            /usr/bin/codesign --verify --deep --strict "$scratch/$slot/Cod.app"
-            [[ "$(plutil -extract CFBundleShortVersionString raw "$scratch/$slot/Cod.app/Contents/Info.plist")" == "$version" ]]
-          }
-          copy_package 0.1.12 "$previous" previous
-          copy_package 0.0.0 "$candidate/Cod-0.0.0-macOS-arm64.dmg" candidate
+          product="$RUNNER_TEMP/cod813-candidate-mac"
+          image=Cod-0.1.13-macOS-arm64.dmg
+          diff -u <(git -C candidate-source rev-parse HEAD HEAD^{tree}) "$product/source-identity.txt"
+          (cd "$product" && shasum -a 256 -c "$image.sha256")
+          [[ "$(shasum -a 256 "$product/$image" | cut -d' ' -f1)" == "$COD813_DMG_SHA" ]]
+          cp "$product"/{source-identity.txt,build-info.json,release-notes.md,"$image.sha256"} "$evidence/"
+          hdiutil attach "$product/$image" -readonly -nobrowse -noautoopen -mountpoint "$scratch/volume" -quiet
+          codesign --verify --deep --strict "$scratch/volume/Cod.app"
+          ditto "$scratch/volume/Cod.app" "$scratch/installed/Cod.app"
+          hdiutil detach "$scratch/volume" -quiet
+          bundle="$scratch/installed/Cod.app"
+          codesign --verify --deep --strict "$bundle"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")" == 0.1.13 ]]
+          cmp "$product/build-info.json" "$bundle/Contents/Resources/app/dist/build-info.json"
+          cmp "$product/release-notes.md" "$bundle/Contents/Resources/app/release-notes.md"
           prior="$RUNNER_TEMP/cod752-prior"
           current="$RUNNER_TEMP/cod752-current"
           (cd "$prior" && shasum -a 256 -c host.tar.gz.sha256)
           (cd "$current" && shasum -a 256 -c host.tar.gz.sha256)
-          HOMEBREW_NO_AUTO_UPDATE=1 COD752_PREVIOUS_BUNDLE="$scratch/previous/Cod.app" \
-            COD752_CANDIDATE_BUNDLE="$scratch/candidate/Cod.app" \
+          [[ "$(head -n1 "$prior/source-identity.txt")" == "$COD813_PREVIOUS_HOST_REVISION" ]]
+          diff -u "$product/source-identity.txt" "$current/source-identity.txt"
+          cp "$prior/source-identity.txt" "$evidence/prior-host-source.txt"
+          cp "$current/source-identity.txt" "$evidence/final-host-source.txt"
+          cp "$prior/host.tar.gz.sha256" "$evidence/prior-host-sha256.txt"
+          cp "$current/host.tar.gz.sha256" "$evidence/final-host-sha256.txt"
+          HOMEBREW_NO_AUTO_UPDATE=1 COD752_CANDIDATE_BUNDLE="$bundle" \
+            COD813_HOST_BUILD="$(cat "$current/host-build.txt")" \
+            COD813_PREVIOUS_HOST_BUILD="$(cat "$prior/host-build.txt")" \
             caffeinate -dimsu bash .github/audit-752-macos-loopback.sh "$prior/host.tar.gz" "$current/host.tar.gz" -- \
-              npx playwright test tests/e2e/installed-release-audit-752.spec.ts --grep 'paired installed Linux' \
-                 --output "$RUNNER_TEMP/cod752-evidence/test-results"
+              npx playwright test tests/e2e/installed-release-audit-813.spec.ts \
+                --output "$evidence/test-results"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: invented-installed-803-repaired-evidence
+          name: invented-final-0.1.13-joined-evidence
           path: ${{ runner.temp }}/cod752-evidence
           if-no-files-found: ignore
           retention-days: 1

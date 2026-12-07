@@ -41,15 +41,19 @@ ENVIRONMENT
 status() {
   "$node" -e '
     const {execFileSync} = require("node:child_process");
+    const path = require("node:path");
+    const {readlinkSync} = require("node:fs");
     const launcher = process.argv[1];
+    const legacy = process.argv[2] === "endpoint-only";
     const command = (...args) => execFileSync(launcher, args, {encoding: "utf8"});
     const endpoint = JSON.parse(command("endpoint"));
-    const update = JSON.parse(command("status"));
+    const update = legacy ? {} : JSON.parse(command("status"));
+    const installedBuild = legacy ? path.basename(readlinkSync(process.argv[3])) : undefined;
     const pid = Number(execFileSync("systemctl", ["--user", "show", "--property=MainPID", "--value", "cod-workspace-host.service"], {encoding: "utf8"}));
-    if (!(pid > 1) || !endpoint.build) throw new Error("Workspace host is not running");
+    if (!(pid > 1) || !endpoint.socketPath) throw new Error("Workspace host is not running");
     const restarts = Number(execFileSync("systemctl", ["--user", "show", "--property=NRestarts", "--value", "cod-workspace-host.service"], {encoding: "utf8"}));
-    console.log(JSON.stringify({pid, restarts, activeBuild: endpoint.build, ...(update.state === "staged" && {stagedBuild: update.build})}));
-  ' "$launcher"
+    console.log(JSON.stringify({pid, restarts, activeBuild: endpoint.build ?? null, installedBuild, ...(update.state === "staged" && {stagedBuild: update.build})}));
+  ' "$launcher" "${1:-}" "$HOME/.local/lib/cod-workspace-host/current"
 }
 
 case "${1:-}" in
@@ -77,7 +81,7 @@ PROVIDER
     cli agent-integration install --provider codex --profile-path "$fixture/codex" --expected-preview-hash "$preview" > /dev/null
     chat=$(cli conversation create --workspace "$workspace" --provider codex --cwd "$fixture/project" | "$node" -pe 'JSON.parse(require("fs").readFileSync(0)).id')
     cli conversation show --id "$chat" > /dev/null
-    status
+    status endpoint-only
     ;;
   metrics)
     "$node" -e '
@@ -87,6 +91,7 @@ PROVIDER
     ' "$fixture/native.jsonl"
     ;;
   state) cli state ;;
+  prior-status) status endpoint-only ;;
   status) status ;;
   stage) install_host current ;;
   activate)
