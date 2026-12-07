@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
-  MessengerAnswer,
-  MessengerMessage,
+  MessengerAnswerValue,
+  MessengerEntry,
   MessengerStopOutput,
 } from "../messenger";
 import { MessengerLedger, type ReadWorkspaceImage } from "./messenger-ledger";
@@ -19,7 +19,7 @@ type Owner = {
   checkCompletion: boolean;
 };
 
-type MessengerReply = { messageId: string; answer?: MessengerAnswer };
+type MessengerReply = { messageId: string; answer?: MessengerAnswerValue };
 type Waiting = {
   conversationId: string;
   promise: Promise<MessengerReply>;
@@ -174,7 +174,8 @@ export class MessengerBroker {
       input,
       verify,
     );
-    if (!published.question) return { messageId: published.id };
+    if (!published.question && !published.questions)
+      return { messageId: published.id };
     verify();
     const current = this.store
       .conversation(conversationId)
@@ -239,7 +240,7 @@ export class MessengerBroker {
 
   private async deliverWaiting(
     conversationId: string,
-    message: MessengerMessage,
+    message: MessengerEntry,
   ) {
     const request = this.waiting.get(message.id);
     if (

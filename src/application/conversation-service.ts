@@ -52,14 +52,14 @@ import { MessengerBroker } from "./messenger-broker";
 import {
   codexMessengerArguments,
   detachedMessengerQuestionEnded,
-  messengerAnswerPrompt,
+  messengerSavedAnswerPrompt,
   messengerMcpArgument,
   messengerServerName,
   messengerTokenVariable,
   messengerToolName,
   nextConversationOrder,
   type MessengerMcpConfig,
-  type MessengerMessage,
+  type MessengerEntry,
 } from "../messenger";
 
 import {
@@ -3149,12 +3149,16 @@ export class ConversationApplicationService {
       id,
       request.answer,
     );
-    return this.sendRecordedMessengerAnswer(conversation, saved);
+    return this.sendRecordedMessengerAnswer(
+      conversation,
+      saved,
+      saved.questions ? saved.nativeId : undefined,
+    );
   }
 
   private async sendRecordedMessengerAnswer(
     conversation: ConversationState,
-    saved: MessengerMessage,
+    saved: MessengerEntry,
     expectedNativeId?: string,
   ) {
     if (
@@ -3163,6 +3167,8 @@ export class ConversationApplicationService {
       (expectedNativeId !== undefined && conversation.queuedMessages?.length)
     )
       return saved;
+    const text = messengerSavedAnswerPrompt(saved);
+    if (text === undefined) return saved;
     const id = saved.id;
     if (
       !(await this.messenger.ledger.delivery(
@@ -3178,7 +3184,7 @@ export class ConversationApplicationService {
         {
           op: "conversation.send",
           id: conversation.id,
-          text: messengerAnswerPrompt(id, saved.question!, saved.answer.value),
+          text,
           expectedTurn: null,
           requireIdle: true,
         },
@@ -5250,7 +5256,7 @@ export class ConversationApplicationService {
                 }
                 const retired = (conversation.messengerMessages ?? []).filter(
                   (message) =>
-                    message.question &&
+                    (message.question || message.questions) &&
                     message.nativeId === conversation.nativeId &&
                     message.detachedOwnerGeneration === cursor.generation &&
                     !message.detachedOwnerUnavailable,

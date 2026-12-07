@@ -14,9 +14,10 @@ import {
 } from "./detached-media";
 import {
   readMessengerInput,
-  readMessengerAnswer,
-  type MessengerAnswer,
+  readMessengerAnswerValue,
+  type MessengerAnswerValue,
   type MessengerQuestion,
+  type MessengerQuestionItem,
 } from "../messenger";
 import type { NativeAdapter } from "./adapter";
 import type { ProviderEvent } from "./types";
@@ -65,20 +66,21 @@ export interface DetachedQuestion extends DetachedInput {
   messageId: string;
   postedAt: string;
   text: string;
-  question: MessengerQuestion;
+  question?: MessengerQuestion;
+  questions?: MessengerQuestionItem[];
 }
 
 export interface DetachedQuestionJournal {
   sequence: number;
   question: DetachedQuestion;
   answer?: {
-    value: MessengerAnswer;
+    value: MessengerAnswerValue;
     submittedAt: string;
     delivery: "sending" | "delivered";
   };
 }
 
-type QuestionReply = { messageId: string; answer: MessengerAnswer };
+type QuestionReply = { messageId: string; answer: MessengerAnswerValue };
 type PendingQuestion = {
   receipt: DetachedQuestion;
   response: Promise<QuestionReply>;
@@ -426,7 +428,7 @@ export class DetachedMessenger {
       throw new Error(
         "The native Messenger call does not cover the current accepted input",
       );
-    if (input.question) {
+    if (input.question || input.questions) {
       return this.ask({
         ...this.input,
         conversationId: this.conversationId,
@@ -437,7 +439,8 @@ export class DetachedMessenger {
         messageId: randomUUID(),
         postedAt: new Date().toISOString(),
         text: input.text,
-        question: input.question,
+        ...(input.question && { question: input.question }),
+        ...(input.questions && { questions: input.questions }),
       });
     }
     if (!input.final) {
@@ -546,7 +549,8 @@ export class DetachedMessenger {
         current.receipt.callId !== receipt.callId ||
         current.receipt.inputId !== receipt.inputId ||
         current.receipt.text !== receipt.text ||
-        !isDeepStrictEqual(current.receipt.question, receipt.question)
+        !isDeepStrictEqual(current.receipt.question, receipt.question) ||
+        !isDeepStrictEqual(current.receipt.questions, receipt.questions)
       )
         throw new Error("This detached turn already has a Messenger question");
       return current.response;
@@ -586,7 +590,7 @@ export class DetachedMessenger {
       throw new Error(
         "The originating detached Messenger question is unavailable",
       );
-    const answer = readMessengerAnswer(pending.receipt.question, value);
+    const answer = readMessengerAnswerValue(pending.receipt, value);
     const journal = this.questionJournal;
     if (journal?.question.messageId !== messageId)
       throw new Error(
