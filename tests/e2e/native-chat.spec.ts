@@ -1072,9 +1072,7 @@ for (const phase of [
       await draft().fill(draftText);
       const expiredWhileRunning =
         loseConfirmation || phase === "during a tool timeout";
-      const answerText = interrupted
-        ? "Keep the invented answer [hold]"
-        : "Keep the invented answer";
+      const answerText = "Keep the invented answer";
       const answer = { kind: "text", text: answerText } as const;
       const sendSaved = () =>
         card().getByRole("button", { name: "Send saved answer" });
@@ -1105,6 +1103,7 @@ for (const phase of [
         expireDetachedQuestion: true,
         holdDetachedQuestionConfirmation: loseConfirmation,
         holdDetachedQuestionAfterDeadline: expiredWhileRunning,
+        holdMessengerAnswerContinuation: interrupted,
       });
       await expect
         .poll(() => events("detached-question-fixture-failed"))
