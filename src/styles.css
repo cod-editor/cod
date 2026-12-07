@@ -607,9 +607,17 @@ body {
 .async-question-tabs .ui-button[aria-selected="true"] {
   background: var(--element-selected);
 }
-.async-question-tabs button[data-complete="true"]::after {
-  content: " ✓";
+.async-question-tabs .ui-button {
+  gap: var(--space-1);
+}
+.async-question-tabs .ui-button .icon {
+  display: none;
+  width: 12px;
+  height: 12px;
   color: var(--text-accent);
+}
+.async-question-tabs .ui-button[data-complete="true"] .icon {
+  display: block;
 }
 .async-question-messenger .async-question-options {
   gap: 2px;

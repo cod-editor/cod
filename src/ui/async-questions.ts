@@ -8,7 +8,7 @@ import type {
   MessengerQuestion,
   MessengerQuestionItem,
 } from "../messenger";
-import { actionRow, uiButton } from "../ui-kit";
+import { actionRow, icon, uiButton } from "../ui-kit";
 import type { Invoke } from "./contracts";
 
 interface QuestionDraft {
@@ -443,6 +443,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
     for (const [index, { id, label }] of entries.entries()) {
       const tab = uiButton(label, "quiet");
       tab.classList.add("embedded", "compact-text");
+      if (id !== null) tab.append(icon("check"));
       tab.dataset.focusKey = `${key}:tab:${index}`;
       tab.id = `${panel.id}-tab-${index}`;
       tab.setAttribute("role", "tab");

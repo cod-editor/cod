@@ -65,6 +65,8 @@ test("Messenger question tabs retain choices and submit one complete answer", as
     const browser = panel().getByRole("checkbox", { name: "Browser tests" });
     await browser.check();
     await app.page.setViewportSize({ width: 640, height: 800 });
+    await expect(tab("Coverage").locator("svg")).toBeVisible();
+    await expect(tab("Note").locator("svg")).toBeHidden();
     await app.page.screenshot({
       path: info.outputPath("question-group-choices-narrow.png"),
     });
