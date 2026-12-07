@@ -8,6 +8,7 @@ env:
   COD013_VERSION: "0.1.13"
   COD013_REVISION: "84736fda80f1c0c29bc31e7b6a5913ea7042ddce"
   COD013_TREE: "76717b8af51bddea90cf0e75582c65d03fd90d1a"
+  COD013_NOTES_SHA256: "c635ed26a70b41cbc0431b009f721a2f1d0332dea765e4f799a139a01680521c"
 jobs:
   package:
     name: Produce one exact verified Cod 0.1.13 Apple Silicon DMG
