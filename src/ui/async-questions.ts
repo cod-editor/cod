@@ -101,11 +101,14 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
             ].join(", ");
       reply.append(caption, answer);
       field.append(reply);
-      if (delivery === "recorded" && state.requestEnded) {
-        status("Answer saved. The original request ended.");
-      } else if (delivery === "recorded") {
-        status("Answer saved. Delivery is pending.");
+      if (delivery === "recorded") {
+        status(
+          state.requestEnded
+            ? "Answer saved. The original request ended."
+            : "Answer saved. Delivery is pending.",
+        );
         const retry = uiButton("Send saved answer");
+        retry.dataset.focusKey = `${key}:send-saved`;
         retry.disabled = !state.canRetry || !!draft.sending;
         retry.onclick = (event) => {
           const current = (event.currentTarget as HTMLButtonElement).form;
@@ -283,7 +286,13 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
         (answer) =>
           invoke(
             "conversation.messenger-answer",
-            { id: conversationId, messageId: message.id, answer },
+            {
+              id: conversationId,
+              messageId: message.id,
+              answer,
+              ...(requestEnded &&
+                message.answer?.delivery === "recorded" && { sendSaved: true }),
+            },
             { reportError: false },
           ),
         { answer: message.answer, canRetry, unavailable, requestEnded },

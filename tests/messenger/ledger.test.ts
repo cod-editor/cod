@@ -173,7 +173,9 @@ test("messenger deduplicates native calls and restores the original question and
       ledger.answer("first", first.id, value),
       ledger.answer("first", first.id, value),
     ]);
-    assert.deepEqual(repeated, answered);
+    assert.deepEqual(repeated.saved, answered.saved);
+    assert.equal(answered.newlyRecorded, true);
+    assert.equal(repeated.newlyRecorded, false);
     await assert.rejects(
       ledger.answer("first", first.id, { ...value, text: "Different" }),
     );

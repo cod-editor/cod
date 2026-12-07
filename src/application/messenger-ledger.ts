@@ -415,15 +415,12 @@ export class MessengerLedger {
     );
   }
 
-  answer(
-    conversationId: string,
-    messageId: string,
-    value: unknown,
-  ): Promise<MessengerMessage> {
+  answer(conversationId: string, messageId: string, value: unknown) {
     return this.store.change(() => {
       const message = this.find(conversationId, messageId);
       if (!message.question) throw new Error("This message has no question");
       const answer = readMessengerAnswer(message.question, value);
+      const newlyRecorded = !message.answer;
       if (message.answer) {
         if (!isDeepStrictEqual(message.answer.value, answer))
           throw new Error("An answer was already saved");
@@ -434,7 +431,7 @@ export class MessengerLedger {
           delivery: "recorded",
         };
       }
-      return structuredClone(message);
+      return { saved: structuredClone(message), newlyRecorded };
     });
   }
 
