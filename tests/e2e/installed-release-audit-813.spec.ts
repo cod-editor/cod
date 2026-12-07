@@ -173,6 +173,7 @@ test("installed 0.1.13 can recover the same staged Linux workspace and send its 
       (await guestState()).workspaces.find(({ id }) => id === workspace)
         ?.chatDrafts?.[conversation.paneId]?.text;
     await expect(updateButton).toBeVisible();
+    await expect(composer).toBeFocused({ timeout: 20_000 });
     await composer.fill(prompt);
     await expect.poll(savedDraft).toBe(prompt);
     expect(await metrics()).toBe(0);
@@ -241,6 +242,7 @@ test("installed 0.1.13 can recover the same staged Linux workspace and send its 
         chatReady: true,
       });
     expect((await state()).activeWorkspaceId).toBe(workspace);
+    await expect(composer).toBeFocused({ timeout: 20_000 });
     await expect(composer).toHaveValue(prompt);
     expect(await savedDraft()).toBe(prompt);
     expect(await metrics()).toBe(0);

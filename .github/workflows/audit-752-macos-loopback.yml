@@ -1,26 +1,26 @@
 name: Disposable joined Cod 0.1.13 release smoke
 on:
   push:
-    branches: [audit/final-joined-0.1.13]
+    branches: [audit/final-joined-0.1.13-focus]
 permissions:
   contents: read
   actions: read
 env:
-  COD752_EXPECTED_REVISION: 7989a7590af576b0f6db703693e44e562d7cba98
-  COD813_DMG_SHA: 65c35ade9547a069d68befcfa86dff324fe81ef5b49862c9b608436ed5e9d000
+  COD752_EXPECTED_REVISION: 84736fda80f1c0c29bc31e7b6a5913ea7042ddce
+  COD813_DMG_SHA: pending
   COD813_PREVIOUS_HOST_REVISION: 950d9ab0bc88a4a525c77f14eed525bc0f315e14
 jobs:
   linux-hosts:
-    if: ${{ false }}
+    if: ${{ true }}
     strategy:
       matrix:
-        side: [prior, current]
+        side: [current]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.side == 'prior' && env.COD813_PREVIOUS_HOST_REVISION || env.COD752_EXPECTED_REVISION }}
+          ref: ${{ env.COD752_EXPECTED_REVISION }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -29,7 +29,7 @@ jobs:
       - name: Build exact installed Linux artifact
         shell: bash
         env:
-          EXPECTED_REVISION: ${{ matrix.side == 'prior' && env.COD813_PREVIOUS_HOST_REVISION || env.COD752_EXPECTED_REVISION }}
+          EXPECTED_REVISION: ${{ env.COD752_EXPECTED_REVISION }}
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_REVISION" && -z "$(git status --porcelain)" ]]
@@ -55,7 +55,7 @@ jobs:
           retention-days: 1
 
   installed:
-    if: ${{ true }}
+    if: ${{ false }}
     runs-on: macos-26
     timeout-minutes: 18
     steps:
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 47724609593
+          run-id: 0
           name: cod-0.1.13-final-mac-arm64
           path: ${{ runner.temp }}/cod813-candidate-mac
       - uses: actions/download-artifact@v7
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 47724644176
+          run-id: 0
           name: isolated-0.1.13-linux-host-current
           path: ${{ runner.temp }}/cod752-current
       - name: Verify the shared signed DMG and exercise actual installed recovery
