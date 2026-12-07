@@ -5978,7 +5978,7 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
     }
   });
 
-test("Installed Linux Claude preserves one paired Messenger answer and native Stop final", async () => {
+test("Installed Linux Claude preserves one paired Messenger answer and native Stop final", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(75_000);
   const desktop = new ChatApp();
@@ -6112,6 +6112,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     const question = () => pane().getByRole("form", { name: questionTitle });
     expect(model.requests).toBe(0);
     await open(key + ".pub");
+    await expect(composer()).toBeFocused();
     await composer().fill(prompt);
     await composer().press(`${modifier}+Enter`);
     await expect(question()).toBeVisible();
@@ -6200,22 +6201,18 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       });
     }, chat.id);
     await connectWorkspace(desktop, linux.socket, key + ".pub");
-    const focusGate = () => ({
-      app: desktop.app!,
-      release: async () => {
-        await desktop.app!.evaluate(() => {
-          (
-            globalThis as typeof globalThis & {
-              answerFocusGate: { release(): void };
-            }
-          ).answerFocusGate.release();
-        });
-      },
-    });
+    const releaseFocus = () =>
+      desktop.app!.evaluate(() => {
+        (
+          globalThis as typeof globalThis & {
+            answerFocusGate: { release(): void };
+          }
+        ).answerFocusGate.release();
+      });
     try {
       await expect
         .poll(() =>
-          focusGate().app.evaluate(
+          desktop.app!.evaluate(
             () =>
               (
                 globalThis as typeof globalThis & {
@@ -6231,7 +6228,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       const prefix = "Keep the";
       await desktop.page.keyboard.type(prefix);
       await expect(input).toHaveValue(prefix);
-      await focusGate().release();
+      await releaseFocus();
       await desktop.page.evaluate(async () => {
         await window.cod.invoke({ op: "state" });
         await new Promise<void>((resolve) =>
@@ -6242,10 +6239,13 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       await desktop.page.keyboard.type(answer.slice(prefix.length));
       await expect(input).toHaveValue(answer);
       await expect(composer()).toHaveValue(separateDraft);
+      await desktop.page.screenshot({
+        path: info.outputPath("paired-claude-answer-focus.png"),
+      });
       await writeFile(dropReply, "conversation.messenger-answer");
       await desktop.page.keyboard.press("Enter");
     } finally {
-      await focusGate().release();
+      await releaseFocus();
     }
     await expect
       .poll(() =>

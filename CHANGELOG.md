@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- Cod keeps focus in the answer field when a connected Linux chat finishes opening. ([#815](https://github.com/cod-editor/cod/issues/815))
+
 ## 0.1.13
 
 Cod restores chat and Linux workspace sessions more reliably, keeps more of the workspace usable when something goes offline, and opens the verified Mac installer in one step. ([Chat and Review](https://github.com/cod-editor/cod/pull/805), [Linux host readiness](https://github.com/cod-editor/cod/pull/804), [Workspace recovery](https://github.com/cod-editor/cod/pull/810), [Linux connection recovery](https://github.com/cod-editor/cod/pull/812))

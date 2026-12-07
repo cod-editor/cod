@@ -1406,7 +1406,10 @@ export function createCommands(
                 )
                 .then((ready) => {
                   const pane = activeWorkspace()?.activePaneId;
-                  if (ready && pane) void keys.focusPane(pane, intent);
+                  if (ready && pane)
+                    void keys.focusPane(pane, intent, {
+                      preservePaneFocus: true,
+                    });
                 });
             },
           );
