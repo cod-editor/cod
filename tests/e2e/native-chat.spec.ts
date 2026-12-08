@@ -7479,6 +7479,191 @@ async function backgroundFixture(
   await rename(destination + ".tmp", destination);
 }
 
+test("Managed Codex omits only agent callback narration across live delivery and replay", async ({}, info) => {
+  const opening = "The invented task is acknowledged.";
+  await shell.startManagedCodex({ messengerActivityFinal: opening });
+  const workspace = await shell.create("Invented agent callback");
+  const chat = await shell.newChat(workspace, "codex");
+  const view = () => transcript(chat);
+  const composer = () =>
+    shell
+      .pane(chat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true });
+  await shell.send(chat.id, "Check the invented release.");
+  await expect(view().getByText(opening, { exact: true })).toBeVisible();
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await composer().fill("An independent invented draft.");
+
+  const callbackBody = "Invented internal callback narration.";
+  const explicitNativePost = "A deliberate native update.";
+  const outsidePrompt = "An invented external user prompt.";
+  const outsideReply = "A reply for the external user.";
+  const historicalText = "An unclassified native historical reply.";
+  const nativeItem = (id: string, text: string, asynchronous = false) => ({
+    type: "agentMessage",
+    id,
+    text,
+    phase: "final_answer",
+    ...(asynchronous ? { delivery: "async" } : {}),
+  });
+  const callback = nativeItem(
+    "invented-callback-answer",
+    " \n" + callbackBody + " \n",
+  );
+  const explicit = nativeItem(
+    "invented-explicit-native-post",
+    explicitNativePost,
+    true,
+  );
+  const external = nativeItem("invented-external-answer", outsideReply);
+  const historical = nativeItem("invented-untagged-answer", historicalText);
+  const question = {
+    ...nativeItem("invented-callback-question", ""),
+    questions: [
+      { title: "Which invented status?", options: ["Open", "Closed"] },
+    ],
+  };
+  const publish = async (
+    turnId: string,
+    items: { method: string; params: Record<string, unknown> }[],
+  ) => {
+    await backgroundFixture(
+      chat,
+      turnId,
+      [
+        {
+          method: "turn/started",
+          params: { turn: { id: turnId, status: "inProgress" } },
+        },
+        ...items,
+        {
+          method: "turn/completed",
+          params: { turn: { id: turnId, status: "completed" } },
+        },
+      ].map(({ method, params }) => ({
+        method,
+        params: { threadId: chat.nativeId, turnId, ...params },
+      })),
+    );
+    await expect
+      .poll(async () =>
+        (await shell.records()).some(
+          (event) =>
+            event.event === "background-fixture-delivered" &&
+            (event as { id?: string }).id === turnId,
+        ),
+      )
+      .toBe(true);
+    await expect.poll(() => status(chat.id)).toBe("ready");
+  };
+  const received = (item: object) => ({
+    method: "item/completed",
+    params: { item },
+  });
+  const agentInput = {
+    method: "rawResponseItem/completed",
+    params: {
+      item: {
+        type: "agent_message",
+        author: "/root/invented-worker",
+        recipient: "/root",
+        content: [{ type: "text", text: "Invented agent finished." }],
+      },
+    },
+  };
+  const user = {
+    type: "userMessage",
+    id: "invented-external-user",
+    clientId: null,
+    content: [{ type: "text", text: outsidePrompt }],
+  };
+  const userStarted = { method: "item/started", params: { item: user } };
+  await publish("invented-callback-turn", [
+    agentInput,
+    {
+      method: "item/agentMessage/delta",
+      params: { itemId: callback.id, delta: callback.text },
+    },
+    received(callback),
+    received(explicit),
+    received(question),
+  ]);
+  const inspected = await inspectQueuedChat(chat.id);
+  const raw = inspected.messages.find(({ id }) =>
+    id.endsWith("/" + callback.id),
+  );
+  expect(raw?.text).toBe(callback.text);
+  const callbackTurnId = raw?.turnId;
+  expect(
+    inspected.turns?.find(({ id }) => id === callbackTurnId),
+  ).toMatchObject({
+    agentCallback: true,
+  });
+  await expect(
+    view().getByText(explicitNativePost, { exact: true }),
+  ).toBeVisible();
+  await expect(
+    view().getByText("Which invented status?", { exact: true }),
+  ).toBeVisible();
+  await publish("invented-external-turn", [
+    agentInput,
+    userStarted,
+    received(external),
+  ]);
+  await expect(view().getByText(outsidePrompt, { exact: true })).toBeVisible();
+  await expect(view().getByText(outsideReply, { exact: true })).toBeVisible();
+  await publish("invented-untagged-turn", [received(historical)]);
+  await expect(view().getByText(historicalText, { exact: true })).toBeVisible();
+  for (const width of [1280, 640]) {
+    await shell.page.setViewportSize({ width, height: 800 });
+    await shell.page.screenshot({
+      path: info.outputPath(`internal-callback-${width}.png`),
+    });
+  }
+  await expect(view()).not.toContainText(callbackBody);
+  await expect(composer()).toHaveValue("An independent invented draft.");
+
+  // The timeline reconstructs canonical item IDs from the native snapshot.
+  // Keep the synthetic provider's raw history consistent with the events above.
+  const pathToHistory = path.join(
+    shell.recording + ".sessions",
+    chat.nativeId + ".json",
+  );
+  await shell.stop();
+  const saved = readWorkspaceState(shell.data).conversations.find(
+    ({ id }) => id === chat.id,
+  );
+  expect(saved?.turns?.find(({ id }) => id === callbackTurnId)).toMatchObject({
+    agentCallback: true,
+  });
+  const nativeHistory = JSON.parse(await readFile(pathToHistory, "utf8"));
+  nativeHistory.push(
+    {
+      id: "invented-callback-turn",
+      status: "completed",
+      items: [callback, explicit, question],
+    },
+    {
+      id: "invented-external-turn",
+      status: "completed",
+      items: [user, external],
+    },
+    { id: "invented-untagged-turn", status: "completed", items: [historical] },
+  );
+  await writeFile(pathToHistory, JSON.stringify(nativeHistory));
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await expect(view().getByText(opening, { exact: true })).toBeVisible();
+  await expect(
+    view().getByText(explicitNativePost, { exact: true }),
+  ).toBeVisible();
+  await expect(view().getByText(outsideReply, { exact: true })).toBeVisible();
+  await expect(view().getByText(historicalText, { exact: true })).toBeVisible();
+  await expect(view()).not.toContainText(callbackBody);
+  await expect(composer()).toHaveValue("An independent invented draft.");
+  expect(await shell.prompts()).toHaveLength(1);
+});
+
 test("Blank Codex finals do not occupy transcript rows on replay, restart or live delivery", async ({}, info) => {
   await shell.startManagedCodex();
   const nativeId = "codex-fixture-blank-finals";

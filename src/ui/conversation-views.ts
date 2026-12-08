@@ -1537,6 +1537,11 @@ export function createConversationViews({
   }
   function visibleMessagesFor(conversation: ConversationState) {
     const explicit = messengerOutputTurns(conversation);
+    const callbacks = new Set(
+      (conversation.turns ?? [])
+        .filter(({ agentCallback }) => agentCallback)
+        .map(({ id }) => id),
+    );
     const nativeMessages = conversation.messages.filter((message) => {
       if (message.role !== "assistant") return true;
       if (
@@ -1545,10 +1550,12 @@ export function createConversationViews({
         !message.questions?.length
       )
         return false;
+      const turnId = message.turnId ?? "";
       return (
         message.interactive ||
         message.questions?.length ||
-        !explicit.has(message.turnId ?? "")
+        (!explicit.has(turnId) &&
+          (!callbacks.has(turnId) || message.delivery === "async"))
       );
     });
     const pendingPosts = (conversation.queuedMessages ?? []).filter(

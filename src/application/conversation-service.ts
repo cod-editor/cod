@@ -4237,6 +4237,15 @@ export class ConversationApplicationService {
         conversation.error = undefined;
         break;
       }
+      case "agent-callback": {
+        const turn = conversation.turns?.at(-1);
+        if (!this.externalTurns.has(id) || !turn || turn.finishedAt) return;
+        if (event.agentOnly) turn.agentCallback = true;
+        else delete turn.agentCallback;
+        this.store.notify(true);
+        this.store.scheduleConversationCheckpoint(id);
+        return;
+      }
       case "state": {
         const clock = this.turnClocks.get(id);
         const turn = conversation.turns?.find((turn) => turn.id === clock?.id);
@@ -4377,6 +4386,7 @@ export class ConversationApplicationService {
           conversation.messages.push(message);
         }
         if (event.phase) message.phase = event.phase;
+        if (event.delivery) message.delivery = event.delivery;
         if (event.interactive) message.interactive = true;
         if (event.questions?.length) message.questions = event.questions;
         if (!message.text && (event.text || event.questions?.length)) {

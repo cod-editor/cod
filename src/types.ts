@@ -163,6 +163,7 @@ export interface ConversationTurn {
   id: string;
   acceptedInputId?: string;
   messengerOutput?: true;
+  agentCallback?: true;
   messengerCompletion?: {
     inputId: string;
     state: "covered" | "reminded" | "missing" | "unconfirmed";
@@ -177,6 +178,7 @@ export interface ConversationTurn {
 export interface ConversationMessage {
   turnId?: string;
   phase?: "commentary" | "partial" | "final";
+  delivery?: "async";
   interactive?: boolean;
   questions?: import("./codex-questions").CodexQuestion[];
   images?: import("./providers/types").ImageAttachment[];

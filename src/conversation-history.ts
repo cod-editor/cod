@@ -103,6 +103,7 @@ export function stageCodexSnapshot(
             ? recordedMessageTime(item.startedAtMs)
             : undefined;
         staged.messages.push({
+          ...(item.delivery === "async" && { delivery: "async" as const }),
           ...(questions.length ? { questions } : {}),
           ...(postedAt ? { postedAt } : {}),
           id,

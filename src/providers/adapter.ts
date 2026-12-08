@@ -70,6 +70,7 @@ interface ActiveTurn {
   outputReceived?: boolean;
   id?: string;
   external?: boolean;
+  externalInput?: "agent" | "user";
   clientUserMessageId?: string;
   identifyInput?: (nativeTurnId: string, nativeItemId: string) => void;
   cancelRequested?: boolean;
@@ -1190,6 +1191,20 @@ export class NativeAdapter implements ProviderAdapter {
     this.state("working");
   }
 
+  private noteCodexExternalInput(source: "agent" | "user"): void {
+    const active = this.active;
+    if (
+      !active?.external ||
+      this.messengerToolStatus !== "ready" ||
+      active.externalInput === "user" ||
+      active.externalInput === source
+    )
+      return;
+    if (source === "agent" || active.externalInput === "agent")
+      this.emit({ type: "agent-callback", agentOnly: source === "agent" });
+    active.externalInput = source;
+  }
+
   private kimiTurnTimer() {
     return setTimeout(
       () => {
@@ -1304,6 +1319,19 @@ export class NativeAdapter implements ProviderAdapter {
       return;
     }
     if (this.provider === "codex") {
+      if (message.method === "rawResponseItem/completed") {
+        const item = object(p.item);
+        // Retained agent mail is a separate native item, not user-role text.
+        if (
+          item.type === "agent_message" &&
+          string(item.author) &&
+          string(item.recipient)
+        )
+          this.noteCodexExternalInput("agent");
+        else if (item.type === "message" && item.role === "user")
+          this.noteCodexExternalInput("user");
+        return;
+      }
       if (
         message.method === "item/agentMessage/delta" &&
         typeof p.delta === "string"
@@ -1321,6 +1349,7 @@ export class NativeAdapter implements ProviderAdapter {
       ) {
         const item = object(p.item);
         if (this.active) this.identifyCodexInput(this.active, item);
+        if (item.type === "userMessage") this.noteCodexExternalInput("user");
         if (
           item.type === "userMessage" &&
           typeof item.id === "string" &&
@@ -1363,6 +1392,7 @@ export class NativeAdapter implements ProviderAdapter {
                   : item.phase === "final_answer"
                     ? "final"
                     : undefined,
+            ...(item.delivery === "async" && { delivery: "async" }),
             interactive:
               Array.isArray(item.questions) && item.questions.length > 0,
             ...(message.method === "item/completed"

@@ -54,6 +54,7 @@ export type ProviderEvent = {
   | { type: "state"; state: ProviderState }
   | { type: "background"; activity: BackgroundActivity; removeId?: string }
   | { type: "turn-started"; nativeTurnId: string; managedInputId?: string }
+  | { type: "agent-callback"; agentOnly: boolean }
   | { type: "follow-up-accepted"; itemId: string; nativeTurnId: string }
   | {
       type: "detached-initial-input";
@@ -86,6 +87,7 @@ export type ProviderEvent = {
       type: "message-meta";
       itemId: string;
       phase?: "commentary" | "partial" | "final";
+      delivery?: "async";
       interactive?: boolean;
       questions?: import("../codex-questions").CodexQuestion[];
       text?: string;
