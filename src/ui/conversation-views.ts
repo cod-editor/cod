@@ -1,3 +1,4 @@
+import { codexDraftAuthorityChanged } from "../providers/option-error";
 import {
   questionAnswers,
   questionHistory,
@@ -391,6 +392,7 @@ export function createConversationViews({
     location: string;
     selection: string;
     options: ProviderOptions;
+    preview?: { invalidated?: boolean; closeMenu?: () => void };
   }
   const cachedDraftOptions = new Map<
     string,
@@ -426,6 +428,27 @@ export function createConversationViews({
     const choices = cachedDraftOptions.get(paneId) ?? new Map();
     choices.set(expectedProvider, loaded);
     cachedDraftOptions.set(paneId, choices);
+  }
+  function draftChoiceFailure(
+    state: DraftModelState,
+    selection: string,
+    cause: unknown,
+  ) {
+    const authorityChanged =
+      state.target.expectedProvider === "codex" &&
+      cause instanceof Error &&
+      cause.message.endsWith(codexDraftAuthorityChanged);
+    const preview = state.loaded?.preview;
+    if (authorityChanged && preview) {
+      preview.invalidated = true;
+      preview.closeMenu?.();
+      state.loaded = undefined;
+    }
+    if (state.loaded?.selection === selection && !authorityChanged) return;
+    state.failedProbe = selection;
+    state.error = authorityChanged
+      ? codexDraftAuthorityChanged
+      : `Could not load ${providerLabel(state.target.expectedProvider)} choices. Reopen the menu to retry.`;
   }
   function draftProviderSelection(
     draft: ComposerDraft | undefined,
@@ -499,7 +522,12 @@ export function createConversationViews({
         loaded:
           loaded?.location === location
             ? loaded
-            : seedOptions && { location, selection, options: seedOptions },
+            : seedOptions && {
+                location,
+                selection,
+                options: seedOptions,
+                preview: {},
+              },
       };
       draftModels.set(pane.id, current);
     }
@@ -520,14 +548,13 @@ export function createConversationViews({
           if (state.attempted === selection && !state.saving)
             rememberDraftOptions(state, selection, result);
         })
-        .catch(() => {
+        .catch((cause: unknown) => {
           if (
             draftModels.get(pane.id) === state &&
-            state.loaded?.selection !== selection
-          ) {
-            state.failedProbe = selection;
-            state.error = `Could not load ${providerLabel(provider)} choices. Reopen the menu to retry.`;
-          }
+            state.attempted === selection &&
+            !state.saving
+          )
+            draftChoiceFailure(state, selection, cause);
         })
         .finally(() => {
           if (draftModels.get(pane.id) === state) invalidate();
@@ -616,10 +643,9 @@ export function createConversationViews({
         const selection = draftSelectionKey(
           draftProviderSelection(currentDraft, provider),
         );
-        const retainedOptions =
-          state.loaded?.selection === selection
-            ? state.loaded.options
-            : undefined;
+        const retained =
+          state.loaded?.selection === selection ? state.loaded : undefined;
+        const preview = retained?.preview;
         trigger.focus({ preventScroll: true });
         trigger.setAttribute("aria-busy", "true");
         const loading = { trigger, canceled: false };
@@ -632,7 +658,7 @@ export function createConversationViews({
         let opened = false;
         try {
           const loaded =
-            retainedOptions ??
+            retained?.options ??
             (codex && (await refreshCodex(pane.id, codex)) === false
               ? undefined
               : await readDraftOptions(state));
@@ -644,13 +670,19 @@ export function createConversationViews({
             document.activeElement !== trigger
           )
             return;
-          rememberDraftOptions(state, selection, loaded);
+          if (!preview) rememberDraftOptions(state, selection, loaded);
           const currentValue = loaded.pending?.[option];
           const available =
             option === "model" ? loaded.models : loaded.reasoning;
           const apply = (value?: string) => {
             trigger.focus({ preventScroll: true });
-            if (value === currentValue || state.saving || !active()) return;
+            if (
+              preview?.invalidated ||
+              value === currentValue ||
+              state.saving ||
+              !active()
+            )
+              return;
             state.error = undefined;
             state.saving = invoke<ProviderOptions>(
               "conversation.draft-option",
@@ -680,7 +712,7 @@ export function createConversationViews({
           }
           invalidate();
           if (!active()) return;
-          menu(trigger, [
+          const dismiss = menu(trigger, [
             {
               label: "Use provider default",
               selected: currentValue === undefined,
@@ -692,12 +724,11 @@ export function createConversationViews({
               run: () => apply(entry.value),
             })),
           ]);
+          if (preview) preview.closeMenu = dismiss;
           opened = true;
-        } catch {
-          if (active() && !loading.canceled) {
-            state.failedProbe = selection;
-            state.error = `Could not load ${providerLabel(provider)} choices. Reopen the menu to retry.`;
-          }
+        } catch (cause) {
+          if (active() && !loading.canceled)
+            draftChoiceFailure(state, selection, cause);
         } finally {
           state.loading = undefined;
           trigger.setAttribute("aria-busy", "false");

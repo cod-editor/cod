@@ -564,6 +564,14 @@ function receive(message, external = false) {
       ? options.boundModelDelayMs
       : options.draftModelDelayMs;
     const respond = () => {
+      if (!nativeId && options.draftModelError) {
+        write({
+          id: message.id,
+          error: { code: -32000, message: "Invented model catalog failure" },
+        });
+        record("draft-model-list-failed");
+        return;
+      }
       reply(message, result);
       if (!nativeId && (delay || options.holdDraftModelReply))
         record("draft-model-list-replied");

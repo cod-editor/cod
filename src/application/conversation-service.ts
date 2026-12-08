@@ -24,7 +24,10 @@ import {
   codexDraftLaunchGeneration,
 } from "../providers/codex-draft-authority";
 import { StaleCodexMessengerStopError } from "../providers/codex-messenger-readiness";
-import { ProviderOptionError } from "../providers/option-error";
+import {
+  codexDraftAuthorityChanged,
+  ProviderOptionError,
+} from "../providers/option-error";
 import { ClaudeAdapter } from "../providers/claude-adapter";
 import {
   verifyLinkedCodexRollout,
@@ -528,7 +531,7 @@ export class ConversationApplicationService {
     paneId: string;
     workspaceId: string;
     seed?: ProviderOptions;
-    refresh: Promise<ProviderOptions | undefined>;
+    refresh: Promise<ProviderOptions>;
   };
   private readonly claudeRevisions = new WeakMap<ProviderAdapter, number>();
   private readonly messenger: MessengerBroker;
@@ -1029,25 +1032,37 @@ export class ConversationApplicationService {
           return;
         retained = true;
         const probe = ++this.codexDraftProbe;
-        const refresh = adapter
-          .getDraftOptions({}, undefined, Promise.resolve(nativeConfig))
-          .then(async (options) => {
-            if (
-              codexDraftConfigGeneration(
-                await adapter.getCodexDraftConfig(),
-              ) !== config ||
-              (await codexDraftLaunchGeneration(cwd, resolved)) !== launch
-            )
-              return;
-            if (this.codexDraftProbe === probe)
-              this.recentCodexDraft = { cwd, launch, config, options };
-            return options;
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            this.replays.delete(adapter);
-            return dispose();
-          });
+        const refresh = (async () => {
+          let options: ProviderOptions;
+          try {
+            options = await adapter.getDraftOptions(
+              {},
+              undefined,
+              Promise.resolve(nativeConfig),
+            );
+          } finally {
+            const [currentConfig, currentLaunch] = await Promise.all([
+              adapter
+                .getCodexDraftConfig()
+                .then(codexDraftConfigGeneration)
+                .catch(() => undefined),
+              codexDraftLaunchGeneration(cwd, resolved),
+            ]);
+            if (currentConfig !== config || currentLaunch !== launch)
+              throw new ProviderOptionError(
+                "not-ready",
+                codexDraftAuthorityChanged,
+              );
+          }
+          if (this.codexDraftProbe === probe)
+            this.recentCodexDraft = { cwd, launch, config, options };
+          return options;
+        })().finally(() => {
+          this.replays.delete(adapter);
+          return dispose();
+        });
+        // The layout is published before the renderer asks for this outcome.
+        void refresh.catch(() => undefined);
         this.warmCodexDraft = {
           workspaceId: workspace.id,
           paneId,
@@ -1143,7 +1158,7 @@ export class ConversationApplicationService {
       this.warmCodexDraft = undefined;
       const options = await warm.refresh;
       latest();
-      if (options) return options;
+      return options;
     }
     const resolved = await resolveProviderExecutable(original.provider);
     const adapter = createProviderAdapter(original.provider, {
@@ -1174,7 +1189,7 @@ export class ConversationApplicationService {
           if (currentConfig !== config || currentLaunch !== launch)
             throw new ProviderOptionError(
               "not-ready",
-              "Codex configuration changed. Open model choices again.",
+              codexDraftAuthorityChanged,
             );
           latest();
           if (this.codexDraftProbe === probe)

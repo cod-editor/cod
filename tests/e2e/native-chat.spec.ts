@@ -7986,6 +7986,7 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
     options: true,
     reasoningOptions: true,
     multipleModels: true,
+    alternateReasoning: true,
     draftFileAuth: true,
   };
   const held = { ...defaults, holdDraftModelReply: true };
@@ -8165,7 +8166,70 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
   await expect.poll(nativeHolds).toHaveLength(4);
   await expect.poll(() => firstPaint(fifth.id)).toEqual([true, null]);
   await expect(fifth.model).toHaveCount(0);
-  // The pending list belongs to the old file generation even though this pane is still active.
+  await writeFile(gate, "");
+  await expect(fifth.model).toHaveText("Alternate fixture");
+  await fifth.input.fill("Keep this other-root draft");
+  await expect
+    .poll(() =>
+      readWorkspaceChatDraftBody(shell.data, otherWorkspace, fifth.id),
+    )
+    .toContain("Keep this other-root draft");
+
+  await unlink(gate);
+  await shell.configureManagedCodex({
+    ...changedConfig,
+    draftModelError: true,
+  });
+  const transient = await open(otherWorkspace);
+  await expect.poll(nativeHolds).toHaveLength(5);
+  await expect
+    .poll(() => firstPaint(transient.id))
+    .toEqual([true, "fixture-alternate"]);
+  await expect(transient.model).toHaveText("Alternate fixture");
+  const transientPid = (await nativeHolds()).at(-1)?.pid;
+  await writeFile(gate, "");
+  await expect
+    .poll(async () =>
+      (await shell.records()).some(
+        ({ pid, event }) =>
+          pid === transientPid && event === "draft-model-list-failed",
+      ),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      (await shell.records()).filter(
+        ({ pid, message }) =>
+          pid === transientPid && message?.method === "config/read",
+      ),
+    )
+    .toHaveLength(2);
+  await transient.model.press("Enter");
+  await expect(
+    menu.getByRole("button", { name: "Fixture model", exact: true }),
+  ).toBeVisible();
+  await shell.page.keyboard.press("Escape");
+  await transient.input.fill("Keep this draft after a transient list failure");
+  await expect
+    .poll(() =>
+      readWorkspaceChatDraftBody(shell.data, otherWorkspace, transient.id),
+    )
+    .toContain("Keep this draft after a transient list failure");
+  await unlink(gate);
+  await shell.configureManagedCodex(changedConfig);
+  const sixth = await open(otherWorkspace);
+  await expect.poll(nativeHolds).toHaveLength(6);
+  await expect
+    .poll(() => firstPaint(sixth.id))
+    .toEqual([true, "fixture-alternate"]);
+  await expect(sixth.model).toHaveText("Alternate fixture");
+  await sixth.input.fill("Keep the draft during account change");
+  await sixth.model.press("Enter");
+  const obsolete = menu.getByRole("button", {
+    name: "Fixture model",
+    exact: true,
+  });
+  await expect(obsolete).toBeVisible();
   await writeFile(
     path.join(shell.environment.CODEX_HOME, "auth.json"),
     '{"auth_mode":"apikey","OPENAI_API_KEY":"invented-replaced-key"}',
@@ -8173,20 +8237,31 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
   await shell.configureManagedCodex({
     ...changedConfig,
     holdDraftModelReply: false,
-    modelDisplayName: "Replacement account model",
+    draftModelError: true,
   });
   await writeFile(gate, "");
-  await expect(fifth.model).toHaveText("Model");
-  await expect(fifth.effort).toHaveText("Effort");
-  await fifth.model.press("Enter");
-  await expect(
-    menu.getByRole("button", {
-      name: "Replacement account model",
-      exact: true,
-    }),
-  ).toBeVisible();
-  await shell.page.keyboard.press("Escape");
-  await expect(fifth.model).toBeFocused();
+  await expect(menu).toBeHidden();
+  await expect(sixth.model).toHaveText("Model");
+  await expect(sixth.effort).toHaveText("Effort");
+  await expect(shell.pane(sixth.id).getByRole("status")).toHaveText(
+    /Codex configuration changed/,
+  );
+  await expect(sixth.input).toHaveValue("Keep the draft during account change");
+  await expect(sixth.model).toBeFocused();
+  const invalidated = (await shell.cli<AppState>("state")).workspaces.find(
+    ({ id }) => id === otherWorkspace,
+  );
+  expect(invalidated?.chatDrafts?.[sixth.id]?.initialSelection).toBeUndefined();
+  await shell.page.screenshot({
+    path: info.outputPath("warm-after-auth-invalidation.png"),
+  });
+  await sixth.model.press("Enter");
+  await expect(shell.pane(sixth.id).getByRole("status")).toHaveText(
+    /Could not load Codex choices/,
+  );
+  await expect(menu).toBeHidden();
+  await expect(sixth.model).toHaveText("Model");
+  await expect(sixth.input).toHaveValue("Keep the draft during account change");
   expect(await shell.prompts()).toHaveLength(1);
 });
 
@@ -8352,6 +8427,18 @@ test("Composer choice menus keep the Cod appearance beside a live browser", asyn
       );
       await expect.poll(browserVisible).toBe(true);
       await capture(file + "-with-browser");
+      if (file === "draft-model") {
+        await shell.page.evaluate(() =>
+          window.cod.shellMenu({ x: 0, y: 0 }, [], {
+            fontFamily: "sans-serif",
+            fontSize: "13px",
+          }),
+        );
+        await expect.poll(overlay).toBeNull();
+        await expect(button).toBeFocused();
+        await button.press("Enter");
+        await expect.poll(overlay).not.toBeNull();
+      }
       const first = menu.focused;
       await nativeKey("Down");
       await expect.poll(async () => (await overlay())?.focused).not.toBe(first);
