@@ -10287,6 +10287,9 @@ for (const mode of [
         )
         .toContain(draft);
       await pane().getByRole("button", { name: "Stop", exact: true }).click();
+      await expect
+        .poll(current)
+        .toMatchObject({ status: "ready", queueStopped: true });
       await expect(resume()).toHaveCount(0);
       await expect(pending()).toHaveCount(0);
       await shell.stop();
