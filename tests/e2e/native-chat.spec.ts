@@ -5906,6 +5906,7 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
 });
 
 test("Chat Codex scroll reveals cached history before fetching earlier native pages, with retry and isolated focus", async ({}, info) => {
+  await shell.page.clock.setFixedTime(new Date(2026, 11, 8, 12));
   const workspace = await shell.create("Earlier native history");
   const other = await shell.newChat(workspace, "codex");
   const nativeId = "codex-fixture-older-items";
@@ -5916,8 +5917,6 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
     new Intl.DateTimeFormat(undefined, {
       weekday: "long",
       day: "numeric",
-      month: "long",
-      year: "numeric",
     }).format(dayAt(day));
   const assistant = (id: string, text: string, day: number) => ({
     id,
@@ -10890,6 +10889,8 @@ test("Desktop clock format takes precedence for new and restored chat timestamps
     await cdp.send("Emulation.setTimezoneOverride", {
       timezoneId: "America/Los_Angeles",
     });
+    // Keep the real recorded messages historical through both display locales.
+    await shell.page.clock.setFixedTime(new Date("2040-06-15T12:00:00Z"));
     await shell.page.reload({ waitUntil: "domcontentloaded" });
     await expect(shell.page.locator('body[data-ready="true"]')).toBeVisible();
     expect(

@@ -2027,7 +2027,8 @@ export function createConversationViews({
     }
     let previousDay: string | undefined;
     let previousMinute: number | undefined;
-    let dayFormat: Intl.DateTimeFormat | undefined;
+    const today = new Date();
+    const dayFormats = new Map<string, Intl.DateTimeFormat>();
     let clockFormat: Intl.DateTimeFormat | undefined;
     const messageTime = (postedAt: string | undefined, key: string) => {
       const date = postedAt ? new Date(postedAt) : undefined;
@@ -2037,12 +2038,19 @@ export function createConversationViews({
       }
       const day = date.toDateString();
       if (day !== previousDay) {
-        dayFormat ??= new Intl.DateTimeFormat(undefined, {
-          weekday: "long",
-          day: "numeric",
-          month: "long",
-          year: "numeric",
-        });
+        const otherYear = date.getFullYear() !== today.getFullYear();
+        const otherMonth = otherYear || date.getMonth() !== today.getMonth();
+        const precision = otherYear ? "year" : otherMonth ? "month" : "day";
+        let dayFormat = dayFormats.get(precision);
+        if (!dayFormat) {
+          dayFormat = new Intl.DateTimeFormat(undefined, {
+            weekday: "long",
+            day: "numeric",
+            month: otherMonth ? "long" : undefined,
+            year: otherYear ? "numeric" : undefined,
+          });
+          dayFormats.set(precision, dayFormat);
+        }
         const divider = document.createElement("div");
         divider.className = "chat-day-divider";
         divider.dataset.focusKey = `chat-day:${key}`;
