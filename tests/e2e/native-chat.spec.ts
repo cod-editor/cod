@@ -8152,6 +8152,10 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
   await expect(fourth.model).toHaveText("Alternate fixture");
   await expect(fourth.effort).toHaveText("Extra high");
 
+  await shell.configureManagedCodex({
+    ...changedConfig,
+    holdDraftModelReply: false,
+  });
   const otherWorkspace = await shell.create("Invented other root");
   await shell.cli(
     "workspace",
@@ -8161,9 +8165,26 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
     "--path",
     shell.folders[1],
   );
+  const otherRootHolds = async () => {
+    const records = await shell.records();
+    const ownerPids = new Set(
+      records
+        .filter(
+          ({ message }) =>
+            message?.method === "config/read" &&
+            message.params?.cwd === shell.folders[1],
+        )
+        .map(({ pid }) => pid),
+    );
+    return records.filter(
+      ({ pid, event }) =>
+        ownerPids.has(pid) && event === "draft-model-list-held",
+    );
+  };
   await unlink(gate);
+  await shell.configureManagedCodex(changedConfig);
   const fifth = await open(otherWorkspace);
-  await expect.poll(nativeHolds).toHaveLength(4);
+  await expect.poll(otherRootHolds).toHaveLength(1);
   await expect.poll(() => firstPaint(fifth.id)).toEqual([true, null]);
   await expect(fifth.model).toHaveCount(0);
   await writeFile(gate, "");
@@ -8181,12 +8202,12 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
     draftModelError: true,
   });
   const transient = await open(otherWorkspace);
-  await expect.poll(nativeHolds).toHaveLength(5);
+  await expect.poll(otherRootHolds).toHaveLength(2);
   await expect
     .poll(() => firstPaint(transient.id))
     .toEqual([true, "fixture-alternate"]);
   await expect(transient.model).toHaveText("Alternate fixture");
-  const transientPid = (await nativeHolds()).at(-1)?.pid;
+  const transientPid = (await otherRootHolds()).at(-1)?.pid;
   await writeFile(gate, "");
   await expect
     .poll(async () =>
@@ -8218,7 +8239,7 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
   await unlink(gate);
   await shell.configureManagedCodex(changedConfig);
   const sixth = await open(otherWorkspace);
-  await expect.poll(nativeHolds).toHaveLength(6);
+  await expect.poll(otherRootHolds).toHaveLength(3);
   await expect
     .poll(() => firstPaint(sixth.id))
     .toEqual([true, "fixture-alternate"]);
@@ -8230,6 +8251,14 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
     exact: true,
   });
   await expect(obsolete).toBeVisible();
+  await obsolete.click();
+  await expect(sixth.model).toHaveAttribute("aria-busy", "true");
+  const beforeRotation = (await shell.cli<AppState>("state")).workspaces.find(
+    ({ id }) => id === otherWorkspace,
+  );
+  expect(
+    beforeRotation?.chatDrafts?.[sixth.id]?.initialSelection,
+  ).toBeUndefined();
   await writeFile(
     path.join(shell.environment.CODEX_HOME, "auth.json"),
     '{"auth_mode":"apikey","OPENAI_API_KEY":"invented-replaced-key"}',

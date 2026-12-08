@@ -519,15 +519,15 @@ export class NativeAdapter implements ProviderAdapter {
         ),
     );
   }
-  private async prepareDraftOptions() {
+  private async prepareDraftOptions(timeout?: number) {
     if (this.provider !== "codex" || this.id || this.binding)
       throw new Error("Draft model discovery requires an unbound Codex client");
     await this.initialize();
     return (method: string, params: unknown) =>
-      this.rpc!.request(method, params, undefined, "read-only");
+      this.rpc!.request(method, params, timeout, "read-only");
   }
-  async getCodexDraftConfig() {
-    const request = await this.prepareDraftOptions();
+  async getCodexDraftConfig(timeout?: number) {
+    const request = await this.prepareDraftOptions(timeout);
     return readCodexDraftConfig(request, this.cwd);
   }
   async getDraftOptions(

@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { resolveProviderExecutable } from "../provider-executables";
+import {
+  codexDraftAuthorityChanged,
+  ProviderOptionError,
+} from "./option-error";
 
 type CodexLaunch = Awaited<ReturnType<typeof resolveProviderExecutable>>;
 
@@ -61,4 +65,20 @@ export function codexDraftConfigGeneration(config: Record<string, unknown>) {
   )
     return;
   return createHash("sha256").update(JSON.stringify(config)).digest("hex");
+}
+
+export async function assertCodexDraftAuthority(
+  cwd: string,
+  launchOptions: CodexLaunch,
+  expected: { launch: string; config: string },
+  readConfig: () => Promise<Record<string, unknown>>,
+) {
+  const [config, launch] = await Promise.all([
+    readConfig()
+      .then(codexDraftConfigGeneration)
+      .catch(() => undefined),
+    codexDraftLaunchGeneration(cwd, launchOptions),
+  ]);
+  if (config !== expected.config || launch !== expected.launch)
+    throw new ProviderOptionError("not-ready", codexDraftAuthorityChanged);
 }

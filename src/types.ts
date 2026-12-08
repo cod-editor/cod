@@ -439,6 +439,7 @@ export interface AppState {
   localDraftOptionsSeed?: {
     workspaceId: string;
     paneId: string;
+    authorityId: string;
     options: import("./providers/types").ProviderOptions;
   };
   /** Renderer-only navigation intent. Never written to application data. */

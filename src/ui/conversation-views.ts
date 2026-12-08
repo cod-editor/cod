@@ -392,7 +392,11 @@ export function createConversationViews({
     location: string;
     selection: string;
     options: ProviderOptions;
-    preview?: { invalidated?: boolean; closeMenu?: () => void };
+    preview?: {
+      authorityId: string;
+      invalidated?: boolean;
+      closeMenu?: () => void;
+    };
   }
   const cachedDraftOptions = new Map<
     string,
@@ -429,6 +433,9 @@ export function createConversationViews({
     choices.set(expectedProvider, loaded);
     cachedDraftOptions.set(paneId, choices);
   }
+  const isDraftAuthorityChange = (cause: unknown) =>
+    cause instanceof Error &&
+    cause.message.endsWith(codexDraftAuthorityChanged);
   function draftChoiceFailure(
     state: DraftModelState,
     selection: string,
@@ -436,8 +443,7 @@ export function createConversationViews({
   ) {
     const authorityChanged =
       state.target.expectedProvider === "codex" &&
-      cause instanceof Error &&
-      cause.message.endsWith(codexDraftAuthorityChanged);
+      isDraftAuthorityChange(cause);
     const preview = state.loaded?.preview;
     if (authorityChanged && preview) {
       preview.invalidated = true;
@@ -506,15 +512,15 @@ export function createConversationViews({
     let current = draftModels.get(pane.id);
     if (current?.location !== location) {
       const loaded = cachedDraftOptions.get(pane.id)?.get(provider);
-      const seed = app.localDraftOptionsSeed;
-      const seedOptions =
+      const candidate = app.localDraftOptionsSeed;
+      const seed =
         !saved?.model &&
         !saved?.reasoning &&
         !owner &&
         provider === "codex" &&
-        seed?.workspaceId === workspace.id &&
-        seed.paneId === pane.id
-          ? seed.options
+        candidate?.workspaceId === workspace.id &&
+        candidate.paneId === pane.id
+          ? candidate
           : undefined;
       current = {
         location,
@@ -522,11 +528,11 @@ export function createConversationViews({
         loaded:
           loaded?.location === location
             ? loaded
-            : seedOptions && {
+            : seed && {
                 location,
                 selection,
-                options: seedOptions,
-                preview: {},
+                options: seed.options,
+                preview: { authorityId: seed.authorityId },
               },
       };
       draftModels.set(pane.id, current);
@@ -552,7 +558,7 @@ export function createConversationViews({
           if (
             draftModels.get(pane.id) === state &&
             state.attempted === selection &&
-            !state.saving
+            (!state.saving || isDraftAuthorityChange(cause))
           )
             draftChoiceFailure(state, selection, cause);
         })
@@ -686,7 +692,12 @@ export function createConversationViews({
             state.error = undefined;
             state.saving = invoke<ProviderOptions>(
               "conversation.draft-option",
-              { ...target, option, value },
+              {
+                ...target,
+                option,
+                value,
+                ...(preview && { expectedDraftAuthority: preview.authorityId }),
+              },
               { reportError: false },
             )
               .then((result) => {
@@ -696,8 +707,11 @@ export function createConversationViews({
                 return true;
               })
               .catch((error: unknown) => {
-                state.error =
-                  error instanceof Error ? error.message : String(error);
+                if (isDraftAuthorityChange(error))
+                  draftChoiceFailure(state, selection, error);
+                else
+                  state.error =
+                    error instanceof Error ? error.message : String(error);
                 return false;
               })
               .finally(() => {

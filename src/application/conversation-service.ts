@@ -20,6 +20,7 @@ import { inspectManagedCodexMessaging } from "../agent-plugin-receipt";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NativeAdapter } from "../providers/adapter";
 import {
+  assertCodexDraftAuthority,
   codexDraftConfigGeneration,
   codexDraftLaunchGeneration,
 } from "../providers/codex-draft-authority";
@@ -521,6 +522,7 @@ export class ConversationApplicationService {
   private resumeContexts = new Map<string, StagedHistory>();
   private readonly replays = new Set<ProviderAdapter>();
   private codexDraftProbe = 0;
+  private static readonly codexDraftPreviewBudgetMs = 150;
   private recentCodexDraft?: {
     cwd: string;
     launch: string;
@@ -530,8 +532,12 @@ export class ConversationApplicationService {
   private warmCodexDraft?: {
     paneId: string;
     workspaceId: string;
+    authorityId: string;
+    launch: string;
+    config: string;
+    authority: Promise<void>;
     seed?: ProviderOptions;
-    refresh: Promise<ProviderOptions>;
+    refresh?: Promise<ProviderOptions>;
   };
   private readonly claudeRevisions = new WeakMap<ProviderAdapter, number>();
   private readonly messenger: MessengerBroker;
@@ -995,21 +1001,26 @@ export class ConversationApplicationService {
       return;
     const options = warm.seed;
     warm.seed = undefined;
-    return { workspaceId, paneId, options };
+    return { workspaceId, paneId, authorityId: warm.authorityId, options };
   }
 
   async prepareDefaultCodexDraft(workspace: WorkspaceState, paneId: string) {
     const known = this.recentCodexDraft;
     if (
       this.runtime !== "desktop" ||
-      !known ||
+      !known?.options.current.model ||
+      !known.options.current.reasoning ||
+      known.options.models.length >= 128 ||
+      known.options.reasoning.length >= 128 ||
       this.store.closing ||
       workspace.chatDrafts?.[paneId]
     )
       return;
     const cwd = this.draftCwd(workspace, paneId);
     if (cwd !== known.cwd) return;
-    const deadline = AbortSignal.timeout(150);
+    const deadline = AbortSignal.timeout(
+      ConversationApplicationService.codexDraftPreviewBudgetMs,
+    );
     const prepare = async () => {
       const resolved = await resolveProviderExecutable("codex");
       const launch = await codexDraftLaunchGeneration(cwd, resolved);
@@ -1032,40 +1043,38 @@ export class ConversationApplicationService {
           return;
         retained = true;
         const probe = ++this.codexDraftProbe;
-        const refresh = (async () => {
-          let options: ProviderOptions;
-          try {
-            options = await adapter.getDraftOptions(
-              {},
-              undefined,
-              Promise.resolve(nativeConfig),
-            );
-          } finally {
-            const [currentConfig, currentLaunch] = await Promise.all([
-              adapter
-                .getCodexDraftConfig()
-                .then(codexDraftConfigGeneration)
-                .catch(() => undefined),
-              codexDraftLaunchGeneration(cwd, resolved),
-            ]);
-            if (currentConfig !== config || currentLaunch !== launch)
-              throw new ProviderOptionError(
-                "not-ready",
-                codexDraftAuthorityChanged,
-              );
-          }
-          if (this.codexDraftProbe === probe)
-            this.recentCodexDraft = { cwd, launch, config, options };
-          return options;
-        })().finally(() => {
-          this.replays.delete(adapter);
-          return dispose();
-        });
+        const discovery = adapter.getDraftOptions(
+          {},
+          undefined,
+          Promise.resolve(nativeConfig),
+        );
+        const verify = () =>
+          assertCodexDraftAuthority(cwd, resolved, known, () =>
+            adapter.getCodexDraftConfig(
+              ConversationApplicationService.codexDraftPreviewBudgetMs,
+            ),
+          );
+        const authority = discovery.then(verify, verify);
+        const refresh = authority
+          .then(() => discovery)
+          .then((options) => {
+            if (this.codexDraftProbe === probe)
+              this.recentCodexDraft = { cwd, launch, config, options };
+            return options;
+          })
+          .finally(() => {
+            this.replays.delete(adapter);
+            return dispose();
+          });
         // The layout is published before the renderer asks for this outcome.
         void refresh.catch(() => undefined);
         this.warmCodexDraft = {
           workspaceId: workspace.id,
           paneId,
+          authorityId: randomUUID(),
+          launch,
+          config,
+          authority,
           seed: known.options,
           refresh,
         };
@@ -1150,13 +1159,28 @@ export class ConversationApplicationService {
       !selection.model &&
       !selection.reasoning;
     const warm = this.warmCodexDraft;
-    if (
-      discoverCodexDefaults &&
-      warm?.workspaceId === workspaceId &&
-      warm.paneId === paneId
-    ) {
-      this.warmCodexDraft = undefined;
-      const options = await warm.refresh;
+    const paneAuthority =
+      warm?.workspaceId === workspaceId && warm.paneId === paneId
+        ? warm
+        : undefined;
+    const expected =
+      change && request.expectedDraftAuthority !== undefined
+        ? paneAuthority
+        : undefined;
+    if (change && request.expectedDraftAuthority !== undefined) {
+      if (
+        !expected ||
+        expected.authorityId !== request.expectedDraftAuthority ||
+        original.provider !== "codex"
+      )
+        throw new ProviderOptionError("not-ready", codexDraftAuthorityChanged);
+      await expected.authority;
+      latest();
+    }
+    if (discoverCodexDefaults && paneAuthority?.refresh) {
+      const refresh = paneAuthority.refresh;
+      paneAuthority.refresh = undefined;
+      const options = await refresh;
       latest();
       return options;
     }
@@ -1169,28 +1193,43 @@ export class ConversationApplicationService {
       }),
     });
     this.replays.add(adapter);
-    let options: ProviderOptions;
     try {
-      if (discoverCodexDefaults && adapter instanceof NativeAdapter) {
-        const probe = ++this.codexDraftProbe;
+      let options: ProviderOptions;
+      if (
+        (discoverCodexDefaults || expected) &&
+        adapter instanceof NativeAdapter
+      ) {
+        const probe = discoverCodexDefaults
+          ? ++this.codexDraftProbe
+          : undefined;
         const launch = await codexDraftLaunchGeneration(original.cwd, resolved);
+        if (expected && launch !== expected.launch)
+          throw new ProviderOptionError(
+            "not-ready",
+            codexDraftAuthorityChanged,
+          );
         const nativeConfig = adapter.getCodexDraftConfig().catch(() => ({}));
+        if (
+          expected &&
+          codexDraftConfigGeneration(await nativeConfig) !== expected.config
+        )
+          throw new ProviderOptionError(
+            "not-ready",
+            codexDraftAuthorityChanged,
+          );
         options = await adapter.getDraftOptions(
           selection,
-          undefined,
+          change,
           nativeConfig,
         );
         const config = codexDraftConfigGeneration(await nativeConfig);
-        if (launch && config) {
-          const [currentConfig, currentLaunch] = await Promise.all([
-            adapter.getCodexDraftConfig().then(codexDraftConfigGeneration),
-            codexDraftLaunchGeneration(original.cwd, resolved),
-          ]);
-          if (currentConfig !== config || currentLaunch !== launch)
-            throw new ProviderOptionError(
-              "not-ready",
-              codexDraftAuthorityChanged,
-            );
+        if (discoverCodexDefaults && launch && config) {
+          await assertCodexDraftAuthority(
+            original.cwd,
+            resolved,
+            { launch, config },
+            () => adapter.getCodexDraftConfig(),
+          );
           latest();
           if (this.codexDraftProbe === probe)
             this.recentCodexDraft = {
@@ -1203,25 +1242,38 @@ export class ConversationApplicationService {
       } else {
         options = await adapter.getDraftOptions(selection, change);
       }
+      if (!expected) {
+        this.replays.delete(adapter);
+        await adapter.dispose();
+      }
+      if (!change) {
+        latest();
+        return options;
+      }
+      return await this.store.change(async () => {
+        if (expected && adapter instanceof NativeAdapter)
+          await assertCodexDraftAuthority(
+            original.cwd,
+            resolved,
+            expected,
+            () =>
+              adapter.getCodexDraftConfig(
+                ConversationApplicationService.codexDraftPreviewBudgetMs,
+              ),
+          );
+        const { workspace, draft } = latest();
+        const updated = {
+          text: "",
+          ...draft,
+          provider: original.provider,
+          initialSelection: options.pending,
+        };
+        (workspace.chatDrafts ??= {})[paneId] = updated;
+        return options;
+      });
     } finally {
-      this.replays.delete(adapter);
-      await adapter.dispose();
+      if (this.replays.delete(adapter)) await adapter.dispose();
     }
-    if (!change) {
-      latest();
-      return options;
-    }
-    return this.store.change(() => {
-      const { workspace, draft } = latest();
-      const updated = {
-        text: "",
-        ...draft,
-        provider: original.provider,
-        initialSelection: options.pending,
-      };
-      (workspace.chatDrafts ??= {})[paneId] = updated;
-      return options;
-    });
   }
 
   async createConversation(
