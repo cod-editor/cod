@@ -669,6 +669,10 @@ export class ApplicationOperations {
     return this.conversations.quitStatus();
   }
 
+  clearClaudeGatewayCatalog() {
+    this.conversations.clearClaudeGatewayCatalog();
+  }
+
   async shutdown(leaveRunning = false): Promise<void> {
     this.store.beginShutdown();
     await this.conversations.shutdown(leaveRunning);

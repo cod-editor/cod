@@ -23,6 +23,11 @@ export class ClaudeGatewayCatalog {
     models: Promise<ModelInfo[]>;
   };
 
+  clear() {
+    this.current?.controller.abort();
+    this.current = undefined;
+  }
+
   async authority(cwd: string, launch: Launch, env: NodeJS.ProcessEnv) {
     if (
       launch.args?.length ||
@@ -80,7 +85,7 @@ export class ClaudeGatewayCatalog {
       this.current.expiresAt > Date.now()
     )
       return this.current.models;
-    this.current?.controller.abort();
+    this.clear();
     const controller = new AbortController();
     this.current = {
       authority,

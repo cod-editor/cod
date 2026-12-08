@@ -1507,7 +1507,10 @@ async function start(): Promise<void> {
         requireShellRenderer(event);
         const revision = claudeApi.revision;
         const result = await claudeApi.command(request);
-        if (revision !== claudeApi.revision) showWorkspaceState();
+        if (revision !== claudeApi.revision) {
+          operations.clearClaudeGatewayCatalog();
+          showWorkspaceState();
+        }
         return result;
       },
     );

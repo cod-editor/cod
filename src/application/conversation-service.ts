@@ -994,7 +994,12 @@ export class ConversationApplicationService {
     };
   }
 
+  clearClaudeGatewayCatalog() {
+    this.claudeGateways.clear();
+  }
+
   async shutdown(leaveRunning = false): Promise<void> {
+    this.clearClaudeGatewayCatalog();
     await Promise.allSettled(
       [...this.controllers].flatMap(([id, adapter]) =>
         adapter.provider === "claude" && this.messenger.hasWaiting(id)
