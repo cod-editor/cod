@@ -9219,7 +9219,7 @@ test("An idle detached Codex tool result uses one managed turn and preserves the
   }
 });
 
-test("Both ordinary Codex send shortcuts steer the same live turn and keep the existing queue", async () => {
+test("Ordinary Codex sends steer without a backlog and wait behind pending posts", async () => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Steering fixture");
   const chat = await shell.newChat(workspace, "codex");
@@ -9237,7 +9237,6 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
     id: admitted.turns?.[0].acceptedInputId,
     postedAt: expect.any(String),
   });
-  await shell.send(chat.id, "Keep waiting");
   await composer.fill("First live follow-up");
   await composer.press("Enter");
   await expect(transcript(chat)).toContainText("First live follow-up");
@@ -9265,9 +9264,7 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
   const live = await inspectQueuedChat(chat.id);
   expect(live.turns).toHaveLength(1);
   expect(live.status).toBe("working");
-  expect(live.queuedMessages?.map((item) => item.text)).toEqual([
-    "Keep waiting",
-  ]);
+  expect(live.queuedMessages ?? []).toHaveLength(0);
   expect(
     live.messages
       .filter((item) => item.role === "user")
@@ -9293,6 +9290,21 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
     ]),
   );
   expect(live.messages.at(-1)?.images?.[0]?.data).toBe(png);
+  await shell.send(chat.id, "Keep waiting");
+  await composer.fill("Wait behind the earlier post");
+  await composer.press("Enter");
+  await expect(transcript(chat)).toContainText("Wait behind the earlier post");
+  await expect(composer).toHaveValue("");
+  const waiting = await inspectQueuedChat(chat.id);
+  expect(waiting.queuedMessages?.map((item) => item.text)).toEqual([
+    "Keep waiting",
+    "Wait behind the earlier post",
+  ]);
+  expect(waiting.queuedMessages?.[1]).toMatchObject({
+    status: "queued",
+    presentPost: true,
+    post: { postedAt: expect.any(String) },
+  });
   await composer.fill("Retain stale input");
   const error = await shell.page.evaluate(async (id) => {
     try {
