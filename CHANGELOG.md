@@ -7,6 +7,7 @@
 - Chat skips empty assistant replies so blank rows and standalone author labels do not interrupt the conversation. ([#838](https://github.com/cod-editor/cod/issues/838))
 - Review and approve local Codex hooks from the chat tab. ([#837](https://github.com/cod-editor/cod/issues/837))
 - Managed Codex chats keep native agent-to-agent callback narration out of the conversation feed while continuing to show intentional updates. ([#841](https://github.com/cod-editor/cod/issues/841))
+- Sent images appear in numbered tiles above the message. Hover or focus an image reference for a preview, or open it to see the full image. ([#843](https://github.com/cod-editor/cod/issues/843))
 
 ## 0.1.14
 

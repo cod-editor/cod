@@ -32,6 +32,11 @@ import {
   textField,
 } from "../ui-kit";
 import { showActionError } from "./action-feedback";
+import {
+  ChatImageGallery,
+  chatAttachmentImage,
+  showChatImageViewer,
+} from "./chat-images";
 import { permissionContent } from "./permission-content";
 import {
   commandHistoryList,
@@ -52,7 +57,7 @@ import { createIntegrationSetup } from "./integration";
 import { reconcileView } from "./view-reconcile";
 import { chatMarkdown, visualizationStart } from "./chat-markdown";
 import DOMPurify from "dompurify";
-import { claudePromptText, structuredMessageLabel } from "../message-label";
+import { structuredMessageLabel } from "../message-label";
 import { menu } from "./controls";
 import { codexItemsCursor } from "../conversation-history-cursor";
 import { unconfirmedRemoteSend } from "../remote-workspace/protocol";
@@ -1184,38 +1189,16 @@ export function createConversationViews({
   ): HTMLElement {
     const strip = document.createElement("div");
     strip.className = remove ? "composer-images" : "message-images";
+    const imagesForViewer = images.map(chatAttachmentImage);
     images.forEach((image, index) => {
       const item = document.createElement("div");
-      const img = document.createElement("img");
-      img.src = `data:${image.mimeType};base64,${image.data}`;
-      img.alt = image.name || "Attached image";
+      const img = imagesForViewer[index];
       const preview = document.createElement("button");
       preview.type = "button";
       preview.className = "image-preview";
       preview.setAttribute("aria-label", `View ${img.alt}`);
-      preview.onclick = () => {
-        const dialog = document.createElement("dialog");
-        dialog.className = "image-viewer";
-        const large = img.cloneNode() as HTMLImageElement;
-        const close = () => {
-          dialog.close();
-          if (preview.isConnected) preview.focus();
-        };
-        dialog.addEventListener("cancel", (event) => {
-          event.preventDefault();
-          close();
-        });
-        dialog.append(large, iconButton("close", "Close image", close));
-        document.body.append(dialog);
-        dialog.onclose = () => {
-          const restore =
-            dialog.contains(document.activeElement) ||
-            document.activeElement === document.body;
-          dialog.remove();
-          if (restore && preview.isConnected) preview.focus();
-        };
-        dialog.showModal();
-      };
+      preview.onclick = () =>
+        showChatImageViewer(imagesForViewer, index, preview);
       const caption = document.createElement("span");
       caption.className = "image-reference";
       caption.textContent =
@@ -1869,7 +1852,9 @@ export function createConversationViews({
     source: string;
     label: string | undefined;
     messengerImagesAvailable?: boolean;
+    imageGallery?: ChatImageGallery;
   };
+  let imageGallerySequence = 0;
 
   const renderedMessages = new WeakMap<
     HTMLElement,
@@ -2302,10 +2287,7 @@ export function createConversationViews({
             : entry.message.role;
         const text = document.createElement("div");
         text.className = "message-text";
-        const source =
-          conversation.provider === "claude" && entry.message.role === "user"
-            ? claudePromptText(entry.message.text, entry.message.images)
-            : questionTranscriptText(entry.message);
+        const source = questionTranscriptText(entry.message);
         const answers =
           entry.message.role === "user" && conversation.provider === "codex"
             ? questionAnswers(source)
@@ -2315,11 +2297,23 @@ export function createConversationViews({
           : structuredMessageLabel(source, getState());
         const prior = old?.contents.get(messageId);
         const existing = oldText.get(messageId);
-        contents.set(messageId, { source, label: structured });
+        const images = entry.message.images;
+        const imageGallery =
+          entry.message.role === "user" && images?.length
+            ? prior?.imageGallery?.matches(images)
+              ? prior.imageGallery
+              : new ChatImageGallery(
+                  images,
+                  `chat-images:${++imageGallerySequence}`,
+                )
+            : undefined;
+        contents.set(messageId, { source, label: structured, imageGallery });
+        if (imageGallery) text.dataset.focusKey = imageGallery.key + ":caption";
         if (
           existing &&
           prior?.source === source &&
-          prior.label === structured
+          prior.label === structured &&
+          prior.imageGallery === imageGallery
         ) {
           // Grouping inspects whether an assistant row contains visible text.
           // Keep that result available without recreating its Markdown DOM.
@@ -2342,7 +2336,7 @@ export function createConversationViews({
             reply.textContent = answer.answer;
             text.append(prompt, reply);
           }
-        } else
+        } else {
           appendChatReferences(
             text,
             source,
@@ -2351,6 +2345,8 @@ export function createConversationViews({
             conversation.id,
             entry.message.role === "assistant",
           );
+          imageGallery?.linkReferences(text);
+        }
         if (entry.message.role === "system") row.append(role);
         if (entry.message.role === "assistant") {
           const { id, turnId } = entry.message;
@@ -2372,6 +2368,16 @@ export function createConversationViews({
           row.append(content);
           if (post) postRows.set(post.id, content);
         }
+        if (imageGallery) {
+          const gallery = imageGallery.element;
+          const previousGallery =
+            prior?.imageGallery === imageGallery && gallery.isConnected;
+          const placement = previousGallery
+            ? gallery.cloneNode(false)
+            : gallery;
+          if (previousGallery) retained.set(placement, gallery);
+          content.append(placement);
+        }
         content.append(text);
         for (const question of entry.message.questions ?? []) {
           const status = questions?.wasAnswered(question)
@@ -2391,8 +2397,7 @@ export function createConversationViews({
             ),
           );
         }
-        if (entry.message.images?.length)
-          content.append(imageStrip(entry.message.images));
+        if (!imageGallery && images?.length) content.append(imageStrip(images));
         transcript.append(row);
       } else {
         const tool = document.createElement("details");

@@ -461,6 +461,118 @@ body {
   padding: 10px 14px;
   color: var(--text-primary);
 }
+.chat-message.user:has(> .chat-user-bubble > .chat-image-gallery) {
+  max-width: min(90%, 520px);
+}
+.chat-message.user:has(.chat-image-gallery:not([data-count="1"])) {
+  width: min(90%, 520px);
+}
+.chat-user-bubble:has(> .chat-image-gallery) {
+  padding: 0;
+  overflow: hidden;
+}
+.chat-user-bubble:has(> .chat-image-gallery:not([data-count="1"])) {
+  container-type: inline-size;
+}
+.chat-user-bubble:has(> .chat-image-gallery) > .message-text:not(:empty) {
+  padding: 10px 14px;
+}
+.chat-user-bubble:has(> .chat-image-gallery[data-count="1"]) > .message-text {
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+}
+.chat-image-gallery:not([data-count="1"]) {
+  --tile-height: clamp(66px, 17.3cqw, 90px);
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-rows: var(--tile-height);
+}
+.chat-image-gallery[data-count="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: calc(2 * var(--tile-height));
+}
+.chat-image-gallery:not([data-count="1"], [data-count="2"]) > .chat-image-tile {
+  grid-column: span 2;
+}
+.chat-image-gallery:not([data-count="1"], [data-count="2"])
+  > .chat-image-tile:first-child {
+  grid-column: span 4;
+  grid-row: span 2;
+}
+.chat-image-gallery:is([data-count="4"], [data-count="7"])
+  > .chat-image-tile:last-child {
+  grid-column: span 6;
+}
+.chat-image-gallery:is([data-count="5"], [data-count="8"])
+  > .chat-image-tile:nth-last-child(-n + 2) {
+  grid-column: span 3;
+}
+button.chat-image-tile {
+  position: relative;
+  display: block;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-base);
+  cursor: zoom-in;
+}
+button.chat-image-tile:focus-visible {
+  z-index: 1;
+  outline-offset: -2px;
+}
+button.chat-image-tile:not(:disabled):hover {
+  filter: brightness(1.05);
+}
+.chat-image-tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.chat-image-gallery[data-count="1"] img {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 310px;
+}
+.chat-image-number {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  padding: 0 4px;
+  border-radius: var(--radius);
+  background: #20242be6;
+  color: #dce0e5;
+  font-size: 10px;
+  line-height: 16px;
+  pointer-events: none;
+}
+button.chat-image-reference {
+  display: inline;
+  white-space: nowrap;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+button.chat-image-reference:not(:disabled):hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+.chat-image-reference-preview {
+  position: fixed;
+  z-index: 2;
+  display: block;
+  pointer-events: none;
+  border-radius: var(--radius);
+}
 .chat-message.user .message-role {
   display: none;
 }
@@ -1111,21 +1223,56 @@ a {
 .review-source-area > [role="region"]:empty {
   display: none;
 }
-.image-viewer {
-  width: max-content;
-  max-width: 95vw;
-  max-height: 95vh;
-  padding: 12px;
+.image-viewer[open] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  width: min(1062px, calc(100vw - 24px));
+  height: min(640px, calc(100dvh - 24px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  margin: auto;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+}
+.image-viewer.album[open] {
+  grid-template-rows: minmax(0, 1fr) 42px;
+}
+.image-viewer::backdrop {
+  background: #13161ac9;
 }
 .image-viewer img {
-  max-width: 90vw;
-  max-height: 85vh;
+  display: block;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
   object-fit: contain;
+  place-self: center;
 }
-.image-viewer .icon-button {
+.image-viewer-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+.image-viewer-controls[hidden] {
+  display: none;
+}
+.image-viewer-controls span {
+  width: 54px;
+  text-align: center;
+  font-size: var(--font-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.image-viewer .image-viewer-close {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
   background: var(--surface-raised);
 }
 .model-choices {
