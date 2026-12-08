@@ -677,6 +677,82 @@ export class ConversationApplicationService {
     if (!this.externalTurns.has(id)) this.activeTurns.delete(id);
     this.scheduleQueue(id);
   }
+  localCodexHookContext(id: string) {
+    const conversation = this.store.conversation(id);
+    if (
+      this.runtime !== "desktop" ||
+      conversation.provider !== "codex" ||
+      !conversation.nativeId ||
+      conversation.handoffTerminalId ||
+      conversation.transfer ||
+      this.store.data.activeWorkspaceId !== conversation.workspaceId
+    )
+      throw new Error("Open the local Codex chat to review its hooks.");
+    const { nativeId, cwd, workspaceId, paneId } = conversation;
+    const pane = this.store.pane(this.store.workspace(workspaceId), paneId);
+    if (pane.kind !== "conversation" || pane.conversationId !== id)
+      throw new Error("Open the local Codex chat to review its hooks.");
+    return { id, nativeId, cwd, workspaceId, paneId };
+  }
+
+  async applyLocalCodexHookTrust(
+    id: string,
+    write: (ownerConfigPath: string, verifyOwner: () => void) => Promise<void>,
+    key: string,
+    hash: string,
+  ) {
+    const conversation = this.store.conversation(id);
+    const verifyIdle = () => {
+      this.localCodexHookContext(id);
+      this.assertCurrent(conversation);
+      if (
+        this.store.closing ||
+        this.controllerInitializations.has(id) ||
+        hasRunningBackground(conversation) ||
+        conversation.queuedMessages?.length ||
+        conversation.pendingPermissions.length ||
+        this.externalTurns.has(id)
+      )
+        throw new Error(
+          "Finish the active Codex work before approving a hook.",
+        );
+    };
+    verifyIdle();
+    this.reserve(id);
+    try {
+      // A reopened idle conversation may have a lazy owner. Loading it uses its
+      // saved native ID and does not send a prompt.
+      const adapter = await this.ensureController(conversation);
+      const verifyOwner = () => {
+        verifyIdle();
+        this.assertReservedDispatch(conversation, adapter);
+        if (
+          adapter.nativeId !== conversation.nativeId ||
+          adapter.activeTurnIdentity()
+        )
+          throw new Error("The Codex session is no longer idle.");
+      };
+      verifyOwner();
+      if (!adapter.codexHookConfigPath || !adapter.reloadCodexHookTrust)
+        throw new Error("This Codex session cannot refresh its hook trust.");
+      const ownerConfigPath = await adapter.codexHookConfigPath();
+      verifyOwner();
+      await write(ownerConfigPath, verifyOwner);
+      try {
+        verifyOwner();
+        const trusted = await adapter.reloadCodexHookTrust();
+        if (trusted.some((hook) => hook.key === key && hook.hash === hash))
+          return true;
+      } catch {
+        // The native user configuration was already approved and read back.
+        // Do not write it again if the current owner became unavailable.
+      }
+      return false;
+    } finally {
+      this.release(id);
+    }
+  }
+
   private async ensureMessengerReady(
     conversation: ConversationState,
     adapter: ProviderAdapter,

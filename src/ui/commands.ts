@@ -1,3 +1,4 @@
+import { showCodexHookReview } from "./codex-hook-review";
 import { remoteWorkspaceDialog } from "./remote-workspace";
 import { hostProviderProblem } from "../remote-workspace/view";
 import { providerIds, providerLabels } from "../providers/types";
@@ -432,6 +433,21 @@ export function createCommands(
         run: () =>
           showProviderCommands({ id: conversation.id, invoke }, "status"),
       },
+      ...(conversation.provider === "codex" &&
+      !getState().remoteWorkspace?.ids.includes(conversation.workspaceId) &&
+      !conversation.transfer
+        ? [
+            {
+              label: "Review hooks…",
+              run: () => {
+                const origin = focus.capture();
+                showCodexHookReview(conversation.id, () =>
+                  focus.restore(origin),
+                );
+              },
+            },
+          ]
+        : []),
       {
         label: "Move to workspace...",
         command: "conversation.move",

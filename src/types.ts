@@ -466,6 +466,10 @@ export interface CodBridge {
     callback: (state: import("./settings").SettingsState) => void,
   ): void;
   openSettings(): Promise<void>;
+  reviewCodexHooks(
+    id: string,
+    approval?: string,
+  ): Promise<import("./providers/codex-hook-review").CodexHookReviewView>;
   claudeApiSettings(
     request: import("./application/claude-api-settings").ClaudeApiRequest,
   ): Promise<import("./application/claude-api-settings").ClaudeApiStatus>;

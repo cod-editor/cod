@@ -1363,6 +1363,29 @@ dialog .form-field {
     calc(var(--chat-font-size) - 1px)/1.5 ui-monospace,
     monospace;
 }
+.hook-review [role="status"]:empty {
+  display: none;
+}
+.hook-review-list > section + section {
+  border-top: 1px solid var(--border-subtle);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+}
+.hook-review-list :is(h3, p, pre) {
+  margin: 0;
+}
+.hook-review-status,
+.hook-review-source {
+  color: var(--text-muted);
+}
+.hook-review-list pre {
+  overflow-wrap: anywhere;
+}
+.hook-review-target {
+  background: var(--surface-base);
+  border-radius: var(--radius);
+  padding: var(--space-2);
+}
 .search-limit {
   padding: 8px;
   color: var(--text-placeholder);

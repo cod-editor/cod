@@ -22,6 +22,8 @@ export const ownerMethods = [
   "setOption",
   "resolveSkills",
   "ensureMessengerReady",
+  "codexHookConfigPath",
+  "reloadCodexHookTrust",
   "send",
   "steer",
   "findSteeredItem",

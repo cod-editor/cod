@@ -172,6 +172,12 @@ class OwnedChat {
     const action = this.adapter[method] as
       ((...values: unknown[]) => Promise<unknown>) | undefined;
     try {
+      if (
+        (method === "codexHookConfigPath" ||
+          method === "reloadCodexHookTrust") &&
+        args.length
+      )
+        throw new Error("Codex hook inspection and reload do not accept edits");
       if (!action)
         throw new Error("This provider does not support the operation");
       if (

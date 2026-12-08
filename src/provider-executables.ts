@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ProviderId } from "./providers/types";
-import { providerEnvironment } from "./provider-environment";
+import { providerEnvironment } from "./provider-environment.ts";
 
 function overrideArguments(provider: ProviderId): string[] | undefined {
   const value = process.env[`COD_${provider.toUpperCase()}_ARGS`];

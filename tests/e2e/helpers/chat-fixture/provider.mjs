@@ -45,6 +45,7 @@ let sequence = 0;
 let history = [];
 let selectedModel = "fixture-model";
 let managedMessengerTrustSnapshot;
+let reviewedHookHash;
 const kimiConfigOptions = () => [
   {
     id: "model",
@@ -371,6 +372,89 @@ function receive(message, external = false) {
       }
     }, configuration().optionDelayMs ?? 0);
     return;
+  }
+  const review = provider === "codex" && configuration().localHookReview;
+  if (review) {
+    const sourcePath = path.join(process.cwd(), ".codex/hooks.json");
+    const key = sourcePath + ":stop:0:0";
+    const trustFile = recording + ".hook-review-trust";
+    const savedHash = () =>
+      existsSync(trustFile) ? readFileSync(trustFile, "utf8") : "";
+    if (message.method === "config/read") {
+      reply(message, {
+        layers: [
+          {
+            name: {
+              type: "user",
+              file: path.join(
+                process.cwd(),
+                nativeId && review.otherOwnerProfile
+                  ? "other-config.toml"
+                  : "config.toml",
+              ),
+            },
+            version: savedHash() || "invented-version",
+          },
+        ],
+      });
+      return;
+    }
+    if (message.method === "hooks/list") {
+      const hash = nativeId ? reviewedHookHash : savedHash();
+      reply(message, {
+        data: [
+          {
+            cwd: process.cwd(),
+            hooks: [
+              {
+                key,
+                currentHash: review.hash,
+                eventName: "stop",
+                source: "project",
+                sourcePath,
+                handlerType: "command",
+                command: review.command,
+                enabled: true,
+                isManaged: false,
+                trustStatus:
+                  hash === review.hash
+                    ? "trusted"
+                    : hash
+                      ? "modified"
+                      : "untrusted",
+              },
+            ],
+          },
+        ],
+      });
+      return;
+    }
+    if (message.method === "config/batchWrite") {
+      const edits = params.edits ?? [];
+      const upsert = {
+        keyPath: "hooks.state",
+        value: { [key]: { trusted_hash: review.hash } },
+        mergeStrategy: "upsert",
+      };
+      if (params.reloadUserConfig === true && nativeId && edits.length === 0)
+        reviewedHookHash = savedHash();
+      else if (
+        params.reloadUserConfig === true &&
+        !nativeId &&
+        params.expectedVersion === (savedHash() || "invented-version") &&
+        JSON.stringify(edits) === JSON.stringify([upsert])
+      )
+        writeFileSync(trustFile, review.hash);
+      else {
+        write({
+          id: message.id,
+          error: { code: -32000, message: "Invalid invented hook approval" },
+        });
+        return;
+      }
+      reply(message, {});
+      return;
+    }
   }
   const managedTrust =
     provider === "codex" &&
