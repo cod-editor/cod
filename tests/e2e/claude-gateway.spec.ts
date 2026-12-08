@@ -1,0 +1,271 @@
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import path from "node:path";
+import { expect, test, type Locator } from "@playwright/test";
+import type { AppState } from "../../src/types";
+import { ChatApp } from "./helpers/chat-fixture/harness";
+import { modifier } from "./helpers/workspace-app";
+
+const modelA = "claude-sonnet-5-3";
+const modelB = "claude-fable-5-2";
+const draft = "Keep and send this invented gateway draft.";
+
+async function gateway() {
+  const catalogs: string[] = [];
+  const turns: Array<{
+    account: string;
+    route: string;
+    model: string;
+    effort?: string;
+    matchesDraft: boolean;
+  }> = [];
+  const server = createServer(async (request, response) => {
+    const route = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    const token = request.headers.authorization;
+    const account =
+      token === "Bearer invented-route-a"
+        ? "A"
+        : token === "Bearer invented-route-b"
+          ? "B"
+          : "unknown";
+    const json = (body: object, code = 200) =>
+      response
+        .writeHead(code, { "content-type": "application/json" })
+        .end(JSON.stringify(body));
+    if (request.method === "HEAD") return response.writeHead(200).end();
+    if (account === "unknown")
+      return json({ error: { type: "authentication_error" } }, 401);
+    if (route === "/gateway/v1/models" && request.method === "GET") {
+      catalogs.push(account);
+      await delay(450);
+      const id = account === "A" ? modelA : modelB;
+      return json({
+        data: [
+          {
+            id,
+            type: "model",
+            display_name: account === "A" ? "Sonnet 5.3" : "Fable 5.2",
+            created_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+        first_id: id,
+        last_id: id,
+        has_more: false,
+      });
+    }
+    if (route.endsWith("/count_tokens")) return json({ input_tokens: 30 });
+    if (route !== "/gateway/v1/messages" || request.method !== "POST")
+      return json({}, 404);
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    turns.push({
+      account,
+      route,
+      model: body.model,
+      effort: body.output_config?.effort,
+      matchesDraft: JSON.stringify(body.messages).includes(draft),
+    });
+    if (turns.length > 3) return json({}, 400);
+    const usage = { input_tokens: 30, output_tokens: 8 };
+    const message = {
+      id: "msg_" + randomUUID().replaceAll("-", ""),
+      type: "message",
+      role: "assistant",
+      model: body.model,
+      content: [],
+      stop_reason: null,
+      stop_sequence: null,
+      usage,
+    };
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const send = (type: string, value: object = {}) =>
+      response.write(
+        `event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`,
+      );
+    send("message_start", { message });
+    send("content_block_start", {
+      index: 0,
+      content_block: { type: "text", text: "" },
+    });
+    send("content_block_delta", {
+      index: 0,
+      delta: { type: "text_delta", text: "Invented gateway verified." },
+    });
+    send("content_block_stop", { index: 0 });
+    send("message_delta", {
+      delta: { stop_reason: "end_turn", stop_sequence: null },
+      usage,
+    });
+    send("message_stop");
+    response.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw new Error("Gateway fixture unavailable");
+  return {
+    endpoint: `http://127.0.0.1:${address.port}/gateway`,
+    catalogs,
+    turns,
+    async close() {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+test("A saved Claude gateway discovers only current bearer models and sends the exact selection", async ({}, info) => {
+  test.skip(
+    process.platform !== "darwin" &&
+      !(
+        process.platform === "linux" &&
+        process.env.COD_VERIFY_LINUX_KEYRING === "1"
+      ),
+    "Needs Cod's protected Claude credential store",
+  );
+  test.setTimeout(75_000);
+  const app = new ChatApp();
+  const route = await gateway();
+  try {
+    await app.prepare();
+    const executable = path.resolve(
+      "node_modules",
+      "@anthropic-ai",
+      `claude-agent-sdk-${process.platform}-${process.arch}`,
+      "claude",
+    );
+    for (const name of [
+      "COD_CLAUDE_ARGS",
+      "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+    ])
+      delete app.environment[name];
+    Object.assign(app.environment, {
+      COD_CLAUDE_EXECUTABLE: executable,
+      CLAUDE_CONFIG_DIR: path.join(app.temporary, "invented-claude-profile"),
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    });
+    const cwd = app.folders[0];
+    const hook = path.join(app.temporary, "unexpected-startup-hook");
+    await mkdir(path.join(cwd, ".claude"), { recursive: true });
+    await writeFile(
+      path.join(cwd, ".claude", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [
+            {
+              hooks: [{ type: "command", command: `/usr/bin/touch '${hook}'` }],
+            },
+          ],
+        },
+      }),
+    );
+    await app.start();
+    const workspace = await app.create("Invented gateway workspace");
+    await app.cli("workspace", "add-folder", "--id", workspace, "--path", cwd);
+    const save = async (token: string) => {
+      const status = await app.page.evaluate(
+        ({ endpoint, token }) =>
+          window.cod.claudeApiSettings({ action: "save", endpoint, token }),
+        { endpoint: route.endpoint, token },
+      );
+      expect(status.kind).toBe("saved");
+    };
+    await save("invented-route-a");
+    const input = app.page.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    const model = app.page.getByRole("button", { name: "Model", exact: true });
+    const effort = app.page.getByRole("button", {
+      name: "Reasoning effort",
+      exact: true,
+    });
+    const menu = app.page.getByRole("dialog", { name: "Actions", exact: true });
+    const pick = async (control: Locator, label: string) => {
+      await control.press("Enter");
+      await menu.getByRole("button", { name: label, exact: true }).click();
+    };
+    await pick(
+      app.page.getByRole("button", { name: "Provider", exact: true }),
+      "Claude Code",
+    );
+    await expect(input).toHaveAttribute(
+      "placeholder",
+      "Message Claude Code...",
+    );
+    await input.fill(draft);
+    await expect.poll(() => route.catalogs.includes("A")).toBe(true);
+    await pick(model, "Sonnet 5.3");
+    await expect(model).toHaveText("Sonnet 5.3");
+    expect(route.turns).toEqual([]);
+    await save("invented-route-b");
+    await expect.poll(() => route.catalogs.includes("B")).toBe(true);
+    await app.page.screenshot({
+      path: info.outputPath("gateway-choice-after-rotation.png"),
+    });
+    const configured = () => app.cli<AppState>("state");
+    await input.press(`${modifier}+Enter`);
+    await expect(
+      app.page.getByText(
+        "Review the Claude Code gateway model before sending this draft.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(input).toHaveValue(draft);
+    expect((await configured()).conversations).toEqual([]);
+    expect(route.turns).toEqual([]);
+    await model.press("Enter");
+    await expect(
+      menu.getByRole("button", { name: "Sonnet 5.3", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      menu.getByRole("button", { name: "Fable 5.2", exact: true }),
+    ).toBeVisible();
+    await app.page.screenshot({
+      path: info.outputPath("gateway-fable-choice.png"),
+    });
+    await menu.getByRole("button", { name: "Fable 5.2", exact: true }).click();
+    await expect(model).toHaveText("Fable 5.2");
+    await pick(effort, "High");
+    await expect(effort).toHaveText("High");
+    expect(route.turns).toEqual([]);
+    await input.press(`${modifier}+Enter`);
+    await expect
+      .poll(() => route.turns)
+      .toEqual([
+        {
+          account: "B",
+          route: "/gateway/v1/messages",
+          model: modelB,
+          effort: "high",
+          matchesDraft: true,
+        },
+      ]);
+    await expect(input).toHaveValue("");
+    await expect
+      .poll(async () => (await configured()).conversations[0]?.status)
+      .toBe("ready");
+    expect(route.turns).toHaveLength(1);
+    expect(
+      await import("node:fs/promises").then((fs) =>
+        fs.access(hook).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    ).toBe(false);
+  } finally {
+    try {
+      await app.cleanup();
+    } finally {
+      await route.close();
+    }
+  }
+});

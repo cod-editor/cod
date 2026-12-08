@@ -112,6 +112,8 @@ type ClaudeSessionOptions = {
   nativeId: string;
   resume: boolean;
   persistSession?: boolean;
+  abortController?: AbortController;
+  gatewayChoice?: { model: string; effort?: Options["effort"] };
   allowBypass?: boolean;
   canUseTool?: Options["canUseTool"];
   messengerMcp?: MessengerMcpConfig;
@@ -126,11 +128,14 @@ type AppliedClaudeSettings = {
 
 async function appliedClaudeSettings(
   session: Query,
+  isolatedGateway = false,
 ): Promise<AppliedClaudeSettings> {
   // Some SDK releases implement this native read without declaring it in Query.
   const query = session as Query & {
     getSettings?: () => Promise<{
       applied?: { model?: unknown; effort?: unknown };
+      effective?: { env?: Record<string, unknown> };
+      sources?: unknown[];
     }>;
   };
   const read = query.getSettings;
@@ -140,6 +145,14 @@ async function appliedClaudeSettings(
     2_000,
     "Claude Code did not report its applied settings",
   ).catch(() => undefined);
+  if (
+    isolatedGateway &&
+    (!response?.effective ||
+      !Array.isArray(response.sources) ||
+      response.sources.length ||
+      Object.keys(response.effective.env ?? {}).length)
+  )
+    return {};
   const { model, effort } = response?.applied ?? {};
   return {
     model: typeof model === "string" && model ? model : undefined,
@@ -223,9 +236,14 @@ export async function openClaudeSession(
       /^(?:--worktree|--add-dir|-w)(?:=|$)/.test(arg),
     ) &&
     (await claudeProjectTrusted(options.cwd, effectiveEnv));
-  const model = trustProject
-    ? undefined
-    : await configuredClaudeModel(options, effectiveEnv);
+  if (options.gatewayChoice && (trustProject || options.resume))
+    throw new Error(
+      "Review the Claude Code gateway model before sending this draft.",
+    );
+  const model =
+    trustProject || options.gatewayChoice
+      ? undefined
+      : await configuredClaudeModel(options, effectiveEnv);
   let child: ChildProcessWithoutNullStreams | undefined;
   let childExit: Promise<void> | undefined;
   let disposal: Promise<void> | undefined;
@@ -239,6 +257,10 @@ export async function openClaudeSession(
         : { sessionId: options.nativeId }),
       pathToClaudeCodeExecutable: options.executable,
       persistSession: options.persistSession ?? true,
+      ...(options.abortController && {
+        abortController: options.abortController,
+      }),
+      ...options.gatewayChoice,
       settingSources: trustProject ? ["user", "project", "local"] : [],
       // Pass only the user model while keeping project settings and hooks isolated.
       ...(model && { settings: { model } }),
@@ -349,7 +371,8 @@ export async function openClaudeSession(
   return {
     query: session,
     ready,
-    appliedSettings: () => appliedClaudeSettings(session),
+    appliedSettings: () =>
+      appliedClaudeSettings(session, !!options.gatewayChoice),
     messengerStatus: () =>
       within(
         session.mcpServerStatus(),

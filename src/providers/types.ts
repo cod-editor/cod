@@ -123,6 +123,19 @@ export interface AdapterOptions {
   claudeBypassAllowed?: boolean;
   claudeEnvironment?: () => Promise<NodeJS.ProcessEnv>;
   claudeSelection?: ProviderOptions["current"];
+  claudeGatewayCatalog?: () => Promise<
+    | {
+        baselineEnv: NodeJS.ProcessEnv;
+        models: Promise<import("@anthropic-ai/claude-agent-sdk").ModelInfo[]>;
+      }
+    | undefined
+  >;
+  claudeGatewayChoice?: () => Promise<{
+    env: NodeJS.ProcessEnv;
+    model: string;
+    effort?: import("@anthropic-ai/claude-agent-sdk").Options["effort"];
+    verify(): Promise<void>;
+  }>;
   cwd: string;
   executable?: string;
   /** Primarily for installations using a launcher, and subprocess contract tests. */
@@ -153,9 +166,9 @@ export interface ProviderOptions {
   models: NativeChoice[];
   reasoning: NativeChoice[];
   /** Native binding/config response values, never optimistic local selections. */
-  current: { model?: string; reasoning?: string };
+  current: { model?: string; reasoning?: string; claudeGateway?: true };
   /** Explicit host overrides, independent of native defaults. */
-  pending?: { model?: string; reasoning?: string };
+  pending?: ProviderOptions["current"];
   warning?: string;
   selectionEffect: "next-turn" | "immediate";
 }

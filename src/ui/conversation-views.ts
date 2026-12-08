@@ -433,7 +433,7 @@ export function createConversationViews({
     const loaded = { location: state.location, selection, options };
     state.loaded = loaded;
     state.failedProbe = undefined;
-    state.error = undefined;
+    state.error = options.warning;
     const choices = cachedDraftOptions.get(paneId) ?? new Map();
     choices.set(expectedProvider, loaded);
     cachedDraftOptions.set(paneId, choices);
@@ -470,7 +470,11 @@ export function createConversationViews({
       : draft?.inactiveSelections?.[provider];
   }
   const draftSelectionKey = (selection?: ProviderOptions["current"]) =>
-    JSON.stringify([selection?.model, selection?.reasoning]);
+    JSON.stringify([
+      selection?.model,
+      selection?.reasoning,
+      selection?.claudeGateway,
+    ]);
   function readDraftOptions(state: DraftModelState) {
     const target = state.target;
     state.read ??= Promise.resolve()

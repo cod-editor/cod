@@ -340,10 +340,16 @@ export class ClaudeApiSettings {
     });
   }
 
-  environment(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  async environment(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+    return (await this.savedEnvironment(env)) ?? env;
+  }
+
+  savedEnvironment(
+    env: NodeJS.ProcessEnv,
+  ): Promise<NodeJS.ProcessEnv | undefined> {
     return this.run(async () => {
       const route = await this.route();
-      if (!route) return env;
+      if (!route) return;
       const effective = { ...env };
       // This explicitly chosen route applies only to the managed Claude process.
       for (const name of [

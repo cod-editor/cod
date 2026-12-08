@@ -47,6 +47,9 @@ type EventBody = ProviderEvent extends infer E
     ? Omit<E, "provider" | "nativeId">
     : never
   : never;
+export const gatewayChoiceChanged =
+  "Review the Claude Code gateway model before sending this draft.";
+
 type PermissionCallback = NonNullable<Options["canUseTool"]>;
 type PermissionResult = NonNullable<Awaited<ReturnType<PermissionCallback>>>;
 type ActiveTurn = ReturnType<typeof deferred<TurnOutcome>> & {
@@ -355,6 +358,8 @@ export class ClaudeAdapter implements ProviderAdapter {
     return this.bind(id, history);
   }
 
+  private verifyGatewayFirstTurn?: () => Promise<void>;
+
   private async bind(
     id: string,
     history: Awaited<ReturnType<typeof readClaudeSession>>,
@@ -363,14 +368,24 @@ export class ClaudeAdapter implements ProviderAdapter {
       throw new Error("Claude Code controller is already bound");
     if (!this.options.executable)
       throw new Error("Claude Code executable is unavailable");
+    const gateway =
+      !history && this.options.claudeSelection?.claudeGateway
+        ? await this.options.claudeGatewayChoice?.()
+        : undefined;
+    if (!history && this.options.claudeSelection?.claudeGateway && !gateway)
+      throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
     this.id = id;
     this.opening = openClaudeSession(
       {
         cwd: this.options.cwd,
         executable: this.options.executable,
         args: this.options.args,
-        env: this.options.env,
-        environment: this.options.claudeEnvironment,
+        env: gateway?.env ?? this.options.env,
+        environment: gateway ? undefined : this.options.claudeEnvironment,
+        gatewayChoice: gateway && {
+          model: gateway.model,
+          effort: gateway.effort,
+        },
         nativeId: id,
         resume: Boolean(history),
         allowBypass: this.options.claudeBypassAllowed,
@@ -389,7 +404,16 @@ export class ClaudeAdapter implements ProviderAdapter {
     } catch {
       throw new Error("Could not open the native Claude Code session");
     }
-    await this.restoreSelection();
+    if (gateway) {
+      const applied = await this.native.appliedSettings();
+      if (
+        applied.model !== gateway.model ||
+        (gateway.effort && applied.effort !== gateway.effort)
+      )
+        throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
+      this.selection = { ...this.options.claudeSelection };
+      this.verifyGatewayFirstTurn = gateway.verify;
+    } else await this.restoreSelection();
     await this.refreshMessengerToolStatus();
     if (this.closed) {
       await this.native.dispose();
@@ -829,12 +853,20 @@ export class ClaudeAdapter implements ProviderAdapter {
     return this.native.query;
   }
 
+  async prepareGatewayFirstTurn() {
+    await this.verifyGatewayFirstTurn?.();
+  }
+
   async send(
     text: string,
     images: ImageAttachment[] = [],
     skills: Array<{ name: string; path: string }> = [],
     submission?: { id: string; accepted(): void },
   ) {
+    if (this.verifyGatewayFirstTurn) {
+      await this.verifyGatewayFirstTurn();
+      this.verifyGatewayFirstTurn = undefined;
+    }
     this.query();
     if (this.active || this.nextInput)
       throw new Error("Claude Code is already working");
@@ -942,13 +974,16 @@ export class ClaudeAdapter implements ProviderAdapter {
     const { cwd, executable, args, env, claudeEnvironment } = this.options;
     if (!executable) throw new Error("Claude Code executable is unavailable");
     const end = deferred<void>();
+    const gatewayCatalog = await this.options
+      .claudeGatewayCatalog?.()
+      .catch(() => undefined);
     this.opening = openClaudeSession(
       {
         cwd,
         executable,
         args,
-        env,
-        environment: claudeEnvironment,
+        env: gatewayCatalog?.baselineEnv ?? env,
+        environment: gatewayCatalog ? undefined : claudeEnvironment,
         nativeId: randomUUID(),
         resume: false,
         persistSession: false,
@@ -961,16 +996,46 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.native = await this.opening;
       this.opening = undefined;
       await this.native.ready;
-      const [models, applied] = await Promise.all([
+      const [nativeModels, applied, gateway] = await Promise.all([
         this.query().supportedModels(),
         this.native.appliedSettings(),
+        gatewayCatalog?.models,
       ]);
+      const models = [
+        ...nativeModels,
+        ...(gateway ?? []).filter(
+          (row) => !nativeModels.some(({ value }) => value === row.value),
+        ),
+      ];
+      const chosen =
+        change?.option === "model" ? change.value : selection.model;
+      const gatewayChoice = gateway?.some(({ value }) => value === chosen);
+      const staleChoice =
+        selection.claudeGateway && !gatewayChoice && change?.option !== "model";
+      if (staleChoice && change)
+        throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
       const options = draftOptions(
         models,
         { model: applied.model, reasoning: applied.effort },
         selection,
         change,
       );
+      if (staleChoice)
+        return {
+          ...options,
+          current: selection,
+          pending: selection,
+          reasoning: [],
+          warning: gatewayChoiceChanged,
+        };
+      if (options.pending) {
+        if (gatewayChoice) options.pending.claudeGateway = true;
+        else delete options.pending.claudeGateway;
+      }
+      if (gateway) {
+        if (options.pending?.model) options.current = { ...options.pending };
+        return options;
+      }
       const model = options.pending?.model;
       const effort = effortChoices(
         modelChoice(models, model ?? applied.model),
@@ -996,6 +1061,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     return {
       ...(this.model && { model: this.model }),
       ...(this.selection.model && { model: this.selection.model }),
+      ...(this.selection.claudeGateway && { claudeGateway: true }),
       ...(this.selection.reasoning &&
         this.selection.reasoning !== "default" && {
           reasoning: this.selection.reasoning,
@@ -1062,6 +1128,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       } else {
         await query.setModel(model.value);
       }
+      if (this.selection.model !== model.value)
+        delete this.selection.claudeGateway;
       this.selection.model = model.value;
     } else {
       const efforts = effortChoices(
