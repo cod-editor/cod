@@ -63,17 +63,21 @@ async function gateway() {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    const last = body.messages.at(-1)?.content;
-    const input = (
-      Array.isArray(last) ? last : [{ type: "text", text: last }]
-    ) as { type: string; text?: string; tool_use_id?: string }[];
-    const first = input.some(
-      ({ type, text }) => type === "text" && text === draft,
-    );
+    type Block = { type: string; text?: string; tool_use_id?: string };
+    const input: Block[] = (
+      body.messages as { role: string; content: string | Block[] }[]
+    )
+      .filter(({ role }) => role === "user")
+      .flatMap(({ content }) =>
+        Array.isArray(content) ? content : [{ type: "text", text: content }],
+      );
     const toolResult = input.some(
       ({ type, tool_use_id }) =>
         type === "tool_result" && tool_use_id === toolId,
     );
+    const first =
+      !toolResult &&
+      input.some(({ type, text }) => type === "text" && text?.includes(draft));
     turns.push({
       account,
       route,
