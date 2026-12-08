@@ -1350,9 +1350,12 @@ async function start(): Promise<void> {
     });
     ipcMain.handle(
       "cod:claude-api-settings",
-      (event, request: ClaudeApiRequest) => {
+      async (event, request: ClaudeApiRequest) => {
         requireShellRenderer(event);
-        return claudeApi.command(request);
+        const revision = claudeApi.revision;
+        const result = await claudeApi.command(request);
+        if (revision !== claudeApi.revision) showWorkspaceState();
+        return result;
       },
     );
     let savingClaudePermissions = false;

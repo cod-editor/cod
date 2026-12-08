@@ -7723,11 +7723,35 @@ for (const selection of ["defaults", "explicit", "unavailable"] as const) {
       });
       await choose("Provider", "Codex");
       await expect.poll(savedProvider).toBe("codex");
-      await model().click();
       await expect
         .poll(async () => (await recorded("draft-model-list-held")).length)
         .toBe(1);
       const older = (await recorded("draft-model-list-held"))[0];
+      const menu = shell.page.getByRole("dialog", {
+        name: "Actions",
+        exact: true,
+      });
+      const defaultChoice = menu.getByRole("button", {
+        name: "Use provider default",
+        exact: true,
+      });
+      await model().click();
+      await expect(defaultChoice).toBeVisible();
+      await expect(
+        menu.getByRole("button", { name: "Fixture model", exact: true }),
+      ).toBeVisible();
+      await shell.page.screenshot({
+        path: info.outputPath("provider-switch-warm-model-menu.png"),
+      });
+      await shell.page.keyboard.press("Escape");
+      await expect(model()).toBeFocused();
+      await effort().press("Enter");
+      await expect(defaultChoice).toBeVisible();
+      await expect(
+        menu.getByRole("button", { name: "Medium", exact: true }),
+      ).toBeVisible();
+      await shell.page.keyboard.press("Escape");
+      await expect(effort()).toBeFocused();
       await choose("Provider", "Claude Code");
       await expect.poll(savedProvider).toBe("claude");
       await expect(model()).not.toHaveText("Obsolete fixture model");
@@ -10263,6 +10287,9 @@ for (const mode of [
         )
         .toContain(draft);
       await pane().getByRole("button", { name: "Stop", exact: true }).click();
+      await expect
+        .poll(current)
+        .toMatchObject({ status: "ready", queueStopped: true });
       await expect(resume()).toHaveCount(0);
       await expect(pending()).toHaveCount(0);
       await shell.stop();

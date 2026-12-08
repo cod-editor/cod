@@ -408,6 +408,7 @@ export function createConversationViews({
     loaded?: LoadedDraftOptions;
     loading?: { trigger: HTMLButtonElement; canceled: boolean };
     saving?: Promise<boolean>;
+    failedProbe?: string;
     error?: string;
   }
   const draftModels = new Map<string, DraftModelState>();
@@ -420,6 +421,8 @@ export function createConversationViews({
     if (draftModels.get(paneId) !== state) return;
     const loaded = { location: state.location, selection, options };
     state.loaded = loaded;
+    state.failedProbe = undefined;
+    state.error = undefined;
     const choices = cachedDraftOptions.get(paneId) ?? new Map();
     choices.set(expectedProvider, loaded);
     cachedDraftOptions.set(paneId, choices);
@@ -466,13 +469,15 @@ export function createConversationViews({
       paneId: pane.id,
       expectedProvider: provider,
     };
-    const remote = getState().remoteWorkspace;
+    const app = getState();
+    const remote = app.remoteWorkspace;
     const owner = remote?.ids.includes(workspace.id) ? remote : undefined;
     const location = JSON.stringify([
       workspace.id,
       provider,
       owner ? [owner.alias, owner.connected] : null,
       draft?.cwd ?? workspace.folders[0],
+      !owner && provider === "claude" ? app.localClaudeOptionsRevision : null,
     ]);
     let current = draftModels.get(pane.id);
     if (current?.location !== location) {
@@ -503,7 +508,13 @@ export function createConversationViews({
             rememberDraftOptions(state, selection, result);
         })
         .catch(() => {
-          // Viewing a draft leaves its choices usable even without discovery.
+          if (
+            draftModels.get(pane.id) === state &&
+            state.loaded?.selection !== selection
+          ) {
+            state.failedProbe = selection;
+            state.error = `Could not load ${providerLabel(provider)} choices. Reopen the menu to retry.`;
+          }
         })
         .finally(() => {
           if (draftModels.get(pane.id) === state) invalidate();
@@ -511,6 +522,7 @@ export function createConversationViews({
     }
     const host = document.createElement("span");
     host.className = "model-choices";
+    if (!options && state.failedProbe !== selection) return host;
 
     for (const option of ["model", "reasoning"] as const) {
       const choices = option === "model" ? options?.models : options?.reasoning;
@@ -606,11 +618,13 @@ export function createConversationViews({
           draftModels.get(pane.id) === state;
         let opened = false;
         try {
-          if (codex && (await refreshCodex(pane.id, codex)) === false) return;
           const loaded =
-            (provider === "claude" && retainedOptions) ||
-            (await readDraftOptions(state));
+            retainedOptions ??
+            (codex && (await refreshCodex(pane.id, codex)) === false
+              ? undefined
+              : await readDraftOptions(state));
           if (
+            !loaded ||
             !active() ||
             loading.canceled ||
             pendingStarts.has(pane.id) ||
@@ -667,8 +681,10 @@ export function createConversationViews({
           ]);
           opened = true;
         } catch {
-          if (active() && !loading.canceled)
+          if (active() && !loading.canceled) {
+            state.failedProbe = selection;
             state.error = `Could not load ${providerLabel(provider)} choices. Reopen the menu to retry.`;
+          }
         } finally {
           state.loading = undefined;
           trigger.setAttribute("aria-busy", "false");
@@ -909,7 +925,7 @@ export function createConversationViews({
     if (
       (selected === "codex" || selected === "claude") &&
       !providerProblem &&
-      (!codex || (codex.available !== undefined && codex.available !== false))
+      codex?.available !== false
     )
       actions.append(draftModelChoices(workspace, pane, selected, codex));
     composer.append(input, actions);
@@ -1353,7 +1369,7 @@ export function createConversationViews({
         );
         button.disabled = conversation.status !== "ready";
         button.setAttribute("aria-busy", String(pendingOptions.has(optionKey)));
-        button.onclick = async () => {
+        button.onclick = () => {
           if (pendingOptions.has(optionKey)) return;
           const remote = getState().remoteWorkspace?.ids.includes(
             conversation.workspaceId,
@@ -1364,11 +1380,7 @@ export function createConversationViews({
               conversation.paneId,
               conversation.cwd,
             );
-            if (
-              (await refreshCodex(conversation.paneId, local)) === false ||
-              !button.isConnected
-            )
-              return;
+            if (local.available === false) return;
           }
           const latest = providerOptions.get(conversation.id);
           if (

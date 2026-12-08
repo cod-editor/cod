@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- New chat composers show model and effort choices when they are ready, and known choices open without waiting for a refresh. ([#834](https://github.com/cod-editor/cod/issues/834))
+
 ## 0.1.14
 
 Cod 0.1.14 gives agent chats grouped questions, clearer command history, and more predictable message delivery. ([Messenger](https://github.com/cod-editor/cod/pull/826), [Forms and dates](https://github.com/cod-editor/cod/pull/831), [Delivery](https://github.com/cod-editor/cod/pull/832))

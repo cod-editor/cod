@@ -4104,12 +4104,16 @@ test("Claude draft discovery failures stay scoped across provider switches and a
       await arm();
       await select("Claude Code");
       await seen("started");
-      await button("Model").click();
-      await expect(button("Model")).toHaveAttribute("aria-busy", "true");
+      await expect(button("Model")).toHaveCount(0);
+      await expect(button("Reasoning effort")).toHaveCount(0);
+      await expect(button("Provider")).toBeFocused();
     };
     await app.start();
     await app.create("Abandoned Claude lookup");
     await holdChoice("Keep the abandoned lookup draft");
+    await app.page.screenshot({
+      path: info.outputPath("claude-discovery-cold.png"),
+    });
     await select("Codex");
     await select("Claude Code");
     await expect(button("Model")).toHaveText(
@@ -4132,7 +4136,8 @@ test("Claude draft discovery failures stay scoped across provider switches and a
       "Could not load Claude Code choices. Reopen the menu to retry.",
     );
     await expect(composer()).toHaveValue("Keep the active lookup draft");
-    await expect(button("Model")).toBeFocused();
+    await expect(button("Provider")).toBeFocused();
+    await expect(button("Model")).toBeVisible();
     await app.page.screenshot({
       path: info.outputPath("claude-discovery-retry.png"),
     });
