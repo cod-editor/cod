@@ -5,6 +5,7 @@
 - A new local Codex chat can show confirmed model and effort choices immediately when the same workspace configuration and account still apply. ([#834](https://github.com/cod-editor/cod/issues/834))
 - New chat composers show model and effort choices when they are ready, and known choices open without waiting for a refresh. ([#834](https://github.com/cod-editor/cod/issues/834))
 - Chat skips empty assistant replies so blank rows and standalone author labels do not interrupt the conversation. ([#838](https://github.com/cod-editor/cod/issues/838))
+- Review and approve local Codex hooks from the chat tab. ([#837](https://github.com/cod-editor/cod/issues/837))
 
 ## 0.1.14
 

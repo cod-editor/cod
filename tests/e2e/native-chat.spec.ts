@@ -129,6 +129,189 @@ async function openSavedCodexHistory(workspace: string, text: string) {
   );
 }
 
+for (const detached of [false, true]) {
+  test(`Local Codex reviews and approves the exact hook without replacing its native session (${detached ? "detached" : "direct"})`, async ({}, info) => {
+    const owner = detached ? new LocalProviderOwner(shell.data) : undefined;
+    try {
+      if (owner)
+        await shell.cli(
+          "settings",
+          "update",
+          "--values",
+          '{"chat.detachedSessions":true}',
+        );
+      const hash = "sha256:" + "a".repeat(64);
+      const command = String.raw`printf '%s\n' 'Invented hook'`;
+      const configure = (
+        currentHash: string,
+        currentCommand: string,
+        otherOwnerProfile = false,
+      ) =>
+        shell.configure({
+          codex: {
+            localHookReview: {
+              hash: currentHash,
+              command: currentCommand,
+              otherOwnerProfile,
+            },
+          },
+        });
+      await configure(hash, command);
+      const workspace = await shell.create("Invented hook workspace");
+      const chat = await shell.newChat(workspace, "codex");
+      const inspect = () =>
+        shell.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const original = await inspect();
+      const nativeId = original.nativeId;
+      expect(nativeId).toBeTruthy();
+      expect(!!original.detachedOwner).toBe(detached);
+      const tab = shell.page
+        .getByRole("tab")
+        .and(shell.page.locator(`[data-tab-id="${chat.paneId}"]`));
+      await tab.press("Shift+F10");
+      await shell.page
+        .getByRole("dialog", { name: "Actions", exact: true })
+        .getByRole("button", { name: "Review hooks…", exact: true })
+        .click();
+      const review = shell.page.getByRole("dialog", {
+        name: "Review Codex hooks",
+      });
+      const approve = review.getByRole("button", { name: "Trust Stop hook…" });
+      const trustFile = shell.recording + ".hook-review-trust";
+      const saved = () => readFile(trustFile, "utf8").catch(() => undefined);
+      const setConfirmation = (response: number, defer = false) =>
+        shell.app!.evaluate(
+          ({ dialog }, { response, defer }) => {
+            const original = dialog.showMessageBox.bind(dialog);
+            dialog.showMessageBox = ((
+              ...args: Parameters<typeof dialog.showMessageBox>
+            ) => {
+              const options = args.at(-1) as Electron.MessageBoxOptions;
+              if (options.title !== "Codex hook trust")
+                return Reflect.apply(original, dialog, args);
+              dialog.showMessageBox = original;
+              if (
+                options.defaultId !== 0 ||
+                options.cancelId !== 0 ||
+                !options.detail?.includes("Invented hook")
+              )
+                throw new Error(
+                  "Missing invented approval detail and Cancel default",
+                );
+              const result = { response, checkboxChecked: false };
+              if (!defer) return Promise.resolve(result);
+              return new Promise((resolve) => {
+                Object.assign(globalThis, {
+                  finishHookConfirmation: () => resolve(result),
+                });
+              });
+            }) as typeof dialog.showMessageBox;
+          },
+          { response, defer },
+        );
+
+      await expect(review.getByText("Project · Review required")).toBeVisible();
+      await expect(review.getByLabel("Hook source")).toContainText(
+        ".codex/hooks.json",
+      );
+      await expect(review.getByLabel("Hook command")).toHaveText(command);
+      await expect(review.getByRole("button", { name: "Close" })).toBeFocused();
+      await shell.page.screenshot({
+        path: info.outputPath("codex-hook-review.png"),
+      });
+      expect(await shell.prompts()).toHaveLength(0);
+      expect(await saved()).toBeUndefined();
+
+      await setConfirmation(0);
+      await approve.click();
+      await expect(review.getByRole("button", { name: "Close" })).toBeFocused();
+      await expect(approve).toBeVisible();
+      expect(await saved()).toBeUndefined();
+
+      const changedHash = "sha256:" + "b".repeat(64);
+      const changedCommand = String.raw`printf '%s\n' 'Invented hook changed'`;
+      await setConfirmation(1, true);
+      await approve.click();
+      await expect
+        .poll(() =>
+          shell.app!.evaluate(() =>
+            Reflect.has(globalThis, "finishHookConfirmation"),
+          ),
+        )
+        .toBe(true);
+      await configure(changedHash, changedCommand);
+      await shell.app!.evaluate(() => {
+        Reflect.get(globalThis, "finishHookConfirmation")();
+        Reflect.deleteProperty(globalThis, "finishHookConfirmation");
+      });
+      await expect(review.getByText(/This hook changed/)).toBeVisible();
+      expect(await saved()).toBeUndefined();
+
+      await configure(changedHash, changedCommand, true);
+      await review.getByRole("button", { name: "Refresh" }).click();
+      await expect(review.getByLabel("Hook command")).toHaveText(
+        changedCommand,
+      );
+      await setConfirmation(1);
+      await approve.click();
+      await expect(review.getByRole("alert")).toContainText(
+        "This chat is using a different Codex profile.",
+      );
+      expect(await saved()).toBeUndefined();
+
+      await configure(changedHash, changedCommand);
+      await review.getByRole("button", { name: "Refresh" }).click();
+      await expect(approve).toBeVisible();
+      await setConfirmation(1);
+      await approve.click();
+      await expect(review.getByRole("status")).toHaveText(
+        "Codex confirmed trust for this hook.",
+      );
+      await expect(review.getByText("Project · Trusted")).toBeVisible();
+      expect(await saved()).toBe(changedHash);
+      await shell.page.screenshot({
+        path: info.outputPath("codex-hook-trusted.png"),
+      });
+      await review.getByRole("button", { name: "Close" }).press("Enter");
+      await expect(tab).toBeFocused();
+      const refreshed = await inspect();
+      expect(refreshed.nativeId).toBe(nativeId);
+      expect(refreshed.detachedOwner?.generation).toBe(
+        original.detachedOwner?.generation,
+      );
+
+      await configure(hash, command);
+      await tab.press("Shift+F10");
+      await shell.page
+        .getByRole("dialog", { name: "Actions", exact: true })
+        .getByRole("button", { name: "Review hooks…", exact: true })
+        .click();
+      await expect(
+        review.getByText("Project · Changed since approval"),
+      ).toBeVisible();
+      expect(await saved()).toBe(changedHash);
+      expect(await shell.prompts()).toHaveLength(0);
+      const reload = (await shell.records()).find(
+        ({ message }) =>
+          message?.method === "config/batchWrite" &&
+          JSON.stringify(message.params) ===
+            JSON.stringify({ edits: [], reloadUserConfig: true }),
+      );
+      expect(reload?.nativeId).toBe(nativeId);
+    } finally {
+      if (owner) {
+        await shell.stop();
+        await owner.stop();
+      }
+    }
+  });
+}
+
 test("Default managed Codex first run recovers the draft after reviewed setup", async ({}, info) => {
   await shell.stop();
   const profile = path.join(shell.temporary, "managed-codex-first-run");

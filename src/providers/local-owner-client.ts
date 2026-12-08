@@ -559,6 +559,12 @@ export class DetachedProviderAdapter implements ProviderAdapter {
   getOptions() {
     return this.call("getOptions");
   }
+  codexHookConfigPath() {
+    return this.call("codexHookConfigPath");
+  }
+  reloadCodexHookTrust() {
+    return this.call("reloadCodexHookTrust");
+  }
   getDraftOptions(
     selection: ProviderOptions["current"],
     change?: DraftOptionChange,

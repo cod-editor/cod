@@ -196,6 +196,8 @@ export interface ProviderAdapter {
   readonly capabilities: ProviderCapabilities;
   readonly messengerToolStatus?: MessengerToolStatus;
   ensureMessengerReady?(): Promise<void>;
+  codexHookConfigPath?(): Promise<string>;
+  reloadCodexHookTrust?(): Promise<Array<{ key: string; hash: string }>>;
   subscribe(listener: (event: ProviderEvent) => void): () => void;
   create(): Promise<Conversation>;
   resume(nativeId: string): Promise<Conversation>;

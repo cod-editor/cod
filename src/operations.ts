@@ -64,6 +64,19 @@ export class ApplicationOperations {
   onDidChange: ((state: AppState) => void) | undefined;
   onDidTerminal: ((event: TerminalUiEvent) => void) | undefined;
 
+  localCodexHookContext(id: string) {
+    return this.conversations.localCodexHookContext(id);
+  }
+
+  applyLocalCodexHookTrust(
+    id: string,
+    write: (ownerConfigPath: string, verifyOwner: () => void) => Promise<void>,
+    key: string,
+    hash: string,
+  ) {
+    return this.conversations.applyLocalCodexHookTrust(id, write, key, hash);
+  }
+
   closeReview(id: string, editorFenceHeld: () => boolean) {
     return this.store.change(async () => {
       const review = await this.reviews.inspect(id);

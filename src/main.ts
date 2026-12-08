@@ -1,3 +1,12 @@
+import { randomUUID } from "node:crypto";
+import {
+  canApproveCodexHook,
+  codexHookDisplay,
+  verifyCodexHookReview,
+  withCodexHookConfig,
+  type CodexHook,
+  type CodexHookReviewView,
+} from "./providers/codex-hook-review";
 import { desktopHourCycle } from "./macos/hour-cycle";
 import { toggleDevTools } from "./devtools";
 import os from "node:os";
@@ -1296,6 +1305,150 @@ async function start(): Promise<void> {
       )
         throw new Error("Untrusted renderer request");
     };
+    const hookContext = (id: string) => {
+      const target = operations.localCodexHookContext(id);
+      if (remoteView)
+        throw new Error("Open the local Codex workspace to review this hook.");
+      return target;
+    };
+    let hookPreview:
+      | {
+          target: ReturnType<typeof hookContext>;
+          approvals: Map<string, CodexHook>;
+          configPath: string;
+        }
+      | undefined;
+    let reviewingHook = false;
+    async function readHookReview(
+      id: string,
+      notice?: string,
+    ): Promise<CodexHookReviewView> {
+      const target = hookContext(id);
+      const { hooks, configPath } = await withCodexHookConfig(
+        target.cwd,
+        async ({ list, userConfigPath }) => ({
+          configPath: await userConfigPath(),
+          hooks: await list(),
+        }),
+      );
+      if (JSON.stringify(hookContext(id)) !== JSON.stringify(target))
+        throw new Error("The Codex chat changed. Open Review hooks again.");
+      const approvals = new Map<string, CodexHook>();
+      const rows = hooks.map((hook) => {
+        const { key: _key, hash: _hash, ...row } = hook;
+        const view = {
+          ...row,
+          event: codexHookDisplay(row.event),
+          source: codexHookDisplay(row.source),
+          path: codexHookDisplay(row.path),
+          target: codexHookDisplay(row.target),
+          matcher: row.matcher && codexHookDisplay(row.matcher),
+        };
+        if (!canApproveCodexHook(hook)) return view;
+        const approval = randomUUID();
+        approvals.set(approval, hook);
+        return { ...view, approval };
+      });
+      hookPreview = { target, approvals, configPath };
+      return { rows, notice };
+    }
+    ipcMain.handle(
+      "cod:review-hooks",
+      async (event, id: unknown, approval: unknown) => {
+        requireShellRenderer(event);
+        if (
+          typeof id !== "string" ||
+          (approval !== undefined && typeof approval !== "string")
+        )
+          throw new Error("Invalid Codex hook review request.");
+        const parent = mainWindow;
+        if (!parent || reviewingHook)
+          throw new Error("Wait for the current hook review to finish.");
+        reviewingHook = true;
+        try {
+          if (approval === undefined) {
+            hookPreview = undefined;
+            return await readHookReview(id);
+          }
+          const preview = hookPreview;
+          const hook = preview?.approvals.get(approval);
+          if (!preview || !hook || preview.target.id !== id)
+            throw new Error(
+              "This hook review has expired. Open Review hooks again.",
+            );
+          hookPreview = undefined;
+          const assertTarget = () => {
+            requireShellRenderer(event);
+            if (
+              mainWindow !== parent ||
+              JSON.stringify(hookContext(id)) !== JSON.stringify(preview.target)
+            )
+              throw new Error(
+                "The Codex chat changed. Open Review hooks again.",
+              );
+          };
+          assertTarget();
+          await withCodexHookConfig(
+            preview.target.cwd,
+            async ({ list, userConfigPath }) => {
+              if ((await userConfigPath()) !== preview.configPath)
+                throw new Error(
+                  "The Codex profile changed. Open Review hooks again.",
+                );
+              verifyCodexHookReview(hook, await list());
+            },
+          );
+          assertTarget();
+          const { response } = await dialog.showMessageBox(parent, {
+            type: "warning",
+            title: "Codex hook trust",
+            message: "Trust this Codex hook?",
+            detail: codexHookDisplay(
+              [
+                [hook.event, hook.matcher && `Matcher: ${hook.matcher}`]
+                  .filter(Boolean)
+                  .join("\n"),
+                hook.path,
+                hook.target,
+                `Working directory: ${preview.target.cwd}`,
+                "Codex may run this hook automatically when its event occurs.",
+              ].join("\n\n"),
+            ),
+            buttons: ["Cancel", "Trust hook"],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+          assertTarget();
+          if (response !== 1) return await readHookReview(id);
+          const refreshed = await operations.applyLocalCodexHookTrust(
+            id,
+            (ownerConfigPath, verifyOwner) => {
+              if (ownerConfigPath !== preview.configPath)
+                throw new Error(
+                  "This chat is using a different Codex profile. Reopen Cod with that profile to review the hook.",
+                );
+              return withCodexHookConfig(preview.target.cwd, ({ trust }) =>
+                trust(hook, ownerConfigPath, () => {
+                  assertTarget();
+                  verifyOwner();
+                }),
+              );
+            },
+            hook.key,
+            hook.hash,
+          );
+          return await readHookReview(
+            id,
+            refreshed
+              ? "Codex confirmed trust for this hook."
+              : "Trust was saved in Codex settings, but the open session could not confirm the refresh.",
+          );
+        } finally {
+          reviewingHook = false;
+        }
+      },
+    );
     ipcMain.handle("cod:desktop-hour-cycle", (event) => {
       requireShellRenderer(event);
       return hourCycle;

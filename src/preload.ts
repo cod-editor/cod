@@ -31,6 +31,9 @@ const bridge: CodBridge = {
   openSettings() {
     return ipcRenderer.invoke("cod:settings-open");
   },
+  reviewCodexHooks(id, approval) {
+    return ipcRenderer.invoke("cod:review-hooks", id, approval);
+  },
   claudeApiSettings(request) {
     return ipcRenderer.invoke("cod:claude-api-settings", request);
   },

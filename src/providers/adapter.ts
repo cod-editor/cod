@@ -14,6 +14,10 @@ import {
   type ManagedCodexStop,
   type CodexMessengerReadiness,
 } from "./codex-messenger-readiness.ts";
+import {
+  codexHookInventory,
+  codexHookUserConfig,
+} from "./codex-hook-review.ts";
 import { NativeInspection, type InspectionSection } from "./inspection.ts";
 import { ProviderOptionError } from "./option-error.ts";
 import {
@@ -648,6 +652,42 @@ export class NativeAdapter implements ProviderAdapter {
   liveCodexTurnIdentity(): string | undefined {
     if (this.provider === "codex" && !this.failure && !this.closed)
       return this.active?.cancelRequested ? undefined : this.active?.id;
+  }
+
+  async codexHookConfigPath() {
+    const { rpc, cwd } = this;
+    this.ensureOpen();
+    if (this.provider !== "codex" || !rpc || !this.id)
+      throw new Error("The original Codex session is unavailable.");
+    return (await codexHookUserConfig(rpc, cwd)).file;
+  }
+
+  async reloadCodexHookTrust() {
+    const { rpc, id, cwd } = this;
+    if (
+      this.provider !== "codex" ||
+      !rpc ||
+      !id ||
+      this.active ||
+      this.approvals.size
+    )
+      throw new Error("Finish the active Codex turn before refreshing hooks.");
+    // The owner accepts no configuration changes through this method.
+    await rpc.request(
+      "config/batchWrite",
+      { edits: [], reloadUserConfig: true },
+      5_000,
+      "reconcile",
+    );
+    const hooks = codexHookInventory(
+      await rpc.request("hooks/list", { threadId: id }, 5_000, "read-only"),
+      cwd,
+    );
+    if (this.closed || this.rpc !== rpc || this.id !== id || this.cwd !== cwd)
+      throw new Error("The Codex session changed while refreshing hooks.");
+    return hooks
+      .filter(({ status, enabled }) => status === "trusted" && enabled)
+      .map(({ key, hash }) => ({ key, hash }));
   }
 
   async checkCodexMessengerReadiness(
