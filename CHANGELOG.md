@@ -1,15 +1,23 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.14
 
-- Codex chat keeps normal messages in send order, preserves their original times, and checks delivery automatically when the native session can confirm it. ([#828](https://github.com/cod-editor/cod/issues/828))
-- Cod can deliver an answer to a finished Codex Messenger question in the same chat and lets you send an eligible answer saved earlier. ([#819](https://github.com/cod-editor/cod/issues/819))
-- Cod opens a fresh instance after an automatic macOS update so the new version is ready to use. ([#817](https://github.com/cod-editor/cod/issues/817))
-- In Codex and Claude chats, click Working or a completed reply's author and time to see its command history. ([#821](https://github.com/cod-editor/cod/issues/821))
-- Chat messages have consistent spacing, a date divider for each day, and one visible timestamp per run of messages sent in the same minute. ([#823](https://github.com/cod-editor/cod/issues/823))
-- Chat date dividers omit the current month and year when they can be inferred. ([#829](https://github.com/cod-editor/cod/issues/829))
-- Agents can ask several Messenger questions in one chat card, with one submission for the complete set of answers. ([#825](https://github.com/cod-editor/cod/issues/825))
-- Text fields use a shared outline without a separate fill. Submit grouped Messenger answers directly from the last question. ([#827](https://github.com/cod-editor/cod/issues/827))
+Cod 0.1.14 gives agent chats grouped questions, clearer command history, and more predictable message delivery. ([Messenger](https://github.com/cod-editor/cod/pull/826), [Forms and dates](https://github.com/cod-editor/cod/pull/831), [Delivery](https://github.com/cod-editor/cod/pull/832))
+
+If you use connected Linux workspaces, [update the workspace host](https://github.com/cod-editor/cod/blob/v0.1.14/README.md#linux-workspace-host) and reconnect to use grouped questions and the new delivery behavior there.
+
+### Chat
+
+- An agent can ask several questions in one card. Switch between questions and submit the answers together from the last question. ([#825](https://github.com/cod-editor/cod/issues/825), [#827](https://github.com/cod-editor/cod/issues/827))
+- Codex keeps ordinary chat messages in send order and checks delivery automatically when the native session can confirm it. ([#828](https://github.com/cod-editor/cod/issues/828))
+- An answer to a finished Codex Messenger question can reach the same chat. Eligible saved answers can be sent from the original question card. ([#819](https://github.com/cod-editor/cod/issues/819))
+- In Codex and Claude chats, click **Working** or a completed reply's author and time to see its command history. ([#821](https://github.com/cod-editor/cod/issues/821))
+- Messages use consistent spacing and a divider for each day. Date labels are shorter for recent dates, and consecutive messages within the same minute share one visible timestamp. ([#823](https://github.com/cod-editor/cod/issues/823), [#829](https://github.com/cod-editor/cod/issues/829))
+- Text fields use a shared outline style in chat, search, settings, and Review. ([#827](https://github.com/cod-editor/cod/issues/827))
+
+### macOS updates
+
+- Cod opens a fresh instance after an automatic update so the new version is ready to use. ([#817](https://github.com/cod-editor/cod/issues/817))
 
 ## 0.1.13
 
