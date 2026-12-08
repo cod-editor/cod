@@ -4,7 +4,13 @@ import {
   isBrowserFailure,
   isBrowserHome,
 } from "../browser/view-state";
-import { actionRow, dismissOnOutsideClick, uiSwitch, icon } from "../ui-kit";
+import {
+  actionRow,
+  dismissOnOutsideClick,
+  uiSwitch,
+  icon,
+  textField,
+} from "../ui-kit";
 import { isInsecureSite } from "../browser/address";
 import { createDownloadPanel } from "./browser-downloads";
 import {
@@ -699,7 +705,7 @@ export function createBrowserViews(
       button.replaceChildren(icon(op));
       navigation.append(button);
     }
-    const address = document.createElement("input");
+    const address = textField();
     address.setAttribute("aria-label", "Address");
     address.value = browserAddress(record);
     address.readOnly = Boolean(record.agentPage);

@@ -37,12 +37,15 @@ test("Chat uses shared row spacing and keeps dated reply history after reopening
     expect
       .poll(async () => (await shell.inspect(chat.id)).status)
       .toBe("ready");
+  const archived = "An invented task from last year.";
   const first = "First invented task [hold]";
   const second = "Second invented task.";
   const nextDay = "Assess the invented timeline.";
   const progress =
     "First invented reply.\n\nOne more paragraph in the same reply.";
   const final = "Second invented reply.";
+  await shell.send(chat.id, archived);
+  await ready();
   await shell.send(chat.id, first);
   await expect(
     pane().getByRole("button", { name: "Working", exact: true }),
@@ -64,12 +67,15 @@ test("Chat uses shared row spacing and keeps dated reply history after reopening
 
   const state = readWorkspaceState(shell.data);
   const saved = state.conversations.find(({ id }) => id === chat.id)!;
-  const at = (day: number, second: number) =>
-    new Date(2026, 11, day, 14, 27, second).toISOString();
+  const previousYear = "2025-12-01T22:27:01.000Z";
+  const previousMonth = "2026-11-30T22:27:01.000Z";
+  const currentMonth = (second: number) =>
+    new Date(Date.UTC(2026, 11, 1, 22, 27, second)).toISOString();
   const postTimes = new Map([
-    [first, at(6, 1)],
-    [second, at(6, 12)],
-    [nextDay, at(7, 1)],
+    [archived, previousYear],
+    [first, previousMonth],
+    [second, "2026-11-30T22:27:12.000Z"],
+    [nextDay, currentMonth(1)],
   ]);
   for (const [text, date] of postTimes) {
     const post = saved.messages.find((message) => message.text === text)?.post;
@@ -77,8 +83,8 @@ test("Chat uses shared row spacing and keeps dated reply history after reopening
     post!.postedAt = date;
   }
   for (const [text, date] of [
-    [progress, at(7, 25)],
-    [final, at(7, 39)],
+    [progress, currentMonth(25)],
+    [final, currentMonth(39)],
   ]) {
     const message = saved.messengerMessages?.find(
       (message) => message.text === text,
@@ -88,36 +94,46 @@ test("Chat uses shared row spacing and keeps dated reply history after reopening
   }
   writeWorkspaceState(shell.data, state);
   await shell.start();
+  const cdp = await shell.page.context().newCDPSession(shell.page);
+  await cdp.send("Emulation.setLocaleOverride", { locale: "en_GB" });
+  await cdp.send("Emulation.setTimezoneOverride", {
+    timezoneId: "America/Los_Angeles",
+  });
+  // The local date is still December 31, even though UTC has advanced a year.
+  await shell.page.clock.setFixedTime(new Date("2027-01-01T04:30:00Z"));
+  await shell.page.reload({ waitUntil: "domcontentloaded" });
+  await expect(shell.page.locator('body[data-ready="true"]')).toBeVisible();
   await shell.cli("conversation", "show", "--id", chat.id);
   const user = (label: string) =>
     transcript().locator(".chat-message.user").filter({ hasText: label });
   const assistant = transcript().locator(".chat-message.assistant");
   const firstClock = user(first).locator("time");
   const nextClock = user(nextDay).locator("time");
+  const oldClock = user(archived).locator("time");
   const history = assistant
     .filter({ hasText: final })
     .getByRole("button", { name: /command history/ });
   const days = transcript().getByRole("separator");
-  const dayFormat = new Intl.DateTimeFormat(undefined, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
   await expect(days).toHaveText([
-    dayFormat.format(new Date(at(6, 0))),
-    dayFormat.format(new Date(at(7, 0))),
+    "Monday, 1 December 2025",
+    "Monday 30 November",
+    "Tuesday 1",
   ]);
+  await expect(oldClock).toBeVisible();
   await expect(firstClock).toBeVisible();
   await expect(nextClock).toBeVisible();
+  await expect(firstClock).toHaveText((await oldClock.textContent())!);
   await expect(nextClock).toHaveText((await firstClock.textContent())!);
   await expect(user(second).locator("time")).toHaveAttribute(
     "datetime",
-    at(6, 12),
+    "2026-11-30T22:27:12.000Z",
   );
   await expect(user(second).locator("time")).toBeHidden();
   await expect(assistant.locator("time:visible")).toHaveCount(0);
-  await expect(history.locator("time")).toHaveAttribute("datetime", at(7, 39));
+  await expect(history.locator("time")).toHaveAttribute(
+    "datetime",
+    currentMonth(39),
+  );
   await expect(history.locator("time")).toBeHidden();
   for (const width of [1280, 640]) {
     await shell.page.setViewportSize({ width, height: 800 });
@@ -132,9 +148,14 @@ test("Chat uses shared row spacing and keeps dated reply history after reopening
       );
     expect(gaps.length).toBeGreaterThanOrEqual(3);
     for (const gap of gaps) expect(gap).toBeCloseTo(22, 1);
+    await transcript().evaluate((element) => {
+      element.scrollTop = 0;
+    });
     await shell.page.screenshot({
       path: info.outputPath(`date-spacing-${width}.png`),
     });
+    await history.scrollIntoViewIfNeeded();
+    await expect(history).toBeInViewport();
     await history.press("Enter");
     const list = assistant
       .filter({ hasText: final })
@@ -149,6 +170,27 @@ test("Chat uses shared row spacing and keeps dated reply history after reopening
     await expect(history).toBeFocused();
   }
   await expect(composer()).toHaveValue("Keep this invented draft.");
+  await shell.page.clock.setFixedTime(new Date("2027-01-01T08:01:00Z"));
+  await shell.cli(
+    "workspace",
+    "rename",
+    "--id",
+    workspace,
+    "--name",
+    "Invented date spacing after local midnight",
+  );
+  await expect(days).toHaveText([
+    "Monday, 1 December 2025",
+    "Monday, 30 November 2026",
+    "Tuesday, 1 December 2026",
+  ]);
+  await expect(composer()).toHaveValue("Keep this invented draft.");
+  await transcript().evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await shell.page.screenshot({
+    path: info.outputPath("date-spacing-after-local-midnight.png"),
+  });
 });
 
 test("Saved Kimi completion retains its last text outside collapsed tools even when cleanup tools follow", async () => {

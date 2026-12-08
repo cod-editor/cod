@@ -3,6 +3,7 @@ import {
   dialogRegions,
   dialogSurface,
   keyHintButton,
+  textField,
 } from "../ui-kit";
 let formSequence = 0;
 import { formField } from "./form-field";
@@ -38,7 +39,7 @@ export function inputDialog(options: InputDialog): void {
   const { body, actions } = dialogRegions(dialog, options.title);
   const form = document.createElement("form");
   form.id = `input-dialog-form-${++formSequence}`;
-  const input = document.createElement("input");
+  const input = textField();
   input.setAttribute("aria-label", options.label);
   input.type = options.type ?? "text";
   input.value = options.value ?? "";

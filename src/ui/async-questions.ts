@@ -8,7 +8,7 @@ import type {
   MessengerQuestion,
   MessengerQuestionItem,
 } from "../messenger";
-import { actionRow, icon, uiButton } from "../ui-kit";
+import { actionRow, icon, uiButton, textField } from "../ui-kit";
 import type { Invoke } from "./contracts";
 
 interface QuestionDraft {
@@ -85,7 +85,7 @@ function appendAnswerFields(
     enterText?: boolean;
   },
 ) {
-  const text = document.createElement("textarea");
+  const text = textField("textarea");
   text.setAttribute("aria-label", textLabel);
   text.dataset.focusKey = `${key}:answer`;
   text.rows = 2;
@@ -157,7 +157,7 @@ function appendAnswerFields(
 export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
   const drafts = new Map<string, QuestionDraft>();
   type GroupDraft = {
-    current: string | null;
+    current: string;
     answers: Map<string, QuestionDraft>;
     sending?: boolean;
     error?: string;
@@ -361,7 +361,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
         });
       invalidate();
     };
-    const choose = (current: HTMLFormElement, id: string | null) => {
+    const choose = (current: HTMLFormElement, id: string) => {
       if (draft.sending) return;
       draft.current = id;
       invalidate();
@@ -369,29 +369,16 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
         .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
         ?.focus();
     };
-    const summary = (editable: boolean) => {
+    const summary = () => {
       const list = document.createElement("dl");
       list.className = "async-question-summary";
       for (const question of questions) {
         const row = document.createElement("div");
         const title = document.createElement("dt");
-        if (editable) {
-          const edit = uiButton(question.label, "quiet");
-          edit.classList.add("embedded", "compact-text");
-          edit.dataset.focusKey = `${key}:edit:${question.id}`;
-          edit.onclick = (event) => {
-            const current = (event.currentTarget as HTMLButtonElement).form;
-            if (current) choose(current, question.id);
-          };
-          title.append(edit);
-        } else title.textContent = question.label;
+        title.textContent = question.label;
         const description = document.createElement("dd");
-        const answer =
-          saved.get(question.id) ??
-          answerValue(question, draft.answers.get(question.id)!);
-        description.textContent = answer
-          ? answerText(question, answer)
-          : "Not answered";
+        const answer = saved.get(question.id);
+        description.textContent = answer ? answerText(question, answer) : "";
         row.append(title, description);
         list.append(row);
       }
@@ -411,7 +398,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       );
       status.dataset.questionReceipt = "";
       status.tabIndex = -1;
-      form.append(status, summary(false));
+      form.append(status, summary());
       if (receipt.delivery === "recorded") {
         const retry = uiButton("Send saved answers");
         retry.dataset.focusKey = `${key}:send-saved`;
@@ -433,17 +420,13 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
     tabs.className = "async-question-tabs";
     tabs.setAttribute("role", "tablist");
     tabs.setAttribute("aria-label", "Questions");
-    const entries = [
-      ...questions.map(({ id, label }) => ({ id, label })),
-      { id: null, label: "Submit" },
-    ];
     const panel = document.createElement("div");
     panel.id = `question-panel-${encodeURIComponent(key)}`;
     panel.setAttribute("role", "tabpanel");
-    for (const [index, { id, label }] of entries.entries()) {
+    for (const [index, { id, label }] of questions.entries()) {
       const tab = uiButton(label, "quiet");
       tab.classList.add("embedded", "compact-text");
-      if (id !== null) tab.append(icon("check"));
+      tab.append(icon("check"));
       tab.dataset.focusKey = `${key}:tab:${index}`;
       tab.id = `${panel.id}-tab-${index}`;
       tab.setAttribute("role", "tab");
@@ -453,12 +436,12 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       tab.tabIndex = selected ? 0 : -1;
       if (selected) panel.setAttribute("aria-labelledby", tab.id);
       const change = (current: HTMLButtonElement, entry: number) => {
-        if (current.form) choose(current.form, entries[entry].id);
+        if (current.form) choose(current.form, questions[entry].id);
       };
       tab.onclick = (event) =>
         change(event.currentTarget as HTMLButtonElement, index);
       tab.onkeydown = (event) => {
-        const length = entries.length;
+        const length = questions.length;
         const target =
           event.key === "ArrowLeft"
             ? (index - 1 + length) % length
@@ -483,7 +466,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       tabs.append(tab);
     }
     const index = questions.findIndex(({ id }) => id === draft.current);
-    const go = (label: string, target: string | null) => {
+    const go = (label: string, target: string) => {
       const button = uiButton(label, "quiet");
       button.classList.add("embedded", "compact-text");
       button.dataset.focusKey = `${key}:${label}:${draft.current}`;
@@ -493,67 +476,58 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       };
       return button;
     };
+    const question = questions[index];
+    const answer = draft.answers.get(question.id)!;
+    const next = questions[index + 1];
+    const disabled = !enabled || !!draft.sending;
     const sync = (target: HTMLFormElement) => {
-      for (const [position, question] of questions.entries()) {
-        const choice =
-          target.querySelectorAll<HTMLButtonElement>('[role="tab"]')[position];
-        if (choice) {
-          const answered = !!answerValue(
-            question,
-            draft.answers.get(question.id)!,
-          );
-          choice.dataset.complete = String(answered);
-          choice.setAttribute(
-            "aria-label",
-            answered ? `${question.label}, answered` : question.label,
-          );
-        }
+      const tabs = target.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+      for (const [position, item] of questions.entries()) {
+        const answered = !!answerValue(item, draft.answers.get(item.id)!);
+        const tab = tabs[position];
+        tab.dataset.complete = String(answered);
+        tab.setAttribute(
+          "aria-label",
+          answered ? `${item.label}, answered` : item.label,
+        );
       }
-      const next = target.querySelector<HTMLButtonElement>(
+      const forward = target.querySelector<HTMLButtonElement>(
         "[data-question-next]",
       );
-      if (next && index >= 0)
-        next.disabled = !answerValue(
-          questions[index],
-          draft.answers.get(questions[index].id)!,
-        );
+      if (forward)
+        forward.disabled = !(next
+          ? answerValue(question, answer)
+          : groupAnswer());
     };
+    const field = document.createElement("fieldset");
+    field.dataset.focusKey = `${key}:question:${question.id}`;
+    field.disabled = disabled;
+    const legend = document.createElement("legend");
+    legend.textContent = question.prompt;
+    field.append(legend);
+    appendAnswerFields(field, field.dataset.focusKey, question, answer, {
+      textLabel: question.kind === "text" ? "Your answer" : "Other answer",
+      sync,
+      advance: (current) => {
+        if (current.querySelector("fieldset:disabled")) return;
+        if (next) {
+          if (answerValue(question, answer)) choose(current, next.id);
+        } else {
+          current.requestSubmit();
+        }
+      },
+    });
     const controls = actionRow();
-    if (index !== 0)
-      controls.append(go("Back", questions.at(index < 0 ? -1 : index - 1)!.id));
-    if (index < 0) {
-      const heading = document.createElement("strong");
-      heading.textContent = "Review answers";
-      panel.append(heading, summary(true));
-      const send = uiButton("Submit answers", "primary");
-      send.type = "submit";
-      send.dataset.focusKey = `${key}:submit`;
-      send.disabled = !enabled || !!draft.sending || !groupAnswer();
-      controls.append(send);
-      panel.append(controls);
-    } else {
-      const question = questions[index];
-      const field = document.createElement("fieldset");
-      field.dataset.focusKey = `${key}:question:${question.id}`;
-      field.disabled = !enabled || !!draft.sending;
-      const legend = document.createElement("legend");
-      legend.textContent = question.prompt;
-      field.append(legend);
-      const next = questions[index + 1]?.id ?? null;
-      const answer = draft.answers.get(question.id)!;
-      appendAnswerFields(field, field.dataset.focusKey, question, answer, {
-        textLabel: question.kind === "text" ? "Your answer" : "Other answer",
-        sync,
-        advance: (current) => {
-          if (answerValue(question, answer)) choose(current, next);
-        },
-      });
-      const forward = go("Next", next);
-      forward.dataset.questionNext = "";
-      controls.append(forward);
-      field.append(controls);
-      panel.append(field);
+    if (index > 0) controls.append(go("Back", questions[index - 1].id));
+    const forward = next ? go("Next", next.id) : uiButton("Submit", "primary");
+    forward.dataset.questionNext = "";
+    if (!next) {
+      forward.type = "submit";
+      forward.dataset.focusKey = `${key}:submit`;
     }
+    controls.append(forward);
+    field.append(controls);
+    panel.append(field);
     if (unavailable) panel.append(questionStatus(unavailable));
     else if (draft.error) panel.append(questionStatus(draft.error, true));
     else if (draft.sending) panel.append(questionStatus("Sending answers…"));
@@ -562,7 +536,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       event.preventDefault();
       const current = event.currentTarget as HTMLFormElement;
       if (
-        draft.current !== null ||
+        draft.current !== questions.at(-1)?.id ||
         !current.querySelector("button[type=submit]:enabled")
       )
         return;

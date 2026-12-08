@@ -29,18 +29,24 @@ test("Messenger question tabs retain choices and submit one complete answer", as
     await app.send(chat.id, "[messenger-group]");
     await expect(card()).toHaveCount(1);
     await expect(panel().getByText("Which invented platform?")).toBeVisible();
-    await expect(
-      card().getByRole("button", { name: "Submit answers" }),
-    ).toHaveCount(0);
+    const submit = card().getByRole("button", { name: "Submit", exact: true });
+    await expect(submit).toHaveCount(0);
+    await expect(card().getByRole("tab")).toHaveCount(3);
+    await expect(card().getByRole("tab", { name: "Submit" })).toHaveCount(0);
     await input().fill(composerDraft);
     await app.page.screenshot({
       path: info.outputPath("question-group-initial-wide.png"),
     });
-    await tab("Submit").click();
-    await expect(
-      card().getByRole("button", { name: "Submit answers" }),
-    ).toBeDisabled();
-    await tab("Submit").press("Home");
+    await tab("Platform").press("End");
+    await expect(tab("Note")).toBeFocused();
+    await expect(tab("Note").locator("svg")).toBeHidden();
+    await expect(submit).toBeDisabled();
+    await tab("Note").press("Tab");
+    const text = panel().getByRole("textbox", { name: "Your answer" });
+    await expect(text).toBeFocused();
+    await text.fill("Early answer");
+    await expect(submit).toBeDisabled();
+    await tab("Note").press("Home");
     await expect(tab("Platform")).toBeFocused();
     await tab("Platform").press("ArrowRight");
     await expect(tab("Coverage")).toBeFocused();
@@ -66,7 +72,7 @@ test("Messenger question tabs retain choices and submit one complete answer", as
     await browser.check();
     await app.page.setViewportSize({ width: 640, height: 800 });
     await expect(tab("Coverage").locator("svg")).toBeVisible();
-    await expect(tab("Note").locator("svg")).toBeHidden();
+    await expect(tab("Note").locator("svg")).toBeVisible();
     await app.page.screenshot({
       path: info.outputPath("question-group-choices-narrow.png"),
     });
@@ -89,7 +95,7 @@ test("Messenger question tabs retain choices and submit one complete answer", as
     ).toBeChecked();
     await browser.press("Enter");
     await expect(tab("Note")).toBeFocused();
-    const text = panel().getByRole("textbox", { name: "Your answer" });
+    await expect(text).toHaveValue("Early answer");
     await text.fill("List blockers first.");
     await text.press("Enter");
     await text.pressSequentially("Keep the rest brief.");
@@ -98,16 +104,20 @@ test("Messenger question tabs retain choices and submit one complete answer", as
     await tab("Note").click();
     await expect(text).toHaveValue(note);
     expect((await receipt())?.answer).toBeUndefined();
-    await tab("Submit").click();
-    const submit = card().getByRole("button", { name: "Submit answers" });
     await expect(submit).toBeEnabled();
-    await expect(panel()).toContainText(otherText);
-    await expect(panel()).toContainText("Unit tests, Browser tests");
-    await expect(panel()).toContainText("Keep the rest brief.");
-    await submit.focus();
+    await expect(panel().getByText("Review answers")).toHaveCount(0);
+    await text.press("Tab");
+    await expect(panel().getByRole("button", { name: "Back" })).toBeFocused();
+    await app.page.keyboard.press("Tab");
+    await expect(submit).toBeFocused();
     await app.page.screenshot({
-      path: info.outputPath("question-group-review-narrow.png"),
+      path: info.outputPath("question-group-last-narrow.png"),
     });
+    await app.page.setViewportSize({ width: 1280, height: 795 });
+    await app.page.screenshot({
+      path: info.outputPath("question-group-last-wide.png"),
+    });
+    await app.page.setViewportSize({ width: 640, height: 800 });
 
     const original = (await receipt())!;
     await submit.press("Enter");

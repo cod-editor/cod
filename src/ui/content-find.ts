@@ -3,7 +3,7 @@ import { isPlainEscape } from "../keyboard";
 import { reviewTextPoint } from "./review-source";
 import type { AppState, PaneState } from "../types";
 import type { createFocusManager } from "./focus";
-import { iconButton } from "../ui-kit";
+import { iconButton, textField } from "../ui-kit";
 
 export function createContentFind(
   getState: () => AppState,
@@ -273,7 +273,7 @@ export function createContentFind(
     bar.className = "content-find";
     bar.setAttribute("role", "search");
     bar.setAttribute("aria-label", "Find in current content");
-    const input = document.createElement("input");
+    const input = textField();
     input.setAttribute("aria-label", "Find in current content");
     input.placeholder = "Find";
     input.spellcheck = false;

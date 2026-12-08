@@ -1,3 +1,4 @@
+import { textField } from "./ui-kit";
 import { imagePreviewPane } from "./ui/image-preview";
 import { appearanceSettings } from "./ui/appearance";
 import type { DiffPane, PreviewPane, WorkspaceState } from "./types";
@@ -127,11 +128,11 @@ export function diffPane(
   title.textContent = pane.repoRoot;
   const mode = document.createElement("div");
   const form = document.createElement("form");
-  const base = document.createElement("input");
+  const base = textField();
   base.setAttribute("aria-label", "Base");
   base.value = pane.base ?? "";
   base.placeholder = "Base";
-  const head = document.createElement("input");
+  const head = textField();
   head.setAttribute("aria-label", "Head");
   head.value = pane.head ?? "";
   head.placeholder = "Head";

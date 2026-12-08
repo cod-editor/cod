@@ -1,3 +1,4 @@
+import { textField } from "../ui-kit";
 import type {
   InspectionSection,
   ProviderId,
@@ -68,7 +69,7 @@ export function showProviderCommands(
     "aria-label",
     section ? `Session ${section}` : "Session commands",
   );
-  const input = document.createElement("input");
+  const input = textField();
   input.placeholder =
     section === "skills" ? "Search skills..." : "Session commands...";
   input.setAttribute("aria-label", "Filter session commands");

@@ -1,4 +1,4 @@
-import { actionRow, iconButton } from "../ui-kit";
+import { actionRow, iconButton, textField } from "../ui-kit";
 import type { Invoke } from "./contracts";
 import { actionButton, showActionError } from "./action-feedback";
 import { createSearchList } from "./search-list";
@@ -11,8 +11,8 @@ export function browserHistory(
   const dialog = document.createElement("dialog");
   dialog.className = "picker browser-library";
   dialog.setAttribute("aria-label", "Browsing history");
-  const input = document.createElement("input");
-  input.className = "browser-history-query";
+  const input = textField();
+  input.classList.add("browser-history-query");
   input.placeholder = "Search history";
   input.setAttribute("aria-label", "Search history");
   const list = document.createElement("div");

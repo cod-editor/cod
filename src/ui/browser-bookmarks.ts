@@ -1,4 +1,4 @@
-import { dialogSurface, actionRow } from "../ui-kit";
+import { dialogSurface, actionRow, textField } from "../ui-kit";
 import type { Invoke } from "./contracts";
 import type { Bookmark } from "../browser/library";
 import { actionButton, showActionError } from "./action-feedback";
@@ -10,7 +10,7 @@ export function browserBookmarks(
   const dialog = dialogSurface("Bookmarks");
   dialog.className = "picker browser-library";
   dialog.setAttribute("aria-label", "Bookmarks");
-  const input = document.createElement("input");
+  const input = textField();
   input.placeholder = "Search bookmarks";
   input.setAttribute("aria-label", "Search bookmarks");
   const list = document.createElement("div");
@@ -44,8 +44,8 @@ export function browserBookmarks(
         link.replaceChildren(title, detail);
         const edit = actionButton("Edit", async () => {
           const form = document.createElement("form");
-          const title = document.createElement("input"),
-            url = document.createElement("input");
+          const title = textField(),
+            url = textField();
           title.value = entry.title;
           title.setAttribute("aria-label", "Bookmark name");
           url.value = entry.url;

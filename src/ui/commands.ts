@@ -10,6 +10,7 @@ import {
   pickerShortcuts,
   shortcutHint,
   icon,
+  textField,
 } from "../ui-kit";
 import { createWorkspaceOverview } from "./workspace-overview";
 import type { createWorkspaceNavigation } from "./workspace-navigation";
@@ -273,7 +274,7 @@ export function createCommands(
     const dialog = document.createElement("dialog");
     dialog.className = "picker search-picker";
     dialog.setAttribute("aria-label", "Move conversation to workspace");
-    const input = document.createElement("input");
+    const input = textField();
     input.placeholder = "Move to workspace...";
     input.setAttribute("aria-label", "Destination workspace");
     const list = document.createElement("div");
@@ -715,7 +716,7 @@ export function createCommands(
     }
     if (unavailable.length)
       provider.setAttribute("aria-description", unavailable.join(" "));
-    const filter = document.createElement("input");
+    const filter = textField();
     filter.setAttribute("aria-label", "Filter sessions");
     filter.placeholder = "Search sessions in all folders…";
     header.append(filter, selectField(provider));
@@ -736,10 +737,10 @@ export function createCommands(
     const manual = document.createElement("details");
     const summary = document.createElement("summary");
     summary.textContent = "Open by session ID";
-    const nativeId = document.createElement("input");
+    const nativeId = textField();
     nativeId.setAttribute("aria-label", "Native session ID");
     nativeId.placeholder = "Native session ID";
-    const cwd = document.createElement("input");
+    const cwd = textField();
     cwd.setAttribute("aria-label", "Working directory");
     cwd.placeholder = "Working directory";
     cwd.value = workspace.folders[0] ?? "";
@@ -1864,7 +1865,7 @@ export function createCommands(
     let performed = false;
     const dialog = document.createElement("dialog");
     dialog.setAttribute("aria-label", "Command palette");
-    const input = document.createElement("input");
+    const input = textField();
     input.setAttribute("aria-label", "Filter commands");
     input.placeholder = "Search commands...";
     input.maxLength = 256;
