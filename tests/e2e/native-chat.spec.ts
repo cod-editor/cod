@@ -8012,7 +8012,12 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
       const pane = workspace?.panes.find(
         ({ id }) => id === workspace.activePaneId,
       );
-      if (!pane?.draftChat || snapshots.has(pane.id)) return;
+      if (
+        pane?.kind !== "document" ||
+        !pane.draftChat ||
+        snapshots.has(pane.id)
+      )
+        return;
       const seed = state.localDraftOptionsSeed;
       snapshots.set(
         pane.id,

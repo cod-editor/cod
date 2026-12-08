@@ -996,7 +996,12 @@ export class ConversationApplicationService {
 
   async prepareDefaultCodexDraft(workspace: WorkspaceState, paneId: string) {
     const known = this.recentCodexDraft;
-    if (this.runtime !== "desktop" || !known || workspace.chatDrafts?.[paneId])
+    if (
+      this.runtime !== "desktop" ||
+      !known ||
+      this.store.closing ||
+      workspace.chatDrafts?.[paneId]
+    )
       return;
     const cwd = this.draftCwd(workspace, paneId);
     if (cwd !== known.cwd) return;
@@ -1004,7 +1009,8 @@ export class ConversationApplicationService {
     const prepare = async () => {
       const resolved = await resolveProviderExecutable("codex");
       const launch = await codexDraftLaunchGeneration(cwd, resolved);
-      if (deadline.aborted || launch !== known.launch) return;
+      if (deadline.aborted || launch !== known.launch || this.store.closing)
+        return;
       const adapter = new NativeAdapter("codex", { cwd, ...resolved });
       const dispose = () => adapter.dispose().catch(() => undefined);
       this.replays.add(adapter);
