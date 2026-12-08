@@ -4111,6 +4111,9 @@ test("Claude draft discovery failures stay scoped across provider switches and a
     await app.start();
     await app.create("Abandoned Claude lookup");
     await holdChoice("Keep the abandoned lookup draft");
+    await app.page.screenshot({
+      path: info.outputPath("claude-discovery-cold.png"),
+    });
     await select("Codex");
     await select("Claude Code");
     await expect(button("Model")).toHaveText(

@@ -408,7 +408,7 @@ export function createConversationViews({
     loaded?: LoadedDraftOptions;
     loading?: { trigger: HTMLButtonElement; canceled: boolean };
     saving?: Promise<boolean>;
-    probeFailed?: boolean;
+    failedProbe?: string;
     error?: string;
   }
   const draftModels = new Map<string, DraftModelState>();
@@ -421,7 +421,7 @@ export function createConversationViews({
     if (draftModels.get(paneId) !== state) return;
     const loaded = { location: state.location, selection, options };
     state.loaded = loaded;
-    state.probeFailed = false;
+    state.failedProbe = undefined;
     state.error = undefined;
     const choices = cachedDraftOptions.get(paneId) ?? new Map();
     choices.set(expectedProvider, loaded);
@@ -508,8 +508,11 @@ export function createConversationViews({
             rememberDraftOptions(state, selection, result);
         })
         .catch(() => {
-          if (draftModels.get(pane.id) === state && !state.loaded) {
-            state.probeFailed = true;
+          if (
+            draftModels.get(pane.id) === state &&
+            state.loaded?.selection !== selection
+          ) {
+            state.failedProbe = selection;
             state.error = `Could not load ${providerLabel(provider)} choices. Reopen the menu to retry.`;
           }
         })
@@ -519,7 +522,7 @@ export function createConversationViews({
     }
     const host = document.createElement("span");
     host.className = "model-choices";
-    if (!options && !state.probeFailed) return host;
+    if (!options && state.failedProbe !== selection) return host;
 
     for (const option of ["model", "reasoning"] as const) {
       const choices = option === "model" ? options?.models : options?.reasoning;
@@ -679,7 +682,7 @@ export function createConversationViews({
           opened = true;
         } catch {
           if (active() && !loading.canceled) {
-            state.probeFailed = true;
+            state.failedProbe = selection;
             state.error = `Could not load ${providerLabel(provider)} choices. Reopen the menu to retry.`;
           }
         } finally {
