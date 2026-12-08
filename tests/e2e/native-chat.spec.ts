@@ -9329,6 +9329,107 @@ test("Ordinary Codex sends steer without a backlog and wait behind pending posts
   ).toHaveLength(2);
 });
 
+test("Detached Codex resumes an explicitly stopped backlog in order after the next send", async ({}, info) => {
+  await shell.startManagedCodex({ steering: "unsupported" });
+  try {
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented ordered chat");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const read = () => inspectQueuedChat(chat.id);
+    const send = async (label: string) => {
+      await composer().fill(label);
+      await composer().press("Enter");
+      await expect(
+        transcript(chat).getByText(label, { exact: true }),
+      ).toBeVisible();
+      await expect(composer()).toHaveValue("");
+    };
+    const acceptedPrompts = async () =>
+      (await shell.prompts()).map(
+        ({ message }) =>
+          (message?.params?.input as Array<{ text?: string }>)?.[0]?.text,
+      );
+    const older = [
+      "Invented earlier A",
+      "Invented earlier B",
+      "Invented earlier C",
+    ];
+    const all = [...older, "Invented later D", "Invented later E"];
+    await shell.send(chat.id, "Invented current [hold]");
+    await expect.poll(() => status(chat.id)).toBe("working");
+    for (const label of older) await send(label);
+    const original = (await read()).queuedMessages!.map(({ text, post }) => ({
+      text,
+      post,
+    }));
+    expect(original.map(({ text }) => text)).toEqual(older);
+    expect(original.every(({ post }) => Boolean(post?.postedAt))).toBe(true);
+    await pane().getByRole("button", { name: "Stop", exact: true }).click();
+    await expect
+      .poll(() => read())
+      .toMatchObject({ status: "ready", queueStopped: true });
+    expect(await acceptedPrompts()).toEqual(["Invented current [hold]"]);
+    await shell.stop();
+    await shell.start();
+    await expect.poll(() => read()).toMatchObject({ queueStopped: true });
+    expect(await acceptedPrompts()).toEqual(["Invented current [hold]"]);
+    await shell.configureManagedCodex({ finalDelayMs: 4500 });
+    await send(all[3]);
+    await expect
+      .poll(acceptedPrompts)
+      .toEqual(["Invented current [hold]", older[0]]);
+    await expect
+      .poll(
+        async () =>
+          (await read()).messages.find(
+            ({ role, text }) => role === "user" && text === older[0],
+          )?.nativeMessageId,
+      )
+      .toBeTruthy();
+    await send(all[4]);
+    await expect(
+      pane().getByRole("button", { name: "Resume sending", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      pane().getByRole("button", { name: "Check delivery", exact: true }),
+    ).toHaveCount(0);
+    await shell.page.screenshot({
+      path: info.outputPath("ordered-codex-posts.png"),
+    });
+    expect(
+      (await shell.records()).filter(
+        (row) => row.message?.method === "turn/steer",
+      ),
+    ).toHaveLength(1);
+    await shell.configureManagedCodex({});
+    await expect
+      .poll(acceptedPrompts)
+      .toEqual(["Invented current [hold]", ...all]);
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    const settled = await read();
+    expect(settled.queuedMessages ?? []).toHaveLength(0);
+    const messages = settled.messages
+      .filter(({ role, text }) => role === "user" && all.includes(text))
+      .map(({ text, post }) => ({ text, post }));
+    expect(messages.map(({ text }) => text)).toEqual(all);
+    expect(messages.slice(0, older.length)).toEqual(original);
+    for (const label of all)
+      await expect(
+        transcript(chat).getByText(label, { exact: true }),
+      ).toHaveCount(1);
+  } finally {
+    await new LocalProviderOwner(shell.data).stop();
+  }
+});
+
 test("Codex steering preserves a rejected draft and reconciles an uncertain receipt after restart", async () => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Steering recovery fixture");

@@ -2499,15 +2499,24 @@ export function createConversationViews({
       presentsPendingPost(message) &&
       (managedHistory ||
         (conversation.provider === "codex" && !message.steering));
+    const ordinaryCodexPost = (message: QueuedMessage) =>
+      conversation.provider === "codex" &&
+      message.post?.id === message.id &&
+      message.presentPost !== undefined &&
+      !message.pageId;
     const waiting = queueMessages.filter(
       (m) =>
         !(m.presentPost === false && m.status === "sending") &&
-        (!presentsPendingPost(m) ||
+        (ordinaryCodexPost(m) ||
+          !presentsPendingPost(m) ||
           (m.presentPost !== undefined &&
             (m.status === "uncertain" ||
               conversation.queuePaused ||
               (inlineRecovery(m) && m.editing)))) &&
-        (claudeQueue || m.status !== "sending" || m.steering),
+        (claudeQueue ||
+          ordinaryCodexPost(m) ||
+          m.status !== "sending" ||
+          m.steering),
     );
     if (waiting.length) {
       const queue = document.createElement("section");
@@ -2568,6 +2577,25 @@ export function createConversationViews({
         if (message.pageId) {
           row.textContent =
             structuredMessageLabel(message.text, getState()) ?? "Page response";
+          target.append(row);
+          continue;
+        }
+        if (
+          ordinaryCodexPost(message) &&
+          !message.editing &&
+          (message.status !== "uncertain" || !message.codexSubmission?.absent)
+        ) {
+          const status = document.createElement("div");
+          status.setAttribute("role", "status");
+          status.textContent =
+            message.status === "uncertain"
+              ? "Delivery unconfirmed"
+              : message.status === "sending"
+                ? "Sending…"
+                : conversation.queueStopped
+                  ? "Paused"
+                  : "Waiting to send";
+          row.append(status);
           target.append(row);
           continue;
         }
