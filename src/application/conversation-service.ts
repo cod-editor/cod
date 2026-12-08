@@ -1871,7 +1871,7 @@ export class ConversationApplicationService {
           const effort = selected?.supportedEffortLevels?.find(
             (level) => level === reasoning,
           );
-          if (!selected || (reasoning && !effort))
+          if (!selected || (reasoning && reasoning !== "default" && !effort))
             throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
           const verify = async () => {
             if (
