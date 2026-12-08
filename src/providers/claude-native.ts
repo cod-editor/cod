@@ -16,6 +16,7 @@ import {
   type MessengerMcpConfig,
 } from "../messenger.ts";
 import { claudeProjectTrusted } from "./claude-project-trust.ts";
+import { gatewayChoiceChanged, ProviderOptionError } from "./option-error.ts";
 
 const sdk = () => import("@anthropic-ai/claude-agent-sdk");
 
@@ -236,10 +237,8 @@ export async function openClaudeSession(
       /^(?:--worktree|--add-dir|-w)(?:=|$)/.test(arg),
     ) &&
     (await claudeProjectTrusted(options.cwd, effectiveEnv));
-  if (options.gatewayChoice && (trustProject || options.resume))
-    throw new Error(
-      "Review the Claude Code gateway model before sending this draft.",
-    );
+  if (options.gatewayChoice && trustProject)
+    throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
   const model =
     trustProject || options.gatewayChoice
       ? undefined

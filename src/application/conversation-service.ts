@@ -587,10 +587,11 @@ export class ConversationApplicationService {
     if (!controller && conversation.initialSelection)
       return { ...conversation.initialSelection };
     if (!controller && conversation.claudeSelection?.model) {
-      const { model, reasoning } = conversation.claudeSelection;
+      const { model, reasoning, claudeGateway } = conversation.claudeSelection;
       return {
         model,
         ...(reasoning && reasoning !== "default" && { reasoning }),
+        ...(claudeGateway && { claudeGateway }),
       };
     }
     if (!controller)

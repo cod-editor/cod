@@ -337,6 +337,23 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
     );
     expect((await app.inspect(settled.id)).nativeId).toBe(settled.nativeId);
     expect(route.turns).toHaveLength(2);
+    await writeFile(
+      info.outputPath("gateway-reopen-checkpoint.json"),
+      JSON.stringify(
+        {
+          persistedBeforeReopen: settled.claudeSelection,
+          persistedAfterReopen: (await configured()).conversations[0]
+            ?.claudeSelection,
+          catalogs: route.catalogs,
+          current: reopened.current,
+          pending: reopened.pending,
+          warning: reopened.warning,
+          available: reopened.models.some(({ value }) => value === modelB),
+        },
+        null,
+        2,
+      ),
+    );
     expect(reopened.current).toMatchObject({
       model: modelB,
       reasoning: "high",
