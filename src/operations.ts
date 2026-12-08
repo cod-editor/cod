@@ -385,14 +385,23 @@ export class ApplicationOperations {
   private withDesktopState(state: AppState, publishing = false): AppState {
     if (this.claudeApi)
       state.localClaudeOptionsRevision = this.claudeApi.revision;
-    const workspace = state.workspaces.find(
-      ({ id }) => id === state.activeWorkspaceId,
-    );
-    if (publishing && workspace)
-      state.localDraftOptionsSeed = this.conversations.visibleDraftSeed(
-        workspace.id,
-        workspace.activePaneId,
+    if (publishing) {
+      const workspace = state.workspaces.find(
+        ({ id }) => id === state.activeWorkspaceId,
       );
+      if (
+        workspace?.panes.some(
+          (pane) =>
+            pane.id === workspace.activePaneId &&
+            pane.kind === "document" &&
+            pane.draftChat,
+        )
+      )
+        state.localDraftOptionsSeed = this.conversations.visibleDraftSeed(
+          workspace.id,
+          workspace.activePaneId,
+        );
+    }
     for (const conversation of state.conversations) {
       const mode = this.conversations.claudePermissionMode(conversation.id);
       if (mode) conversation.claudePermissionMode = mode;

@@ -8025,9 +8025,9 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
       );
     });
   });
-  const open = async () => {
+  const open = async (target = workspace) => {
     await shell.command("New chat");
-    const paneId = (await shell.workspace(workspace)).activePaneId;
+    const paneId = (await shell.workspace(target)).activePaneId;
     const pane = shell.pane(paneId);
     const input = pane.getByRole("textbox", { name: "Message", exact: true });
     await expect(input).toBeFocused();
@@ -8089,10 +8089,27 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
   await expect(second.model).toBeFocused();
   await writeFile(gate, "");
   await expect(second.model).toHaveText("Refreshed fixture model");
-  await second.input.fill("Keep this invented equivalent draft");
-  await expect
-    .poll(() => readWorkspaceChatDraftBody(shell.data, workspace, second.id))
-    .toContain("Keep this invented equivalent draft");
+  await shell.configureManagedCodex({
+    ...defaults,
+    modelDisplayName: "Refreshed fixture model",
+  });
+  const pick = async (trigger: Locator, name: string) => {
+    await trigger.press("Enter");
+    await menu.getByRole("button", { name, exact: true }).click();
+  };
+  await pick(second.model, "Alternate fixture");
+  await expect(second.model).toHaveText("Alternate fixture");
+  await pick(second.effort, "Extra high");
+  await expect(second.effort).toHaveText("Extra high");
+  await second.input.fill("Invented next exact send");
+  expect(await shell.prompts()).toHaveLength(0);
+  await second.input.press(`${modifier}+Enter`);
+  await expect.poll(async () => (await shell.prompts()).length).toBe(1);
+  expect((await shell.prompts())[0]?.message?.params).toMatchObject({
+    input: [{ type: "text", text: "Invented next exact send" }],
+    model: "fixture-alternate",
+    effort: "xhigh",
+  });
 
   await unlink(gate);
   await writeFile(
@@ -8114,13 +8131,63 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
   });
   await writeFile(gate, "");
   await expect(third.model).toHaveText("Current account model");
-  await third.input.fill("Invented next exact send");
-  expect(await shell.prompts()).toHaveLength(0);
-  await third.input.press(`${modifier}+Enter`);
-  await expect.poll(async () => (await shell.prompts()).length).toBe(1);
-  expect((await shell.prompts())[0]?.message?.params).toMatchObject({
-    input: [{ type: "text", text: "Invented next exact send" }],
+  await third.input.fill("Keep the account-specific draft");
+  await expect
+    .poll(() => readWorkspaceChatDraftBody(shell.data, workspace, third.id))
+    .toContain("Keep the account-specific draft");
+
+  await unlink(gate);
+  const changedConfig = {
+    ...held,
+    configuredDraftModel: "fixture-alternate",
+    configuredDraftReasoning: "xhigh",
+  };
+  await shell.configureManagedCodex(changedConfig);
+  const fourth = await open();
+  await expect.poll(nativeHolds).toHaveLength(3);
+  await expect.poll(() => firstPaint(fourth.id)).toEqual([true, null]);
+  await expect(fourth.model).toHaveCount(0);
+  await writeFile(gate, "");
+  await expect(fourth.model).toHaveText("Alternate fixture");
+  await expect(fourth.effort).toHaveText("Extra high");
+
+  const otherWorkspace = await shell.create("Invented other root");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    otherWorkspace,
+    "--path",
+    shell.folders[1],
+  );
+  await unlink(gate);
+  const fifth = await open(otherWorkspace);
+  await expect.poll(nativeHolds).toHaveLength(4);
+  await expect.poll(() => firstPaint(fifth.id)).toEqual([true, null]);
+  await expect(fifth.model).toHaveCount(0);
+  // The pending list belongs to the old file generation even though this pane is still active.
+  await writeFile(
+    path.join(shell.environment.CODEX_HOME, "auth.json"),
+    '{"auth_mode":"apikey","OPENAI_API_KEY":"invented-replaced-key"}',
+  );
+  await shell.configureManagedCodex({
+    ...changedConfig,
+    holdDraftModelReply: false,
+    modelDisplayName: "Replacement account model",
   });
+  await writeFile(gate, "");
+  await expect(fifth.model).toHaveText("Model");
+  await expect(fifth.effort).toHaveText("Effort");
+  await fifth.model.press("Enter");
+  await expect(
+    menu.getByRole("button", {
+      name: "Replacement account model",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await shell.page.keyboard.press("Escape");
+  await expect(fifth.model).toBeFocused();
+  expect(await shell.prompts()).toHaveLength(1);
 });
 
 test("Composer choice menus keep the Cod appearance beside a live browser", async ({}, info) => {

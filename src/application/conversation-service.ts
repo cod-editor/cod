@@ -517,6 +517,7 @@ export class ConversationApplicationService {
   >();
   private resumeContexts = new Map<string, StagedHistory>();
   private readonly replays = new Set<ProviderAdapter>();
+  private codexDraftProbe = 0;
   private recentCodexDraft?: {
     cwd: string;
     launch: string;
@@ -1027,6 +1028,7 @@ export class ConversationApplicationService {
         )
           return;
         retained = true;
+        const probe = ++this.codexDraftProbe;
         const refresh = adapter
           .getDraftOptions({}, undefined, Promise.resolve(nativeConfig))
           .then(async (options) => {
@@ -1037,7 +1039,8 @@ export class ConversationApplicationService {
               (await codexDraftLaunchGeneration(cwd, resolved)) !== launch
             )
               return;
-            this.recentCodexDraft = { cwd, launch, config, options };
+            if (this.codexDraftProbe === probe)
+              this.recentCodexDraft = { cwd, launch, config, options };
             return options;
           })
           .catch(() => undefined)
@@ -1154,6 +1157,7 @@ export class ConversationApplicationService {
     let options: ProviderOptions;
     try {
       if (discoverCodexDefaults && adapter instanceof NativeAdapter) {
+        const probe = ++this.codexDraftProbe;
         const launch = await codexDraftLaunchGeneration(original.cwd, resolved);
         const nativeConfig = adapter.getCodexDraftConfig().catch(() => ({}));
         options = await adapter.getDraftOptions(
@@ -1161,20 +1165,26 @@ export class ConversationApplicationService {
           undefined,
           nativeConfig,
         );
-        const config = await nativeConfig
-          .then(codexDraftConfigGeneration)
-          .catch(() => undefined);
-        if (
-          launch &&
-          config &&
-          (await codexDraftLaunchGeneration(original.cwd, resolved)) === launch
-        )
-          this.recentCodexDraft = {
-            cwd: original.cwd,
-            launch,
-            config,
-            options,
-          };
+        const config = codexDraftConfigGeneration(await nativeConfig);
+        if (launch && config) {
+          const [currentConfig, currentLaunch] = await Promise.all([
+            adapter.getCodexDraftConfig().then(codexDraftConfigGeneration),
+            codexDraftLaunchGeneration(original.cwd, resolved),
+          ]);
+          if (currentConfig !== config || currentLaunch !== launch)
+            throw new ProviderOptionError(
+              "not-ready",
+              "Codex configuration changed. Open model choices again.",
+            );
+          latest();
+          if (this.codexDraftProbe === probe)
+            this.recentCodexDraft = {
+              cwd: original.cwd,
+              launch,
+              config,
+              options,
+            };
+        }
       } else {
         options = await adapter.getDraftOptions(selection, change);
       }
