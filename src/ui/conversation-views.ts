@@ -2586,6 +2586,7 @@ export function createConversationViews({
         if (
           ordinaryCodexPost(message) &&
           !message.editing &&
+          !(message.status === "queued" && conversation.queueStopped) &&
           (message.status !== "uncertain" ||
             !message.codexSubmission?.absent ||
             (!message.autoRetried && !conversation.queuePaused))
@@ -2599,9 +2600,7 @@ export function createConversationViews({
                 : "Delivery unconfirmed"
               : message.status === "sending"
                 ? "Sending…"
-                : conversation.queueStopped
-                  ? "Paused"
-                  : "Waiting to send";
+                : "Waiting to send";
           row.append(status);
           target.append(row);
           continue;
@@ -2786,6 +2785,12 @@ export function createConversationViews({
             preview.textContent = message.text || "Image attachment";
             row.append(preview);
             if (message.images?.length) row.append(imageStrip(message.images));
+          }
+          if (ordinaryCodexPost(message) && conversation.queueStopped) {
+            const status = document.createElement("div");
+            status.setAttribute("role", "status");
+            status.textContent = "Paused";
+            row.append(status);
           }
           const actions = actionRow();
           if (message.status === "queued") {

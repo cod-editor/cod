@@ -9358,7 +9358,7 @@ test("Detached Codex resumes an explicitly stopped backlog in order after the ne
           (message?.params?.input as Array<{ text?: string }>)?.[0]?.text,
       );
     const older = [
-      "Invented earlier A",
+      "Invented earlier A [approve]",
       "Invented earlier B",
       "Invented earlier C",
     ];
@@ -9381,7 +9381,7 @@ test("Detached Codex resumes an explicitly stopped backlog in order after the ne
     await shell.start();
     await expect.poll(() => read()).toMatchObject({ queueStopped: true });
     expect(await acceptedPrompts()).toEqual(["Invented current [hold]"]);
-    await shell.configureManagedCodex({ finalDelayMs: 4500 });
+    await shell.configureManagedCodex({});
     await send(all[3]);
     await expect
       .poll(acceptedPrompts)
@@ -9409,7 +9409,22 @@ test("Detached Codex resumes an explicitly stopped backlog in order after the ne
         (row) => row.message?.method === "turn/steer",
       ),
     ).toHaveLength(1);
-    await shell.configureManagedCodex({});
+    await expect(
+      pane().getByRole("button", { name: "Allow once" }),
+    ).toBeVisible();
+    await shell.quitWithChoice("Leave Running");
+    await shell.start();
+    await expect(
+      pane().getByRole("button", { name: "Allow once" }),
+    ).toBeVisible();
+    expect(await acceptedPrompts()).toEqual([
+      "Invented current [hold]",
+      older[0],
+    ]);
+    await expect(
+      pane().getByRole("button", { name: "Resume sending", exact: true }),
+    ).toHaveCount(0);
+    await pane().getByRole("button", { name: "Allow once" }).click();
     await expect
       .poll(acceptedPrompts)
       .toEqual(["Invented current [hold]", ...all]);
@@ -9611,13 +9626,21 @@ for (const outcome of [
         ],
       });
       const manual = pane().getByRole("button", { name: "Check delivery" });
-      await expect(manual).toBeVisible();
+      await expect(manual).toHaveCount(0);
+      await expect(
+        pane().getByText("Delivery unconfirmed", { exact: true }),
+      ).toBeVisible();
       await shell.configureManagedCodex({ steering: "absent" });
-      await manual.click();
+      const result = await shell.page.evaluate(
+        ({ id, messageId }) =>
+          window.cod.invoke({ op: "conversation.check-steer", id, messageId }),
+        { id: chat.id, messageId: original!.id },
+      );
+      expect(result).toMatchObject({ status: "queued" });
       await expect(pane().locator(".message-queue")).toHaveCount(0);
       await expect(
         pane().getByRole("button", { name: "Resume sending" }),
-      ).toBeVisible();
+      ).toHaveCount(0);
       await expect(composer()).toHaveValue("Keep the independent next draft");
     }
     expect(await requests("turn/steer")).toHaveLength(1);
@@ -9659,6 +9682,9 @@ test("Codex does not read back a pending post bound to a different saved native 
   );
   await expect(
     pane().getByRole("button", { name: "Check delivery" }),
+  ).toHaveCount(0);
+  await expect(
+    pane().getByText("Delivery unconfirmed", { exact: true }),
   ).toBeVisible();
   expect((await inspectQueuedChat(chat.id)).queuedMessages).toMatchObject([
     { id: pending?.id, status: "uncertain", steering: pending?.steering },
@@ -9690,11 +9716,22 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   await shell.cli("conversation", "interrupt", "--id", chat.id);
   await expect(
     pane.getByRole("button", { name: "Resume sending" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(pane.getByText("Paused", { exact: true })).toBeVisible();
   expect(await shell.prompts()).toHaveLength(1);
-  await pane.getByRole("button", { name: "Resume sending" }).click();
-  await expectHiddenNativeReply(chat, "DONE Keep this follow-up");
-  expect(await shell.prompts()).toHaveLength(2);
+  await composer.fill("Continue with the next ordinary post");
+  await composer.press("Enter");
+  await expectHiddenNativeReply(
+    chat,
+    "DONE Continue with the next ordinary post",
+  );
+  expect(
+    (await shell.prompts()).map(({ message }) => message?.params?.input),
+  ).toEqual([
+    [{ type: "text", text: "Original task [hold]" }],
+    [{ type: "text", text: "Keep this follow-up" }],
+    [{ type: "text", text: "Continue with the next ordinary post" }],
+  ]);
 });
 
 test("Kimi paused in Cod preserves native history and CLI continuation", async ({}, info) => {
@@ -10227,7 +10264,7 @@ for (const mode of [
         )
         .toContain(draft);
       await pane().getByRole("button", { name: "Stop", exact: true }).click();
-      await expect(resume()).toHaveCount(1);
+      await expect(resume()).toHaveCount(0);
       await expect(pending()).toHaveCount(0);
       await shell.stop();
       await shell.start();
@@ -10245,7 +10282,7 @@ for (const mode of [
         post.postedAt,
       );
       expect(await requests("turn/start")).toHaveLength(1);
-      await expect(resume()).toHaveCount(1);
+      await expect(resume()).toHaveCount(0);
       await expect(pending()).toHaveCount(0);
       await shell.page.screenshot({ path: info.outputPath("paused.png") });
       const edit = bubble().getByRole("button", {
@@ -10298,6 +10335,10 @@ for (const mode of [
       await expect(input()).toBeFocused();
       await expect(input()).toHaveValue(draft);
       await expect(pane()).toHaveAttribute("data-active", "true");
+      await shell.configureManagedCodex({
+        steering: "unsupported",
+        finalDelayMs: 2000,
+      });
       await input().fill(later);
       await input().press("Enter");
       const laterBubble = () =>
@@ -10333,18 +10374,6 @@ for (const mode of [
           readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
         )
         .toContain(draft);
-      await shell.stop();
-      await shell.start();
-      await shell.cli("conversation", "show", "--id", chat.id);
-      await expectLaterPost();
-      await expect(input()).toHaveValue(draft);
-      expect((await current()).queuedMessages).toEqual(parked);
-      expect(await requests("turn/start")).toHaveLength(1);
-      await shell.page.screenshot({
-        path: info.outputPath("paused-posts-restored.png"),
-      });
-      await resume().focus();
-      await resume().press("Enter");
       await expect(input()).toBeFocused();
       await expect(input()).toHaveValue(draft);
       await expectHiddenNativeReply(chat, `DONE ${submitted}`);
@@ -10401,11 +10430,11 @@ for (const mode of [
         });
         await pane().getByRole("button", { name: "Stop", exact: true }).click();
         await expect(bubble().getByRole("status")).toHaveText(
-          "Follow-up delivery uncertain",
+          "Delivery unconfirmed",
         );
         await expect(bubble().locator(".message-text")).toHaveText(submitted);
         await expect(followups()).toHaveCount(0);
-        await expect(check()).toHaveCount(1);
+        await expect(check()).toHaveCount(0);
         await expect(resume()).toHaveCount(0);
         expect((await current()).queuedMessages?.[0]).toMatchObject({
           id: post!.id,
@@ -10415,7 +10444,7 @@ for (const mode of [
         await shell.stop();
         await shell.start();
         await shell.cli("conversation", "show", "--id", chat.id);
-        await expect(check()).toBeVisible();
+        await expect(check()).toHaveCount(0);
         await expect(followups()).toHaveCount(0);
         await expect(resume()).toHaveCount(0);
         const restored = await current();
@@ -10459,12 +10488,21 @@ for (const mode of [
         await shell.app!.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows()[0].setContentSize(780, 650),
         );
-        await check().focus();
-        await expect(check()).toBeFocused();
+        await input().focus();
+        await expect(input()).toBeFocused();
         await shell.page.screenshot({
           path: info.outputPath("uncertain-narrow.png"),
         });
-        await check().press("Enter");
+        const receipt = await shell.page.evaluate(
+          ({ id, messageId }) =>
+            window.cod.invoke({
+              op: "conversation.check-steer",
+              id,
+              messageId,
+            }),
+          { id: chat.id, messageId: post!.id },
+        );
+        expect(receipt).toMatchObject({ status: "delivered" });
         await expect(check()).toHaveCount(0);
         await expect(input()).toBeFocused();
         await expect(followups()).toHaveCount(0);
@@ -10713,24 +10751,15 @@ test("Recovered managed Codex shows each deferred send as one dated post", async
     await expect(composer()).toHaveValue(draft);
     await verifyPresentation();
     const resumed = await inspectQueuedChat(chat.id);
-    expect(resumed.queuePaused).toBe(true);
+    expect(resumed.queuePaused ?? false).toBe(false);
     expect(saved().detachedOwner?.generation).toBe(generation);
     const resume = pane().getByRole("button", {
       name: "Resume sending",
       exact: true,
     });
-    await expect(resume).toHaveCount(1);
-    await resume.focus();
-    await expect(resume).toBeFocused();
-    await shell.page.screenshot({
-      path: info.outputPath("recovered-codex-paused-posts.png"),
-    });
-    await pane().getByRole("button", { name: "Allow once" }).click();
-    await expect.poll(() => status(chat.id)).toBe("ready");
+    await expect(resume).toHaveCount(0);
     expect(await requests("turn/start")).toHaveLength(1);
-    await resume.focus();
-    await resume.press("Enter");
-    await expect(composer()).toBeFocused();
+    await pane().getByRole("button", { name: "Allow once" }).click();
     await expectHiddenNativeReply(chat, `DONE ${texts[1]}`);
     await expect.poll(() => saved().queuedMessages ?? []).toHaveLength(0);
     const starts = await requests("turn/start");
