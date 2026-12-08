@@ -2548,6 +2548,9 @@ export function createConversationViews({
         legacyWaiting.length === waiting.length ? waiting : queueMessages;
       if (
         conversation.queuePaused &&
+        !(
+          conversation.queueStopped && queueMessages.every(ordinaryCodexPost)
+        ) &&
         resumeCandidates.every((m) => m.status === "queued")
       ) {
         const resumeSending = () =>
@@ -2583,13 +2586,17 @@ export function createConversationViews({
         if (
           ordinaryCodexPost(message) &&
           !message.editing &&
-          (message.status !== "uncertain" || !message.codexSubmission?.absent)
+          (message.status !== "uncertain" ||
+            !message.codexSubmission?.absent ||
+            (!message.autoRetried && !conversation.queuePaused))
         ) {
           const status = document.createElement("div");
           status.setAttribute("role", "status");
           status.textContent =
             message.status === "uncertain"
-              ? "Delivery unconfirmed"
+              ? message.codexSubmission?.absent
+                ? "Waiting to send"
+                : "Delivery unconfirmed"
               : message.status === "sending"
                 ? "Sending…"
                 : conversation.queueStopped

@@ -11453,7 +11453,10 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
         .poll(async () => (await inspect()).queuedMessages?.length ?? 0)
         .toBe(0);
     } else {
-      await expect(check()).toBeVisible();
+      await expect(bubble().getByRole("status")).toHaveText(
+        "Delivery unconfirmed",
+      );
+      await expect(check()).toHaveCount(0);
     }
     await shell.stop();
     await shell.start();
@@ -11468,79 +11471,38 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     await expect(bubble().locator(".message-text")).toHaveText(first.text);
     await expect(bubble().locator("img")).toHaveCount(1);
     await expect(pane().locator(".message-queue")).toHaveCount(0);
-    if (receipt === "saved") {
-      await expect(check()).toHaveCount(0);
-      await expect(retry()).toHaveCount(0);
-    } else if (receipt === "not-saved") {
-      await expect(check()).toBeVisible();
-      await shell.configureManagedCodex(configure());
-      await check().focus();
-      await check().press("Enter");
-      await expect(retry()).toBeVisible();
-      await expect(retry()).toBeFocused();
-      await expect(
-        bubble().getByRole("button", { name: "Discard", exact: true }),
-      ).toBeVisible();
-      await shell.page.screenshot({
-        path: info.outputPath("queued-post-retry.png"),
-      });
-      await shell.page.setViewportSize({ width: 640, height: 800 });
-      await expect(retry()).toBeFocused();
-      await shell.page.screenshot({
-        path: info.outputPath("queued-post-retry-narrow.png"),
-      });
-      await shell.configureManagedCodex({
-        ...configure(),
-        probeQueuedReceiptPending: post.id,
-      });
-      const retryRequest = () =>
-        shell.page.evaluate(
-          ({ id, messageId }) =>
-            window.cod
-              .invoke({ op: "conversation.retry-post", id, messageId })
-              .then(
-                () => "sent",
-                (error: Error) => error.message,
-              ),
-          { id: chat.id, messageId: post.id },
-        );
-      expect(await retryRequest()).toContain(
-        "This message could not be retried yet",
+    await expect(check()).toHaveCount(0);
+    await expect(retry()).toHaveCount(0);
+    if (receipt !== "saved") {
+      await expect(bubble().getByRole("status")).toHaveText(
+        "Delivery unconfirmed",
       );
       expect(await submitted()).toEqual([undefined, post.id]);
-      await shell.configureManagedCodex(configure());
-      await retry().press("Enter");
-      await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
-      await retryRequest();
-      await expectHiddenNativeReply(chat, `DONE ${prompt}`);
-      expect(await submitted()).toEqual([undefined, post.id, post.id]);
-      await expect(retry()).toHaveCount(0);
-      await expect(bubble()).toHaveCount(1);
-      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
-    } else {
-      await expect(retry()).toHaveCount(0);
-      await expect(check()).toBeVisible();
-      await expect(
-        bubble().getByRole("button", { name: "Discard", exact: true }),
-      ).toHaveCount(0);
-      await check().click();
-      await expect(check()).toBeVisible();
-      expect(await submitted()).toEqual([undefined, post.id]);
       await shell.page.screenshot({
-        path: info.outputPath("queued-post-unknown.png"),
+        path: info.outputPath("queued-post-unconfirmed.png"),
       });
       await shell.page.setViewportSize({ width: 640, height: 800 });
-      await composer().focus();
-      await tabTo(shell.page, check());
-      await expect(check()).toBeFocused();
       await shell.page.screenshot({
-        path: info.outputPath("queued-post-unknown-narrow.png"),
+        path: info.outputPath("queued-post-unconfirmed-narrow.png"),
       });
       await shell.configureManagedCodex(configure());
-      await check().press("Enter");
+      await shell.stop();
+      await shell.start();
+      await shell.cli("conversation", "show", "--id", chat.id);
+      if (receipt === "not-saved") {
+        await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
+        await expectHiddenNativeReply(chat, `DONE ${prompt}`);
+      } else {
+        expect(await submitted()).toEqual([undefined, post.id]);
+      }
       await expect(check()).toHaveCount(0);
+      await expect(retry()).toHaveCount(0);
       await expect(bubble()).toHaveCount(1);
       await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
     }
     await expect(composer()).toHaveValue(draft);
     await expect
