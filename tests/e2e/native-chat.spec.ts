@@ -5944,6 +5944,12 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
             aggregatedOutput: "Earlier output loaded on expansion",
           },
           assistant("old-answer", "Earlier fixture answer", 6),
+          {
+            id: "old-empty-final",
+            type: "agentMessage",
+            phase: "final_answer",
+            text: " ",
+          },
         ],
       },
       {
@@ -6075,6 +6081,9 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
   await composer.press("End");
   await composer.press("!");
   await expect(view).toContainText("Earlier fixture answer");
+  await expect(
+    view.locator('[data-message-id$="/old-empty-final"]'),
+  ).toHaveCount(0);
   await expect(view.locator(".chat-day-divider")).toHaveText([
     dateLabel(6),
     dateLabel(7),
@@ -6123,6 +6132,7 @@ test("Chat Codex scroll reveals cached history before fetching earlier native pa
   ).toEqual([
     "Earlier fixture prompt",
     "Earlier fixture answer",
+    " ",
     "Latest fixture prompt",
     "Latest fixture answer",
   ]);
@@ -7285,6 +7295,183 @@ async function backgroundFixture(
   await writeFile(destination + ".tmp", JSON.stringify({ id, events }));
   await rename(destination + ".tmp", destination);
 }
+
+test("Blank Codex finals do not occupy transcript rows on replay, restart or live delivery", async ({}, info) => {
+  await shell.startManagedCodex();
+  const nativeId = "codex-fixture-blank-finals";
+  const history = shell.recording + ".sessions";
+  const firstPost = "Check the invented configuration.";
+  const firstReply = "The invented configuration is ready.";
+  const nextPost = "Continue with the invented checklist.";
+  const blankFinals = Array.from({ length: 13 }, (_, index) => ({
+    type: "agentMessage",
+    id: `blank-final-${index}`,
+    phase: "final_answer",
+    text: index % 2 ? " \n\t" : "",
+  }));
+  const userItem = (id: string, text: string) => ({
+    id,
+    type: "userMessage",
+    content: [{ type: "text", text }],
+  });
+  await mkdir(history, { recursive: true });
+  await writeFile(
+    path.join(history, nativeId + ".json"),
+    JSON.stringify([
+      {
+        id: "previous-turn",
+        status: "completed",
+        items: [
+          userItem("first-user", firstPost),
+          {
+            id: "checked-config",
+            type: "commandExecution",
+            command: "echo invented-configuration",
+            status: "completed",
+          },
+          {
+            id: "first-reply",
+            type: "agentMessage",
+            phase: "final_answer",
+            text: firstReply,
+          },
+          ...blankFinals,
+        ],
+      },
+      {
+        id: "next-turn",
+        status: "completed",
+        items: [userItem("next-user", nextPost)],
+      },
+    ]),
+  );
+  const workspace = await shell.create("Invented blank finals");
+  const chat = await shell.cli<Chat>(
+    "conversation",
+    "resume",
+    "--workspace",
+    workspace,
+    "--provider",
+    "codex",
+    "--cwd",
+    shell.folders[0],
+    "--native-id",
+    nativeId,
+  );
+  const view = () => transcript(chat);
+  const rows = () => view().locator(":scope > .chat-message");
+  const replies = () => view().locator(":scope > .chat-message.assistant");
+  const reply = () => rows().filter({ hasText: firstReply });
+  const next = () => rows().filter({ hasText: nextPost });
+  const capture = async (label: string) => {
+    for (const width of [1280, 640]) {
+      await shell.page.setViewportSize({ width, height: 800 });
+      await view().evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      await shell.page.screenshot({
+        path: info.outputPath(`${label}-${width}.png`),
+      });
+    }
+  };
+  await expect(next()).toBeVisible();
+  expect(
+    (await shell.inspect(chat.id)).messages.filter(({ id }) =>
+      id.includes("/blank-final-"),
+    ),
+  ).toHaveLength(13);
+  await capture("blank-final-replay");
+  await expect(rows().locator(".message-text")).toHaveText([
+    firstPost,
+    firstReply,
+    nextPost,
+  ]);
+  const firstBounds = (await reply().boundingBox())!;
+  const gap =
+    (await next().boundingBox())!.y - firstBounds.y - firstBounds.height;
+  console.log("blank-final-replay gap px", gap);
+  expect(gap).toBeCloseTo(22, 1);
+
+  const pane = shell.pane(chat.paneId);
+  const composer = pane.getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill("Preserve this invented draft.");
+  const turnId = "invented-live-blank-turn";
+  const nativeEvent = (method: string, payload: Record<string, unknown>) => ({
+    method,
+    params: { threadId: nativeId, turnId, ...payload },
+  });
+  const liveReply = {
+    type: "agentMessage",
+    id: "live-visible-reply",
+    phase: "final_answer",
+  };
+  await backgroundFixture({ nativeId }, "blank-started", [
+    nativeEvent("turn/started", { turn: { id: turnId, status: "inProgress" } }),
+    ...blankFinals
+      .slice(0, 2)
+      .flatMap((item) => [
+        nativeEvent("item/started", { item }),
+        nativeEvent("item/completed", { item }),
+      ]),
+    nativeEvent("item/started", { item: liveReply }),
+    nativeEvent("item/agentMessage/delta", {
+      itemId: liveReply.id,
+      delta: " \n",
+    }),
+  ]);
+  await expect
+    .poll(
+      async () =>
+        (await shell.inspect(chat.id)).messages.find(({ id }) =>
+          id.endsWith(`/live/${nativeId}/${liveReply.id}`),
+        )?.text,
+    )
+    .toBe(" \n");
+  await capture("blank-final-live");
+  await expect(replies()).toHaveCount(1);
+
+  const arrived = "An invented reply arrived after whitespace.";
+  await backgroundFixture({ nativeId }, "blank-finished", [
+    nativeEvent("item/agentMessage/delta", {
+      itemId: liveReply.id,
+      delta: arrived,
+    }),
+    nativeEvent("item/completed", {
+      item: { ...liveReply, text: " \n" + arrived },
+    }),
+    nativeEvent("turn/completed", {
+      turn: { id: turnId, status: "completed" },
+    }),
+  ]);
+  await expect(view().getByText(arrived, { exact: true })).toBeVisible();
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect(replies()).toHaveCount(2);
+  await expect(composer).toHaveValue("Preserve this invented draft.");
+  await shell.stop();
+  const saved = readWorkspaceState(shell.data).conversations.find(
+    ({ id }) => id === chat.id,
+  )!;
+  expect(
+    saved.messages.filter(({ id }) => id.includes("/blank-final-")),
+  ).toHaveLength(15);
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await expect(next()).toBeVisible();
+  await expect(
+    view().locator('[data-message-id*="/blank-final-"]'),
+  ).toHaveCount(0);
+  const commands = reply().getByRole("button", {
+    name: "Codex command history",
+    exact: true,
+  });
+  await commands.press("Enter");
+  await expect(
+    reply().getByRole("list", { name: "Commands for Codex" }),
+  ).toContainText("echo invented-configuration");
+  await shell.page.keyboard.press("Escape");
+  await expect(commands).toBeFocused();
+  expect(await shell.prompts()).toHaveLength(0);
+});
 
 test("A recovered detached Codex shows its explicit post time and Working history", async ({}, info) => {
   const owner = new LocalProviderOwner(shell.data);

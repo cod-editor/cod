@@ -1479,15 +1479,20 @@ export function createConversationViews({
   }
   function visibleMessagesFor(conversation: ConversationState) {
     const explicit = messengerOutputTurns(conversation);
-    const nativeMessages = explicit.size
-      ? conversation.messages.filter(
-          (message) =>
-            message.role !== "assistant" ||
-            message.interactive ||
-            message.questions?.length ||
-            !explicit.has(message.turnId ?? ""),
-        )
-      : conversation.messages;
+    const nativeMessages = conversation.messages.filter((message) => {
+      if (message.role !== "assistant") return true;
+      if (
+        !message.text.trim() &&
+        !message.images?.length &&
+        !message.questions?.length
+      )
+        return false;
+      return (
+        message.interactive ||
+        message.questions?.length ||
+        !explicit.has(message.turnId ?? "")
+      );
+    });
     const pendingPosts = (conversation.queuedMessages ?? []).filter(
       presentsPendingPost,
     );
