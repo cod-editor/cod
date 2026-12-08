@@ -7723,11 +7723,21 @@ for (const selection of ["defaults", "explicit", "unavailable"] as const) {
       });
       await choose("Provider", "Codex");
       await expect.poll(savedProvider).toBe("codex");
-      await model().click();
       await expect
         .poll(async () => (await recorded("draft-model-list-held")).length)
         .toBe(1);
       const older = (await recorded("draft-model-list-held"))[0];
+      await model().click();
+      await expect(button("Use provider default")).toBeVisible();
+      await expect(
+        shell.page.getByRole("button", { name: "Fixture model", exact: true }),
+      ).toBeVisible();
+      await shell.page.keyboard.press("Escape");
+      await expect(model()).toBeFocused();
+      await effort().press("Enter");
+      await expect(button("Use provider default")).toBeVisible();
+      await shell.page.keyboard.press("Escape");
+      await expect(effort()).toBeFocused();
       await choose("Provider", "Claude Code");
       await expect.poll(savedProvider).toBe("claude");
       await expect(model()).not.toHaveText("Obsolete fixture model");

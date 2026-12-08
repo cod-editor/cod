@@ -433,6 +433,8 @@ export interface AppState {
   >;
   /** Desktop connection status. Never written to workspace data. */
   remoteWorkspace?: import("./remote-workspace/protocol").RemoteWorkspaceView;
+  /** Local authentication generation for draft catalogs. Never persisted. */
+  localClaudeOptionsRevision?: number;
   /** Renderer-only navigation intent. Never written to application data. */
   reviewPresentation?: { paneId: string; token: string };
 }

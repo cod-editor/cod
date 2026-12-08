@@ -989,6 +989,9 @@ export class ConversationApplicationService {
       };
     };
     const original = target();
+    const claudeApi =
+      original.provider === "claude" ? this.claudeApi : undefined;
+    const claudeRevision = claudeApi?.revision;
     if (
       request.expectedProvider !== undefined &&
       request.expectedProvider !== original.provider
@@ -1008,8 +1011,6 @@ export class ConversationApplicationService {
       };
     }
     const resolved = await resolveProviderExecutable(original.provider);
-    const claudeApi =
-      original.provider === "claude" ? this.claudeApi : undefined;
     const adapter = createProviderAdapter(original.provider, {
       cwd: original.cwd,
       ...resolved,
@@ -1032,6 +1033,7 @@ export class ConversationApplicationService {
         original.workspace !== current.workspace ||
         original.provider !== current.provider ||
         original.cwd !== current.cwd ||
+        claudeRevision !== claudeApi?.revision ||
         selection.model !== current.draft?.initialSelection?.model ||
         selection.reasoning !== current.draft?.initialSelection?.reasoning
       )
