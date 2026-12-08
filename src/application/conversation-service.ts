@@ -1884,7 +1884,7 @@ export class ConversationApplicationService {
               ...scope.env,
               ...codEnvironment,
             }),
-            model,
+            model: selected,
             effort,
             verify,
           };

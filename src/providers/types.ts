@@ -132,7 +132,7 @@ export interface AdapterOptions {
   >;
   claudeGatewayChoice?: () => Promise<{
     env: NodeJS.ProcessEnv;
-    model: string;
+    model: import("@anthropic-ai/claude-agent-sdk").ModelInfo;
     effort?: import("@anthropic-ai/claude-agent-sdk").Options["effort"];
     verify(): Promise<void>;
   }>;

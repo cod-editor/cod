@@ -3348,7 +3348,10 @@ export function createConversationViews({
       const message = error instanceof Error ? error.message : String(error);
       if (remote && !message.includes(unconfirmedRemoteSend))
         rememberRemoteSend(id, null);
-      sendErrors.set(id, message);
+      sendErrors.set(
+        id,
+        message.endsWith(gatewayChoiceChanged) ? gatewayChoiceChanged : message,
+      );
       invalidate();
       return;
     } finally {

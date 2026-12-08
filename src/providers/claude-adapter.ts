@@ -357,6 +357,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private verifyGatewayFirstTurn?: () => Promise<void>;
+  private gatewayModel?: ModelInfo;
+  private gatewayChoiceUnavailable = false;
 
   private async bind(
     id: string,
@@ -366,11 +368,14 @@ export class ClaudeAdapter implements ProviderAdapter {
       throw new Error("Claude Code controller is already bound");
     if (!this.options.executable)
       throw new Error("Claude Code executable is unavailable");
-    const gateway =
-      !history && this.options.claudeSelection?.claudeGateway
-        ? await this.options.claudeGatewayChoice?.()
-        : undefined;
-    if (!history && this.options.claudeSelection?.claudeGateway && !gateway)
+    const savedGateway = this.options.claudeSelection?.claudeGateway;
+    const gateway = savedGateway
+      ? await this.options.claudeGatewayChoice?.().catch((error: unknown) => {
+          if (!history || !(error instanceof ProviderOptionError)) throw error;
+          return undefined;
+        })
+      : undefined;
+    if (!history && savedGateway && !gateway)
       throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
     this.id = id;
     this.opening = openClaudeSession(
@@ -381,7 +386,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         env: gateway?.env ?? this.options.env,
         environment: gateway ? undefined : this.options.claudeEnvironment,
         gatewayChoice: gateway && {
-          model: gateway.model,
+          model: gateway.model.value,
           effort: gateway.effort,
         },
         nativeId: id,
@@ -405,12 +410,16 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (gateway) {
       const applied = await this.native.appliedSettings();
       if (
-        applied.model !== gateway.model ||
+        applied.model !== gateway.model.value ||
         (gateway.effort && applied.effort !== gateway.effort)
       )
         throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
       this.selection = { ...this.options.claudeSelection };
+      this.gatewayModel = gateway.model;
       this.verifyGatewayFirstTurn = gateway.verify;
+    } else if (savedGateway) {
+      this.gatewayChoiceUnavailable = true;
+      this.selectionWarning = gatewayChoiceChanged;
     } else await this.restoreSelection();
     await this.refreshMessengerToolStatus();
     if (this.closed) {
@@ -852,6 +861,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async prepareGatewayFirstTurn() {
+    if (this.gatewayChoiceUnavailable)
+      throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
     await this.verifyGatewayFirstTurn?.();
   }
 
@@ -861,10 +872,8 @@ export class ClaudeAdapter implements ProviderAdapter {
     skills: Array<{ name: string; path: string }> = [],
     submission?: { id: string; accepted(): void },
   ) {
-    if (this.verifyGatewayFirstTurn) {
-      await this.verifyGatewayFirstTurn();
-      this.verifyGatewayFirstTurn = undefined;
-    }
+    await this.prepareGatewayFirstTurn();
+    this.verifyGatewayFirstTurn = undefined;
     this.query();
     if (this.active || this.nextInput)
       throw new Error("Claude Code is already working");
@@ -941,7 +950,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async getOptions(): Promise<ProviderOptions> {
-    const models = await this.query().supportedModels();
+    const models = await this.availableModels();
     const selected = this.getSelection().model;
     const model = modelChoice(models, selected);
     const reasoning = effortChoices(model).map((value) => ({
@@ -963,6 +972,14 @@ export class ClaudeAdapter implements ProviderAdapter {
       warning: this.selectionWarning,
       selectionEffect: "next-turn",
     };
+  }
+
+  private async availableModels() {
+    const models = await this.query().supportedModels();
+    const selected = this.gatewayModel;
+    return selected && !models.some(({ value }) => value === selected.value)
+      ? [...models, selected]
+      : models;
   }
 
   async getDraftOptions(
@@ -1107,10 +1124,11 @@ export class ClaudeAdapter implements ProviderAdapter {
         "Wait until Claude Code finishes the turn",
       );
     const query = this.query();
-    const models = await query.supportedModels();
+    const models = await this.availableModels();
     if (selection.option === "model") {
       const model = models.find(({ value }) => value === selection.value);
       if (!model) invalidChoice("model");
+      if (model.value === this.gatewayModel?.value) return this.getOptions();
       if (
         this.selection.reasoning &&
         this.selection.reasoning !== "default" &&
@@ -1126,8 +1144,10 @@ export class ClaudeAdapter implements ProviderAdapter {
       } else {
         await query.setModel(model.value);
       }
-      if (this.selection.model !== model.value)
-        delete this.selection.claudeGateway;
+      this.gatewayModel = undefined;
+      this.gatewayChoiceUnavailable = false;
+      this.verifyGatewayFirstTurn = undefined;
+      delete this.selection.claudeGateway;
       this.selection.model = model.value;
     } else {
       const efforts = effortChoices(
