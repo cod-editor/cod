@@ -479,18 +479,31 @@ export function createConversationViews({
       draft?.cwd ?? workspace.folders[0],
       !owner && provider === "claude" ? app.localClaudeOptionsRevision : null,
     ]);
+    const selection = draftSelectionKey(saved);
     let current = draftModels.get(pane.id);
     if (current?.location !== location) {
       const loaded = cachedDraftOptions.get(pane.id)?.get(provider);
+      const seed = app.localDraftOptionsSeed;
+      const seedOptions =
+        !saved?.model &&
+        !saved?.reasoning &&
+        !owner &&
+        provider === "codex" &&
+        seed?.workspaceId === workspace.id &&
+        seed.paneId === pane.id
+          ? seed.options
+          : undefined;
       current = {
         location,
         target,
-        loaded: loaded?.location === location ? loaded : undefined,
+        loaded:
+          loaded?.location === location
+            ? loaded
+            : seedOptions && { location, selection, options: seedOptions },
       };
       draftModels.set(pane.id, current);
     }
     const state = current;
-    const selection = draftSelectionKey(saved);
     const options =
       state.loaded?.selection === selection ? state.loaded.options : undefined;
     if (

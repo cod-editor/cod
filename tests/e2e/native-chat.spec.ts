@@ -7981,6 +7981,143 @@ for (const selection of ["defaults", "explicit", "unavailable"] as const) {
   });
 }
 
+test("An equivalent new local Codex draft opens with owner-checked choices", async ({}, info) => {
+  const defaults = {
+    options: true,
+    reasoningOptions: true,
+    multipleModels: true,
+    draftFileAuth: true,
+  };
+  const held = { ...defaults, holdDraftModelReply: true };
+  await shell.startManagedCodex(defaults);
+  const workspace = await shell.create("Invented warm drafts");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    shell.folders[0],
+  );
+  await shell.page.evaluate(() => {
+    const snapshots = new Map<string, string | undefined>();
+    const capture = globalThis as unknown as {
+      draftedModelSeed: typeof snapshots;
+    };
+    capture.draftedModelSeed = snapshots;
+    window.cod.onState((state) => {
+      const workspace = state.workspaces.find(
+        ({ id }) => id === state.activeWorkspaceId,
+      );
+      const pane = workspace?.panes.find(
+        ({ id }) => id === workspace.activePaneId,
+      );
+      if (!pane?.draftChat || snapshots.has(pane.id)) return;
+      const seed = state.localDraftOptionsSeed;
+      snapshots.set(
+        pane.id,
+        seed?.paneId === pane.id ? seed.options.current.model : undefined,
+      );
+    });
+  });
+  const open = async () => {
+    await shell.command("New chat");
+    const paneId = (await shell.workspace(workspace)).activePaneId;
+    const pane = shell.pane(paneId);
+    const input = pane.getByRole("textbox", { name: "Message", exact: true });
+    await expect(input).toBeFocused();
+    return {
+      id: paneId,
+      input,
+      model: pane.getByRole("button", { name: "Model", exact: true }),
+      effort: pane.getByRole("button", {
+        name: "Reasoning effort",
+        exact: true,
+      }),
+    };
+  };
+  const firstPaint = (id: string) =>
+    shell.page.evaluate((id) => {
+      const capture = globalThis as unknown as {
+        draftedModelSeed: Map<string, string | undefined>;
+      };
+      return [
+        capture.draftedModelSeed.has(id),
+        capture.draftedModelSeed.get(id) ?? null,
+      ];
+    }, id);
+  const gate = shell.recording + ".draft-model-release";
+  const nativeHolds = async () =>
+    (await shell.records()).filter(
+      ({ event }) => event === "draft-model-list-held",
+    );
+  const first = await open();
+  await expect(first.model).toHaveText("Fixture model");
+  await expect(first.effort).toHaveText("Medium");
+  await expect.poll(() => firstPaint(first.id)).toEqual([true, null]);
+  await first.input.fill("Keep this invented previous draft");
+  await expect
+    .poll(() => readWorkspaceChatDraftBody(shell.data, workspace, first.id))
+    .toContain("Keep this invented previous draft");
+
+  await shell.configureManagedCodex({
+    ...held,
+    modelDisplayName: "Refreshed fixture model",
+  });
+  const second = await open();
+  expect(second.id).not.toBe(first.id);
+  await expect.poll(nativeHolds).toHaveLength(1);
+  await expect
+    .poll(() => firstPaint(second.id))
+    .toEqual([true, "fixture-model"]);
+  await expect(second.model).toHaveText("Fixture model");
+  await expect(second.effort).toHaveText("Medium");
+  await second.model.press("Enter");
+  const menu = shell.page.getByRole("dialog", { name: "Actions", exact: true });
+  await expect(
+    menu.getByRole("button", { name: "Fixture model", exact: true }),
+  ).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("warm-new-codex-draft.png"),
+  });
+  await shell.page.keyboard.press("Escape");
+  await expect(second.model).toBeFocused();
+  await writeFile(gate, "");
+  await expect(second.model).toHaveText("Refreshed fixture model");
+  await second.input.fill("Keep this invented equivalent draft");
+  await expect
+    .poll(() => readWorkspaceChatDraftBody(shell.data, workspace, second.id))
+    .toContain("Keep this invented equivalent draft");
+
+  await unlink(gate);
+  await writeFile(
+    path.join(shell.environment.CODEX_HOME, "auth.json"),
+    '{"auth_mode":"apikey","OPENAI_API_KEY":"invented-file-key"}',
+  );
+  await shell.configureManagedCodex({
+    ...held,
+    modelDisplayName: "Current account model",
+  });
+  const third = await open();
+  expect(third.id).not.toBe(second.id);
+  await expect.poll(nativeHolds).toHaveLength(2);
+  await expect.poll(() => firstPaint(third.id)).toEqual([true, null]);
+  await expect(third.model).toHaveCount(0);
+  await expect(third.effort).toHaveCount(0);
+  await shell.page.screenshot({
+    path: info.outputPath("cold-after-auth-change.png"),
+  });
+  await writeFile(gate, "");
+  await expect(third.model).toHaveText("Current account model");
+  await third.input.fill("Invented next exact send");
+  expect(await shell.prompts()).toHaveLength(0);
+  await third.input.press(`${modifier}+Enter`);
+  await expect.poll(async () => (await shell.prompts()).length).toBe(1);
+  expect((await shell.prompts())[0]?.message?.params).toMatchObject({
+    input: [{ type: "text", text: "Invented next exact send" }],
+  });
+});
+
 test("Composer choice menus keep the Cod appearance beside a live browser", async ({}, info) => {
   test.skip(
     process.platform !== "linux",

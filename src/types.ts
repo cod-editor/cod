@@ -435,6 +435,12 @@ export interface AppState {
   remoteWorkspace?: import("./remote-workspace/protocol").RemoteWorkspaceView;
   /** Local authentication generation for draft catalogs. Never persisted. */
   localClaudeOptionsRevision?: number;
+  /** Owner-validated display choices for the prospective visible draft. Never persisted. */
+  localDraftOptionsSeed?: {
+    workspaceId: string;
+    paneId: string;
+    options: import("./providers/types").ProviderOptions;
+  };
   /** Renderer-only navigation intent. Never written to application data. */
   reviewPresentation?: { paneId: string; token: string };
 }

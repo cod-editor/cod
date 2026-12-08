@@ -502,6 +502,9 @@ function receive(message, external = false) {
         ? {
             model: options.configuredDraftModel,
             model_reasoning_effort: options.configuredDraftReasoning,
+            ...(options.draftFileAuth && {
+              cli_auth_credentials_store: "file",
+            }),
           }
         : {},
     });
