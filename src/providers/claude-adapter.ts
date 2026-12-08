@@ -15,7 +15,7 @@ import {
   readClaudeFollowup,
   readClaudeSession,
 } from "./claude-native.ts";
-import { ProviderOptionError } from "./option-error.ts";
+import { gatewayChoiceChanged, ProviderOptionError } from "./option-error.ts";
 import { claudeModelName } from "./claude-model-label.ts";
 import { emptyHistory, stageClaudeHistory } from "../conversation-history.ts";
 import {
@@ -47,8 +47,6 @@ type EventBody = ProviderEvent extends infer E
     ? Omit<E, "provider" | "nativeId">
     : never
   : never;
-export const gatewayChoiceChanged =
-  "Review the Claude Code gateway model before sending this draft.";
 
 type PermissionCallback = NonNullable<Options["canUseTool"]>;
 type PermissionResult = NonNullable<Awaited<ReturnType<PermissionCallback>>>;

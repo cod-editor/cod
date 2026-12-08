@@ -10,3 +10,6 @@ export class ProviderOptionError extends Error {
 
 export const codexDraftAuthorityChanged =
   "Codex configuration changed or could not be verified. Reopen the menu to retry.";
+
+export const gatewayChoiceChanged =
+  "Choose an available Claude Code gateway model before sending this draft.";

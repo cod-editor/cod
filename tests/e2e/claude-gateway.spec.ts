@@ -243,7 +243,8 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
     await input.press(`${modifier}+Enter`);
     await expect(
       app.page.getByText(
-        /Review the Claude Code gateway model before sending this draft\./,
+        "Choose an available Claude Code gateway model before sending this draft.",
+        { exact: true },
       ),
     ).toBeVisible();
     await expect(input).toHaveValue(draft);

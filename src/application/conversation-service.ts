@@ -27,12 +27,10 @@ import {
 import { StaleCodexMessengerStopError } from "../providers/codex-messenger-readiness";
 import {
   codexDraftAuthorityChanged,
+  gatewayChoiceChanged,
   ProviderOptionError,
 } from "../providers/option-error";
-import {
-  ClaudeAdapter,
-  gatewayChoiceChanged,
-} from "../providers/claude-adapter";
+import { ClaudeAdapter } from "../providers/claude-adapter";
 import {
   ClaudeGatewayCatalog,
   withoutClaudeGatewayDiscovery,

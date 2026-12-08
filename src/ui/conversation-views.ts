@@ -1,4 +1,7 @@
-import { codexDraftAuthorityChanged } from "../providers/option-error";
+import {
+  codexDraftAuthorityChanged,
+  gatewayChoiceChanged,
+} from "../providers/option-error";
 import {
   questionAnswers,
   questionHistory,
@@ -917,9 +920,12 @@ export function createConversationViews({
         attachmentDrafts.delete(pane.id);
         skillDrafts.delete(pane.id);
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
         sendErrors.set(
           pane.id,
-          `Could not start ${providerLabel(draftProviders.get(pane.id) ?? "codex")}: ${error instanceof Error ? error.message : String(error)}`,
+          message.endsWith(gatewayChoiceChanged)
+            ? gatewayChoiceChanged
+            : `Could not start ${providerLabel(draftProviders.get(pane.id) ?? "codex")}: ${message}`,
         );
       } finally {
         pendingStarts.delete(pane.id);
