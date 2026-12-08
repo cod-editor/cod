@@ -53,6 +53,22 @@ export function setChoiceTriggerCaption(
   button.title = text;
 }
 
+type TextInputType = "text" | "search" | "password" | "url" | "number";
+
+export function textField(type: "textarea"): HTMLTextAreaElement;
+export function textField(type?: TextInputType): HTMLInputElement;
+export function textField(type?: TextInputType | "textarea") {
+  if (type === "textarea") {
+    const field = document.createElement("textarea");
+    field.className = "ui-text-field";
+    return field;
+  }
+  const field = document.createElement("input");
+  field.className = "ui-text-field";
+  if (type) field.type = type;
+  return field;
+}
+
 export function uiSwitch(): HTMLInputElement {
   const input = document.createElement("input");
   input.type = "checkbox";

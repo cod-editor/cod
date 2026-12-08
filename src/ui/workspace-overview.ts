@@ -15,6 +15,7 @@ import {
   uiButton,
   icon,
   iconButton,
+  textField,
 } from "../ui-kit";
 import { confirmAction } from "./dialogs";
 import { menu } from "./controls";
@@ -89,7 +90,7 @@ export function createWorkspaceOverview(
     const origin = focus.capture();
     const dialog = dialogSurface("Overview");
     dialog.className = "picker search-picker picker-wide workspace-overview";
-    const input = document.createElement("input");
+    const input = textField();
     input.placeholder = "Search Overview…";
     input.setAttribute("aria-label", "Search Overview");
     input.setAttribute("role", "combobox");
@@ -586,8 +587,8 @@ export function createWorkspaceOverview(
         if (item.pinned) button.append(icon("pin"));
         row.append(button);
         if (edit?.key === item.key) {
-          const editor = editing || document.createElement("input");
-          editor.className = "overview-name";
+          const editor = editing || textField();
+          editor.classList.add("overview-name");
           editor.setAttribute(
             "aria-label",
             item.kind === "workspace" ? "Workspace name" : "Conversation name",

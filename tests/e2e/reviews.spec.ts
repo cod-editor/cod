@@ -3222,6 +3222,7 @@ test("Inline source comments keep their anchor, quote and caret when a pane narr
   await editor.press("Shift+End");
   await editor.press(`${modifier}+Shift+M`);
   await expect(pending).toBeFocused();
+  await expect(pending).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await shell.page.keyboard.type("Private anchored draft");
   await pending.press("Home");
   await pending.press("ArrowRight");

@@ -1,3 +1,4 @@
+import { textField } from "../ui-kit";
 import type { AppState } from "../types";
 import type { Invoke } from "./contracts";
 import { menu } from "./controls";
@@ -16,11 +17,11 @@ export function createBrowserHome(
   const form = document.createElement("form");
   form.className = "browser-home-editor";
   form.hidden = true;
-  const address = document.createElement("input");
+  const address = textField();
   address.placeholder = "Website address";
   address.setAttribute("aria-label", "Pinned site address");
   address.required = true;
-  const title = document.createElement("input");
+  const title = textField();
   title.placeholder = "Name";
   title.setAttribute("aria-label", "Pinned site name");
   const save = document.createElement("button");

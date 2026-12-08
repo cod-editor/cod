@@ -7,6 +7,7 @@ import {
   dialogSurface,
   keyHintButton,
   uiButton,
+  textField,
 } from "../ui-kit";
 
 type WorkspaceConnection = {
@@ -23,12 +24,12 @@ export function remoteWorkspaceDialog(
   const { body, actions } = dialogRegions(dialog, "Connect to Linux workspace");
   const form = document.createElement("form");
   form.id = "connect-linux-workspace";
-  const alias = document.createElement("input");
+  const alias = textField();
   alias.required = true;
   alias.autocomplete = "off";
-  const socket = document.createElement("input");
+  const socket = textField();
   socket.autocomplete = "off";
-  const publicKey = document.createElement("input");
+  const publicKey = textField();
   publicKey.autocomplete = "off";
   const options = document.createElement("details");
   options.className = "connection-options";

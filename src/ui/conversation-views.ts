@@ -28,6 +28,7 @@ import {
   uiButton,
   icon,
   iconButton,
+  textField,
 } from "../ui-kit";
 import { showActionError } from "./action-feedback";
 import { permissionContent } from "./permission-content";
@@ -728,7 +729,7 @@ export function createConversationViews({
     if (setup) transcript.append(setup);
     const composer = document.createElement("div");
     composer.className = "composer";
-    const input = document.createElement("textarea");
+    const input = textField("textarea");
     input.setAttribute("aria-label", "Message");
     const selected = draftProviders.get(pane.id) ?? "codex";
     const codex =
@@ -2702,7 +2703,7 @@ export function createConversationViews({
           queueEdits.set(message.id, message.text);
         const editLabel = inline ? "Edit message" : "Edit queued message";
         if (queueEdits.has(message.id)) {
-          const field = document.createElement("textarea");
+          const field = textField("textarea");
           field.setAttribute("aria-label", editLabel);
           field.value = queueEdits.get(message.id)!;
           field.oninput = () => queueEdits.set(message.id, field.value);
@@ -2852,7 +2853,7 @@ export function createConversationViews({
 
     const composer = document.createElement("div");
     composer.className = "composer";
-    const input = document.createElement("textarea");
+    const input = textField("textarea");
     input.setAttribute("aria-label", "Message");
     input.placeholder = `Message ${providerLabel(conversation.provider)}...`;
     input.readOnly = !!conversation.transfer;

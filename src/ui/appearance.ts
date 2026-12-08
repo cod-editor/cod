@@ -11,6 +11,7 @@ import {
   uiButton,
   settingEntry,
   uiSwitch,
+  textField,
 } from "../ui-kit";
 import { readPreference, writePreference } from "./preferences";
 import { claudeApiSettingsEntry } from "./claude-api-settings";
@@ -139,8 +140,7 @@ function fontChoice(
       input.add(new Option(title, value));
   const edit = new Option("Custom…", "__custom_font__");
   input.add(edit);
-  const custom = document.createElement("input");
-  custom.type = "text";
+  const custom = textField("text");
   custom.hidden = true;
   custom.required = true;
   custom.maxLength = 300;
@@ -261,8 +261,7 @@ export function appearanceDialog(
     event.preventDefault();
     close();
   };
-  const search = document.createElement("input");
-  search.type = "search";
+  const search = textField("search");
   search.onkeydown = (event) => {
     if (event.key !== "Escape" || event.isComposing) return;
     event.preventDefault();
@@ -327,7 +326,7 @@ export function appearanceDialog(
         ? document.createElement("select")
         : typeof spec.default === "boolean"
           ? uiSwitch()
-          : document.createElement("input"));
+          : textField(typeof spec.default === "number" ? "number" : "text"));
     input.setAttribute("aria-label", label);
     if (input instanceof HTMLSelectElement && "choices" in spec) {
       const labels = "choiceLabels" in spec ? spec.choiceLabels : undefined;
@@ -335,7 +334,6 @@ export function appearanceDialog(
         input.add(new Option(labels?.[choice] ?? choice, choice));
     }
     if (input instanceof HTMLInputElement) {
-      if (typeof spec.default === "number") input.type = "number";
       if ("min" in spec) {
         input.min = String(spec.min);
         input.max = String(spec.max);

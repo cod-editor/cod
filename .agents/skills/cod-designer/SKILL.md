@@ -13,6 +13,10 @@ Carry answers forward across iterations. Inspect facts available in Cod yourself
 
 ## Develop a recommendation
 
+Reuse shared UI-kit components and styles whenever available in mocks and product UI. Use the existing button variant when it fits the action.
+
+Prefer one-word button labels when context makes the action clear. Use more words only to distinguish actions.
+
 Inspect the exact starting surface in Cod, its transitions and the components that render it. Identify what already serves the user. Build on those controls, icons, language and spacing tokens. If an existing component appears to cause friction, reproduce it on the real surface before proposing a shared change.
 
 Compare plausible approaches privately against what you learned. Select references for the user action they demonstrate. For example, interrupting an agent while typing has a different starting focus from stopping a run launched from a toolbar. Check the actual reference and distinguish its behavior from your inference for Cod. Choose one direction and identify the tradeoff most likely to matter.

@@ -4,7 +4,7 @@ import { readPreference, writePreference } from "./preferences";
 import type { WorkspaceState } from "../types";
 import type { Invoke } from "./contracts";
 import type { createFocusManager } from "./focus";
-import { icon, pickerShortcuts } from "../ui-kit";
+import { icon, pickerShortcuts, textField } from "../ui-kit";
 import { menu } from "./controls";
 interface Entry {
   name: string;
@@ -593,7 +593,7 @@ export class FileTree {
     const dialog = document.createElement("dialog");
     dialog.className = "picker search-picker";
     dialog.setAttribute("aria-label", files ? "Open file" : "Search workspace");
-    const input = document.createElement("input");
+    const input = textField();
     input.placeholder = files ? "Open file..." : "Search in files...";
     input.setAttribute("aria-label", files ? "Open file" : "Workspace search");
     const results = document.createElement("div");

@@ -1,3 +1,4 @@
+import { textField } from "../ui-kit";
 import { formField } from "./form-field";
 import { readPreference, writePreference } from "./preferences";
 import type { Invoke } from "./contracts";
@@ -96,7 +97,7 @@ export function integrationDialog(
     new Option("Kimi", "kimi"),
   );
   provider.value = initial?.provider ?? "codex";
-  const path = document.createElement("input");
+  const path = textField();
   path.setAttribute("aria-label", "Agent profile directory");
   path.required = true;
   path.value = initial?.profilePath ?? "";

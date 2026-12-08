@@ -10,6 +10,7 @@ import {
   iconButton,
   dialogRegions,
   dialogSurface,
+  textField,
 } from "./ui-kit";
 import { reviewDocument } from "./ui/review-document";
 import { reviewTextPoint } from "./ui/review-source";
@@ -340,7 +341,7 @@ export function reviewPane(
   const form = document.createElement("div"),
     formHeading = document.createElement("div"),
     gitDraftQuote = document.createElement("blockquote"),
-    input = document.createElement("textarea");
+    input = textField("textarea");
   formHeading.className = "review-comment-heading";
   input.setAttribute("aria-label", "Comment");
   form.hidden = true;

@@ -2,7 +2,7 @@ import type {
   ClaudeApiRequest,
   ClaudeApiStatus,
 } from "../application/claude-api-settings";
-import { actionRow, uiButton } from "../ui-kit";
+import { actionRow, uiButton, textField } from "../ui-kit";
 import { confirmAction } from "./dialogs";
 import { formField } from "./form-field";
 import { keyboardPlatform } from "./keyboard-ui";
@@ -15,12 +15,10 @@ export function claudeApiSettingsEntry(): HTMLElement {
   const summary = document.createElement("summary");
   summary.textContent = "API authentication";
   const form = document.createElement("form");
-  const endpoint = document.createElement("input");
-  endpoint.type = "url";
+  const endpoint = textField("url");
   endpoint.required = true;
   endpoint.spellcheck = false;
-  const token = document.createElement("input");
-  token.type = "password";
+  const token = textField("password");
   token.required = true;
   token.autocomplete = "new-password";
   token.spellcheck = false;

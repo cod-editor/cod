@@ -507,7 +507,6 @@ body {
   border: 1px solid #3b414d;
   border-radius: 3px;
   overflow: hidden;
-  background: #282c34;
 }
 .composer textarea {
   display: block;
@@ -518,7 +517,6 @@ body {
   field-sizing: content;
   padding: 12px;
   border: 0;
-  background: transparent;
   outline: none;
 }
 .composer-actions {
@@ -641,6 +639,10 @@ body {
 .async-question-card.async-question-group .ui-actions {
   justify-content: flex-end;
 }
+.async-question-group button.primary:disabled {
+  color: var(--text-disabled);
+  background: var(--surface-control);
+}
 .async-question-summary {
   display: grid;
   gap: var(--space-1);
@@ -658,13 +660,6 @@ body {
 .async-question-summary dd {
   margin: 0;
   white-space: pre-wrap;
-}
-.async-question-summary button.ui-button {
-  max-width: 100%;
-  height: auto;
-  white-space: normal;
-  text-align: start;
-  color: var(--text-accent);
 }
 .async-question-group [data-question-receipt] {
   width: fit-content;
@@ -801,9 +796,7 @@ dialog.quick-terminal {
   min-width: 0;
   min-height: var(--control-height);
   flex: 1;
-  background: #242830;
-  border: 0;
-  padding: var(--space-1) 9px;
+  padding: calc(var(--space-1) - 1px) var(--space-2);
 }
 .browser-navigation button {
   border: 0;
@@ -1359,7 +1352,6 @@ dialog .form-field {
   width: 100%;
   min-height: 60px;
   padding: var(--space-2);
-  background: var(--surface-base);
   border: 1px solid var(--border-default);
   border-radius: var(--radius);
 }
@@ -1858,7 +1850,6 @@ browser-action-list::part(action):focus-visible {
   color: inherit;
   border: 1px solid var(--focus);
   border-radius: 3px;
-  background: var(--panel);
 }
 
 .browser-home {

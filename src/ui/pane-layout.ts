@@ -15,7 +15,7 @@ import {
 } from "./navigation-model";
 import { browserLabel } from "./browser-label";
 import { siteFavicon, siteIcon } from "./site-icon";
-import { icon, iconButton } from "../ui-kit";
+import { icon, iconButton, textField } from "../ui-kit";
 import { menu, type MenuAction } from "./controls";
 import type {
   AppState,
@@ -345,8 +345,8 @@ export function createPaneLayout(
       current.focus();
       return;
     }
-    const editor = document.createElement("input");
-    editor.className = "tab-title-editor";
+    const editor = textField();
+    editor.classList.add("tab-title-editor");
     editor.setAttribute("aria-label", "Conversation name");
     editor.size = 1;
     editor.maxLength = 255;

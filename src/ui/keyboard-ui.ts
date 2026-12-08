@@ -1,3 +1,4 @@
+import { textField } from "../ui-kit";
 import type { KeymapState } from "../keyboard";
 import {
   commands,
@@ -77,7 +78,7 @@ export function showKeyboardShortcuts(
   const dialog = document.createElement("dialog");
   dialog.className = "picker search-picker keyboard-shortcuts";
   dialog.setAttribute("aria-label", "Keyboard shortcuts");
-  const input = document.createElement("input");
+  const input = textField();
   input.setAttribute("aria-label", "Search shortcuts");
   input.placeholder = "Search commands and shortcuts...";
   const list = document.createElement("div");
