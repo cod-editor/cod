@@ -11,6 +11,8 @@ import { modifier } from "./helpers/workspace-app";
 const modelA = "claude-sonnet-5-3";
 const modelB = "claude-fable-5-2";
 const draft = "Keep and send this invented gateway draft.";
+const final = "Invented gateway verified.";
+const toolId = "toolu_invented_gateway_final";
 
 async function gateway() {
   const catalogs: string[] = [];
@@ -19,7 +21,7 @@ async function gateway() {
     route: string;
     model: string;
     effort?: string;
-    matchesDraft: boolean;
+    input: "draft" | "tool-result" | "other";
   }> = [];
   const server = createServer(async (request, response) => {
     const route = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
@@ -61,12 +63,23 @@ async function gateway() {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const last = body.messages.at(-1)?.content;
+    const input = (
+      Array.isArray(last) ? last : [{ type: "text", text: last }]
+    ) as { type: string; text?: string; tool_use_id?: string }[];
+    const first = input.some(
+      ({ type, text }) => type === "text" && text === draft,
+    );
+    const toolResult = input.some(
+      ({ type, tool_use_id }) =>
+        type === "tool_result" && tool_use_id === toolId,
+    );
     turns.push({
       account,
       route,
       model: body.model,
       effort: body.output_config?.effort,
-      matchesDraft: JSON.stringify(body.messages).includes(draft),
+      input: first ? "draft" : toolResult ? "tool-result" : "other",
     });
     if (turns.length > 3) return json({}, 400);
     const usage = { input_tokens: 30, output_tokens: 8 };
@@ -88,15 +101,30 @@ async function gateway() {
     send("message_start", { message });
     send("content_block_start", {
       index: 0,
-      content_block: { type: "text", text: "" },
+      content_block: first
+        ? {
+            type: "tool_use",
+            id: toolId,
+            name: "mcp__cod_messenger__send_message",
+            input: {},
+          }
+        : { type: "text", text: "" },
     });
     send("content_block_delta", {
       index: 0,
-      delta: { type: "text_delta", text: "Invented gateway verified." },
+      delta: first
+        ? {
+            type: "input_json_delta",
+            partial_json: JSON.stringify({ text: final, final: true }),
+          }
+        : { type: "text_delta", text: "Invented tool continuation finished." },
     });
     send("content_block_stop", { index: 0 });
     send("message_delta", {
-      delta: { stop_reason: "end_turn", stop_sequence: null },
+      delta: {
+        stop_reason: first ? "tool_use" : "end_turn",
+        stop_sequence: null,
+      },
       usage,
     });
     send("message_stop");
@@ -244,14 +272,29 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
           route: "/gateway/v1/messages",
           model: modelB,
           effort: "high",
-          matchesDraft: true,
+          input: "draft",
+        },
+        {
+          account: "B",
+          route: "/gateway/v1/messages",
+          model: modelB,
+          effort: "high",
+          input: "tool-result",
         },
       ]);
     await expect(input).toHaveValue("");
     await expect
       .poll(async () => (await configured()).conversations[0]?.status)
       .toBe("ready");
-    expect(route.turns).toHaveLength(1);
+    await expect(app.page.getByText(final, { exact: true })).toHaveCount(1);
+    expect(route.turns).toHaveLength(2);
+    const settled = (await configured()).conversations[0];
+    expect(settled.turns).toHaveLength(1);
+    expect(
+      settled.messages.filter(
+        ({ role, text }) => role === "user" && text === draft,
+      ),
+    ).toHaveLength(1);
     expect(
       await import("node:fs/promises").then((fs) =>
         fs.access(hook).then(
