@@ -9219,7 +9219,7 @@ test("An idle detached Codex tool result uses one managed turn and preserves the
   }
 });
 
-test("Both ordinary Codex send shortcuts steer the same live turn and keep the existing queue", async () => {
+test("Ordinary Codex sends steer without a backlog and wait behind pending posts", async () => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Steering fixture");
   const chat = await shell.newChat(workspace, "codex");
@@ -9237,7 +9237,6 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
     id: admitted.turns?.[0].acceptedInputId,
     postedAt: expect.any(String),
   });
-  await shell.send(chat.id, "Keep waiting");
   await composer.fill("First live follow-up");
   await composer.press("Enter");
   await expect(transcript(chat)).toContainText("First live follow-up");
@@ -9265,9 +9264,7 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
   const live = await inspectQueuedChat(chat.id);
   expect(live.turns).toHaveLength(1);
   expect(live.status).toBe("working");
-  expect(live.queuedMessages?.map((item) => item.text)).toEqual([
-    "Keep waiting",
-  ]);
+  expect(live.queuedMessages ?? []).toHaveLength(0);
   expect(
     live.messages
       .filter((item) => item.role === "user")
@@ -9293,6 +9290,21 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
     ]),
   );
   expect(live.messages.at(-1)?.images?.[0]?.data).toBe(png);
+  await shell.send(chat.id, "Keep waiting");
+  await composer.fill("Wait behind the earlier post");
+  await composer.press("Enter");
+  await expect(transcript(chat)).toContainText("Wait behind the earlier post");
+  await expect(composer).toHaveValue("");
+  const waiting = await inspectQueuedChat(chat.id);
+  expect(waiting.queuedMessages?.map((item) => item.text)).toEqual([
+    "Keep waiting",
+    "Wait behind the earlier post",
+  ]);
+  expect(waiting.queuedMessages?.[1]).toMatchObject({
+    status: "queued",
+    presentPost: true,
+    post: { postedAt: expect.any(String) },
+  });
   await composer.fill("Retain stale input");
   const error = await shell.page.evaluate(async (id) => {
     try {
@@ -9315,6 +9327,122 @@ test("Both ordinary Codex send shortcuts steer the same live turn and keep the e
       (row) => row.message?.method === "turn/steer",
     ),
   ).toHaveLength(2);
+});
+
+test("Detached Codex resumes an explicitly stopped backlog in order after the next send", async ({}, info) => {
+  await shell.startManagedCodex({ steering: "unsupported" });
+  try {
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented ordered chat");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const read = () => inspectQueuedChat(chat.id);
+    const send = async (label: string) => {
+      await composer().fill(label);
+      await composer().press("Enter");
+      await expect(
+        transcript(chat).getByText(label, { exact: true }),
+      ).toBeVisible();
+      await expect(composer()).toHaveValue("");
+    };
+    const acceptedPrompts = async () =>
+      (await shell.prompts()).map(
+        ({ message }) =>
+          (message?.params?.input as Array<{ text?: string }>)?.[0]?.text,
+      );
+    const older = [
+      "Invented earlier A [approve]",
+      "Invented earlier B",
+      "Invented earlier C",
+    ];
+    const all = [...older, "Invented later D", "Invented later E"];
+    await shell.send(chat.id, "Invented current [hold]");
+    await expect.poll(() => status(chat.id)).toBe("working");
+    for (const label of older) await send(label);
+    const original = (await read()).queuedMessages!.map(({ text, post }) => ({
+      text,
+      post,
+    }));
+    expect(original.map(({ text }) => text)).toEqual(older);
+    expect(original.every(({ post }) => Boolean(post?.postedAt))).toBe(true);
+    await pane().getByRole("button", { name: "Stop", exact: true }).click();
+    await expect
+      .poll(() => read())
+      .toMatchObject({ status: "ready", queueStopped: true });
+    expect(await acceptedPrompts()).toEqual(["Invented current [hold]"]);
+    await shell.stop();
+    await shell.start();
+    await expect.poll(() => read()).toMatchObject({ queueStopped: true });
+    expect(await acceptedPrompts()).toEqual(["Invented current [hold]"]);
+    await shell.configureManagedCodex({});
+    await send(all[3]);
+    await expect
+      .poll(acceptedPrompts)
+      .toEqual(["Invented current [hold]", older[0]]);
+    await expect
+      .poll(
+        async () =>
+          (await read()).messages.find(
+            ({ role, text }) => role === "user" && text === older[0],
+          )?.nativeMessageId,
+      )
+      .toBeTruthy();
+    await send(all[4]);
+    await expect(
+      pane().getByRole("button", { name: "Resume sending", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      pane().getByRole("button", { name: "Check delivery", exact: true }),
+    ).toHaveCount(0);
+    await shell.page.screenshot({
+      path: info.outputPath("ordered-codex-posts.png"),
+    });
+    expect(
+      (await shell.records()).filter(
+        (row) => row.message?.method === "turn/steer",
+      ),
+    ).toHaveLength(1);
+    await expect(
+      pane().getByRole("button", { name: "Allow once" }),
+    ).toBeVisible();
+    await shell.quitWithChoice("Leave Running");
+    await shell.start();
+    await expect(
+      pane().getByRole("button", { name: "Allow once" }),
+    ).toBeVisible();
+    expect(await acceptedPrompts()).toEqual([
+      "Invented current [hold]",
+      older[0],
+    ]);
+    await expect(
+      pane().getByRole("button", { name: "Resume sending", exact: true }),
+    ).toHaveCount(0);
+    await pane().getByRole("button", { name: "Allow once" }).click();
+    await expect
+      .poll(acceptedPrompts)
+      .toEqual(["Invented current [hold]", ...all]);
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    const settled = await read();
+    expect(settled.queuedMessages ?? []).toHaveLength(0);
+    const messages = settled.messages
+      .filter(({ role, text }) => role === "user" && all.includes(text))
+      .map(({ text, post }) => ({ text, post }));
+    expect(messages.map(({ text }) => text)).toEqual(all);
+    expect(messages.slice(0, older.length)).toEqual(original);
+    for (const label of all)
+      await expect(
+        transcript(chat).getByText(label, { exact: true }),
+      ).toHaveCount(1);
+  } finally {
+    await new LocalProviderOwner(shell.data).stop();
+  }
 });
 
 test("Codex steering preserves a rejected draft and reconciles an uncertain receipt after restart", async () => {
@@ -9498,13 +9626,21 @@ for (const outcome of [
         ],
       });
       const manual = pane().getByRole("button", { name: "Check delivery" });
-      await expect(manual).toBeVisible();
+      await expect(manual).toHaveCount(0);
+      await expect(
+        pane().getByText("Delivery unconfirmed", { exact: true }),
+      ).toBeVisible();
       await shell.configureManagedCodex({ steering: "absent" });
-      await manual.click();
+      const result = await shell.page.evaluate(
+        ({ id, messageId }) =>
+          window.cod.invoke({ op: "conversation.check-steer", id, messageId }),
+        { id: chat.id, messageId: original!.id },
+      );
+      expect(result).toMatchObject({ status: "queued" });
       await expect(pane().locator(".message-queue")).toHaveCount(0);
       await expect(
         pane().getByRole("button", { name: "Resume sending" }),
-      ).toBeVisible();
+      ).toHaveCount(0);
       await expect(composer()).toHaveValue("Keep the independent next draft");
     }
     expect(await requests("turn/steer")).toHaveLength(1);
@@ -9546,6 +9682,9 @@ test("Codex does not read back a pending post bound to a different saved native 
   );
   await expect(
     pane().getByRole("button", { name: "Check delivery" }),
+  ).toHaveCount(0);
+  await expect(
+    pane().getByText("Delivery unconfirmed", { exact: true }),
   ).toBeVisible();
   expect((await inspectQueuedChat(chat.id)).queuedMessages).toMatchObject([
     { id: pending?.id, status: "uncertain", steering: pending?.steering },
@@ -9577,11 +9716,22 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   await shell.cli("conversation", "interrupt", "--id", chat.id);
   await expect(
     pane.getByRole("button", { name: "Resume sending" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(pane.getByText("Paused", { exact: true })).toBeVisible();
   expect(await shell.prompts()).toHaveLength(1);
-  await pane.getByRole("button", { name: "Resume sending" }).click();
-  await expectHiddenNativeReply(chat, "DONE Keep this follow-up");
-  expect(await shell.prompts()).toHaveLength(2);
+  await composer.fill("Continue with the next ordinary post");
+  await composer.press("Enter");
+  await expectHiddenNativeReply(
+    chat,
+    "DONE Continue with the next ordinary post",
+  );
+  expect(
+    (await shell.prompts()).map(({ message }) => message?.params?.input),
+  ).toEqual([
+    [{ type: "text", text: "Original task [hold]" }],
+    [{ type: "text", text: "Keep this follow-up" }],
+    [{ type: "text", text: "Continue with the next ordinary post" }],
+  ]);
 });
 
 test("Kimi paused in Cod preserves native history and CLI continuation", async ({}, info) => {
@@ -10114,7 +10264,7 @@ for (const mode of [
         )
         .toContain(draft);
       await pane().getByRole("button", { name: "Stop", exact: true }).click();
-      await expect(resume()).toHaveCount(1);
+      await expect(resume()).toHaveCount(0);
       await expect(pending()).toHaveCount(0);
       await shell.stop();
       await shell.start();
@@ -10132,7 +10282,7 @@ for (const mode of [
         post.postedAt,
       );
       expect(await requests("turn/start")).toHaveLength(1);
-      await expect(resume()).toHaveCount(1);
+      await expect(resume()).toHaveCount(0);
       await expect(pending()).toHaveCount(0);
       await shell.page.screenshot({ path: info.outputPath("paused.png") });
       const edit = bubble().getByRole("button", {
@@ -10185,6 +10335,10 @@ for (const mode of [
       await expect(input()).toBeFocused();
       await expect(input()).toHaveValue(draft);
       await expect(pane()).toHaveAttribute("data-active", "true");
+      await shell.configureManagedCodex({
+        steering: "unsupported",
+        finalDelayMs: 2000,
+      });
       await input().fill(later);
       await input().press("Enter");
       const laterBubble = () =>
@@ -10220,18 +10374,6 @@ for (const mode of [
           readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
         )
         .toContain(draft);
-      await shell.stop();
-      await shell.start();
-      await shell.cli("conversation", "show", "--id", chat.id);
-      await expectLaterPost();
-      await expect(input()).toHaveValue(draft);
-      expect((await current()).queuedMessages).toEqual(parked);
-      expect(await requests("turn/start")).toHaveLength(1);
-      await shell.page.screenshot({
-        path: info.outputPath("paused-posts-restored.png"),
-      });
-      await resume().focus();
-      await resume().press("Enter");
       await expect(input()).toBeFocused();
       await expect(input()).toHaveValue(draft);
       await expectHiddenNativeReply(chat, `DONE ${submitted}`);
@@ -10288,11 +10430,11 @@ for (const mode of [
         });
         await pane().getByRole("button", { name: "Stop", exact: true }).click();
         await expect(bubble().getByRole("status")).toHaveText(
-          "Follow-up delivery uncertain",
+          "Delivery unconfirmed",
         );
         await expect(bubble().locator(".message-text")).toHaveText(submitted);
         await expect(followups()).toHaveCount(0);
-        await expect(check()).toHaveCount(1);
+        await expect(check()).toHaveCount(0);
         await expect(resume()).toHaveCount(0);
         expect((await current()).queuedMessages?.[0]).toMatchObject({
           id: post!.id,
@@ -10302,7 +10444,7 @@ for (const mode of [
         await shell.stop();
         await shell.start();
         await shell.cli("conversation", "show", "--id", chat.id);
-        await expect(check()).toBeVisible();
+        await expect(check()).toHaveCount(0);
         await expect(followups()).toHaveCount(0);
         await expect(resume()).toHaveCount(0);
         const restored = await current();
@@ -10346,12 +10488,21 @@ for (const mode of [
         await shell.app!.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows()[0].setContentSize(780, 650),
         );
-        await check().focus();
-        await expect(check()).toBeFocused();
+        await input().focus();
+        await expect(input()).toBeFocused();
         await shell.page.screenshot({
           path: info.outputPath("uncertain-narrow.png"),
         });
-        await check().press("Enter");
+        const receipt = await shell.page.evaluate(
+          ({ id, messageId }) =>
+            window.cod.invoke({
+              op: "conversation.check-steer",
+              id,
+              messageId,
+            }),
+          { id: chat.id, messageId: post!.id },
+        );
+        expect(receipt).toMatchObject({ status: "delivered" });
         await expect(check()).toHaveCount(0);
         await expect(input()).toBeFocused();
         await expect(followups()).toHaveCount(0);
@@ -10600,24 +10751,15 @@ test("Recovered managed Codex shows each deferred send as one dated post", async
     await expect(composer()).toHaveValue(draft);
     await verifyPresentation();
     const resumed = await inspectQueuedChat(chat.id);
-    expect(resumed.queuePaused).toBe(true);
+    expect(resumed.queuePaused ?? false).toBe(false);
     expect(saved().detachedOwner?.generation).toBe(generation);
     const resume = pane().getByRole("button", {
       name: "Resume sending",
       exact: true,
     });
-    await expect(resume).toHaveCount(1);
-    await resume.focus();
-    await expect(resume).toBeFocused();
-    await shell.page.screenshot({
-      path: info.outputPath("recovered-codex-paused-posts.png"),
-    });
-    await pane().getByRole("button", { name: "Allow once" }).click();
-    await expect.poll(() => status(chat.id)).toBe("ready");
+    await expect(resume).toHaveCount(0);
     expect(await requests("turn/start")).toHaveLength(1);
-    await resume.focus();
-    await resume.press("Enter");
-    await expect(composer()).toBeFocused();
+    await pane().getByRole("button", { name: "Allow once" }).click();
     await expectHiddenNativeReply(chat, `DONE ${texts[1]}`);
     await expect.poll(() => saved().queuedMessages ?? []).toHaveLength(0);
     const starts = await requests("turn/start");
@@ -11340,7 +11482,10 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
         .poll(async () => (await inspect()).queuedMessages?.length ?? 0)
         .toBe(0);
     } else {
-      await expect(check()).toBeVisible();
+      await expect(bubble().getByRole("status")).toHaveText(
+        "Delivery unconfirmed",
+      );
+      await expect(check()).toHaveCount(0);
     }
     await shell.stop();
     await shell.start();
@@ -11355,79 +11500,38 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     await expect(bubble().locator(".message-text")).toHaveText(first.text);
     await expect(bubble().locator("img")).toHaveCount(1);
     await expect(pane().locator(".message-queue")).toHaveCount(0);
-    if (receipt === "saved") {
-      await expect(check()).toHaveCount(0);
-      await expect(retry()).toHaveCount(0);
-    } else if (receipt === "not-saved") {
-      await expect(check()).toBeVisible();
-      await shell.configureManagedCodex(configure());
-      await check().focus();
-      await check().press("Enter");
-      await expect(retry()).toBeVisible();
-      await expect(retry()).toBeFocused();
-      await expect(
-        bubble().getByRole("button", { name: "Discard", exact: true }),
-      ).toBeVisible();
-      await shell.page.screenshot({
-        path: info.outputPath("queued-post-retry.png"),
-      });
-      await shell.page.setViewportSize({ width: 640, height: 800 });
-      await expect(retry()).toBeFocused();
-      await shell.page.screenshot({
-        path: info.outputPath("queued-post-retry-narrow.png"),
-      });
-      await shell.configureManagedCodex({
-        ...configure(),
-        probeQueuedReceiptPending: post.id,
-      });
-      const retryRequest = () =>
-        shell.page.evaluate(
-          ({ id, messageId }) =>
-            window.cod
-              .invoke({ op: "conversation.retry-post", id, messageId })
-              .then(
-                () => "sent",
-                (error: Error) => error.message,
-              ),
-          { id: chat.id, messageId: post.id },
-        );
-      expect(await retryRequest()).toContain(
-        "This message could not be retried yet",
+    await expect(check()).toHaveCount(0);
+    await expect(retry()).toHaveCount(0);
+    if (receipt !== "saved") {
+      await expect(bubble().getByRole("status")).toHaveText(
+        "Delivery unconfirmed",
       );
       expect(await submitted()).toEqual([undefined, post.id]);
-      await shell.configureManagedCodex(configure());
-      await retry().press("Enter");
-      await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
-      await retryRequest();
-      await expectHiddenNativeReply(chat, `DONE ${prompt}`);
-      expect(await submitted()).toEqual([undefined, post.id, post.id]);
-      await expect(retry()).toHaveCount(0);
-      await expect(bubble()).toHaveCount(1);
-      await expect(bubble()).toHaveAttribute("data-message-id", post.id);
-    } else {
-      await expect(retry()).toHaveCount(0);
-      await expect(check()).toBeVisible();
-      await expect(
-        bubble().getByRole("button", { name: "Discard", exact: true }),
-      ).toHaveCount(0);
-      await check().click();
-      await expect(check()).toBeVisible();
-      expect(await submitted()).toEqual([undefined, post.id]);
       await shell.page.screenshot({
-        path: info.outputPath("queued-post-unknown.png"),
+        path: info.outputPath("queued-post-unconfirmed.png"),
       });
       await shell.page.setViewportSize({ width: 640, height: 800 });
-      await composer().focus();
-      await tabTo(shell.page, check());
-      await expect(check()).toBeFocused();
       await shell.page.screenshot({
-        path: info.outputPath("queued-post-unknown-narrow.png"),
+        path: info.outputPath("queued-post-unconfirmed-narrow.png"),
       });
       await shell.configureManagedCodex(configure());
-      await check().press("Enter");
+      await shell.stop();
+      await shell.start();
+      await shell.cli("conversation", "show", "--id", chat.id);
+      if (receipt === "not-saved") {
+        await expect.poll(submitted).toEqual([undefined, post.id, post.id]);
+        await expectHiddenNativeReply(chat, `DONE ${prompt}`);
+      } else {
+        expect(await submitted()).toEqual([undefined, post.id]);
+      }
       await expect(check()).toHaveCount(0);
+      await expect(retry()).toHaveCount(0);
       await expect(bubble()).toHaveCount(1);
       await expect(bubble()).toHaveAttribute("data-message-id", post.id);
+      await expect(bubble().locator("time")).toHaveAttribute(
+        "datetime",
+        post.postedAt,
+      );
     }
     await expect(composer()).toHaveValue(draft);
     await expect

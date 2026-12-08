@@ -223,6 +223,7 @@ export interface QueuedMessage {
   /** False while a versioned steer is awaiting the admission response. */
   presentPost?: boolean;
   resumeAfterReconnect?: { workspaceId: string; nativeId: string };
+  autoRetried?: true;
   codexSubmission?: {
     workspaceId: string;
     nativeId: string;
@@ -251,6 +252,7 @@ export interface ConversationState {
   reservedQuestionAnswers?: string[];
   messengerMessages?: import("./messenger").MessengerEntry[];
   queuePaused?: boolean;
+  queueStopped?: true;
   claudeSubmission?: { messageId: string; draftVersion?: string };
   displayName?: string;
   handoffTerminalId?: string;

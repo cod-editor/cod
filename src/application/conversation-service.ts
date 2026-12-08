@@ -141,6 +141,30 @@ export class ConversationApplicationService {
   >();
   private pendingToolResults = new Map<string, number>();
   private drainingQueues = new Set<string>();
+  private hasOnlyCodexPosts(conversation: ConversationState): boolean {
+    const queue = conversation.queuedMessages;
+    return (
+      conversation.provider === "codex" &&
+      !!queue?.length &&
+      queue.every(
+        ({ id, post, presentPost, pageId }) =>
+          !pageId && presentPost !== undefined && post?.id === id,
+      )
+    );
+  }
+
+  private canRecoverCodexPosts(conversation: ConversationState): boolean {
+    return (
+      this.hasOnlyCodexPosts(conversation) &&
+      !this.store.closing &&
+      !conversation.queuePaused &&
+      !conversation.queueStopped &&
+      !conversation.handoffTerminalId &&
+      !conversation.transfer &&
+      !conversation.pendingPermissions.length
+    );
+  }
+
   private scheduleQueue(id: string): void {
     // Let native completion handlers release their active turn first.
     setTimeout(() => void this.drainQueue(id), 0);
@@ -311,6 +335,7 @@ export class ConversationApplicationService {
   private async drainQueue(
     id: string,
     retryMessageId?: string,
+    automaticRetry = false,
   ): Promise<boolean | undefined> {
     const conversation = this.store.data.conversations.find((c) => c.id === id);
     const message = conversation?.queuedMessages?.[0];
@@ -348,6 +373,8 @@ export class ConversationApplicationService {
       !this.store.closing &&
       this.isCurrent(conversation) &&
       (!conversation.queuePaused || retryMessageId === message.id) &&
+      (!automaticRetry ||
+        (!message.autoRetried && this.canRecoverCodexPosts(conversation))) &&
       !conversation.handoffTerminalId &&
       !conversation.transfer &&
       !conversation.pendingPermissions.length &&
@@ -367,6 +394,7 @@ export class ConversationApplicationService {
       const admitted = await this.store.change(() => {
         if (!canAdmit()) return false;
         message.status = "sending";
+        if (automaticRetry) message.autoRetried = true;
         delete message.resumeAfterReconnect;
         if (message.pageId)
           this.updatePageResponse(
@@ -473,7 +501,8 @@ export class ConversationApplicationService {
           (m) => m !== message,
         );
     }
-    if (pause) conversation.queuePaused = true;
+    if (pause && !this.hasOnlyCodexPosts(conversation))
+      conversation.queuePaused = true;
     this.store.notify();
     this.scheduleQueue(conversation.id);
   }
@@ -2288,7 +2317,8 @@ export class ConversationApplicationService {
         localTurnId &&
         adapter &&
         nativeTurnId &&
-        !this.needsManagedOwner(adapter)
+        !this.needsManagedOwner(adapter) &&
+        (questionId || !conversation.queuedMessages?.length)
       ) {
         const steered = await this.steerConversation(
           conversation,
@@ -2363,11 +2393,19 @@ export class ConversationApplicationService {
         const detachedCodexPost =
           this.ownsDetachedCodex(conversation, controller) &&
           (foreground || pausedVisibleBacklog);
+        const orderedCodexPost =
+          directCodexSend &&
+          !!conversation.queuedMessages?.length &&
+          controller?.nativeId === conversation.nativeId &&
+          (readyOwner || this.ownsDetachedCodex(conversation, controller));
         const presentAcceptedPost =
           trustedUi &&
           !questionId &&
           this.runtime !== undefined &&
-          (activeManagedPost || pausedManagedPost || detachedCodexPost);
+          (activeManagedPost ||
+            pausedManagedPost ||
+            detachedCodexPost ||
+            orderedCodexPost);
         (conversation.queuedMessages ??= []).push({
           id: messageId,
           text,
@@ -2379,6 +2417,15 @@ export class ConversationApplicationService {
           ...(skills.length ? { skills } : {}),
           status: "queued",
         });
+        if (
+          directCodexSend &&
+          !questionId &&
+          conversation.queueStopped &&
+          this.hasOnlyCodexPosts(conversation)
+        ) {
+          delete conversation.queueStopped;
+          conversation.queuePaused = false;
+        }
         this.clearSubmittedDraft(
           conversation,
           text,
@@ -2391,7 +2438,10 @@ export class ConversationApplicationService {
       return { id: conversation.id, status: "queued", messageId };
     }
     if (this.isActive(conversation.id)) throw new Error("Conversation is busy");
-    if (!fromQueue) conversation.queuePaused = false;
+    if (!fromQueue) {
+      conversation.queuePaused = false;
+      if (!questionId) delete conversation.queueStopped;
+    }
     this.activeTurns.add(conversation.id);
     try {
       // Capture the submitted version after pending composer writes and before native startup.
@@ -2660,7 +2710,11 @@ export class ConversationApplicationService {
           }
           if (questionId && outcome.status === "completed")
             this.releaseQuestionAnswer(conversation, questionId);
-          if (outcome.status === "cancelled") conversation.queuePaused = true;
+          if (
+            outcome.status === "cancelled" &&
+            !this.hasOnlyCodexPosts(conversation)
+          )
+            conversation.queuePaused = true;
           this.finishQueued(
             conversation,
             fromQueue ? request : { op: "" },
@@ -2764,18 +2818,21 @@ export class ConversationApplicationService {
       this.controllers.get(conversation.id) === adapter;
     const isTargetActive = () =>
       isSameTurnOwner() && adapter.activeTurnIdentity() === nativeTurnId;
-    if (this.steering.has(conversation.id))
+    if (this.steering.has(conversation.id)) {
+      if (!questionId) return;
       throw new Error("A follow-up is being prepared for the current turn");
+    }
 
     this.steering.add(conversation.id);
     try {
-      await this.store.change(() => {
+      const reserved = await this.store.change(() => {
         this.assertCurrent(conversation);
         if (this.store.closing || !isTargetActive())
           throw new Error(
             "The selected turn has ended. Your message was not sent.",
           );
         const queue = (conversation.queuedMessages ??= []);
+        if (!questionId && queue.length) return false;
         if (queue.length >= 100) throw new Error("Message queue is full");
         message.steering = {
           nativeTurnId,
@@ -2811,7 +2868,9 @@ export class ConversationApplicationService {
           message.post = this.createPost(conversation, message.id);
         if (presentAfterAdmission) message.presentPost = false;
         queue.push(message);
+        return true;
       });
+      if (!reserved) return;
       let status;
       try {
         if (!isTargetActive())
@@ -3325,11 +3384,14 @@ export class ConversationApplicationService {
       if (message.codexSubmission && !message.steering) {
         if (checked.has(message) || message.status !== "uncertain") continue;
         checked.add(message);
-        await this.readQueuedCodexSubmission(
+        const result = await this.readQueuedCodexSubmission(
           conversation,
           message,
           adapter,
         ).catch(() => undefined);
+        if (result === "absent" && this.canRecoverCodexPosts(conversation))
+          await this.drainQueue(conversation.id, message.id, true);
+        else if (result === "delivered") this.scheduleQueue(conversation.id);
         continue;
       }
       if (
@@ -3349,7 +3411,7 @@ export class ConversationApplicationService {
           adapter,
         );
         if (
-          result.found &&
+          (result.found || result.status === "queued") &&
           !conversation.queuePaused &&
           conversation.queuedMessages?.length
         )
@@ -3550,10 +3612,13 @@ export class ConversationApplicationService {
         this.confirmQuestionAnswers(conversation, message.text);
         return { status: "not-delivered" };
       }
+      const retry =
+        this.canRecoverCodexPosts(conversation) && !message.autoRetried;
       delete message.steering;
       message.status = "queued";
       if (message.presentPost === false) message.presentPost = true;
-      conversation.queuePaused = true;
+      if (retry) message.autoRetried = true;
+      else conversation.queuePaused = true;
       return { status: "queued" };
     });
   }
@@ -3714,11 +3779,16 @@ export class ConversationApplicationService {
     const parked = conversation.queuedMessages?.filter(
       ({ resumeAfterReconnect }) => resumeAfterReconnect,
     );
-    if (parked?.length)
+    const stopCodexPosts =
+      this.hasOnlyCodexPosts(conversation) ||
+      (conversation.provider === "codex" &&
+        this.messengerToolStatus(conversation) === "ready");
+    if (parked?.length || stopCodexPosts)
       await this.store.change(() => {
         this.assertCurrent(conversation);
         conversation.queuePaused = true;
-        for (const message of parked) delete message.resumeAfterReconnect;
+        if (stopCodexPosts) conversation.queueStopped = true;
+        for (const message of parked ?? []) delete message.resumeAfterReconnect;
       });
     await adapter.cancel();
     return { id: conversation.id };
@@ -4109,7 +4179,10 @@ export class ConversationApplicationService {
         else this.markSteerUncertain(conversation);
         this.finishTurn(conversation, event.outcome.status, at);
         this.scheduleCodexReceiptReadback(conversation);
-        if (event.outcome.status === "cancelled")
+        if (
+          event.outcome.status === "cancelled" &&
+          !this.hasOnlyCodexPosts(conversation)
+        )
           conversation.queuePaused = true;
         this.scheduleQueue(id);
         if (this.externalTurns.delete(id)) this.activeTurns.delete(id);
@@ -4129,7 +4202,8 @@ export class ConversationApplicationService {
       case "error":
         this.markSteerUncertain(conversation);
         this.finishTurn(conversation, "failed", at);
-        conversation.queuePaused = true;
+        if (!this.hasOnlyCodexPosts(conversation))
+          conversation.queuePaused = true;
         if (this.externalTurns.delete(id)) this.activeTurns.delete(id);
         conversation.status = "failed";
         conversation.error = event.message;
@@ -4493,6 +4567,34 @@ export class ConversationApplicationService {
     }
   }
 
+  private settleDetachedCodexPost(conversation: ConversationState): void {
+    const message = conversation.queuedMessages?.[0];
+    if (
+      conversation.provider !== "codex" ||
+      !message ||
+      message.status !== "uncertain" ||
+      message.codexSubmission ||
+      message.steering ||
+      message.pageId ||
+      message.presentPost === undefined ||
+      message.post?.id !== message.id
+    )
+      return;
+    if (
+      !conversation.messages.some(
+        ({ role, post, nativeMessageId }) =>
+          role === "user" &&
+          post?.id === message.id &&
+          nativeMessageId?.startsWith(`codex/${conversation.nativeId}/`),
+      )
+    )
+      return;
+    conversation.queuedMessages = conversation.queuedMessages!.slice(1);
+    this.store.scheduleConversationCheckpoint(conversation.id);
+    this.store.notify();
+    this.scheduleQueue(conversation.id);
+  }
+
   private claimDetachedInitialInput(
     conversation: ConversationState,
     receipt: DetachedInputReceipt,
@@ -4519,6 +4621,7 @@ export class ConversationApplicationService {
     )
       return;
     message.nativeMessageId = nativeMessageId;
+    this.settleDetachedCodexPost(conversation);
     this.store.scheduleConversationCheckpoint(conversation.id);
   }
 
@@ -5042,6 +5145,7 @@ export class ConversationApplicationService {
         await this.ensureController(conversation);
         await this.store.change(() => {
           conversation.queuePaused = false;
+          delete conversation.queueStopped;
           conversation.error = undefined;
         });
         this.scheduleQueue(conversation.id);
@@ -5112,7 +5216,11 @@ export class ConversationApplicationService {
           ? undefined
           : this.parkedCodexPost(conversation);
         if (conversation.queuedMessages?.length) {
-          conversation.queuePaused = true;
+          if (
+            !this.hasOnlyCodexPosts(conversation) ||
+            conversation.queueStopped
+          )
+            conversation.queuePaused = true;
           for (const message of conversation.queuedMessages)
             if (message.status === "sending") message.status = "uncertain";
         }
@@ -5382,5 +5490,21 @@ export class ConversationApplicationService {
           );
       }),
     );
+    for (const conversation of this.store.data.conversations) {
+      this.settleDetachedCodexPost(conversation);
+      if (!this.canRecoverCodexPosts(conversation)) continue;
+      void this.ensureController(conversation)
+        .then((adapter) => {
+          if (
+            !this.canRecoverCodexPosts(conversation) ||
+            !this.isCurrent(conversation) ||
+            this.controllers.get(conversation.id) !== adapter ||
+            adapter.nativeId !== conversation.nativeId
+          )
+            return;
+          this.scheduleQueue(conversation.id);
+        })
+        .catch(() => undefined);
+    }
   }
 }
