@@ -96,18 +96,25 @@ function codexOptions(
   };
 }
 
+export function readCodexDraftConfig(request: OptionRequest, cwd: string) {
+  return request("config/read", { cwd, includeLayers: false }).then(
+    (response) => object(object(response).config),
+  );
+}
+
 export async function readCodexDraftOptions(
   request: OptionRequest,
   cwd: string,
   selection: SelectedOptions,
   change?: DraftOptionChange,
+  configuration?: Promise<Record<string, unknown>>,
 ): Promise<ProviderOptions> {
   const [models, config] = await Promise.all([
     readCodexCatalog(request),
     // A catalog still works on native versions without effective config reads.
-    request("config/read", { cwd, includeLayers: false })
-      .then((response) => object(object(response).config))
-      .catch(() => ({}) as Record<string, unknown>),
+    (configuration ?? readCodexDraftConfig(request, cwd)).catch(
+      () => ({}) as Record<string, unknown>,
+    ),
   ]);
   if (!models.length) throw new Error("Codex returned no available models");
 

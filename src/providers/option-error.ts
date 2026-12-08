@@ -7,3 +7,6 @@ export class ProviderOptionError extends Error {
     this.code = code;
   }
 }
+
+export const codexDraftAuthorityChanged =
+  "Codex configuration changed or could not be verified. Reopen the menu to retry.";

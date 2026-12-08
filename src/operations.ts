@@ -120,7 +120,7 @@ export class ApplicationOperations {
       },
     });
     this.store.onDidChange = (state) =>
-      this.onDidChange?.(this.withDesktopState(state));
+      this.onDidChange?.(this.withDesktopState(state, true));
     this.store.beforeNotify = () => this.browserHost?.synchronizeNativeViews();
     this.terminals = new TerminalApplicationService(this.store);
     this.terminals.onDidTerminal = (event) => this.onDidTerminal?.(event);
@@ -382,9 +382,26 @@ export class ApplicationOperations {
       : this.withQuickTerminals(state);
   }
 
-  private withDesktopState(state: AppState): AppState {
+  private withDesktopState(state: AppState, publishing = false): AppState {
     if (this.claudeApi)
       state.localClaudeOptionsRevision = this.claudeApi.revision;
+    if (publishing) {
+      const workspace = state.workspaces.find(
+        ({ id }) => id === state.activeWorkspaceId,
+      );
+      if (
+        workspace?.panes.some(
+          (pane) =>
+            pane.id === workspace.activePaneId &&
+            pane.kind === "document" &&
+            pane.draftChat,
+        )
+      )
+        state.localDraftOptionsSeed = this.conversations.visibleDraftSeed(
+          workspace.id,
+          workspace.activePaneId,
+        );
+    }
     for (const conversation of state.conversations) {
       const mode = this.conversations.claudePermissionMode(conversation.id);
       if (mode) conversation.claudePermissionMode = mode;

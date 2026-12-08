@@ -16,7 +16,11 @@ import {
 } from "./codex-messenger-readiness.ts";
 import { NativeInspection, type InspectionSection } from "./inspection.ts";
 import { ProviderOptionError } from "./option-error.ts";
-import { NativeSelection, readCodexDraftOptions } from "./selection.ts";
+import {
+  NativeSelection,
+  readCodexDraftConfig,
+  readCodexDraftOptions,
+} from "./selection.ts";
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -515,19 +519,29 @@ export class NativeAdapter implements ProviderAdapter {
         ),
     );
   }
-  async getDraftOptions(
-    selection: ProviderOptions["current"],
-    change?: DraftOptionChange,
-  ): Promise<ProviderOptions> {
+  private async prepareDraftOptions(timeout?: number) {
     if (this.provider !== "codex" || this.id || this.binding)
       throw new Error("Draft model discovery requires an unbound Codex client");
     await this.initialize();
+    return (method: string, params: unknown) =>
+      this.rpc!.request(method, params, timeout, "read-only");
+  }
+  async getCodexDraftConfig(timeout?: number) {
+    const request = await this.prepareDraftOptions(timeout);
+    return readCodexDraftConfig(request, this.cwd);
+  }
+  async getDraftOptions(
+    selection: ProviderOptions["current"],
+    change?: DraftOptionChange,
+    configuration?: Promise<Record<string, unknown>>,
+  ): Promise<ProviderOptions> {
+    const request = await this.prepareDraftOptions();
     return readCodexDraftOptions(
-      (method, params) =>
-        this.rpc!.request(method, params, undefined, "read-only"),
+      request,
       this.cwd,
       selection,
       change,
+      configuration,
     );
   }
   getOptions() {

@@ -112,6 +112,10 @@ export class BrowserAddressOverlay {
     items: ShellMenuItem[],
     appearance: ShellMenuAppearance,
   ): Promise<number | null> {
+    if (!items.length) {
+      this.finishMenu(null, true);
+      return Promise.resolve(null);
+    }
     if (!this.window.isFocused()) return Promise.resolve(null);
     this.dismiss();
     return new Promise((resolve) => {

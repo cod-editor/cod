@@ -64,7 +64,11 @@ export class WorkspaceApplicationService {
     private readonly store: ApplicationStateStore,
     private readonly conversations: Pick<
       ConversationApplicationService,
-      "disposeController" | "isActive" | "reserve" | "release"
+      | "disposeController"
+      | "isActive"
+      | "reserve"
+      | "release"
+      | "prepareDefaultCodexDraft"
     >,
     private readonly browserHost: BrowserHost | undefined,
     private readonly terminals: Pick<
@@ -1133,7 +1137,7 @@ export class WorkspaceApplicationService {
         return this.store.change(() => this.groupOperation(request));
 
       case "conversation.draft":
-        return this.store.change(() => {
+        return this.store.change(async () => {
           const implicit = request.workspace === undefined;
           const workspace = implicit
             ? (this.store.data.workspaces.find(
@@ -1200,6 +1204,8 @@ export class WorkspaceApplicationService {
                 })
               : undefined);
           const id = empty?.id ?? randomUUID();
+          if (trustedUi && (!empty || launcher))
+            await this.conversations.prepareDefaultCodexDraft(workspace, id);
           if (launcher)
             workspace.panes[workspace.panes.indexOf(launcher)] = {
               id,

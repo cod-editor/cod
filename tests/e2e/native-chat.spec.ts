@@ -7981,6 +7981,319 @@ for (const selection of ["defaults", "explicit", "unavailable"] as const) {
   });
 }
 
+test("An equivalent new local Codex draft opens with owner-checked choices", async ({}, info) => {
+  const defaults = {
+    options: true,
+    reasoningOptions: true,
+    multipleModels: true,
+    alternateReasoning: true,
+    draftFileAuth: true,
+  };
+  const held = { ...defaults, holdDraftModelReply: true };
+  await shell.startManagedCodex(defaults);
+  const workspace = await shell.create("Invented warm drafts");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    shell.folders[0],
+  );
+  await shell.page.evaluate(() => {
+    const snapshots = new Map<string, string | undefined>();
+    const capture = globalThis as unknown as {
+      draftedModelSeed: typeof snapshots;
+    };
+    capture.draftedModelSeed = snapshots;
+    window.cod.onState((state) => {
+      const workspace = state.workspaces.find(
+        ({ id }) => id === state.activeWorkspaceId,
+      );
+      const pane = workspace?.panes.find(
+        ({ id }) => id === workspace.activePaneId,
+      );
+      if (
+        pane?.kind !== "document" ||
+        !pane.draftChat ||
+        snapshots.has(pane.id)
+      )
+        return;
+      const seed = state.localDraftOptionsSeed;
+      snapshots.set(
+        pane.id,
+        seed?.paneId === pane.id ? seed.options.current.model : undefined,
+      );
+    });
+  });
+  const open = async (target = workspace) => {
+    await shell.command("New chat");
+    const paneId = (await shell.workspace(target)).activePaneId;
+    const pane = shell.pane(paneId);
+    const input = pane.getByRole("textbox", { name: "Message", exact: true });
+    await expect(input).toBeFocused();
+    return {
+      id: paneId,
+      input,
+      model: pane.getByRole("button", { name: "Model", exact: true }),
+      effort: pane.getByRole("button", {
+        name: "Reasoning effort",
+        exact: true,
+      }),
+    };
+  };
+  const firstPaint = (id: string) =>
+    shell.page.evaluate((id) => {
+      const capture = globalThis as unknown as {
+        draftedModelSeed: Map<string, string | undefined>;
+      };
+      return [
+        capture.draftedModelSeed.has(id),
+        capture.draftedModelSeed.get(id) ?? null,
+      ];
+    }, id);
+  const gate = shell.recording + ".draft-model-release";
+  const nativeHolds = async () =>
+    (await shell.records()).filter(
+      ({ event }) => event === "draft-model-list-held",
+    );
+  const first = await open();
+  await expect(first.model).toHaveText("Fixture model");
+  await expect(first.effort).toHaveText("Medium");
+  await expect.poll(() => firstPaint(first.id)).toEqual([true, null]);
+  await first.input.fill("Keep this invented previous draft");
+  await expect
+    .poll(() => readWorkspaceChatDraftBody(shell.data, workspace, first.id))
+    .toContain("Keep this invented previous draft");
+
+  await shell.configureManagedCodex({
+    ...held,
+    modelDisplayName: "Refreshed fixture model",
+  });
+  const second = await open();
+  expect(second.id).not.toBe(first.id);
+  await expect.poll(nativeHolds).toHaveLength(1);
+  await expect
+    .poll(() => firstPaint(second.id))
+    .toEqual([true, "fixture-model"]);
+  await expect(second.model).toHaveText("Fixture model");
+  await expect(second.effort).toHaveText("Medium");
+  await second.model.press("Enter");
+  const menu = shell.page.getByRole("dialog", { name: "Actions", exact: true });
+  await expect(
+    menu.getByRole("button", { name: "Fixture model", exact: true }),
+  ).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("warm-new-codex-draft.png"),
+  });
+  await shell.page.keyboard.press("Escape");
+  await expect(second.model).toBeFocused();
+  await writeFile(gate, "");
+  await expect(second.model).toHaveText("Refreshed fixture model");
+  await shell.configureManagedCodex({
+    ...defaults,
+    modelDisplayName: "Refreshed fixture model",
+  });
+  const pick = async (trigger: Locator, name: string) => {
+    await trigger.press("Enter");
+    await menu.getByRole("button", { name, exact: true }).click();
+  };
+  await pick(second.model, "Alternate fixture");
+  await expect(second.model).toHaveText("Alternate fixture");
+  await pick(second.effort, "Extra high");
+  await expect(second.effort).toHaveText("Extra high");
+  await second.input.fill("Invented next exact send");
+  expect(await shell.prompts()).toHaveLength(0);
+  await second.input.press(`${modifier}+Enter`);
+  await expect.poll(async () => (await shell.prompts()).length).toBe(1);
+  expect((await shell.prompts())[0]?.message?.params).toMatchObject({
+    input: [{ type: "text", text: "Invented next exact send" }],
+    model: "fixture-alternate",
+    effort: "xhigh",
+  });
+
+  await unlink(gate);
+  await writeFile(
+    path.join(shell.environment.CODEX_HOME, "auth.json"),
+    '{"auth_mode":"apikey","OPENAI_API_KEY":"invented-file-key"}',
+  );
+  await shell.configureManagedCodex({
+    ...held,
+    modelDisplayName: "Current account model",
+  });
+  const third = await open();
+  expect(third.id).not.toBe(second.id);
+  await expect.poll(nativeHolds).toHaveLength(2);
+  await expect.poll(() => firstPaint(third.id)).toEqual([true, null]);
+  await expect(third.model).toHaveCount(0);
+  await expect(third.effort).toHaveCount(0);
+  await shell.page.screenshot({
+    path: info.outputPath("cold-after-auth-change.png"),
+  });
+  await writeFile(gate, "");
+  await expect(third.model).toHaveText("Current account model");
+  await third.input.fill("Keep the account-specific draft");
+  await expect
+    .poll(() => readWorkspaceChatDraftBody(shell.data, workspace, third.id))
+    .toContain("Keep the account-specific draft");
+
+  await unlink(gate);
+  const changedConfig = {
+    ...held,
+    configuredDraftModel: "fixture-alternate",
+    configuredDraftReasoning: "xhigh",
+  };
+  await shell.configureManagedCodex(changedConfig);
+  const fourth = await open();
+  await expect.poll(nativeHolds).toHaveLength(3);
+  await expect.poll(() => firstPaint(fourth.id)).toEqual([true, null]);
+  await expect(fourth.model).toHaveCount(0);
+  await writeFile(gate, "");
+  await expect(fourth.model).toHaveText("Alternate fixture");
+  await expect(fourth.effort).toHaveText("Extra high");
+
+  await shell.configureManagedCodex({
+    ...changedConfig,
+    holdDraftModelReply: false,
+  });
+  const otherWorkspace = await shell.create("Invented other root");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    otherWorkspace,
+    "--path",
+    shell.folders[1],
+  );
+  const otherRootHolds = async () => {
+    const records = await shell.records();
+    const ownerPids = new Set(
+      records
+        .filter(
+          ({ message }) =>
+            message?.method === "config/read" &&
+            message.params?.cwd === shell.folders[1],
+        )
+        .map(({ pid }) => pid),
+    );
+    return records.filter(
+      ({ pid, event }) =>
+        ownerPids.has(pid) && event === "draft-model-list-held",
+    );
+  };
+  await unlink(gate);
+  await shell.configureManagedCodex(changedConfig);
+  const fifth = await open(otherWorkspace);
+  await expect.poll(otherRootHolds).toHaveLength(1);
+  await expect.poll(() => firstPaint(fifth.id)).toEqual([true, null]);
+  await expect(fifth.model).toHaveCount(0);
+  await writeFile(gate, "");
+  await expect(fifth.model).toHaveText("Alternate fixture");
+  await fifth.input.fill("Keep this other-root draft");
+  await expect
+    .poll(() =>
+      readWorkspaceChatDraftBody(shell.data, otherWorkspace, fifth.id),
+    )
+    .toContain("Keep this other-root draft");
+
+  await unlink(gate);
+  await shell.configureManagedCodex({
+    ...changedConfig,
+    draftModelError: true,
+  });
+  const transient = await open(otherWorkspace);
+  await expect.poll(otherRootHolds).toHaveLength(2);
+  await expect
+    .poll(() => firstPaint(transient.id))
+    .toEqual([true, "fixture-alternate"]);
+  await expect(transient.model).toHaveText("Alternate fixture");
+  const transientPid = (await otherRootHolds()).at(-1)?.pid;
+  await writeFile(gate, "");
+  await expect
+    .poll(async () =>
+      (await shell.records()).some(
+        ({ pid, event }) =>
+          pid === transientPid && event === "draft-model-list-failed",
+      ),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      (await shell.records()).filter(
+        ({ pid, message }) =>
+          pid === transientPid && message?.method === "config/read",
+      ),
+    )
+    .toHaveLength(2);
+  await transient.model.press("Enter");
+  await expect(
+    menu.getByRole("button", { name: "Fixture model", exact: true }),
+  ).toBeVisible();
+  await shell.page.keyboard.press("Escape");
+  await transient.input.fill("Keep this draft after a transient list failure");
+  await expect
+    .poll(() =>
+      readWorkspaceChatDraftBody(shell.data, otherWorkspace, transient.id),
+    )
+    .toContain("Keep this draft after a transient list failure");
+  await unlink(gate);
+  await shell.configureManagedCodex(changedConfig);
+  const sixth = await open(otherWorkspace);
+  await expect.poll(otherRootHolds).toHaveLength(3);
+  await expect
+    .poll(() => firstPaint(sixth.id))
+    .toEqual([true, "fixture-alternate"]);
+  await expect(sixth.model).toHaveText("Alternate fixture");
+  await sixth.input.fill("Keep the draft during account change");
+  await sixth.model.press("Enter");
+  const obsolete = menu.getByRole("button", {
+    name: "Fixture model",
+    exact: true,
+  });
+  await expect(obsolete).toBeVisible();
+  await obsolete.click();
+  await expect(sixth.model).toHaveAttribute("aria-busy", "true");
+  const beforeRotation = (await shell.cli<AppState>("state")).workspaces.find(
+    ({ id }) => id === otherWorkspace,
+  );
+  expect(
+    beforeRotation?.chatDrafts?.[sixth.id]?.initialSelection,
+  ).toBeUndefined();
+  await writeFile(
+    path.join(shell.environment.CODEX_HOME, "auth.json"),
+    '{"auth_mode":"apikey","OPENAI_API_KEY":"invented-replaced-key"}',
+  );
+  await shell.configureManagedCodex({
+    ...changedConfig,
+    holdDraftModelReply: false,
+    draftModelError: true,
+  });
+  await writeFile(gate, "");
+  await expect(menu).toBeHidden();
+  await expect(sixth.model).toHaveText("Model");
+  await expect(sixth.effort).toHaveText("Effort");
+  await expect(shell.pane(sixth.id).getByRole("status")).toHaveText(
+    /Codex configuration changed/,
+  );
+  await expect(sixth.input).toHaveValue("Keep the draft during account change");
+  await expect(sixth.model).toBeFocused();
+  const invalidated = (await shell.cli<AppState>("state")).workspaces.find(
+    ({ id }) => id === otherWorkspace,
+  );
+  expect(invalidated?.chatDrafts?.[sixth.id]?.initialSelection).toBeUndefined();
+  await shell.page.screenshot({
+    path: info.outputPath("warm-after-auth-invalidation.png"),
+  });
+  await sixth.model.press("Enter");
+  await expect(shell.pane(sixth.id).getByRole("status")).toHaveText(
+    /Could not load Codex choices/,
+  );
+  await expect(menu).toBeHidden();
+  await expect(sixth.model).toHaveText("Model");
+  await expect(sixth.input).toHaveValue("Keep the draft during account change");
+  expect(await shell.prompts()).toHaveLength(1);
+});
+
 test("Composer choice menus keep the Cod appearance beside a live browser", async ({}, info) => {
   test.skip(
     process.platform !== "linux",
@@ -8143,6 +8456,18 @@ test("Composer choice menus keep the Cod appearance beside a live browser", asyn
       );
       await expect.poll(browserVisible).toBe(true);
       await capture(file + "-with-browser");
+      if (file === "draft-model") {
+        await shell.page.evaluate(() =>
+          window.cod.shellMenu({ x: 0, y: 0 }, [], {
+            fontFamily: "sans-serif",
+            fontSize: "13px",
+          }),
+        );
+        await expect.poll(overlay).toBeNull();
+        await expect(button).toBeFocused();
+        await button.press("Enter");
+        await expect.poll(overlay).not.toBeNull();
+      }
       const first = menu.focused;
       await nativeKey("Down");
       await expect.poll(async () => (await overlay())?.focused).not.toBe(first);

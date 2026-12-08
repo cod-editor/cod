@@ -117,9 +117,14 @@ export function menu(
       .finally(() => {
         if (releaseNativeMenuTrigger === releaseTrigger) releaseTrigger();
       });
-    return;
+    return () => {
+      if (releaseNativeMenuTrigger === releaseTrigger)
+        void window.cod
+          .shellMenu(point, [], { fontSize, fontFamily })
+          .catch(() => undefined);
+    };
   }
-  openMenu(anchor, actions, {
+  return openMenu(anchor, actions, {
     restoreFocus: options.restoreFocus,
     trigger: options.trigger,
     shortcutChangeEvent: showCommands ? "cod:keymap-changed" : undefined,
