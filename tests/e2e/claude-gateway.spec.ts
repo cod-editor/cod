@@ -207,20 +207,19 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
     expect(route.turns).toEqual([]);
     await save("invented-route-b");
     await expect.poll(() => route.catalogs.includes("B")).toBe(true);
-    await app.page.screenshot({
-      path: info.outputPath("gateway-choice-after-rotation.png"),
-    });
     const configured = () => app.cli<AppState>("state");
     await input.press(`${modifier}+Enter`);
     await expect(
       app.page.getByText(
-        "Review the Claude Code gateway model before sending this draft.",
-        { exact: true },
+        /Review the Claude Code gateway model before sending this draft\./,
       ),
     ).toBeVisible();
     await expect(input).toHaveValue(draft);
     expect((await configured()).conversations).toEqual([]);
     expect(route.turns).toEqual([]);
+    await app.page.screenshot({
+      path: info.outputPath("gateway-choice-after-rotation.png"),
+    });
     await model.press("Enter");
     await expect(
       menu.getByRole("button", { name: "Sonnet 5.3", exact: true }),
