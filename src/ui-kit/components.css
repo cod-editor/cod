@@ -873,7 +873,8 @@ option {
   align-items: center;
 }
 .context-menu[data-choices="true"] button {
-  grid-template-columns: 16px minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(0, 1fr) repeat(2, max-content);
+  column-gap: 0;
 }
 .menu-label {
   grid-column: 1;
@@ -886,15 +887,14 @@ option {
   color: var(--text-muted);
   justify-self: end;
 }
-.context-menu[data-choices="true"] .menu-label {
-  grid-column: 2;
+.context-menu[data-choices="true"] :is(.menu-shortcut, .choice-check) {
+  margin-inline-start: var(--space-2);
 }
-.context-menu[data-choices="true"] .menu-shortcut {
+.context-menu .choice-check {
   grid-column: 3;
-}
-.context-menu[data-choices="true"] .choice-check {
-  grid-column: 1;
   grid-row: 1;
+  width: 14px;
+  height: 14px;
 }
 .context-menu button:not(:disabled):is(:hover, :focus) {
   background: var(--element-selected);
@@ -916,15 +916,6 @@ hr {
   border-top: 1px solid var(--border-subtle);
   margin: var(--space-1) 0;
   width: 100%;
-}
-
-.context-menu .choice-check {
-  width: 14px;
-  height: 14px;
-  visibility: hidden;
-}
-.context-menu .choice-row[aria-pressed="true"] .choice-check {
-  visibility: visible;
 }
 
 /* Pointer movement selects picker rows; a stationary cursor must not create a second selection. */
