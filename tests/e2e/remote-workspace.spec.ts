@@ -1504,7 +1504,11 @@ test("An unavailable saved Linux chat opens a focused contextual draft on its pa
     await expect
       .poll(
         async () =>
-          (await desktop.cli<AppState>("state")).remoteWorkspace?.reviewAccess,
+          (
+            (await desktop.page.evaluate(() =>
+              window.cod.invoke({ op: "state" }),
+            )) as AppState
+          ).remoteWorkspace?.reviewAccess,
       )
       .toBe(true);
     await expect(desktop.pane(pane)).toBeVisible();
