@@ -642,9 +642,15 @@ test("Background PTY output streams without desktop state snapshots and hydrates
   }).toEqual({ dataTriggeredOutputChars: [], initialOutputChars: 0 });
 
   await shell.cli("workspace", "focus", "--id", first);
-  await expect(shell.pane(terminal.paneId)).toContainText(outputMarker);
+  const region = shell.pane(terminal.paneId).getByRole("region", {
+    name: "Terminal output",
+    exact: true,
+  });
+  // xterm also paints the output in a separate aria-hidden visual layer.
   await expect(
-    shell.pane(terminal.paneId).getByText(outputMarker, { exact: true }),
+    region
+      .getByRole("listitem")
+      .filter({ hasText: new RegExp(`^${outputMarker}$`) }),
   ).toHaveCount(1);
   expect((await sample()).frameLengths.length).toBeGreaterThan(0);
   expect((await sample()).frameLengths.every((length) => length === 0)).toBe(
