@@ -214,9 +214,27 @@ test("tab close commits recovery without rewriting or losing pending conversatio
     });
     const workspace = store.workspace("workspace");
     const conversation = store.conversation("chat");
+    const priorPane = {
+      id: "closed-chat",
+      kind: "conversation",
+      conversationId: "saved-chat",
+    } as const;
+    await store.change(() => {
+      workspace.closedTabs = [
+        {
+          pane: priorPane,
+          conversation: {
+            ...conversation,
+            id: priorPane.conversationId,
+            paneId: priorPane.id,
+            nativeId: "earlier-native-session",
+          },
+        },
+      ];
+    });
     const close = () =>
       store.changeTabs(() => {
-        workspace.closedTabs = [{ pane, groupId: "group", index: 0 }];
+        workspace.closedTabs!.push({ pane, groupId: "group", index: 0 });
         workspace.panes = workspace.panes.filter(({ id }) => id !== pane.id);
         workspace.activePaneId = "chat";
         workspace.groups[0]!.paneIds = ["chat"];
@@ -225,13 +243,16 @@ test("tab close commits recovery without rewriting or losing pending conversatio
     using database = openWorkspaceState(directory);
     database.exec(`
       CREATE TRIGGER reject_conversation_write BEFORE INSERT ON records
-      WHEN NEW.kind = 'conversation' BEGIN SELECT RAISE(FAIL, 'Unrelated conversation rewrite'); END;
+      WHEN NEW.kind IN ('conversation', 'closed-chat') BEGIN SELECT RAISE(FAIL, 'Unrelated conversation rewrite'); END;
       CREATE TRIGGER reject_close BEFORE INSERT ON records
       WHEN NEW.kind = 'closed-tab' BEGIN SELECT RAISE(FAIL, 'Invented failed tab write'); END;
     `);
     await assert.rejects(close(), /Invented failed tab write/);
     assert.equal(workspace.activePaneId, pane.id);
-    assert.equal(workspace.closedTabs, undefined);
+    assert.deepEqual(
+      workspace.closedTabs?.map(({ pane }) => pane.id),
+      [priorPane.id],
+    );
     assert.equal(
       readWorkspaceState(directory).workspaces[0]!.activePaneId,
       pane.id,
@@ -251,7 +272,12 @@ test("tab close commits recovery without rewriting or losing pending conversatio
       saved.workspaces[0]!.panes.map(({ id }) => id),
       ["chat"],
     );
-    assert.equal(saved.workspaces[0]!.closedTabs?.[0]?.pane.id, pane.id);
+    assert.equal(saved.workspaces[0]!.closedTabs?.at(-1)?.pane.id, pane.id);
+    assert.equal(
+      (await store.closedTab(workspace.id, workspace.closedTabs![0]!))
+        .conversation?.nativeId,
+      "earlier-native-session",
+    );
     assert.equal(
       saved.workspaces[0]!.chatDrafts?.chat?.text,
       "Invented retained draft",
