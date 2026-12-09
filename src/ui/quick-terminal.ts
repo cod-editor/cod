@@ -1,4 +1,3 @@
-import { isPlainEscape } from "../keyboard";
 import {
   dismissOnBackdrop,
   dialogSurface,
@@ -272,21 +271,9 @@ export function createQuickTerminal(
       }
     }
 
-    // Claim plain Escape before xterm can consume the key.
-    dialog.addEventListener(
-      "keydown",
-      (event) => {
-        if (!isPlainEscape(event)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (!event.repeat) hide(true);
-      },
-      true,
-    );
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      hide(true);
-    });
+    // Let xterm receive Escape. On other controls, keep the native cancel
+    // event from closing Quick Terminal.
+    dialog.addEventListener("cancel", (event) => event.preventDefault());
     dismissOnBackdrop(dialog, () => hide(true));
     current = { workspace, refresh, hide };
     document.body.append(dialog);

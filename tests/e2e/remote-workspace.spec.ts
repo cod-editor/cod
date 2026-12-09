@@ -5420,6 +5420,17 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     await expect
       .poll(() => select.evaluate((control) => control.matches(":open")))
       .toBe(true);
+    await desktop.page.keyboard.press("Escape");
+    await expect
+      .poll(() => select.evaluate((control) => control.matches(":open")))
+      .toBe(false);
+    await expect(dialog).toBeVisible();
+    await expect(select).toBeFocused();
+    await expect(select).toHaveValue("linux");
+    await desktop.page.keyboard.press("Space");
+    await expect
+      .poll(() => select.evaluate((control) => control.matches(":open")))
+      .toBe(true);
     await desktop.page.keyboard.press("ArrowUp");
     await desktop.page.keyboard.press("Enter");
     await expect(select).toHaveValue("local");
