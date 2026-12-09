@@ -45,7 +45,11 @@ export async function loopbackModel(
     | { text: string; final: true }
     | { questions: MessengerQuestionItem[] }
   >,
-  responseGate?: { prompt: string; release: Promise<void> },
+  responseGate?: {
+    prompt: string | RegExp;
+    release: Promise<void>;
+    beforeStart?: boolean;
+  },
   requestLimit = 12,
 ) {
   let requests = 0;
@@ -221,9 +225,16 @@ export async function loopbackModel(
       response.write(
         `event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`,
       );
+    const gate =
+      responseGate &&
+      (typeof responseGate.prompt === "string"
+        ? text.split("\n").at(-1) === responseGate.prompt
+        : responseGate.prompt.test(text))
+        ? responseGate
+        : undefined;
+    if (gate?.beforeStart) await gate.release;
     send("message_start", { message });
-    if (responseGate && text.split("\n").at(-1) === responseGate.prompt)
-      await responseGate.release;
+    if (gate && !gate.beforeStart) await gate.release;
     for (const [index, block] of contentBlocks.entries()) {
       send("content_block_start", {
         index,

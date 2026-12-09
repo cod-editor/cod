@@ -3370,19 +3370,153 @@ test("Claude API authentication survives a desktop restart without exposing the 
   }
 });
 
+function holdClaudeResponse() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+for (const outcome of ["settled", "interrupted"] as const)
+  test(`Claude tracks the parent response to a completed background agent (${outcome})`, async ({}, info) => {
+    test.skip(process.platform !== "linux", "Uses isolated native Claude");
+    const app = new WorkspaceApp();
+    const child = holdClaudeResponse();
+    const parent = holdClaudeResponse();
+    const trigger = "Start the invented background check";
+    const draft = "Keep this invented follow-up draft.";
+    const model = await loopbackModel(
+      "Bearer invented-explicit-token",
+      undefined,
+      {
+        trigger,
+        children: [
+          {
+            description: "Invented background check",
+            prompt: "Return the invented child result",
+            run_in_background: true,
+            release: child.promise,
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      {
+        prompt: /<task-notification>/,
+        release: parent.promise,
+        beforeStart: true,
+      },
+    );
+    try {
+      await prepareOrdinaryClaude(app, model.endpoint);
+      app.environment.COD_CLAUDE_ARGS = JSON.stringify([
+        "--allowedTools",
+        "Agent",
+      ]);
+      await app.start();
+      const workspace = await app.create("Invented parent continuation");
+      await app.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        app.folders[0],
+      );
+      const button = (name: string) =>
+        app.page.getByRole("button", { name, exact: true });
+      const composer = () =>
+        app.page.getByRole("textbox", { name: "Message", exact: true });
+      const working = () => app.page.getByText(/^Working\b/);
+      const current = async () =>
+        (await app.cli<AppState>("state")).conversations.find(
+          (chat) => chat.workspaceId === workspace,
+        );
+      await button("Provider").click();
+      await button("Claude Code").click();
+      await composer().fill(trigger);
+      await composer().press(`${modifier}+Enter`);
+      await expect(button("Agents, 1 running")).toBeVisible();
+      await expect.poll(async () => (await current())?.status).toBe("ready");
+      await expect(working()).toHaveCount(0);
+      const original = (await current())!;
+      expect(original.turns).toHaveLength(1);
+      expect(original.turns?.[0]?.outcome).toBe("completed");
+      await composer().fill(draft);
+      child.resolve();
+      await expect(button("Agents, 1 running")).toHaveCount(0);
+      await expect
+        .poll(() =>
+          model.turns.some(({ text }) => text.includes("<task-notification>")),
+        )
+        .toBe(true);
+      // The loopback server holds the first model response byte, so this state
+      // comes from the live parent lifecycle and not from visible assistant text.
+      await expect.poll(async () => (await current())?.status).toBe("working");
+      await expect(working().first()).toBeVisible();
+      await expect(button("Stop")).toBeVisible();
+      await expect(composer()).toHaveValue(draft);
+      const live = (await current())!;
+      expect(live.turns).toHaveLength(2);
+      const response = live.turns?.at(-1);
+      expect(response?.id).toBeTruthy();
+      expect(response?.acceptedInputId).toBeUndefined();
+      expect(response?.finishedAt).toBeUndefined();
+      await app.page.screenshot({
+        path: info.outputPath("claude-working-after-agent.png"),
+      });
+      if (outcome === "interrupted") {
+        await button("Stop").click();
+        await expect(
+          app.page.getByText("Turn interrupted.", { exact: true }),
+        ).toBeVisible();
+      } else {
+        parent.resolve();
+        await expect(
+          app.page.getByText(imageReply, { exact: true }),
+        ).toBeVisible();
+      }
+      await expect.poll(async () => (await current())?.status).toBe("ready");
+      await expect(button("Stop")).toHaveCount(0);
+      await expect(working()).toHaveCount(0);
+      expect((await current())?.turns?.at(-1)).toMatchObject({
+        id: response?.id,
+        outcome: outcome === "settled" ? "completed" : "cancelled",
+      });
+      expect(
+        (await current())?.messages.filter(({ role }) => role === "user"),
+      ).toHaveLength(1);
+      await app.page.screenshot({
+        path: info.outputPath("claude-ready-after-parent.png"),
+      });
+      parent.resolve();
+      const requests = model.requests;
+      await app.stop();
+      await app.start();
+      await expect(composer()).toHaveValue(draft);
+      await expect(working()).toHaveCount(0);
+      await expect.poll(async () => (await current())?.status).toBe("ready");
+      expect((await current())?.nativeId).toBe(original.nativeId);
+      expect((await current())?.turns).toHaveLength(2);
+      expect(model.requests).toBe(requests);
+    } finally {
+      child.resolve();
+      parent.resolve();
+      try {
+        await app.cleanup();
+      } finally {
+        await model.close();
+      }
+    }
+  });
+
 test("Claude composer shows foreground and background subagent activity exactly once", async ({}, info) => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
   test.setTimeout(90_000);
   const app = new WorkspaceApp();
-  const hold = () => {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => {
-      resolve = done;
-    });
-    return { promise, resolve };
-  };
-  const foreground = hold();
-  const background = hold();
+  const foreground = holdClaudeResponse();
+  const background = holdClaudeResponse();
   const trigger = "Start the invented parallel agents";
   const foregroundPrompt = "Return FOREGROUND-RESULT";
   const foregroundConclusion = "An invented child cannot conclude the parent.";
