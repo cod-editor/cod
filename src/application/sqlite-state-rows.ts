@@ -105,7 +105,7 @@ export function archiveSummary(record: ArchivedWorkspace): ArchivedWorkspace {
 
 export function workspaceRows(
   state: AppState,
-  scope: "layout" | "all",
+  scope: WorkspaceSaveScope,
 ): WorkspaceRow[] {
   const {
     activeWorkspaceId,
