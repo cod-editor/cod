@@ -233,6 +233,7 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
       expect(status.kind).toBe("saved");
     };
     await save("invented-route-a");
+    await app.command("New chat");
     const input = app.page.getByRole("textbox", {
       name: "Message",
       exact: true,
@@ -247,6 +248,26 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
       await control.press("Enter");
       await menu.getByRole("button", { name: label, exact: true }).click();
     };
+    await app.page.evaluate(() => {
+      const capture = globalThis as typeof globalThis & {
+        claudePlaceholderSeen?: boolean;
+      };
+      const observe = new MutationObserver(() => {
+        capture.claudePlaceholderSeen ||= [
+          ...document.querySelectorAll<HTMLButtonElement>(
+            "button[data-focus-key*=':claude:']",
+          ),
+        ].some(
+          ({ textContent }) =>
+            textContent === "Model" || textContent === "Effort",
+        );
+      });
+      observe.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    });
     await pick(
       app.page.getByRole("button", { name: "Provider", exact: true }),
       "Claude Code",
@@ -259,6 +280,16 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
     await expect.poll(() => route.catalogs.includes("A")).toBe(true);
     await pick(model, "Sonnet 5.3");
     await expect(model).toHaveText("Sonnet 5.3");
+    expect(
+      await app.page.evaluate(
+        () =>
+          (
+            globalThis as typeof globalThis & {
+              claudePlaceholderSeen?: boolean;
+            }
+          ).claudePlaceholderSeen ?? false,
+      ),
+    ).toBe(false);
     expect(route.turns).toEqual([]);
     await save("invented-route-b");
     await expect.poll(() => route.catalogs.includes("B")).toBe(true);
@@ -285,6 +316,66 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
     await expect(model).toHaveText("Fable 5.2");
     await pick(effort, "High");
     await expect(effort).toHaveText("High");
+    expect(route.turns).toEqual([]);
+    const sourcePaneId = (await app.workspace(workspace)).activePaneId;
+    await app.page.evaluate((sourcePaneId) => {
+      const capture = globalThis as typeof globalThis & {
+        gatewayFirstPaint?: { pane: string; model?: string; effort?: string };
+      };
+      window.cod.onState((state) => {
+        if (capture.gatewayFirstPaint) return;
+        const workspace = state.workspaces.find(
+          ({ id }) => id === state.activeWorkspaceId,
+        );
+        const pane = workspace?.activePaneId;
+        if (
+          !pane ||
+          pane === sourcePaneId ||
+          workspace?.chatDrafts?.[pane]?.provider !== "claude"
+        )
+          return;
+        const seed = state.localDraftOptionsSeed;
+        capture.gatewayFirstPaint = {
+          pane,
+          model: seed?.paneId === pane ? seed.options.current.model : undefined,
+          effort:
+            seed?.paneId === pane ? seed.options.current.reasoning : undefined,
+        };
+      });
+    }, sourcePaneId);
+    await input.press(`${modifier}+t`);
+    await expect
+      .poll(async () => (await app.workspace(workspace)).activePaneId)
+      .not.toBe(sourcePaneId);
+    const similar = (await app.workspace(workspace)).activePaneId;
+    const firstClaudeFrame = () =>
+      app.page.evaluate(
+        () =>
+          (globalThis as typeof globalThis & { gatewayFirstPaint?: unknown })
+            .gatewayFirstPaint,
+      );
+    await expect
+      .poll(firstClaudeFrame)
+      .toEqual({ pane: similar, model: modelB, effort: "high" });
+    await expect(model).toHaveText("Fable 5.2");
+    await expect(effort).toHaveText("High");
+    await model.press("Enter");
+    await expect(
+      menu.getByRole("button", { name: "Fable 5.2", exact: true }),
+    ).toBeVisible();
+    await app.page.screenshot({
+      path: info.outputPath("gateway-warm-same-kind.png"),
+    });
+    await app.page.keyboard.press("Escape");
+    await app.cli(
+      "pane",
+      "focus",
+      "--workspace",
+      workspace,
+      "--id",
+      sourcePaneId,
+    );
+    await expect(input).toHaveValue(draft);
     expect(route.turns).toEqual([]);
     await input.press(`${modifier}+Enter`);
     await expect

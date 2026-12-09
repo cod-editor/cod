@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- New local Claude Code chats can show models advertised by a saved API gateway and send with the selected model and effort. ([#834](https://github.com/cod-editor/cod/issues/834))
+- Local Claude Code chats can show models advertised by a saved API gateway, keep an available selection when reopened, and show confirmed choices immediately in another tab opened with the same settings. ([#834](https://github.com/cod-editor/cod/issues/834))
 - A new local Codex chat can show confirmed model and effort choices immediately when the same workspace configuration and account still apply. ([#834](https://github.com/cod-editor/cod/issues/834))
 - New chat composers show model and effort choices when they are ready, and known choices open without waiting for a refresh. ([#834](https://github.com/cod-editor/cod/issues/834))
 - Chat skips empty assistant replies so blank rows and standalone author labels do not interrupt the conversation. ([#838](https://github.com/cod-editor/cod/issues/838))

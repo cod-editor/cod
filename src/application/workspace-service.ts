@@ -69,6 +69,7 @@ export class WorkspaceApplicationService {
       | "reserve"
       | "release"
       | "prepareDefaultCodexDraft"
+      | "prepareEquivalentClaudeDraft"
     >,
     private readonly browserHost: BrowserHost | undefined,
     private readonly terminals: Pick<
@@ -1187,6 +1188,11 @@ export class WorkspaceApplicationService {
                 : {}),
               ...(typeof request.cwd === "string" ? { cwd: request.cwd } : {}),
             };
+            if (trustedUi && provider === "claude")
+              await this.conversations.prepareEquivalentClaudeDraft(
+                workspace,
+                id,
+              );
             return { workspaceId: workspace.id, paneId: id };
           }
           const launcher =

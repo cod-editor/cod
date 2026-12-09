@@ -1,4 +1,5 @@
 import {
+  claudeDraftAuthorityChanged,
   codexDraftAuthorityChanged,
   gatewayChoiceChanged,
 } from "../providers/option-error";
@@ -443,15 +444,14 @@ export function createConversationViews({
   }
   const isDraftAuthorityChange = (cause: unknown) =>
     cause instanceof Error &&
-    cause.message.endsWith(codexDraftAuthorityChanged);
+    (cause.message.endsWith(codexDraftAuthorityChanged) ||
+      cause.message.endsWith(claudeDraftAuthorityChanged));
   function draftChoiceFailure(
     state: DraftModelState,
     selection: string,
     cause: unknown,
   ) {
-    const authorityChanged =
-      state.target.expectedProvider === "codex" &&
-      isDraftAuthorityChange(cause);
+    const authorityChanged = isDraftAuthorityChange(cause);
     const preview = state.loaded?.preview;
     if (authorityChanged && preview) {
       preview.invalidated = true;
@@ -461,7 +461,9 @@ export function createConversationViews({
     if (state.loaded?.selection === selection && !authorityChanged) return;
     state.failedProbe = selection;
     state.error = authorityChanged
-      ? codexDraftAuthorityChanged
+      ? state.target.expectedProvider === "claude"
+        ? claudeDraftAuthorityChanged
+        : codexDraftAuthorityChanged
       : `Could not load ${providerLabel(state.target.expectedProvider)} choices. Reopen the menu to retry.`;
   }
   function draftProviderSelection(
@@ -488,9 +490,20 @@ export function createConversationViews({
           pendingStarts.has(target.paneId)
         )
           throw new Error("This draft setup changed");
-        return invoke<ProviderOptions>("conversation.draft-options", target, {
-          reportError: false,
-        });
+        const preview =
+          target.expectedProvider === "claude"
+            ? state.loaded?.preview
+            : undefined;
+        return invoke<ProviderOptions>(
+          "conversation.draft-options",
+          {
+            ...target,
+            ...(preview && { expectedDraftAuthority: preview.authorityId }),
+          },
+          {
+            reportError: false,
+          },
+        );
       })
       .finally(() => {
         state.read = undefined;
@@ -523,15 +536,17 @@ export function createConversationViews({
     const selection = draftSelectionKey(saved);
     let current = draftModels.get(pane.id);
     if (current?.location !== location) {
+      current?.loaded?.preview?.closeMenu?.();
       const loaded = cachedDraftOptions.get(pane.id)?.get(provider);
       const candidate = app.localDraftOptionsSeed;
       const seed =
-        !saved?.model &&
-        !saved?.reasoning &&
         !owner &&
-        provider === "codex" &&
+        candidate?.provider === provider &&
         candidate?.workspaceId === workspace.id &&
-        candidate.paneId === pane.id
+        candidate.paneId === pane.id &&
+        (provider === "codex"
+          ? !saved?.model && !saved?.reasoning
+          : selection === draftSelectionKey(candidate.options.pending))
           ? candidate
           : undefined;
       current = {

@@ -441,7 +441,10 @@ export class ApplicationOperations {
     return this.terminals.closeRemovedCompanions(host, state.workspaces);
   }
 
-  private async newContextualTab(request: OperationRequest): Promise<unknown> {
+  private async newContextualTab(
+    request: OperationRequest,
+    trustedUi: boolean,
+  ): Promise<unknown> {
     const source = await this.store.serialize(() => {
       const workspace = this.store.workspace(String(request.workspace));
       const pane = this.store.openingPane(workspace, {
@@ -489,13 +492,16 @@ export class ApplicationOperations {
       source.pane.kind === "conversation" ||
       (source.pane.kind === "document" && !source.pane.filePath)
     )
-      return this.workspaces.handle({
-        op: "conversation.draft",
-        ...target,
-        provider: source.provider,
-        initialSelection: source.selection,
-        cwd: source.cwd,
-      });
+      return this.workspaces.handle(
+        {
+          op: "conversation.draft",
+          ...target,
+          provider: source.provider,
+          initialSelection: source.selection,
+          cwd: source.cwd,
+        },
+        trustedUi,
+      );
     if (
       source.pane.kind === "document" ||
       source.pane.kind === "untitled" ||
@@ -531,7 +537,7 @@ export class ApplicationOperations {
         throw new Error("Choose sameAs or sourcePane, not both");
       if (typeof request.sameAs !== "string" || !request.sameAs)
         throw new Error("sameAs must be a source tab ID");
-      return this.newContextualTab(request);
+      return this.newContextualTab(request, trustedUi);
     }
     if (request.op === "settings.get") return this.settings.state;
     if (request.op === "settings.update") {

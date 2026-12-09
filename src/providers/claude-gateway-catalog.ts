@@ -49,11 +49,10 @@ export class ClaudeGatewayCatalog {
         )
       )
         return;
-      const user = sources.find(({ source }) => source === "user")?.settings
-        .env;
+      const user = sources.find(({ source }) => source === "user")?.settings;
       if (
-        user?.[gatewayDiscovery] !== undefined &&
-        user[gatewayDiscovery] !== "1"
+        user?.env?.[gatewayDiscovery] !== undefined &&
+        user.env[gatewayDiscovery] !== "1"
       )
         return;
       const executable = await stat(launch.executable, { bigint: true });
@@ -64,6 +63,7 @@ export class ClaudeGatewayCatalog {
             launch.executable,
             String(executable.ino),
             String(executable.ctimeNs),
+            user?.model,
             Object.entries(env).sort(([a], [b]) => a.localeCompare(b)),
           ]),
         )

@@ -13,3 +13,6 @@ export const codexDraftAuthorityChanged =
 
 export const gatewayChoiceChanged =
   "Choose an available Claude Code gateway model before sending this draft.";
+
+export const claudeDraftAuthorityChanged =
+  "Claude Code choices changed. Reopen the menu to retry.";
