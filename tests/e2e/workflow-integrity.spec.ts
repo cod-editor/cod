@@ -911,7 +911,7 @@ test("Explicit agent messages keep their own command history through reopen", as
     );
     await command.press("Enter");
     const calls = workRow.getByRole("list", {
-      name: "Current command history",
+      name: "Current activity",
     });
     await expect(calls.locator("li > strong")).toHaveText([
       "echo invented-tool",
@@ -1120,7 +1120,7 @@ test("Explicit agent messages keep their own command history through reopen", as
     });
     await currentCommand.click();
     await expect(
-      workRow.getByRole("list", { name: "Current command history" }),
+      workRow.getByRole("list", { name: "Current activity" }),
     ).toContainText("echo invented-tool");
     await app.page.screenshot({
       path: info.outputPath("live-expanded-actions.png"),

@@ -450,7 +450,7 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
     );
   const activity = transcript.locator(":scope > details.turn-activity");
   const trigger = pane.getByRole("button", { name: "Working", exact: true });
-  const calls = pane.getByRole("list", { name: "Current command history" });
+  const calls = pane.getByRole("list", { name: "Current activity" });
   const expectStoredOrder = async () => {
     const saved = await shell.cli<ConversationState>(
       "conversation",

@@ -2117,7 +2117,39 @@ function receive(message, external = false) {
     text("FOREIGN_OUTPUT", true);
     if (configuration().narrative)
       text(configuration().narrative, false, "commentary");
-    text(`STREAM ${prompt}\n`, false, "commentary");
+    const workCommentary = configuration().workCommentary;
+    text(workCommentary ?? `STREAM ${prompt}\n`, false, "commentary");
+    const workPlan =
+      provider === "codex" ? configuration().workPlan : undefined;
+    if (workPlan) {
+      const { turnId } = active;
+      const plan = [
+        { step: workPlan[0], status: "inProgress" },
+        { step: "Invented pending step", status: "pending" },
+      ];
+      const update = {
+        threadId: nativeId,
+        turnId,
+        explanation: "Invented plan explanation",
+        plan,
+      };
+      notify("turn/plan/updated", {
+        ...update,
+        turnId: "invented-foreign-turn",
+        plan: [{ step: "Invented stale step", status: "completed" }],
+      });
+      notify("item/completed", {
+        threadId: nativeId,
+        turnId,
+        item: {
+          id: "invented-private-reasoning",
+          type: "reasoning",
+          summary: ["Invented private summary"],
+          content: ["Invented private reasoning"],
+        },
+      });
+      notify("turn/plan/updated", update);
+    }
     const tool = {
       id: `fixture-tool-${active.turnId}`,
       type: "commandExecution",
@@ -2176,6 +2208,22 @@ function receive(message, external = false) {
           record("messenger-test-error", { message: error.message });
         }
         if (active?.turnId !== turnId) return;
+      }
+      if (workPlan) {
+        notify("turn/plan/updated", {
+          threadId: nativeId,
+          turnId: active.turnId,
+          plan: [
+            { step: workPlan[0], status: "completed" },
+            { step: workPlan[1], status: "inProgress" },
+          ],
+        });
+      }
+      if (workCommentary) {
+        text("Invented partial response", false, "partial_answer");
+        text("Invented final response", false, "final_answer");
+        text("Invented interactive status", false, "commentary", true);
+        text("Invented hidden child commentary", true, "commentary");
       }
       if (configuration().backgroundMcpResults) {
         const { turn, turnId } = active;

@@ -185,6 +185,7 @@ type TurnCommand = {
   caption: string;
   details: string;
 };
+type TurnWorkEntry = TurnCommand | { id: string; order: number; step: string };
 
 export function turnCommandHistory(conversation: Conversation) {
   const history = new Map<string, TurnCommand[]>();
@@ -249,17 +250,80 @@ export function turnCommandHistory(conversation: Conversation) {
 export function commandHistoryList(
   id: string,
   label: string,
-  commands: TurnCommand[],
+  entries: TurnWorkEntry[],
 ): HTMLUListElement {
   const list = activityList(id, label);
-  if (!commands.length) {
+  if (!entries.length) {
     const empty = document.createElement("li");
     empty.textContent = "No commands yet.";
     list.append(empty);
   }
-  for (const { id, caption, details } of commands)
-    list.append(activityRow(id, caption, details));
+  for (const entry of entries) {
+    if ("step" in entry) {
+      const row = document.createElement("li");
+      row.dataset.toolId = entry.id;
+      row.className = "activity-step";
+      row.textContent = entry.step;
+      list.append(row);
+    } else list.append(activityRow(entry.id, entry.caption, entry.details));
+  }
   return list;
+}
+
+export function currentWorkHistory(
+  conversation: Conversation,
+  commands: TurnCommand[],
+): TurnWorkEntry[] {
+  const turn = conversation.turns?.at(-1);
+  if (
+    conversation.provider !== "codex" ||
+    !turn?.acceptedInputId ||
+    turn.agentCallback ||
+    !conversation.messages.some(
+      ({ id, post, role, turnId }) =>
+        role === "user" &&
+        turnId === turn.id &&
+        (id === turn.acceptedInputId || post?.id === turn.acceptedInputId),
+    )
+  )
+    return commands;
+  const entries: TurnWorkEntry[] = [...commands];
+  for (const { id, order, turnId, details } of conversation.tools) {
+    const info = details as ToolDetails;
+    if (
+      turnId === turn.id &&
+      info?.type === "codexPlanStep" &&
+      typeof info.text === "string"
+    )
+      entries.push({ id, order, step: info.text });
+  }
+  const explicitPosts = new Set(
+    conversation.messengerMessages
+      ?.filter(
+        ({ nativeId, turnId }) =>
+          nativeId === conversation.nativeId && turnId === turn.id,
+      )
+      .map(({ text }) => text.trim()),
+  );
+  for (const message of conversation.messages) {
+    if (
+      message.turnId !== turn.id ||
+      message.role !== "assistant" ||
+      message.phase !== "commentary" ||
+      message.delivery ||
+      message.interactive ||
+      message.questions?.length
+    )
+      continue;
+    const text = message.text.trim();
+    if (text && !explicitPosts.has(text))
+      entries.push({
+        id: message.id,
+        order: message.order,
+        step: text.slice(0, 512),
+      });
+  }
+  return entries.sort((a, b) => a.order - b.order);
 }
 
 export function turnWorkStatus(
@@ -267,7 +331,7 @@ export function turnWorkStatus(
   calls: ReturnType<typeof currentWorkCalls>,
   expanded: boolean,
   choose: (open: boolean) => void,
-  commandHistory?: TurnCommand[],
+  workHistory?: TurnWorkEntry[],
 ): HTMLElement {
   const turn = conversation.turns?.at(-1);
   const currentCommand = calls
@@ -289,7 +353,7 @@ export function turnWorkStatus(
     status.append(elapsed);
   }
   updateLiveActivity(status);
-  if (commandHistory && conversation.status === "working") {
+  if (workHistory && conversation.status === "working") {
     const id = `work-calls-${conversation.id}`;
     const trigger = activityTrigger("", id, expanded, () =>
       choose(trigger.getAttribute("aria-expanded") !== "true"),
@@ -300,12 +364,8 @@ export function turnWorkStatus(
     trigger.append(...status.childNodes);
     status.append(trigger);
     if (expanded) {
-      const list = commandHistoryList(
-        id,
-        "Current command history",
-        commandHistory,
-      );
-      list.classList.add("chat-work-calls");
+      const list = commandHistoryList(id, "Current activity", workHistory);
+      list.classList.add("chat-work-calls", "chat-working-list");
       status.append(list);
     }
     return status;

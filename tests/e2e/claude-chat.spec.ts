@@ -3370,19 +3370,187 @@ test("Claude API authentication survives a desktop restart without exposing the 
   }
 });
 
+function holdClaudeResponse() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+for (const outcome of [
+  "settled",
+  "grouped",
+  "interrupted",
+  "terminated",
+] as const)
+  test(`Claude tracks the parent response to a completed background agent (${outcome})`, async ({}, info) => {
+    test.skip(process.platform !== "linux", "Uses isolated native Claude");
+    const app = new WorkspaceApp();
+    const child = holdClaudeResponse();
+    const parent = holdClaudeResponse();
+    const trigger = "Start the invented background check";
+    const draft = "Keep this invented follow-up draft.";
+    const reply = "The invented follow-up arrived.";
+    const childCount = outcome === "grouped" ? 2 : 1;
+    const model = await loopbackModel(
+      "Bearer invented-explicit-token",
+      undefined,
+      {
+        trigger,
+        children: Array.from({ length: childCount }, (_, index) => ({
+          description: `Invented background check ${index + 1}`,
+          prompt: `Return the invented child result ${index + 1}`,
+          run_in_background: true,
+          release: child.promise,
+        })),
+      },
+      undefined,
+      new Map([[draft, { text: reply, final: true }]]),
+      {
+        prompt: /<task-notification>/,
+        release: parent.promise,
+        beforeStart: true,
+      },
+    );
+    try {
+      await prepareOrdinaryClaude(app, model.endpoint);
+      app.environment.COD_CLAUDE_ARGS = JSON.stringify([
+        "--allowedTools",
+        "Agent",
+      ]);
+      await app.start();
+      const workspace = await app.create("Invented parent continuation");
+      await app.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        app.folders[0],
+      );
+      const button = (name: string) =>
+        app.page.getByRole("button", { name, exact: true });
+      const composer = () =>
+        app.page.getByRole("textbox", { name: "Message", exact: true });
+      const working = () => app.page.getByText(/^Working\b/);
+      const current = async () =>
+        (await app.cli<AppState>("state")).conversations.find(
+          (chat) => chat.workspaceId === workspace,
+        );
+      await button("Provider").click();
+      await button("Claude Code").click();
+      await composer().fill(trigger);
+      await composer().press(`${modifier}+Enter`);
+      const agents = button(`Agents, ${childCount} running`);
+      await expect(agents).toBeVisible();
+      await expect.poll(async () => (await current())?.status).toBe("ready");
+      await expect(working()).toHaveCount(0);
+      const original = (await current())!;
+      expect(original.turns).toHaveLength(1);
+      expect(original.turns?.[0]?.outcome).toBe("completed");
+      await composer().fill(draft);
+      child.resolve();
+      await expect(agents).toHaveCount(0);
+      await expect
+        .poll(() =>
+          model.turns.some(({ text }) => text.includes("<task-notification>")),
+        )
+        .toBe(true);
+      // The loopback server holds the first model response byte, so this state
+      // comes from the live parent lifecycle and not from visible assistant text.
+      await expect.poll(async () => (await current())?.status).toBe("working");
+      await expect(working().first()).toBeVisible();
+      await expect(button("Stop")).toBeVisible();
+      await expect(composer()).toHaveValue(draft);
+      const live = (await current())!;
+      expect(live.turns).toHaveLength(2);
+      const response = live.turns?.at(-1);
+      expect(response?.id).toBeTruthy();
+      expect(response?.acceptedInputId).toBeUndefined();
+      expect(response?.finishedAt).toBeUndefined();
+      await app.page.screenshot({
+        path: info.outputPath("claude-working-after-agent.png"),
+      });
+      if (outcome === "interrupted") {
+        await button("Stop").click();
+        await expect(
+          app.page.getByText("Turn interrupted.", { exact: true }),
+        ).toBeVisible();
+      } else if (outcome === "terminated") {
+        const { stdout } = await execute("pgrep", [
+          "-P",
+          String(app.app!.process().pid),
+          "^claude$",
+        ]);
+        const pids = stdout.trim().split("\n");
+        expect(pids).toHaveLength(1);
+        process.kill(Number(pids[0]), "SIGKILL");
+      } else {
+        parent.resolve();
+        await expect(
+          app.page.getByText(imageReply, { exact: true }),
+        ).toBeVisible();
+      }
+      const settled = outcome === "terminated" ? "failed" : "ready";
+      const turnOutcome =
+        outcome === "terminated"
+          ? "failed"
+          : outcome === "interrupted"
+            ? "cancelled"
+            : "completed";
+      await expect.poll(async () => (await current())?.status).toBe(settled);
+      await expect(button("Stop")).toHaveCount(0);
+      await expect(working()).toHaveCount(0);
+      expect((await current())?.turns?.at(-1)).toMatchObject({
+        id: response?.id,
+        outcome: turnOutcome,
+      });
+      expect(
+        (await current())?.messages.filter(({ role }) => role === "user"),
+      ).toHaveLength(1);
+      await app.page.screenshot({
+        path: info.outputPath("claude-ready-after-parent.png"),
+      });
+      parent.resolve();
+      const requests = model.requests;
+      await app.stop();
+      await app.start();
+      await expect(composer()).toHaveValue(draft);
+      await expect(working()).toHaveCount(0);
+      await expect.poll(async () => (await current())?.status).toBe(settled);
+      expect((await current())?.nativeId).toBe(original.nativeId);
+      expect((await current())?.turns).toHaveLength(2);
+      expect(model.requests).toBe(requests);
+
+      await composer().press(`${modifier}+Enter`);
+      await expect(app.page.getByText(reply, { exact: true })).toBeVisible();
+      await expect.poll(async () => (await current())?.status).toBe("ready");
+      const after = (await current())!;
+      expect(after.nativeId).toBe(original.nativeId);
+      expect(after.turns).toHaveLength(3);
+      expect(
+        after.messages.filter(
+          ({ role, text }) => role === "user" && text === draft,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      child.resolve();
+      parent.resolve();
+      try {
+        await app.cleanup();
+      } finally {
+        await model.close();
+      }
+    }
+  });
+
 test("Claude composer shows foreground and background subagent activity exactly once", async ({}, info) => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
   test.setTimeout(90_000);
   const app = new WorkspaceApp();
-  const hold = () => {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => {
-      resolve = done;
-    });
-    return { promise, resolve };
-  };
-  const foreground = hold();
-  const background = hold();
+  const foreground = holdClaudeResponse();
+  const background = holdClaudeResponse();
   const trigger = "Start the invented parallel agents";
   const foregroundPrompt = "Return FOREGROUND-RESULT";
   const foregroundConclusion = "An invented child cannot conclude the parent.";
@@ -3806,7 +3974,7 @@ test("Claude keeps Bash arguments in Working and the reopened reply history", as
     );
     await expect(calls).toBeVisible();
     await calls.press("Enter");
-    const details = row.getByRole("list", { name: "Current command history" });
+    const details = row.getByRole("list", { name: "Current activity" });
     await expect(details).toContainText(command);
     await app.page.screenshot({
       path: info.outputPath("claude-short-shell-call.png"),

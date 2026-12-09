@@ -5468,8 +5468,11 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     await expect(select).toHaveValue("local");
     await expect(output).toContainText("LOCAL_QUICK_OUTPUT");
 
+    await select.focus();
     await select.selectOption("linux");
     await expect(output).toContainText("SSH_QUICK_OUTPUT");
+    // Cached output can appear before quick-open acknowledges the host switch.
+    await expect(input).toBeFocused();
     await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
     await expect(dialog.getByRole("status")).toContainText(
       "Disconnected from invented-linux",
