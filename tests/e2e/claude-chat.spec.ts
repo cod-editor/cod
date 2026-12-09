@@ -3378,7 +3378,12 @@ function holdClaudeResponse() {
   return { promise, resolve };
 }
 
-for (const outcome of ["settled", "interrupted"] as const)
+for (const outcome of [
+  "settled",
+  "grouped",
+  "interrupted",
+  "terminated",
+] as const)
   test(`Claude tracks the parent response to a completed background agent (${outcome})`, async ({}, info) => {
     test.skip(process.platform !== "linux", "Uses isolated native Claude");
     const app = new WorkspaceApp();
@@ -3386,22 +3391,22 @@ for (const outcome of ["settled", "interrupted"] as const)
     const parent = holdClaudeResponse();
     const trigger = "Start the invented background check";
     const draft = "Keep this invented follow-up draft.";
+    const reply = "The invented follow-up arrived.";
+    const childCount = outcome === "grouped" ? 2 : 1;
     const model = await loopbackModel(
       "Bearer invented-explicit-token",
       undefined,
       {
         trigger,
-        children: [
-          {
-            description: "Invented background check",
-            prompt: "Return the invented child result",
-            run_in_background: true,
-            release: child.promise,
-          },
-        ],
+        children: Array.from({ length: childCount }, (_, index) => ({
+          description: `Invented background check ${index + 1}`,
+          prompt: `Return the invented child result ${index + 1}`,
+          run_in_background: true,
+          release: child.promise,
+        })),
       },
       undefined,
-      undefined,
+      new Map([[draft, { text: reply, final: true }]]),
       {
         prompt: /<task-notification>/,
         release: parent.promise,
@@ -3437,7 +3442,8 @@ for (const outcome of ["settled", "interrupted"] as const)
       await button("Claude Code").click();
       await composer().fill(trigger);
       await composer().press(`${modifier}+Enter`);
-      await expect(button("Agents, 1 running")).toBeVisible();
+      const agents = button(`Agents, ${childCount} running`);
+      await expect(agents).toBeVisible();
       await expect.poll(async () => (await current())?.status).toBe("ready");
       await expect(working()).toHaveCount(0);
       const original = (await current())!;
@@ -3445,7 +3451,7 @@ for (const outcome of ["settled", "interrupted"] as const)
       expect(original.turns?.[0]?.outcome).toBe("completed");
       await composer().fill(draft);
       child.resolve();
-      await expect(button("Agents, 1 running")).toHaveCount(0);
+      await expect(agents).toHaveCount(0);
       await expect
         .poll(() =>
           model.turns.some(({ text }) => text.includes("<task-notification>")),
@@ -3471,18 +3477,34 @@ for (const outcome of ["settled", "interrupted"] as const)
         await expect(
           app.page.getByText("Turn interrupted.", { exact: true }),
         ).toBeVisible();
+      } else if (outcome === "terminated") {
+        const { stdout } = await execute("pgrep", [
+          "-P",
+          String(app.app!.process().pid),
+          "^claude$",
+        ]);
+        const pids = stdout.trim().split("\n");
+        expect(pids).toHaveLength(1);
+        process.kill(Number(pids[0]), "SIGKILL");
       } else {
         parent.resolve();
         await expect(
           app.page.getByText(imageReply, { exact: true }),
         ).toBeVisible();
       }
-      await expect.poll(async () => (await current())?.status).toBe("ready");
+      const settled = outcome === "terminated" ? "failed" : "ready";
+      const turnOutcome =
+        outcome === "terminated"
+          ? "failed"
+          : outcome === "interrupted"
+            ? "cancelled"
+            : "completed";
+      await expect.poll(async () => (await current())?.status).toBe(settled);
       await expect(button("Stop")).toHaveCount(0);
       await expect(working()).toHaveCount(0);
       expect((await current())?.turns?.at(-1)).toMatchObject({
         id: response?.id,
-        outcome: outcome === "settled" ? "completed" : "cancelled",
+        outcome: turnOutcome,
       });
       expect(
         (await current())?.messages.filter(({ role }) => role === "user"),
@@ -3496,10 +3518,22 @@ for (const outcome of ["settled", "interrupted"] as const)
       await app.start();
       await expect(composer()).toHaveValue(draft);
       await expect(working()).toHaveCount(0);
-      await expect.poll(async () => (await current())?.status).toBe("ready");
+      await expect.poll(async () => (await current())?.status).toBe(settled);
       expect((await current())?.nativeId).toBe(original.nativeId);
       expect((await current())?.turns).toHaveLength(2);
       expect(model.requests).toBe(requests);
+
+      await composer().press(`${modifier}+Enter`);
+      await expect(app.page.getByText(reply, { exact: true })).toBeVisible();
+      await expect.poll(async () => (await current())?.status).toBe("ready");
+      const after = (await current())!;
+      expect(after.nativeId).toBe(original.nativeId);
+      expect(after.turns).toHaveLength(3);
+      expect(
+        after.messages.filter(
+          ({ role, text }) => role === "user" && text === draft,
+        ),
+      ).toHaveLength(1);
     } finally {
       child.resolve();
       parent.resolve();
