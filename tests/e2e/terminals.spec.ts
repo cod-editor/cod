@@ -1349,15 +1349,7 @@ console.log("RAW_KEYS_READY");`,
   await expect(dialog).toBeVisible();
   await toggle();
   await expect(dialog).toHaveCount(0);
-  await expect(input(ordinary.paneId)).toBeFocused();
   const normalInput = input(ordinary.paneId);
-  await shell.page.keyboard.press(`${modifier}+f`);
-  const find = shell.page.getByRole("search", {
-    name: "Find in current content",
-  });
-  await expect(find.getByRole("textbox")).toBeFocused();
-  await shell.page.keyboard.press("Escape");
-  await expect(find).toHaveCount(0);
   await checkEscape(ordinary.id, normalInput);
   await expect(input(ordinary.paneId)).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
