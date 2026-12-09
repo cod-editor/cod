@@ -82,12 +82,12 @@ export function menu(
       if (item.shortcut) hints.push(update);
       button.append(hint);
     }
-    if (item.selected !== undefined) {
+    if (item.selected !== undefined)
       button.setAttribute("aria-pressed", String(item.selected));
-      button.classList.add("choice-row");
+    if (item.selected) {
       const check = icon("check");
       check.classList.add("choice-check");
-      button.prepend(check);
+      button.append(check);
     }
     button.disabled = !!item.disabled;
     if (item.title) button.title = item.title;

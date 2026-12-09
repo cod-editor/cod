@@ -2850,6 +2850,11 @@ test("Claude composer picks native model and effort without sending, then restor
     await app.page.screenshot({
       path: info.outputPath("claude-model-choice.png"),
     });
+    await app.page.keyboard.press("ArrowDown");
+    await expect(menu.getByRole("button").nth(1)).toBeFocused();
+    await expect(menu.locator('[aria-pressed="true"]')).toHaveText(
+      "Use provider default",
+    );
     await app.page.keyboard.press("Escape");
     await expect(selector("Model")).toBeFocused();
     await choose("Model", sonnetLabel);
