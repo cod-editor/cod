@@ -648,7 +648,7 @@ test("A native Claude discovery setting refreshes an open composer and sends the
       path: info.outputPath("native-gateway-refreshed-picker.png"),
     });
     await menu.getByRole("button", { name: /^Fable 5\.2(?: \(|$)/ }).click();
-    await expect(model).toHaveText("Fable 5.2");
+    await expect(model).toHaveText(`Fable 5.2 (${nativeModel})`);
     await effort.press("Enter");
     await menu.getByRole("button", { name: "High", exact: true }).click();
     expect(route.catalogs.length).toBeGreaterThan(0);
@@ -712,6 +712,156 @@ test("A native Claude discovery setting refreshes an open composer and sends the
       1,
     );
     expect((await app.inspect(settled.id)).nativeId).toBe(settled.nativeId);
+  } finally {
+    try {
+      await app.cleanup();
+    } finally {
+      await route.close();
+    }
+  }
+});
+
+test("A trusted Claude workspace without project overrides uses the saved gateway catalog", async ({}, info) => {
+  test.skip(
+    process.platform !== "darwin" &&
+      !(
+        process.platform === "linux" &&
+        process.env.COD_VERIFY_LINUX_KEYRING === "1"
+      ),
+    "Needs Cod's protected Claude credential store",
+  );
+  const app = new ChatApp();
+  const route = await gateway();
+  try {
+    await app.prepare();
+    const cwd = app.folders[0];
+    const profile = path.join(
+      app.temporary,
+      "invented-trusted-gateway-profile",
+    );
+    const marker = path.join(profile, "ordinary-user-hook");
+    await mkdir(profile, { mode: 0o700 });
+    await writeFile(
+      path.join(profile, ".claude.json"),
+      JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } } }),
+      { mode: 0o600 },
+    );
+    await writeFile(
+      path.join(profile, "settings.json"),
+      JSON.stringify({
+        model: "opus",
+        env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1" },
+        hooks: {
+          SessionStart: [
+            {
+              hooks: [
+                { type: "command", command: `/usr/bin/touch '${marker}'` },
+              ],
+            },
+          ],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    delete app.environment.COD_CLAUDE_ARGS;
+    delete app.environment.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY;
+    delete app.environment.CLAUDE_CODE_OAUTH_TOKEN;
+    Object.assign(app.environment, {
+      COD_CLAUDE_EXECUTABLE: path.resolve(
+        "node_modules",
+        "@anthropic-ai",
+        `claude-agent-sdk-${process.platform}-${process.arch}`,
+        "claude",
+      ),
+      CLAUDE_CONFIG_DIR: profile,
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+      ANTHROPIC_AUTH_TOKEN: "invented-mismatched-launcher",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    });
+    await app.start();
+    const workspace = await app.create("Invented trusted gateway workspace");
+    await app.cli("workspace", "add-folder", "--id", workspace, "--path", cwd);
+    expect(
+      await app.page.evaluate(
+        (endpoint) =>
+          window.cod.claudeApiSettings({
+            action: "save",
+            endpoint,
+            token: "invented-route-b",
+          }),
+        route.endpoint,
+      ),
+    ).toMatchObject({ kind: "saved" });
+    await app.command("New chat");
+    const active = await app.workspace(workspace);
+    const pane = app.pane(active.activePaneId);
+    const input = pane.getByRole("textbox", { name: "Message", exact: true });
+    const model = pane.getByRole("button", { name: "Model", exact: true });
+    const effort = pane.getByRole("button", {
+      name: "Reasoning effort",
+      exact: true,
+    });
+    const menu = app.page.getByRole("dialog", { name: "Actions", exact: true });
+    const choose = async (control: Locator, choice: string) => {
+      await control.press("Enter");
+      await menu.getByRole("button", { name: choice, exact: true }).click();
+    };
+    await expect(input).toBeFocused();
+    await choose(
+      pane.getByRole("button", { name: "Provider", exact: true }),
+      "Claude Code",
+    );
+    await expect(input).toHaveAttribute(
+      "placeholder",
+      "Message Claude Code...",
+    );
+    await input.fill(draft);
+    await model.press("Enter");
+    const fable = menu.getByRole("button", { name: "Fable 5.2", exact: true });
+    await expect(fable).toBeVisible();
+    await app.page.screenshot({
+      path: info.outputPath("trusted-saved-gateway-picker.png"),
+    });
+    await fable.click();
+    await expect(model).toHaveText("Fable 5.2");
+    await choose(effort, "High");
+    await expect(effort).toHaveText("High");
+    const exists = (file: string) =>
+      import("node:fs/promises").then((fs) =>
+        fs.access(file).then(
+          () => true,
+          () => false,
+        ),
+      );
+    expect(await exists(marker)).toBe(false);
+    expect(route.catalogs.length).toBeGreaterThan(0);
+    expect(route.turns).toEqual([]);
+    const local = path.join(cwd, ".claude", "settings.local.json");
+    await mkdir(path.dirname(local), { recursive: true });
+    await writeFile(
+      local,
+      JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:2" } }),
+    );
+    await input.press(`${modifier}+Enter`);
+    await expect(app.page.getByText(recovery, { exact: true })).toBeVisible();
+    await expect(input).toHaveValue(draft);
+    expect(route.turns).toEqual([]);
+    expect(await exists(marker)).toBe(false);
+    await import("node:fs/promises").then((fs) => fs.unlink(local));
+    await input.press(`${modifier}+Enter`);
+    await expect
+      .poll(() => route.turns.find(({ input }) => input === "draft"))
+      .toMatchObject({
+        account: "B",
+        route: "/gateway/v1/messages",
+        model: modelB,
+        effort: "high",
+      });
+    await expect(app.page.getByText(final, { exact: true })).toHaveCount(1);
+    expect(await exists(marker)).toBe(true);
+    expect(route.turns.filter(({ input }) => input === "draft")).toHaveLength(
+      1,
+    );
   } finally {
     try {
       await app.cleanup();

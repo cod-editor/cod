@@ -388,6 +388,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         gatewayChoice: gateway && {
           model: gateway.model.value,
           effort: gateway.effort,
+          trusted: gateway.trusted,
         },
         nativeId: id,
         resume: Boolean(history),

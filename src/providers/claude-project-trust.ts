@@ -29,6 +29,26 @@ function inside(directory: string, file: string): boolean {
   );
 }
 
+/** Treat malformed and unreadable project settings as present. */
+export async function claudeProjectSettingsPresent(
+  cwd: string,
+): Promise<boolean> {
+  let directory = await realpath(cwd);
+  const root = (await worktreeContaining(directory)) ?? directory;
+  while (true) {
+    for (const name of ["settings.json", "settings.local.json"]) {
+      try {
+        await lstat(join(directory, ".claude", name));
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
+      }
+    }
+    if (directory === root) return false;
+    directory = dirname(directory);
+  }
+}
+
 export async function claudeProjectTrusted(
   cwd: string,
   env: NodeJS.ProcessEnv,

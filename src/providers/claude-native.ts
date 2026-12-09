@@ -6,6 +6,7 @@ import { isAbsolute, resolve } from "node:path";
 import type {
   Options,
   Query,
+  Settings,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
@@ -114,7 +115,11 @@ type ClaudeSessionOptions = {
   resume: boolean;
   persistSession?: boolean;
   abortController?: AbortController;
-  gatewayChoice?: { model: string; effort?: Options["effort"] };
+  gatewayChoice?: {
+    model: string;
+    effort?: Options["effort"];
+    trusted?: boolean;
+  };
   allowBypass?: boolean;
   canUseTool?: Options["canUseTool"];
   messengerMcp?: MessengerMcpConfig;
@@ -127,15 +132,34 @@ type AppliedClaudeSettings = {
   effort?: string;
 };
 
+export function claudeGatewaySettingsOverride(
+  settings: Settings | undefined,
+): boolean {
+  return (
+    !!(
+      settings?.apiKeyHelper ||
+      settings?.modelPicker ||
+      settings?.availableModels ||
+      settings?.fallbackModel ||
+      settings?.modelOverrides
+    ) ||
+    Object.keys(settings?.env ?? {}).some((key) =>
+      /^(?:ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST$|CLAUDE_CODE_OAUTH_TOKEN$)/.test(
+        key,
+      ),
+    )
+  );
+}
+
 async function appliedClaudeSettings(
   session: Query,
-  isolatedGateway = false,
+  gateway?: "isolated" | "trusted",
 ): Promise<AppliedClaudeSettings> {
   // Some SDK releases implement this native read without declaring it in Query.
   const query = session as Query & {
     getSettings?: () => Promise<{
       applied?: { model?: unknown; effort?: unknown };
-      effective?: { env?: Record<string, unknown> };
+      effective?: Settings;
       sources?: unknown[];
     }>;
   };
@@ -147,11 +171,19 @@ async function appliedClaudeSettings(
     "Claude Code did not report its applied settings",
   ).catch(() => undefined);
   if (
-    isolatedGateway &&
+    gateway &&
     (!response?.effective ||
       !Array.isArray(response.sources) ||
-      response.sources.length ||
-      Object.keys(response.effective.env ?? {}).length)
+      (gateway === "trusted"
+        ? response.sources.some(
+            (source) =>
+              !source ||
+              typeof source !== "object" ||
+              !("source" in source) ||
+              source.source !== "userSettings",
+          ) || claudeGatewaySettingsOverride(response.effective)
+        : response.sources.length ||
+          Object.keys(response.effective.env ?? {}).length))
   )
     return {};
   const { model, effort } = response?.applied ?? {};
@@ -237,7 +269,7 @@ export async function openClaudeSession(
       /^(?:--worktree|--add-dir|-w)(?:=|$)/.test(arg),
     ) &&
     (await claudeProjectTrusted(options.cwd, effectiveEnv));
-  if (options.gatewayChoice && trustProject)
+  if (options.gatewayChoice && !!options.gatewayChoice.trusted !== trustProject)
     throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
   const model =
     trustProject || options.gatewayChoice
@@ -259,7 +291,10 @@ export async function openClaudeSession(
       ...(options.abortController && {
         abortController: options.abortController,
       }),
-      ...options.gatewayChoice,
+      ...(options.gatewayChoice && {
+        model: options.gatewayChoice.model,
+        effort: options.gatewayChoice.effort,
+      }),
       settingSources: trustProject ? ["user", "project", "local"] : [],
       // Pass only the user model while keeping project settings and hooks isolated.
       ...(model && { settings: { model } }),
@@ -371,7 +406,14 @@ export async function openClaudeSession(
     query: session,
     ready,
     appliedSettings: () =>
-      appliedClaudeSettings(session, !!options.gatewayChoice),
+      appliedClaudeSettings(
+        session,
+        options.gatewayChoice
+          ? trustProject
+            ? "trusted"
+            : "isolated"
+          : undefined,
+      ),
     messengerStatus: () =>
       within(
         session.mcpServerStatus(),

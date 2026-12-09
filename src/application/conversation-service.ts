@@ -1279,13 +1279,8 @@ export class ConversationApplicationService {
     if (this.runtime !== "desktop" || !this.claudeApi) return;
     const saved = await this.claudeApi.savedEnvironment(launch.env);
     const env = saved ?? launch.env;
-    const authority = await this.claudeGateways.authority(
-      cwd,
-      launch,
-      env,
-      !saved,
-    );
-    if (authority) return { authority, env };
+    const scope = await this.claudeGateways.authority(cwd, launch, env, !saved);
+    if (scope) return { ...scope, env };
   }
 
   private async draftOptions(request: OperationRequest, selecting: boolean) {
@@ -2048,6 +2043,7 @@ export class ConversationApplicationService {
             }),
             model: selected,
             effort,
+            trusted: scope.trusted,
             verify,
           };
         },

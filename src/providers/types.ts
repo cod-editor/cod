@@ -134,6 +134,7 @@ export interface AdapterOptions {
     env: NodeJS.ProcessEnv;
     model: import("@anthropic-ai/claude-agent-sdk").ModelInfo;
     effort?: import("@anthropic-ai/claude-agent-sdk").Options["effort"];
+    trusted?: boolean;
     verify(): Promise<void>;
   }>;
   cwd: string;

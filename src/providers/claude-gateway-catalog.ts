@@ -5,8 +5,14 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { resolveProviderExecutable } from "../provider-executables";
-import { openClaudeSession } from "./claude-native";
-import { claudeProjectTrusted } from "./claude-project-trust";
+import {
+  claudeGatewaySettingsOverride,
+  openClaudeSession,
+} from "./claude-native";
+import {
+  claudeProjectSettingsPresent,
+  claudeProjectTrusted,
+} from "./claude-project-trust";
 
 type Launch = Awaited<ReturnType<typeof resolveProviderExecutable>>;
 const gatewayDiscovery = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY";
@@ -37,22 +43,32 @@ export class ClaudeGatewayCatalog {
   ) {
     if (
       launch.args?.length ||
-      (env[gatewayDiscovery] !== undefined && env[gatewayDiscovery] !== "1") ||
-      (await claudeProjectTrusted(cwd, env))
+      (env[gatewayDiscovery] !== undefined && env[gatewayDiscovery] !== "1")
     )
       return;
     try {
+      const trusted = await claudeProjectTrusted(cwd, env);
+      if (trusted && (native || (await claudeProjectSettingsPresent(cwd))))
+        return;
       const { resolveSettings } =
         await import("@anthropic-ai/claude-agent-sdk");
-      const { sources } = await resolveSettings({
+      const { sources, effective } = await resolveSettings({
         cwd,
-        settingSources: ["user"],
+        settingSources: trusted ? ["user", "project", "local"] : ["user"],
       });
       if (
         sources.some(
           ({ source, settings }) =>
             source === "managed" && Object.keys(settings).length,
         )
+      )
+        return;
+      if (
+        trusted &&
+        (sources.some(
+          ({ source }) => source === "project" || source === "local",
+        ) ||
+          claudeGatewaySettingsOverride(effective))
       )
         return;
       const user = sources.find(({ source }) => source === "user")?.settings;
@@ -91,7 +107,7 @@ export class ClaudeGatewayCatalog {
           return;
       }
       const executable = await stat(launch.executable, { bigint: true });
-      return createHmac("sha256", this.scopeKey)
+      const authority = createHmac("sha256", this.scopeKey)
         .update(
           JSON.stringify([
             await realpath(cwd),
@@ -100,10 +116,12 @@ export class ClaudeGatewayCatalog {
             String(executable.ctimeNs),
             user?.model,
             native,
+            trusted ? effective : null,
             Object.entries(env).sort(([a], [b]) => a.localeCompare(b)),
           ]),
         )
         .digest("hex");
+      return { authority, trusted };
     } catch {
       // A native settings source that cannot be checked does not qualify.
       return;
