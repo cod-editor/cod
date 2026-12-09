@@ -2770,6 +2770,12 @@ test("Claude composer picks native model and effort without sending, then restor
         exact: true,
       });
     const imageDraft = firstPrompt + "[Image 1]";
+    const menu = app.page.getByRole("dialog", { name: "Actions", exact: true });
+    const labelInsets = () =>
+      menu.locator(".menu-label").evaluateAll((labels) => {
+        const left = labels[0].closest("dialog")!.getBoundingClientRect().left;
+        return labels.map((label) => label.getBoundingClientRect().left - left);
+      });
     const choose = async (control: string, choice: string) => {
       await selector(control).click();
       await selector(choice).click();
@@ -2819,15 +2825,28 @@ test("Claude composer picks native model and effort without sending, then restor
       );
     }, pixel);
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
-    await selector("Model").focus();
+    await app.page.locator(".composer").click({ button: "right" });
+    await expect(
+      menu.getByRole("button", { name: "Session info..." }),
+    ).toBeVisible();
+    const [actionInset] = await labelInsets();
+    await app.page.screenshot({
+      path: info.outputPath("claude-composer-actions.png"),
+    });
+    await app.page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await tabTo(app.page, selector("Model"));
     await app.page.keyboard.press("Enter");
-    const modelMenu = app.page.locator("dialog.context-menu[open]");
     await expect(selector(sonnetLabel)).toBeVisible();
-    await expect(modelMenu.getByText(/^Fable \d+\.\d+$/)).toBeVisible();
+    await expect(menu.getByText(/^Fable \d+\.\d+$/)).toBeVisible();
     await expect(selector("Use provider default")).toBeVisible();
-    await expect(modelMenu).not.toContainText(
-      /claude-(opus|sonnet|haiku|fable)-/i,
+    await expect(selector("Use provider default")).toBeFocused();
+    await expect(selector("Use provider default")).toHaveAttribute(
+      "aria-pressed",
+      "true",
     );
+    await expect(menu).not.toContainText(/claude-(opus|sonnet|haiku|fable)-/i);
+    const wideInsets = await labelInsets();
     await app.page.screenshot({
       path: info.outputPath("claude-model-choice.png"),
     });
@@ -2838,6 +2857,7 @@ test("Claude composer picks native model and effort without sending, then restor
     await expect(selector("Model")).toHaveAttribute("aria-busy", "false");
     await selector("Reasoning effort").click();
     await expect(selector("Low")).toBeVisible();
+    const effortInsets = await labelInsets();
     await app.page.screenshot({
       path: info.outputPath("claude-effort-choice.png"),
     });
@@ -2898,6 +2918,37 @@ test("Claude composer picks native model and effort without sending, then restor
     ).toHaveAttribute("aria-pressed", "true");
     await app.page.keyboard.press("Escape");
     await expect(selector("Model")).toBeFocused();
+    await app.app!.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setSize(760, 800),
+    );
+    await expect.poll(() => app.page.evaluate(() => innerWidth)).toBe(760);
+    await selector("Model").click();
+    const selectedModel = menu.getByRole("button", { name: sonnetLabel });
+    await expect(selectedModel).toBeFocused();
+    await expect(selectedModel.locator(".choice-check")).toBeVisible();
+    const narrowInsets = await labelInsets();
+    const choiceGeometry = await selectedModel.evaluate((button) => {
+      const { right } = button.getBoundingClientRect();
+      const check = button
+        .querySelector(".choice-check")!
+        .getBoundingClientRect();
+      const label = button
+        .querySelector(".menu-label")!
+        .getBoundingClientRect();
+      return {
+        checkAfterLabel: check.left >= label.right,
+        inset: right - check.right,
+      };
+    });
+    await app.page.screenshot({
+      path: info.outputPath("claude-established-model-narrow.png"),
+    });
+    await app.page.keyboard.press("Escape");
+    await expect(selector("Model")).toBeFocused();
+    expect(new Set([...wideInsets, ...effortInsets, ...narrowInsets])).toEqual(
+      new Set([actionInset]),
+    );
+    expect(choiceGeometry).toEqual({ checkAfterLabel: true, inset: 8 });
     await choose("Reasoning effort", "High");
     await expect(selector("Reasoning effort")).toContainText("High");
     await expect(selector("Reasoning effort")).toHaveAttribute(
