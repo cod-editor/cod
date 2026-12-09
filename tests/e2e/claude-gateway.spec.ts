@@ -721,7 +721,7 @@ test("A native Claude discovery setting refreshes an open composer and sends the
   }
 });
 
-test("A trusted Claude workspace without project overrides uses the saved gateway catalog", async ({}, info) => {
+test("A trusted Claude workspace preserves model-only defaults while offering the saved gateway catalog", async ({}, info) => {
   test.skip(
     process.platform !== "darwin" &&
       !(
@@ -822,6 +822,21 @@ test("A trusted Claude workspace without project overrides uses the saved gatewa
     await app.page.screenshot({
       path: info.outputPath("trusted-saved-gateway-picker.png"),
     });
+    await app.page.keyboard.press("Escape");
+    const local = path.join(cwd, ".claude", "settings.local.json");
+    await mkdir(path.dirname(local), { recursive: true });
+    const defaults = JSON.stringify({
+      model: "claude-sonnet-5-5",
+      effortLevel: "medium",
+    });
+    await writeFile(local, defaults);
+    await model.press("Enter");
+    await expect(fable).toBeVisible();
+    await expect(model).toHaveText("Sonnet 5.5");
+    await expect(effort).toHaveText("Medium");
+    await app.page.screenshot({
+      path: info.outputPath("trusted-project-default-gateway-picker.png"),
+    });
     await fable.click();
     await expect(model).toHaveText("Fable 5.2");
     await choose(effort, "High");
@@ -836,8 +851,6 @@ test("A trusted Claude workspace without project overrides uses the saved gatewa
     expect(await exists(marker)).toBe(false);
     expect(route.catalogs.length).toBeGreaterThan(0);
     expect(route.turns).toEqual([]);
-    const local = path.join(cwd, ".claude", "settings.local.json");
-    await mkdir(path.dirname(local), { recursive: true });
     await writeFile(
       local,
       JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:2" } }),
@@ -847,7 +860,7 @@ test("A trusted Claude workspace without project overrides uses the saved gatewa
     await expect(input).toHaveValue(draft);
     expect(route.turns).toEqual([]);
     expect(await exists(marker)).toBe(false);
-    await import("node:fs/promises").then((fs) => fs.unlink(local));
+    await writeFile(local, defaults);
     await input.press(`${modifier}+Enter`);
     await expect
       .poll(() => route.turns.find(({ input }) => input === "draft"))
@@ -862,6 +875,34 @@ test("A trusted Claude workspace without project overrides uses the saved gatewa
     expect(route.turns.filter(({ input }) => input === "draft")).toHaveLength(
       1,
     );
+    await expect
+      .poll(
+        async () => (await app.cli<AppState>("state")).conversations[0]?.status,
+      )
+      .toBe("ready");
+    await app.command("New chat");
+    const next = app.pane((await app.workspace(workspace)).activePaneId);
+    const nextInput = next.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    await expect(nextInput).toBeFocused();
+    await choose(
+      next.getByRole("button", { name: "Provider", exact: true }),
+      "Claude Code",
+    );
+    const nextModel = next.getByRole("button", { name: "Model", exact: true });
+    await expect(nextModel).toHaveText("Sonnet 5.5");
+    await nextInput.fill(draft);
+    await nextInput.press(`${modifier}+Enter`);
+    await expect
+      .poll(() => route.turns.filter(({ input }) => input === "draft").at(1))
+      .toMatchObject({
+        account: "B",
+        route: "/gateway/v1/messages",
+        model: "claude-sonnet-5-5",
+        effort: "medium",
+      });
   } finally {
     try {
       await app.cleanup();

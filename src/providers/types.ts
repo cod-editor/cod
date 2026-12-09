@@ -126,6 +126,7 @@ export interface AdapterOptions {
   claudeGatewayCatalog?: () => Promise<
     | {
         baselineEnv: NodeJS.ProcessEnv;
+        defaults?: ProviderOptions["current"];
         models: Promise<import("@anthropic-ai/claude-agent-sdk").ModelInfo[]>;
       }
     | undefined

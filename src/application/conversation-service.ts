@@ -1437,6 +1437,7 @@ export class ConversationApplicationService {
           latest();
           return {
             baselineEnv: withoutClaudeGatewayDiscovery(scope.env),
+            defaults: scope.defaults,
             models: this.claudeGateways.read(
               scope.authority,
               original.cwd,

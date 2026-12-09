@@ -10,7 +10,8 @@ import {
   openClaudeSession,
 } from "./claude-native";
 import {
-  claudeProjectSettingsPresent,
+  claudeProjectGatewayOverrides,
+  claudeProjectModelDefaultsOnly,
   claudeProjectTrusted,
 } from "./claude-project-trust";
 
@@ -48,7 +49,7 @@ export class ClaudeGatewayCatalog {
       return;
     try {
       const trusted = await claudeProjectTrusted(cwd, env);
-      if (trusted && (native || (await claudeProjectSettingsPresent(cwd))))
+      if (trusted && (native || (await claudeProjectGatewayOverrides(cwd))))
         return;
       const { resolveSettings } =
         await import("@anthropic-ai/claude-agent-sdk");
@@ -66,7 +67,9 @@ export class ClaudeGatewayCatalog {
       if (
         trusted &&
         (sources.some(
-          ({ source }) => source === "project" || source === "local",
+          ({ source, settings }) =>
+            (source === "project" || source === "local") &&
+            !claudeProjectModelDefaultsOnly(settings),
         ) ||
           claudeGatewaySettingsOverride(effective))
       )
@@ -121,7 +124,18 @@ export class ClaudeGatewayCatalog {
           ]),
         )
         .digest("hex");
-      return { authority, trusted };
+      return {
+        authority,
+        trusted,
+        defaults: trusted
+          ? {
+              model: env.ANTHROPIC_MODEL ? undefined : effective.model,
+              reasoning: env.CLAUDE_CODE_EFFORT_LEVEL
+                ? undefined
+                : effective.effortLevel,
+            }
+          : undefined,
+      };
     } catch {
       // A native settings source that cannot be checked does not qualify.
       return;

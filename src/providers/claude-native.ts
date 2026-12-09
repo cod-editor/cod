@@ -16,7 +16,10 @@ import {
   messengerToolName,
   type MessengerMcpConfig,
 } from "../messenger.ts";
-import { claudeProjectTrusted } from "./claude-project-trust.ts";
+import {
+  claudeProjectModelDefaultsOnly,
+  claudeProjectTrusted,
+} from "./claude-project-trust.ts";
 import { gatewayChoiceChanged, ProviderOptionError } from "./option-error.ts";
 
 const sdk = () => import("@anthropic-ai/claude-agent-sdk");
@@ -180,7 +183,14 @@ async function appliedClaudeSettings(
               !source ||
               typeof source !== "object" ||
               !("source" in source) ||
-              source.source !== "userSettings",
+              (source.source !== "userSettings" &&
+                !(
+                  ["projectSettings", "localSettings"].includes(
+                    String(source.source),
+                  ) &&
+                  "settings" in source &&
+                  claudeProjectModelDefaultsOnly(source.settings)
+                )),
           ) || claudeGatewaySettingsOverride(response.effective)
         : response.sources.length ||
           Object.keys(response.effective.env ?? {}).length))

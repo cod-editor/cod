@@ -29,8 +29,21 @@ function inside(directory: string, file: string): boolean {
   );
 }
 
-/** Treat malformed and unreadable project settings as present. */
-export async function claudeProjectSettingsPresent(
+export function claudeProjectModelDefaultsOnly(settings: unknown): boolean {
+  if (!settings || typeof settings !== "object" || Array.isArray(settings))
+    return false;
+  return Object.entries(settings).every(([key, value]) => {
+    if (typeof value !== "string") return false;
+    if (key === "model") return /^[!-~]{1,256}$/.test(value);
+    return (
+      key === "effortLevel" &&
+      ["low", "medium", "high", "xhigh", "max"].includes(value)
+    );
+  });
+}
+
+/** Treat malformed and unreadable project settings as unknown overrides. */
+export async function claudeProjectGatewayOverrides(
   cwd: string,
 ): Promise<boolean> {
   let directory = await realpath(cwd);
@@ -38,8 +51,25 @@ export async function claudeProjectSettingsPresent(
   while (true) {
     for (const name of ["settings.json", "settings.local.json"]) {
       try {
-        await lstat(join(directory, ".claude", name));
-        return true;
+        const file = await open(
+          join(directory, ".claude", name),
+          constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+        );
+        try {
+          const stat = await file.stat();
+          if (!stat.isFile() || stat.size > 1024 * 1024) return true;
+          const bytes = Buffer.alloc(stat.size + 1);
+          const { bytesRead } = await file.read(bytes);
+          if (
+            bytesRead !== stat.size ||
+            !claudeProjectModelDefaultsOnly(
+              JSON.parse(bytes.toString("utf8", 0, bytesRead)),
+            )
+          )
+            return true;
+        } finally {
+          await file.close();
+        }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
       }
