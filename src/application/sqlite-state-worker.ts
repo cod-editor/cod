@@ -6,6 +6,7 @@ import {
   workspaceDatabaseVersion,
   workspaceRecordKinds,
   type WorkspaceRow,
+  type WorkspaceSaveScope,
 } from "./sqlite-state-rows.ts";
 
 export type WorkspaceDatabaseRequest =
@@ -18,7 +19,7 @@ export type WorkspaceDatabaseRequest =
   | {
       operation: "save";
       rows: WorkspaceRow[];
-      scope: "all" | "layout" | "partial";
+      scope: WorkspaceSaveScope | "partial";
     }
   | { operation: "close" };
 
@@ -96,6 +97,11 @@ function handle(request: WorkspaceDatabaseRequest) {
           : workspaceRecordKinds;
       for (const kind of kinds) {
         if (kind === "archive" || kind === "closed-chat") continue;
+        if (
+          request.scope === "tabs" &&
+          (kind === "conversation" || kind === "archive-summary")
+        )
+          continue;
         const present = ids.get(kind);
         for (const { id } of existing.all(kind)) {
           if (!present?.has(String(id))) {

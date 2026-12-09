@@ -28,6 +28,7 @@ import {
   type ArchivedWorkspace,
   type ClosedTab,
   type WorkspaceRow,
+  type WorkspaceSaveScope,
 } from "./sqlite-state-rows.ts";
 
 /** Single owner of application state, transaction ordering and durable snapshots. */
@@ -446,11 +447,15 @@ export class ApplicationStateStore {
   ): Promise<T> {
     return this.serialize(() => this.commitChange(mutation, options));
   }
+  /** A tab close can update recovery rows and resources, but never chat history. */
+  changeTabs<T>(mutation: () => T | Promise<T>): Promise<T> {
+    return this.serialize(() => this.commitChange(mutation, {}, "tabs"));
+  }
   /** A change confined to open workspace layout cannot mutate closed archives. */
   changeLayout<T>(mutation: () => T): Promise<T> {
     // Keep the draft write first without delaying selection for more edits.
     for (const draft of this.pendingDrafts.values()) draft.finishCoalescing();
-    return this.serialize(() => this.commitChange(mutation, {}, true));
+    return this.serialize(() => this.commitChange(mutation, {}, "layout"));
   }
   /** Coalesce only consecutive trusted text edits, never across another operation. */
   changeDraft(
@@ -484,8 +489,9 @@ export class ApplicationStateStore {
   private async commitChange<T>(
     mutation: () => T | Promise<T>,
     options: { notify?: boolean; messengerImages?: WorkspaceRow[] },
-    layoutOnly = false,
+    scope: WorkspaceSaveScope = "all",
   ): Promise<T> {
+    const layoutOnly = scope === "layout";
     this.data.workspaces.forEach(normalizeGroups);
     // rollbackState deliberately preserves live provider fields. Copying those
     // transcripts here cannot help rollback and multiplies allocation on every
@@ -533,10 +539,7 @@ export class ApplicationStateStore {
       // Display layout selections while the existing checkpoint is saved.
       // The operation and subsequent mutations still wait for that checkpoint.
       if (notify && layoutOnly) this.notify();
-      await this.persist(
-        layoutOnly ? "layout" : "all",
-        options.messengerImages,
-      );
+      await this.persist(scope, options.messengerImages);
       if (notify && !layoutOnly) this.notify();
       return result;
     } catch (error) {
@@ -608,15 +611,14 @@ export class ApplicationStateStore {
     this.timer = undefined;
   }
   async persist(
-    scope: "all" | "layout" | "conversation" = "all",
+    scope: WorkspaceSaveScope | "conversation" = "all",
     messengerImages: WorkspaceRow[] = [],
   ): Promise<void> {
-    const captured =
-      scope === "layout" ? new Set<string>() : this.pendingConversations;
-    if (scope !== "layout") {
-      this.pendingConversations = new Set();
-      this.cancelConversationCheckpoint();
-    }
+    if (scope === "layout" || scope === "tabs")
+      return this.saveWorkspace(scope, messengerImages);
+    const captured = this.pendingConversations;
+    this.pendingConversations = new Set();
+    this.cancelConversationCheckpoint();
     try {
       if (scope === "conversation") {
         const rows = this.data.conversations.flatMap(
@@ -666,7 +668,7 @@ export class ApplicationStateStore {
     return image;
   }
   private async saveWorkspace(
-    scope: "all" | "layout",
+    scope: WorkspaceSaveScope,
     messengerImages: WorkspaceRow[],
   ): Promise<void> {
     const pendingArchives =

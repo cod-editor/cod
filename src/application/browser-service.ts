@@ -1821,7 +1821,7 @@ export class BrowserApplicationService {
         return;
       }
       void this.store
-        .change(() => {
+        .changeTabs(() => {
           if (
             !this.store.closing &&
             this.store.data.browsers.includes(record)

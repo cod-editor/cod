@@ -4,7 +4,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { ApplicationStateStore } from "../../src/application/state.ts";
-import { readWorkspaceState } from "../support/workspace-state.ts";
+import {
+  openWorkspaceState,
+  readWorkspaceState,
+} from "../support/workspace-state.ts";
 
 test("state transactions serialize and publish only durable commits", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cod-state-"));
@@ -166,6 +169,104 @@ test("closed chat history is loaded on demand and survives archiving its workspa
     );
   } finally {
     await Promise.all([store.close(), restored.close()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("tab close commits recovery without rewriting or losing pending conversation history", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-state-"));
+  const store = new ApplicationStateStore(directory);
+  try {
+    await store.load();
+    const pane = { id: "file", kind: "document" } as const;
+    await store.change(() => {
+      store.data.activeWorkspaceId = "workspace";
+      store.data.workspaces.push({
+        id: "workspace",
+        name: "Fixture",
+        folders: [],
+        panes: [
+          pane,
+          { id: "chat", kind: "conversation", conversationId: "chat" },
+        ],
+        activePaneId: pane.id,
+        groups: [
+          { id: "group", paneIds: [pane.id, "chat"], activePaneId: pane.id },
+        ],
+        groupLayout: { type: "leaf", paneId: "group" },
+        activeGroupId: "group",
+        chatDrafts: { chat: { text: "Invented retained draft" } },
+      });
+      store.data.conversations.push({
+        id: "chat",
+        nativeId: "invented-session",
+        provider: "codex",
+        status: "ready",
+        workspaceId: "workspace",
+        paneId: "chat",
+        cwd: directory,
+        messages: [
+          { id: "old", role: "user", order: 0, text: "Earlier message" },
+        ],
+        tools: [],
+        pendingPermissions: [],
+      });
+    });
+    const workspace = store.workspace("workspace");
+    const conversation = store.conversation("chat");
+    const close = () =>
+      store.changeTabs(() => {
+        workspace.closedTabs = [{ pane, groupId: "group", index: 0 }];
+        workspace.panes = workspace.panes.filter(({ id }) => id !== pane.id);
+        workspace.activePaneId = "chat";
+        workspace.groups[0]!.paneIds = ["chat"];
+        workspace.groups[0]!.activePaneId = "chat";
+      });
+    using database = openWorkspaceState(directory);
+    database.exec(`
+      CREATE TRIGGER reject_conversation_write BEFORE INSERT ON records
+      WHEN NEW.kind = 'conversation' BEGIN SELECT RAISE(FAIL, 'Unrelated conversation rewrite'); END;
+      CREATE TRIGGER reject_close BEFORE INSERT ON records
+      WHEN NEW.kind = 'closed-tab' BEGIN SELECT RAISE(FAIL, 'Invented failed tab write'); END;
+    `);
+    await assert.rejects(close(), /Invented failed tab write/);
+    assert.equal(workspace.activePaneId, pane.id);
+    assert.equal(workspace.closedTabs, undefined);
+    assert.equal(
+      readWorkspaceState(directory).workspaces[0]!.activePaneId,
+      pane.id,
+    );
+    database.exec("DROP TRIGGER reject_close;");
+
+    conversation.messages.push({
+      id: "arriving",
+      role: "assistant",
+      order: 1,
+      text: "Arrived during work",
+    });
+    store.scheduleConversationCheckpoint(conversation.id);
+    await close();
+    const saved = readWorkspaceState(directory);
+    assert.deepEqual(
+      saved.workspaces[0]!.panes.map(({ id }) => id),
+      ["chat"],
+    );
+    assert.equal(saved.workspaces[0]!.closedTabs?.[0]?.pane.id, pane.id);
+    assert.equal(
+      saved.workspaces[0]!.chatDrafts?.chat?.text,
+      "Invented retained draft",
+    );
+    assert.equal(saved.conversations[0]!.nativeId, conversation.nativeId);
+    assert.equal(saved.conversations[0]!.messages.length, 1);
+    database.exec("DROP TRIGGER reject_conversation_write;");
+    await store.serialize(() => store.persist("conversation"));
+    assert.deepEqual(
+      readWorkspaceState(directory).conversations[0]!.messages,
+      conversation.messages,
+    );
+  } finally {
+    store.beginShutdown();
+    await store.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

@@ -1425,7 +1425,7 @@ export class WorkspaceApplicationService {
         });
 
       case "pane.close":
-        return this.store.change(() => this.closePane(request));
+        return this.store.changeTabs(() => this.closePane(request));
 
       case "pane.resize":
         return this.store.change(() => this.resizePane(request));

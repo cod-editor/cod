@@ -12,6 +12,8 @@ export const createWorkspaceRecords = `
   ) STRICT, WITHOUT ROWID;
 `;
 
+export type WorkspaceSaveScope = "all" | "layout" | "tabs";
+
 export type ArchivedWorkspace = NonNullable<
   AppState["closedWorkspaces"]
 >[number];
@@ -154,10 +156,13 @@ export function workspaceRows(
     ["conversation", conversations],
     ["terminal", terminals],
     ["browser", browsers],
-  ] as const)
+  ] as const) {
+    if (kind === "conversation" && scope === "tabs") continue;
     items.forEach((item, index) => add(kind, item.id, item, index));
+  }
   for (const [id, draft] of Object.entries(drafts))
     add("draft-file", id, draft);
+  if (scope === "tabs") return rows;
   closedWorkspaces?.forEach((archive, index) =>
     add(
       "archive-summary",
