@@ -2895,13 +2895,11 @@ test("Claude composer picks native model and effort without sending, then restor
       model: sonnetModel,
       effort: "low",
     });
-    await selector("Model").click({ button: "right" });
-    await expect(
-      menu.getByRole("button", { name: "Session info..." }),
-    ).toBeVisible();
+    await selector("Choose new tab type").click();
+    await expect(menu.getByRole("button", { name: "New file" })).toBeVisible();
     const [actionInset] = await labelInsets();
     await app.page.screenshot({
-      path: info.outputPath("claude-composer-actions.png"),
+      path: info.outputPath("claude-workspace-tab-actions.png"),
     });
     await app.page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
