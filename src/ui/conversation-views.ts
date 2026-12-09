@@ -448,18 +448,31 @@ export function createConversationViews({
     cause instanceof Error &&
     (cause.message.endsWith(codexDraftAuthorityChanged) ||
       cause.message.endsWith(claudeDraftAuthorityChanged));
+  function discardDraftOptions(state: DraftModelState) {
+    const loaded = state.loaded;
+    if (!loaded) return false;
+    state.loaded = undefined;
+    const { paneId, expectedProvider } = state.target;
+    const cached = cachedDraftOptions.get(paneId);
+    if (cached?.get(expectedProvider) === loaded)
+      cached.delete(expectedProvider);
+    if (loaded.preview) {
+      loaded.preview.invalidated = true;
+      loaded.preview.closeMenu?.();
+    }
+    return true;
+  }
   function draftChoiceFailure(
     state: DraftModelState,
     selection: string,
     cause: unknown,
   ) {
     const authorityChanged = isDraftAuthorityChange(cause);
-    const preview = state.loaded?.preview;
-    if (authorityChanged && preview) {
-      preview.invalidated = true;
-      preview.closeMenu?.();
-      state.loaded = undefined;
-    }
+    if (
+      authorityChanged &&
+      (state.target.expectedProvider === "codex" || state.loaded?.preview)
+    )
+      discardDraftOptions(state);
     if (state.loaded?.selection === selection && !authorityChanged) return;
     state.failedProbe = selection;
     state.error = authorityChanged
@@ -482,30 +495,58 @@ export function createConversationViews({
       selection?.reasoning,
       selection?.claudeGateway,
     ]);
-  function readDraftOptions(state: DraftModelState) {
+  function readDraftOptions(state: DraftModelState, selection: string) {
     const target = state.target;
+    const canRead = () =>
+      draftModels.get(target.paneId) === state &&
+      !pendingStarts.has(target.paneId);
+    const sameDraft = () => {
+      const { workspaces, remoteWorkspace } = getState();
+      const workspace = workspaces.find(({ id }) => id === target.workspace);
+      const draft = workspace?.chatDrafts?.[target.paneId];
+      return (
+        !!workspace &&
+        canRead() &&
+        !remoteWorkspace?.ids.includes(target.workspace) &&
+        (draft?.provider ?? "codex") === target.expectedProvider &&
+        draftSelectionKey(draft?.initialSelection) === selection
+      );
+    };
     state.read ??= Promise.resolve()
       .then(async () => {
         await saves.get(target.paneId)?.promise;
-        if (
-          draftModels.get(target.paneId) !== state ||
-          pendingStarts.has(target.paneId)
-        )
-          throw new Error("This draft setup changed");
+        if (!canRead()) throw new Error("This draft setup changed");
         const preview =
           target.expectedProvider === "claude"
             ? state.loaded?.preview
             : undefined;
-        return invoke<ProviderOptions>(
-          "conversation.draft-options",
-          {
-            ...target,
-            ...(preview && { expectedDraftAuthority: preview.authorityId }),
-          },
-          {
-            reportError: false,
-          },
-        );
+        const read = () =>
+          invoke<ProviderOptions>(
+            "conversation.draft-options",
+            {
+              ...target,
+              ...(preview && { expectedDraftAuthority: preview.authorityId }),
+            },
+            { reportError: false },
+          );
+        try {
+          return await read();
+        } catch (cause) {
+          if (
+            target.expectedProvider !== "codex" ||
+            !isDraftAuthorityChange(cause) ||
+            state.saving ||
+            !sameDraft()
+          )
+            throw cause;
+          // A fresh read may recover after the account or config settles.
+          // Never reuse the old rows or repeat a selection against them.
+          if (discardDraftOptions(state)) {
+            state.failedProbe = selection;
+            invalidate();
+          }
+          return read();
+        }
       })
       .finally(() => {
         state.read = undefined;
@@ -578,7 +619,7 @@ export function createConversationViews({
       (!owner || owner.connected)
     ) {
       state.attempted = selection;
-      void readDraftOptions(state)
+      void readDraftOptions(state, selection)
         .then((result) => {
           if (state.attempted === selection && !state.saving)
             rememberDraftOptions(state, selection, result);
@@ -706,7 +747,7 @@ export function createConversationViews({
             retained?.options ??
             (codex && (await refreshCodex(pane.id, codex)) === false
               ? undefined
-              : await readDraftOptions(state));
+              : await readDraftOptions(state, selection));
           if (
             !loaded ||
             !active() ||

@@ -1236,7 +1236,11 @@ export class ConversationApplicationService {
               ConversationApplicationService.codexDraftPreviewBudgetMs,
             ),
           );
-        const authority = discovery.then(verify, verify);
+        const authority = discovery.then(verify, verify).catch((cause) => {
+          if (this.recentCodexDraft === known)
+            this.recentCodexDraft = undefined;
+          throw cause;
+        });
         const refresh = authority
           .then(() => discovery)
           .then((options) => {
@@ -1395,7 +1399,15 @@ export class ConversationApplicationService {
     if (discoverCodexDefaults && paneAuthority?.refresh) {
       const refresh = paneAuthority.refresh;
       paneAuthority.refresh = undefined;
-      const options = await refresh;
+      const options = await refresh.catch((cause) => {
+        if (
+          this.warmCodexDraft === paneAuthority &&
+          cause instanceof ProviderOptionError &&
+          cause.message === codexDraftAuthorityChanged
+        )
+          this.warmCodexDraft = undefined;
+        throw cause;
+      });
       latest();
       return options;
     }

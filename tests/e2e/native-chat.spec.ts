@@ -9140,6 +9140,193 @@ test("An equivalent new local Codex draft opens with owner-checked choices", asy
   expect(await shell.prompts()).toHaveLength(1);
 });
 
+test("A local Codex draft refreshes the picker when config changes during discovery", async ({}, info) => {
+  const defaults = {
+    options: true,
+    reasoningOptions: true,
+    multipleModels: true,
+    alternateReasoning: true,
+    draftFileAuth: true,
+  };
+  await shell.startManagedCodex(defaults);
+  const workspace = await shell.create("Invented Codex account rotation");
+  for (const folder of shell.folders)
+    await shell.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      folder,
+    );
+  const open = async () => {
+    await shell.command("New chat");
+    const paneId = (await shell.workspace(workspace)).activePaneId;
+    const pane = shell.pane(paneId);
+    const input = pane.getByRole("textbox", { name: "Message", exact: true });
+    await expect(input).toBeFocused();
+    return {
+      paneId,
+      pane,
+      input,
+      model: pane.getByRole("button", { name: "Model", exact: true }),
+      effort: pane.getByRole("button", {
+        name: "Reasoning effort",
+        exact: true,
+      }),
+    };
+  };
+  const initial = await open();
+  await expect(initial.model).toHaveText("Fixture model");
+  await initial.input.fill("Keep this independent preceding draft");
+  await expect
+    .poll(() =>
+      readWorkspaceChatDraftBody(shell.data, workspace, initial.paneId),
+    )
+    .toContain("independent preceding draft");
+  const menu = shell.page.getByRole("dialog", {
+    name: "Actions",
+    exact: true,
+  });
+  const gate = shell.recording + ".draft-model-release";
+  const holds = async () =>
+    (await shell.records()).filter(
+      ({ event }) => event === "draft-model-list-held",
+    );
+  // A changed file-auth identity prevents this draft from taking the warm seed.
+  await writeFile(
+    path.join(shell.environment.CODEX_HOME, "auth.json"),
+    '{"auth_mode":"apikey","OPENAI_API_KEY":"invented-cold-account"}',
+  );
+  await shell.configureManagedCodex({
+    ...defaults,
+    holdDraftModelReply: true,
+  });
+  const draft = await open();
+  const body = "Retain this invented draft";
+  await draft.input.fill(body);
+  await expect.poll(holds).toHaveLength(1);
+  await expect(draft.model).toHaveCount(0);
+  await draft.input.evaluate((node) => {
+    const pixels = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==",
+      ),
+      (byte) => byte.charCodeAt(0),
+    );
+    const data = new DataTransfer();
+    data.items.add(new File([pixels], "invented.png", { type: "image/png" }));
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
+    );
+  });
+  await expect(draft.pane.locator(".composer-images img")).toHaveCount(1);
+  const freshModel = "Current fixture model";
+  await shell.configureManagedCodex({
+    ...defaults,
+    configuredDraftModel: "fixture-model",
+    configuredDraftReasoning: "high",
+    modelDisplayName: freshModel,
+  });
+  await writeFile(gate, "");
+  await expect(menu).toBeHidden();
+  await expect(draft.model).toHaveText(freshModel);
+  await expect(draft.effort).toHaveText("High");
+  await expect(draft.input).toHaveValue(`${body}[Image 1]`);
+  await expect(draft.pane.getByText(/Codex configuration changed/)).toHaveCount(
+    0,
+  );
+  expect(await shell.prompts()).toHaveLength(0);
+  expect((await shell.workspace(workspace)).activePaneId).toBe(draft.paneId);
+  await draft.model.press("Enter");
+  await expect(
+    menu.getByRole("button", { name: freshModel, exact: true }),
+  ).toBeVisible();
+  await expect(
+    menu.getByRole("button", { name: "Fixture model", exact: true }),
+  ).toHaveCount(0);
+  await shell.page.screenshot({
+    path: info.outputPath("codex-picker-cold-rotation.png"),
+  });
+  await menu
+    .getByRole("button", { name: "Alternate fixture", exact: true })
+    .click();
+  await expect(draft.model).toHaveText("Alternate fixture");
+  await expect(draft.pane.locator(".composer-images img")).toHaveCount(1);
+  await draft.effort.press("Enter");
+  await menu.getByRole("button", { name: "Extra high", exact: true }).click();
+  await expect(draft.effort).toHaveText("Extra high");
+  await draft.input.press(`${modifier}+Enter`);
+  await expect.poll(async () => (await shell.prompts()).length).toBe(1);
+  expect((await shell.prompts())[0]?.message?.params).toMatchObject({
+    input: [
+      expect.objectContaining({ type: "text", text: `${body}[Image 1]` }),
+      { type: "text", text: "[Image 1]" },
+      expect.objectContaining({ type: "image" }),
+    ],
+    model: "fixture-alternate",
+    effort: "xhigh",
+  });
+});
+
+test("Codex draft choices open when native config keys arrive in a different order", async ({}, info) => {
+  await shell.startManagedCodex({
+    options: true,
+    reasoningOptions: true,
+    multipleModels: true,
+    draftFileAuth: true,
+    configuredDraftModel: "fixture-model",
+    configuredDraftReasoning: "high",
+    draftConfigChangesKeyOrder: true,
+  });
+  const workspace = await shell.create("Invented Codex config order");
+  await shell.command("New chat");
+  const paneId = (await shell.workspace(workspace)).activePaneId;
+  const pane = shell.pane(paneId);
+  const model = pane.getByRole("button", { name: "Model", exact: true });
+  await expect(model).toHaveText("Fixture model");
+  await expect(
+    pane.getByRole("button", { name: "Reasoning effort" }),
+  ).toHaveText("High");
+  const rejected = await shell.page.evaluate(
+    async ({ workspace, paneId }) => {
+      try {
+        await window.cod.invoke({
+          op: "conversation.draft-option",
+          workspace,
+          paneId,
+          expectedProvider: "codex",
+          expectedDraftAuthority: "invented-obsolete-preview",
+          option: "model",
+          value: "fixture-alternate",
+        });
+        return false;
+      } catch (cause) {
+        return String(cause).includes("Codex configuration changed");
+      }
+    },
+    { workspace, paneId },
+  );
+  expect(rejected).toBe(true);
+  expect(
+    (await shell.workspace(workspace)).chatDrafts?.[paneId]?.initialSelection,
+  ).toBeUndefined();
+  await expect(model).toHaveText("Fixture model");
+  await model.press("Enter");
+  const menu = shell.page.getByRole("dialog", { name: "Actions", exact: true });
+  await expect(
+    menu.getByRole("button", { name: "Fixture model", exact: true }),
+  ).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("codex-picker-config-order.png"),
+  });
+  await menu
+    .getByRole("button", { name: "Alternate fixture", exact: true })
+    .click();
+  await expect(model).toHaveText("Alternate fixture");
+  expect(await shell.prompts()).toHaveLength(0);
+});
+
 test("Composer choice menus keep the Cod appearance beside a live browser", async ({}, info) => {
   test.skip(
     process.platform !== "linux",
