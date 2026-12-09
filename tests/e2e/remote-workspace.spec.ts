@@ -1432,7 +1432,7 @@ test("An unavailable saved Linux chat opens a focused contextual draft on its pa
   await Promise.all([desktop.prepare(), linux.prepare()]);
   linux.socket = path.join(linux.data, "cod.sock");
   linux.environment.COD_SOCKET_PATH = linux.socket;
-  await mkdir(linux.data);
+  await mkdir(linux.data, { mode: 0o700 });
   await prepareHostedCodex(linux, { options: true });
   const workspace = randomUUID(),
     group = randomUUID(),
