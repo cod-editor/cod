@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFile, access, mkdtemp, rm } from "node:fs/promises";
+import { readFile, access, mkdtemp, readdir, rm } from "node:fs/promises";
 import {
   readReleaseNotes,
   releaseNotesFile,
 } from "../../../scripts/release-notes.mjs";
+import { bitwardenRelease } from "../../../scripts/bitwarden-release.mjs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -42,6 +43,35 @@ const expectedVersion = process.argv[3];
 const manifest = JSON.parse(
   await readFile(path.join(app, "package.json"), "utf8"),
 );
+const modules = path.join(app, "node_modules");
+const extension = path.join(app, "extensions/bitwarden");
+if (
+  "mermaid" in (manifest.dependencies ?? {}) ||
+  (await readdir(modules)).includes("mermaid")
+)
+  throw new Error("Packaged app ships a standalone Mermaid dependency");
+for (const directory of [modules, extension]) {
+  const entries = await readdir(directory, { recursive: true });
+  if (entries.some((entry) => entry.endsWith(".map")))
+    throw new Error(`Packaged source map in ${path.relative(app, directory)}`);
+}
+const extensionManifest = JSON.parse(
+  await readFile(path.join(extension, "manifest.json"), "utf8"),
+);
+const provenance = JSON.parse(
+  await readFile(path.join(extension, "COD-PROVENANCE.json"), "utf8"),
+);
+if (
+  extensionManifest.version !== bitwardenRelease.version ||
+  provenance.sha256 !== bitwardenRelease.sha256
+)
+  throw new Error("Packaged Bitwarden release or archive hash differs");
+for (const asset of [
+  extensionManifest.action.default_popup,
+  extensionManifest.background.service_worker,
+  ...Object.values(extensionManifest.icons),
+])
+  await access(path.join(extension, asset));
 if (
   expectedVersion &&
   (manifest.version !== expectedVersion ||
@@ -146,6 +176,8 @@ console.log(
       workspaceState: "PASS packaged SQLite worker opens a workspace profile",
       originalLogoSha256: logoHash,
       agentPlugin: "PASS included",
+      runtimeAssets:
+        "PASS no standalone Mermaid or source maps, pinned Bitwarden assets present",
       ...(expectedVersion && expectedVersion !== "0.0.0"
         ? { releaseNotes: "PASS exact tagged changelog section" }
         : {}),

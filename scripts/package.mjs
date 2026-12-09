@@ -253,6 +253,7 @@ try {
   await extractBitwarden(
     extensionArchive,
     path.join(app, "extensions/bitwarden"),
+    { sourceMaps: false },
   );
   for (const name of names) {
     await mkdir(path.dirname(path.join(app, "dist", name)), {
@@ -273,14 +274,27 @@ try {
       return !path.basename(source).startsWith(".");
     },
   });
-  await cp(path.join(install, "node_modules"), path.join(app, "node_modules"), {
+  const productionModules = path.join(install, "node_modules");
+  await cp(productionModules, path.join(app, "node_modules"), {
     recursive: true,
     verbatimSymlinks: true,
-    // Cod uses the user's installed Claude Code binary.
-    filter: (source) =>
-      path.basename(path.dirname(source)) !== "@anthropic-ai" ||
-      !path.basename(source).startsWith("claude-agent-sdk-"),
+    filter: (source) => {
+      const name = path.basename(source);
+      const parent = path.dirname(source);
+      return (
+        !name.endsWith(".map") &&
+        // Both browser entry points bundle Mermaid at build time.
+        !(parent === productionModules && name === "mermaid") &&
+        // Cod uses the user's installed Claude Code binary.
+        !(
+          path.basename(parent) === "@anthropic-ai" &&
+          name.startsWith("claude-agent-sdk-")
+        )
+      );
+    },
   });
+  const { mermaid: _bundledMermaid, ...dependencies } =
+    manifest.dependencies ?? {};
   await writeFile(
     path.join(app, "package.json"),
     JSON.stringify(
@@ -290,7 +304,7 @@ try {
         version: applicationVersion,
         private: true,
         main: "dist/main.cjs",
-        dependencies: manifest.dependencies ?? {},
+        dependencies,
       },
       null,
       2,

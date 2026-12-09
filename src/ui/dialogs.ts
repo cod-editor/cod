@@ -1,10 +1,4 @@
-import {
-  uiButton,
-  dialogRegions,
-  dialogSurface,
-  keyHintButton,
-  textField,
-} from "../ui-kit";
+import { uiButton, dialogRegions, dialogSurface, textField } from "../ui-kit";
 let formSequence = 0;
 import { formField } from "./form-field";
 import { actionButton } from "./action-feedback";
@@ -80,15 +74,9 @@ export function inputDialog(options: InputDialog): void {
     event.preventDefault();
     close();
   };
-  const cancel = keyHintButton(
-    actionButton("Cancel", async () => close()),
-    "Esc",
-  );
+  const cancel = actionButton("Cancel", async () => close());
   cancel.classList.add("quiet");
-  const submit = keyHintButton(
-    uiButton(options.submitLabel, "primary"),
-    "Enter",
-  );
+  const submit = uiButton(options.submitLabel, "primary");
   submit.type = "submit";
   submit.setAttribute("form", form.id);
   actions.append(cancel, submit);
@@ -141,10 +129,7 @@ export function confirmAction(
   const { body, actions } = dialogRegions(dialog, title);
   const description = document.createElement("p");
   description.textContent = text;
-  const cancel = keyHintButton(
-    actionButton(cancelLabel, async () => dialog.close()),
-    "Esc",
-  );
+  const cancel = actionButton(cancelLabel, async () => dialog.close());
   const accept = actionButton(label, async () => {
     await action();
     dialog.close();
