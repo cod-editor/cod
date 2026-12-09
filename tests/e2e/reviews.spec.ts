@@ -2733,6 +2733,9 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   await tabTo(shell.page, previousButton);
   await expect(tooltip).toHaveText("Previous changed file");
   await expect(tooltip.locator("kbd")).toBeHidden();
+  const previousTip = (await tooltip.boundingBox())!;
+  expect(previousTip.x).toBeGreaterThan(0);
+  expect(previousTip.height).toBeLessThan(32);
   await shell.page.screenshot({
     path: info.outputPath("review-previous-file-tooltip.png"),
   });
