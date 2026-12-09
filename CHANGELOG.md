@@ -1,19 +1,24 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.16
 
-- Close tabs promptly in workspaces with large chat histories. ([#861](https://github.com/cod-editor/cod/issues/861))
-- Closing a workspace distinguishes open terminals from active agents and lists only what will close or stop. ([#862](https://github.com/cod-editor/cod/issues/862))
-- Refresh local Claude Code models after native gateway discovery is enabled, and show available saved-gateway models while preserving trusted project model defaults. ([#853](https://github.com/cod-editor/cod/issues/853))
-- The Codex draft model picker refreshes its choices after an account or configuration change during discovery. ([#864](https://github.com/cod-editor/cod/issues/864))
+Cod 0.1.16 closes tabs more quickly in workspaces with large chat histories, makes agent activity easier to follow, and refreshes model choices when configuration changes.
 
-- Chat shows sending status beneath messages and question cards without shifting the transcript. ([#849](https://github.com/cod-editor/cod/issues/849))
-- Chat shows a timestamp when the author changes, even when both messages arrive in the same minute. ([#850](https://github.com/cod-editor/cod/issues/850))
-- Choice menus align their labels with regular menu items and mark the selected option on the right. ([#852](https://github.com/cod-editor/cod/issues/852))
-- Escape goes to the running program in Quick Terminal. The Quick Terminal shortcut still hides it. ([#855](https://github.com/cod-editor/cod/issues/855))
-- Claude chats show Working while the main agent handles a finished background agent’s result. ([#858](https://github.com/cod-editor/cod/issues/858))
-- Working shows explicit Codex progress and plan steps alongside commands, and Shells lets you expand retained output from the command itself. ([#859](https://github.com/cod-editor/cod/issues/859))
-- Opening a new tab from a chat uses provider defaults when the source chat’s model is unavailable. ([#863](https://github.com/cod-editor/cod/issues/863))
+For connected Linux workspaces, [update the workspace host](https://github.com/cod-editor/cod/blob/v0.1.16/README.md#linux-workspace-host) and reconnect to get faster tab closing, the contextual model fallback, and Claude background-response tracking.
+
+### Chat and model selection
+
+- Claude shows **Working** while the main agent handles a finished background agent’s result. ([#860](https://github.com/cod-editor/cod/pull/860))
+- **Working** shows explicit Codex progress and plan steps alongside commands. In **Shells**, expand a command to read its retained output. ([#860](https://github.com/cod-editor/cod/pull/860))
+- Sending status appears beneath messages and question cards without shifting the transcript. A message shows its timestamp when the author changes, even within the same minute. ([#851](https://github.com/cod-editor/cod/pull/851))
+- Local Claude Code model choices refresh when native gateway discovery is enabled. Cod shows available models from the saved gateway and preserves trusted project model defaults. ([#857](https://github.com/cod-editor/cod/pull/857))
+- The Codex draft model picker refreshes when the account or configuration changes during discovery. Opening a new tab from a chat uses provider defaults when the source chat’s model is unavailable. ([#865](https://github.com/cod-editor/cod/pull/865))
+
+### Workspace and controls
+
+- Tabs close promptly in workspaces with large chat histories. The workspace close confirmation distinguishes open terminals from active agents and lists what will close or stop. ([#865](https://github.com/cod-editor/cod/pull/865))
+- In Quick Terminal, Escape goes to the running program. The Quick Terminal shortcut still hides the terminal. ([#856](https://github.com/cod-editor/cod/pull/856))
+- Choice menus align labels with regular menu items and mark the selected option on the right. ([#854](https://github.com/cod-editor/cod/pull/854))
 
 ## 0.1.15
 
