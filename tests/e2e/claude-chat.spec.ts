@@ -2770,12 +2770,19 @@ test("Claude composer picks native model and effort without sending, then restor
         exact: true,
       });
     const imageDraft = firstPrompt + "[Image 1]";
-    const menu = app.page.getByRole("dialog", { name: "Actions", exact: true });
+    const menu = () =>
+      app.page.getByRole("dialog", { name: "Actions", exact: true });
     const labelInsets = () =>
-      menu.locator(".menu-label").evaluateAll((labels) => {
-        const left = labels[0].closest("dialog")!.getBoundingClientRect().left;
-        return labels.map((label) => label.getBoundingClientRect().left - left);
-      });
+      menu()
+        .locator(".menu-label")
+        .evaluateAll((labels) => {
+          const left = labels[0]
+            .closest("dialog")!
+            .getBoundingClientRect().left;
+          return labels.map(
+            (label) => label.getBoundingClientRect().left - left,
+          );
+        });
     const choose = async (control: string, choice: string) => {
       await selector(control).click();
       await selector(choice).click();
@@ -2828,21 +2835,23 @@ test("Claude composer picks native model and effort without sending, then restor
     await tabTo(app.page, selector("Model"));
     await app.page.keyboard.press("Enter");
     await expect(selector(sonnetLabel)).toBeVisible();
-    await expect(menu.getByText(/^Fable \d+\.\d+$/)).toBeVisible();
+    await expect(menu().getByText(/^Fable \d+\.\d+$/)).toBeVisible();
     await expect(selector("Use provider default")).toBeVisible();
     await expect(selector("Use provider default")).toBeFocused();
     await expect(selector("Use provider default")).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    await expect(menu).not.toContainText(/claude-(opus|sonnet|haiku|fable)-/i);
+    await expect(menu()).not.toContainText(
+      /claude-(opus|sonnet|haiku|fable)-/i,
+    );
     const wideInsets = await labelInsets();
     await app.page.screenshot({
       path: info.outputPath("claude-model-choice.png"),
     });
     await app.page.keyboard.press("ArrowDown");
-    await expect(menu.getByRole("button").nth(1)).toBeFocused();
-    await expect(menu.locator('[aria-pressed="true"]')).toHaveText(
+    await expect(menu().getByRole("button").nth(1)).toBeFocused();
+    await expect(menu().locator('[aria-pressed="true"]')).toHaveText(
       "Use provider default",
     );
     await app.page.keyboard.press("Escape");
@@ -2896,13 +2905,15 @@ test("Claude composer picks native model and effort without sending, then restor
       effort: "low",
     });
     await selector("Choose new tab type").click();
-    await expect(menu.getByRole("button", { name: "New file" })).toBeVisible();
+    await expect(
+      menu().getByRole("button", { name: "New file" }),
+    ).toBeVisible();
     const [actionInset] = await labelInsets();
     await app.page.screenshot({
       path: info.outputPath("claude-workspace-tab-actions.png"),
     });
     await app.page.keyboard.press("Escape");
-    await expect(menu).toHaveCount(0);
+    await expect(menu()).toHaveCount(0);
     await selector("Model").click();
     const establishedMenu = app.page.locator("dialog.context-menu[open]");
     await expect(establishedMenu).toBeVisible();
@@ -2926,7 +2937,7 @@ test("Claude composer picks native model and effort without sending, then restor
     );
     await expect.poll(() => app.page.evaluate(() => innerWidth)).toBe(760);
     await selector("Model").click();
-    const selectedModel = menu.getByRole("button", { name: sonnetLabel });
+    const selectedModel = menu().getByRole("button", { name: sonnetLabel });
     await expect(selectedModel).toBeFocused();
     await expect(selectedModel.locator(".choice-check")).toBeVisible();
     const narrowInsets = await labelInsets();
