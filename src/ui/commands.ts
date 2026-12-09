@@ -1856,17 +1856,20 @@ export function createCommands(
       );
     }
   }
-  function commandPalette(): void {
-    if (document.querySelector("dialog[open]")) return;
-    const returnFocus = focus.capture();
+  function shortcutOriginSurface(origin = focus.capture()) {
     const originBrowser = getState().browsers.find(
-      (browser) => browser.id === returnFocus.browserId,
+      (browser) => browser.id === origin.browserId,
     );
-    const surface = originBrowser
+    return originBrowser
       ? originBrowser.agentPage
         ? "agent-page"
         : "browser"
-      : shortcutSurface(returnFocus.element);
+      : shortcutSurface(origin.element);
+  }
+  function commandPalette(): void {
+    if (document.querySelector("dialog[open]")) return;
+    const returnFocus = focus.capture();
+    const surface = shortcutOriginSurface(returnFocus);
     const workspace = activeWorkspace();
     const conversation = conversationTarget();
     const context: CommandContext = {
@@ -2228,6 +2231,7 @@ export function createCommands(
   return {
     settings: () => execute("settings"),
     execute,
+    shortcutOriginSurface,
     tabCloseShortcutSurface,
     refresh: () => {
       refreshPalette?.();

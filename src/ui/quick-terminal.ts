@@ -6,7 +6,7 @@ import {
   selectField,
   uiButton,
 } from "../ui-kit";
-import { formatShortcut } from "../keyboard";
+import { formatShortcut, type KeyboardSurface } from "../keyboard";
 import type { AppState, TerminalProcessState } from "../types";
 import type { DesktopOperationName, Invoke } from "./contracts";
 import type { createFocusManager } from "./focus";
@@ -28,6 +28,7 @@ export function createQuickTerminal(
   terminals: ReturnType<typeof createTerminalViews>,
   focus: ReturnType<typeof createFocusManager>,
   stageBrowserBackdrop: (dialog: HTMLDialogElement) => Promise<void>,
+  shortcutSurface: () => KeyboardSurface,
 ) {
   const workspaces = new Map<string, QuickWorkspace>();
   let current:
@@ -46,13 +47,9 @@ export function createQuickTerminal(
   // Mouse activation preserves the focused pane. Keyboard activation can
   // return directly to the trigger.
   trigger.onpointerdown = (event) => event.preventDefault();
-  const setShortcut = actionTooltip(trigger, "Quick Terminal");
-  const updateShortcut = () => {
-    setShortcut(
-      formatShortcut("terminal.quickToggle", keyboardPlatform, "shell"),
-    );
-  };
-  updateShortcut();
+  const updateShortcut = actionTooltip(trigger, "Quick Terminal", () =>
+    formatShortcut("terminal.quickToggle", keyboardPlatform, shortcutSurface()),
+  );
   document.addEventListener("cod:keymap-changed", updateShortcut);
 
   function remoteAlias(id: string) {

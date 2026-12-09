@@ -1289,6 +1289,13 @@ test("Quick Terminal inherits its focused local cwd, retains its shell across hi
   await expect(trigger).toHaveCSS("color", "rgb(169, 175, 188)");
   const tooltip = shell.page.getByRole("tooltip");
   const defaultShortcut = process.platform === "darwin" ? "⌃`" : "Ctrl+`";
+  const keyboardTooltip = async () => {
+    await shell.page.mouse.move(0, 0);
+    await shell.page.getByRole("button", { name: "Overview" }).focus();
+    await shell.page.keyboard.press("Tab");
+    await expect(trigger).toBeFocused();
+    await expect(tooltip).toBeVisible();
+  };
   await trigger.hover();
   await expect(tooltip).toBeVisible();
   await expect(tooltip.locator("kbd")).toHaveText(defaultShortcut);
@@ -1384,10 +1391,7 @@ console.log("RAW_KEYS_READY");`,
   await expect(input(ordinary.paneId)).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await output(first.id, /QUICK_HIDDEN_OUTPUT/);
-  await shell.page.getByRole("button", { name: "Overview" }).focus();
-  await shell.page.keyboard.press("Tab");
-  await expect(trigger).toBeFocused();
-  await expect(tooltip).toBeVisible();
+  await keyboardTooltip();
   await expect(tooltip.locator("kbd")).toHaveText(defaultShortcut);
   await shell.page.keyboard.press("Escape");
   await expect(tooltip).toHaveCount(0);
@@ -1396,6 +1400,7 @@ console.log("RAW_KEYS_READY");`,
   await expect(quickInput).toBeFocused();
   await dialog.getByRole("button", { name: "Hide Quick Terminal" }).click();
   await expect(trigger).toBeFocused();
+  await keyboardTooltip();
   await writeFile(
     path.join(shell.data, "keymap.json"),
     JSON.stringify({ "terminal.quickToggle": ["Alt+F7"] }),
@@ -1450,6 +1455,7 @@ console.log("RAW_KEYS_READY");`,
   await shell.page.keyboard.press("Alt+F7");
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toHaveCSS("color", "rgb(169, 175, 188)");
+  await keyboardTooltip();
   await expect(tooltip.locator("kbd")).toHaveText(remapped);
   const bounds = (await tooltip.boundingBox())!;
   expect(bounds.x).toBeGreaterThanOrEqual(0);
@@ -1470,6 +1476,24 @@ console.log("RAW_KEYS_READY");`,
   await expect(trigger).toBeFocused();
   await shell.page.keyboard.press("Alt+F7");
   await expect(dialog).toHaveCount(0);
+  if (process.platform === "linux") {
+    // Plain Ctrl+letter belongs to xterm, but can be bound in Cod controls.
+    await writeFile(
+      path.join(shell.data, "keymap.json"),
+      JSON.stringify({ "terminal.quickToggle": ["Ctrl+J"] }),
+    );
+    await keyboardTooltip();
+    await expect(tooltip.locator("kbd")).toHaveText("Ctrl+J");
+    await normalInput.focus();
+    await trigger.hover();
+    await expect(normalInput).toBeFocused();
+    await expect(tooltip).toHaveText("Quick Terminal");
+    await shell.page.keyboard.press(`${modifier}+Shift+P`);
+    await palette.getByRole("textbox").fill("Quick Terminal");
+    await expect(paletteShortcut).toHaveText("");
+    await shell.page.keyboard.press("Escape");
+    await expect(normalInput).toBeFocused();
+  }
   const narrowButton = (await trigger.boundingBox())!;
   expect(narrowButton.x).toBeGreaterThanOrEqual(0);
   expect(narrowButton.x + narrowButton.width).toBeLessThanOrEqual(440);
@@ -1477,6 +1501,7 @@ console.log("RAW_KEYS_READY");`,
     path: info.outputPath("quick-terminal-titlebar-narrow.png"),
   });
   await writeFile(path.join(shell.data, "keymap.json"), "{}");
+  await keyboardTooltip();
   await expect(tooltip.locator("kbd")).toHaveText(defaultShortcut);
   await shell.page.setViewportSize({ width: 1280, height: 820 });
 

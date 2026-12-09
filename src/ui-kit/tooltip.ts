@@ -1,4 +1,8 @@
-export function actionTooltip(button: HTMLButtonElement, label: string) {
+export function actionTooltip(
+  button: HTMLButtonElement,
+  label: string,
+  shortcut?: () => string,
+) {
   button.removeAttribute("title");
   const tooltip = document.createElement("span");
   tooltip.className = "action-tooltip";
@@ -10,13 +14,26 @@ export function actionTooltip(button: HTMLButtonElement, label: string) {
   keys.className = "shortcut-hint";
   keys.hidden = true;
   tooltip.append(name, keys);
+  const update = () => {
+    const text = shortcut?.() ?? "";
+    keys.textContent = text;
+    keys.hidden = !text;
+    if (text) button.setAttribute("aria-description", text);
+    else button.removeAttribute("aria-description");
+  };
 
   let timer: ReturnType<typeof setTimeout>;
   const open = () => {
     clearTimeout(timer);
-    if (!button.isConnected || document.querySelector("dialog[open]")) return;
+    if (
+      !button.getClientRects().length ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    update();
     if (!tooltip.isConnected) button.after(tooltip);
-    tooltip.showPopover({ source: button });
+    if (!tooltip.matches(":popover-open"))
+      tooltip.showPopover({ source: button });
   };
   const close = () => {
     clearTimeout(timer);
@@ -30,6 +47,7 @@ export function actionTooltip(button: HTMLButtonElement, label: string) {
         !tooltip.matches(":hover")
       )
         close();
+      else if (tooltip.matches(":popover-open")) update();
     }, 120);
   };
   button.addEventListener("pointerenter", (event) => {
@@ -46,10 +64,5 @@ export function actionTooltip(button: HTMLButtonElement, label: string) {
   tooltip.addEventListener("pointerenter", () => clearTimeout(timer));
   tooltip.addEventListener("pointerleave", leave);
 
-  return (shortcut: string) => {
-    keys.textContent = shortcut;
-    keys.hidden = !shortcut;
-    if (shortcut) button.setAttribute("aria-description", shortcut);
-    else button.removeAttribute("aria-description");
-  };
+  return update;
 }

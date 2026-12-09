@@ -61,6 +61,7 @@ const quickTerminal = createQuickTerminal(
   terminals,
   focus,
   browsers.stageBrowserBackdrop,
+  () => commands.shortcutOriginSurface(),
 );
 document.querySelector("#pane-visibility")!.append(quickTerminal.trigger);
 const documents = createDocumentViews(
