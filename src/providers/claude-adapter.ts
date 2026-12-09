@@ -1129,7 +1129,12 @@ export class ClaudeAdapter implements ProviderAdapter {
       const model = models.find(({ value }) => value === selection.value);
       if (!model) invalidChoice("model");
       if (model.value === this.gatewayModel?.value) return this.getOptions();
-      if (
+      const keepNativeDefault =
+        this.gatewayChoiceUnavailable && model.value === "default";
+      if (keepNativeDefault) {
+        // The reopened controller is already using its native defaults.
+        delete this.selection.reasoning;
+      } else if (
         this.selection.reasoning &&
         this.selection.reasoning !== "default" &&
         !effortChoices(model).some(
@@ -1148,7 +1153,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.gatewayChoiceUnavailable = false;
       this.verifyGatewayFirstTurn = undefined;
       delete this.selection.claudeGateway;
-      this.selection.model = model.value;
+      if (keepNativeDefault) delete this.selection.model;
+      else this.selection.model = model.value;
     } else {
       const efforts = effortChoices(
         modelChoice(models, this.getSelection().model),

@@ -16,6 +16,7 @@ const final = "Invented gateway verified.";
 const resumedDraft = "Please send the next invented message after reopen.";
 const resumedFinal = "Invented resumed gateway verified.";
 const rotatedDraft = "Keep this invented reply after credential rotation.";
+const rotatedFinal = "Invented rotated gateway verified.";
 const recovery =
   "Choose an available Claude Code gateway model before sending this draft.";
 
@@ -26,7 +27,7 @@ async function gateway() {
     route: string;
     model: string;
     effort?: string;
-    input: "draft" | "tool-result" | "resumed" | "other";
+    input: "draft" | "tool-result" | "resumed" | "rotated" | "other";
   }> = [];
   const server = createServer(async (request, response) => {
     const route = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
@@ -79,9 +80,14 @@ async function gateway() {
     const resumed = input.some(
       ({ type, text }) => type === "text" && text?.includes(resumedDraft),
     );
-    const toolId = resumed
-      ? "toolu_invented_resumed_final"
-      : "toolu_invented_gateway_final";
+    const rotated = input.some(
+      ({ type, text }) => type === "text" && text?.includes(rotatedDraft),
+    );
+    const toolId = rotated
+      ? "toolu_invented_rotated_final"
+      : resumed
+        ? "toolu_invented_resumed_final"
+        : "toolu_invented_gateway_final";
     const toolResult = input.some(
       ({ type, tool_use_id }) =>
         type === "tool_result" && tool_use_id === toolId,
@@ -90,7 +96,10 @@ async function gateway() {
       !toolResult &&
       input.some(
         ({ type, text }) =>
-          type === "text" && text?.includes(resumed ? resumedDraft : draft),
+          type === "text" &&
+          text?.includes(
+            rotated ? rotatedDraft : resumed ? resumedDraft : draft,
+          ),
       );
     turns.push({
       account,
@@ -100,12 +109,14 @@ async function gateway() {
       input: toolResult
         ? "tool-result"
         : sendFinal
-          ? resumed
-            ? "resumed"
-            : "draft"
+          ? rotated
+            ? "rotated"
+            : resumed
+              ? "resumed"
+              : "draft"
           : "other",
     });
-    if (turns.length > 4) return json({}, 400);
+    if (turns.length > 6) return json({}, 400);
     const usage = { input_tokens: 30, output_tokens: 8 };
     const message = {
       id: "msg_" + randomUUID().replaceAll("-", ""),
@@ -140,7 +151,7 @@ async function gateway() {
         ? {
             type: "input_json_delta",
             partial_json: JSON.stringify({
-              text: resumed ? resumedFinal : final,
+              text: rotated ? rotatedFinal : resumed ? resumedFinal : final,
               final: true,
             }),
           }
@@ -497,6 +508,45 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
     await app.page.screenshot({
       path: info.outputPath("gateway-resumed-choice-after-rotation.png"),
     });
+    const reopenedModel = app.page.getByRole("button", {
+      name: "Model",
+      exact: true,
+    });
+    const recoveryMenu = app.page.getByRole("dialog", {
+      name: "Actions",
+      exact: true,
+    });
+    await expect(reopenedModel).not.toHaveText("Fable 5.2");
+    await reopenedModel.press("Enter");
+    await expect(
+      recoveryMenu.getByRole("button", { name: "Fable 5.2", exact: true }),
+    ).toHaveCount(0);
+    const useDefault = recoveryMenu.getByRole("button", { name: /^Default/ });
+    await expect(useDefault).toBeVisible();
+    await app.page.screenshot({
+      path: info.outputPath("gateway-resumed-recovery-menu.png"),
+    });
+    await useDefault.click();
+    await expect(app.page.getByText(recovery, { exact: true })).toHaveCount(0);
+    await expect(reopenedInput).toHaveValue(rotatedDraft);
+    expect(route.turns).toHaveLength(4);
+    await reopenedInput.press(`${modifier}+Enter`);
+    await expect
+      .poll(() => route.turns.find(({ input }) => input === "rotated"))
+      .toMatchObject({
+        account: "A",
+        model: "claude-opus-5-5",
+        effort: "medium",
+      });
+    await expect(app.page.getByText(rotatedFinal, { exact: true })).toHaveCount(
+      1,
+    );
+    await expect
+      .poll(async () => (await configured()).conversations[0]?.status)
+      .toBe("ready");
+    expect(route.turns).toHaveLength(6);
+    expect((await app.inspect(settled.id)).nativeId).toBe(settled.nativeId);
+    await expect(reopenedInput).toHaveValue("");
   } finally {
     try {
       await app.cleanup();

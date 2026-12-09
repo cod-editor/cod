@@ -1206,6 +1206,10 @@ export function createConversationViews({
     import("../providers/types").ProviderOptions
   >();
   const optionsLoading = new Set<string>();
+  const boundGatewayOptions = new Map<
+    string,
+    { revision: number | undefined; closeMenu?: () => void }
+  >();
   const pendingOptions = new Map<string, string>();
   function imageStrip(
     images: ChatImage[],
@@ -1367,6 +1371,27 @@ export function createConversationViews({
     const host = document.createElement("span");
     host.className = "model-choices";
     host.dataset.conversationId = conversation.id;
+    const state = getState();
+    const localGateway =
+      conversation.provider === "claude" &&
+      conversation.claudeSelection?.claudeGateway &&
+      !state.remoteWorkspace?.ids.includes(conversation.workspaceId);
+    let gateway = boundGatewayOptions.get(conversation.id);
+    if (
+      localGateway &&
+      (!gateway ||
+        (conversation.status === "ready" &&
+          gateway.revision !== state.localClaudeOptionsRevision))
+    ) {
+      gateway?.closeMenu?.();
+      providerOptions.delete(conversation.id);
+      gateway = { revision: state.localClaudeOptionsRevision };
+      boundGatewayOptions.set(conversation.id, gateway);
+    }
+    const currentGateway = gateway;
+    const optionsAreCurrent = () =>
+      !currentGateway ||
+      boundGatewayOptions.get(conversation.id) === currentGateway;
     const options = providerOptions.get(conversation.id);
     if (
       !options &&
@@ -1381,11 +1406,12 @@ export function createConversationViews({
         { reportError: false },
       )
         .then((result) => {
+          if (!optionsAreCurrent()) return;
           providerOptions.set(conversation.id, result);
           for (const current of panes.querySelectorAll<HTMLElement>(
             `.model-choices[data-conversation-id="${conversation.id}"]`,
           )) {
-            if (result.warning)
+            if (result.warning && result.warning !== gatewayChoiceChanged)
               showActionError(
                 new Error(result.warning),
                 current.closest(".composer") ?? current,
@@ -1399,9 +1425,13 @@ export function createConversationViews({
               ),
             );
           }
+          if (result.warning === gatewayChoiceChanged) invalidate();
         })
         .catch(() => undefined)
-        .finally(() => optionsLoading.delete(conversation.id));
+        .finally(() => {
+          optionsLoading.delete(conversation.id);
+          if (!optionsAreCurrent()) invalidate();
+        });
     }
     if (options)
       for (const [option, choices] of [
@@ -1459,15 +1489,17 @@ export function createConversationViews({
             latest.pending?.[option] ?? latest.current[option];
           const currentChoices =
             option === "model" ? latest.models : latest.reasoning;
-          menu(
+          const needsGatewayChoice = latest.warning === gatewayChoiceChanged;
+          const close = menu(
             button,
             currentChoices.map((choice) => ({
               label: choice.menuLabel ?? choiceLabel(choice),
-              selected: choice.value === currentValue,
+              selected: !needsGatewayChoice && choice.value === currentValue,
               run: () => {
                 button.focus({ preventScroll: true });
                 if (
-                  choice.value === currentValue ||
+                  !optionsAreCurrent() ||
+                  (!needsGatewayChoice && choice.value === currentValue) ||
                   pendingOptions.has(optionKey)
                 )
                   return;
@@ -1479,9 +1511,19 @@ export function createConversationViews({
                   { id: conversation.id, option, value: choice.value },
                   { reportError: false },
                 )
-                  .then((result) =>
-                    providerOptions.set(conversation.id, result),
-                  )
+                  .then((result) => {
+                    if (!optionsAreCurrent()) return;
+                    providerOptions.set(conversation.id, result);
+                    if (
+                      !result.warning &&
+                      (needsGatewayChoice ||
+                        sendErrors.get(conversation.id) ===
+                          gatewayChoiceChanged)
+                    ) {
+                      sendErrors.delete(conversation.id);
+                      invalidate();
+                    }
+                  })
                   .catch((error) =>
                     showActionError(error, button.closest(".composer") ?? host),
                   )
@@ -1502,6 +1544,7 @@ export function createConversationViews({
               },
             })),
           );
+          if (currentGateway) currentGateway.closeMenu = close;
         };
         host.append(button);
       }
@@ -2544,6 +2587,9 @@ export function createConversationViews({
     currentStatus.setAttribute("aria-label", "Conversation status");
     currentStatus.textContent =
       sendErrors.get(conversation.id) ??
+      (providerOptions.get(conversation.id)?.warning === gatewayChoiceChanged
+        ? gatewayChoiceChanged
+        : undefined) ??
       (remote && remoteHost
         ? hostProviderProblem(remoteHost, conversation.provider)
         : undefined) ??
