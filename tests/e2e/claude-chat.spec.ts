@@ -2265,8 +2265,13 @@ test("Claude Code picker and chat reopen the same native conversation without se
       });
     const expectImagePrompt = async () => {
       const first = transcript().locator(".chat-message.user").first();
-      await expect(first.locator(".message-text")).toHaveText(firstPrompt);
-      await expect(first.locator(".image-reference")).toHaveText("[Image 1]");
+      await expect(first.locator(".message-text")).toHaveText(
+        firstPrompt + "[Image 1]",
+      );
+      await expect(first.locator(".chat-image-number")).toHaveText("1");
+      await expect(
+        first.getByRole("button", { name: "[Image 1]", exact: true }),
+      ).toBeVisible();
       await expect(first.getByRole("img")).toHaveAttribute(
         "src",
         `data:image/png;base64,${pixel}`,

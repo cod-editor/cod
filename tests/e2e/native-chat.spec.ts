@@ -7231,6 +7231,255 @@ test("Chat removal preserves unresolved review and interactive-page origins", as
   expect(await shell.prompts()).toHaveLength(0);
 });
 
+test("Sent image tiles and caption references open the same gallery in saved chat", async ({}, info) => {
+  await shell.startManagedCodex();
+  const workspace = await shell.create("Invented image review");
+  const chat = await shell.newChat(workspace, "codex");
+  const row = () => transcript(chat).locator(".chat-message.user");
+  const gallery = () => row().first().locator(".chat-image-gallery");
+  const viewer = () => shell.page.getByRole("dialog", { name: "Image viewer" });
+  const preview = () => shell.page.locator(".chat-image-reference-preview");
+  const setSize = (width: number, height: number) =>
+    shell.app!.evaluate(
+      ({ BrowserWindow }, { width, height }) =>
+        BrowserWindow.getAllWindows()[0].setContentSize(width, height),
+      { width, height },
+    );
+  const imageMessages = await shell.page.evaluate(() => {
+    return [
+      { reference: 1, name: "Release checks", width: 900, height: 480 },
+      { reference: 2, name: "Configuration diff", width: 940, height: 400 },
+      { reference: 4, name: "Mobile settings", width: 280, height: 650 },
+    ].map(({ reference, name, width, height }, index) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const paint = canvas.getContext("2d")!;
+      paint.fillStyle = "#252d38";
+      paint.fillRect(0, 0, width, height);
+      paint.fillStyle = "#35404f";
+      paint.fillRect(0, 0, width, 42);
+      paint.fillStyle = "#dce3eb";
+      paint.font = "600 28px sans-serif";
+      paint.fillText(name, 20, 84);
+      const labels = [
+        [
+          "Application build",
+          "Upgrade from previous version",
+          "Open a saved workspace",
+          "Verify chat history",
+        ],
+        [
+          "report.enabled = false",
+          "report.enabled = true",
+          "workspace.path = /demo",
+          "log.level = info",
+        ],
+        ["Appearance", "Workspace", "Editor", "Notifications"],
+      ][index];
+      labels.forEach((label, line) => {
+        const y = 110 + line * 54;
+        paint.fillStyle =
+          index === 1 ? ["#49343b", "#29443f"][line === 0 ? 0 : 1] : "#333d48";
+        paint.fillRect(20, y, width - 40, 42);
+        paint.fillStyle = "#dce3eb";
+        paint.font = "19px sans-serif";
+        paint.fillText(label, 30, y + 25);
+      });
+      return {
+        reference,
+        name,
+        mimeType: "image/png" as const,
+        data: canvas.toDataURL().split(",")[1],
+      };
+    });
+  });
+  const send = (text: string, images = imageMessages) =>
+    shell.page.evaluate(
+      ({ id, text, images }) =>
+        window.cod.invoke({ op: "conversation.send", id, text, images }),
+      { id: chat.id, text, images },
+    );
+
+  await setSize(1200, 720);
+  const caption = "Compare [image 2] with [Image 4]. Keep [Image 3] literal.";
+  await send(caption);
+  await expect(gallery().locator(".chat-image-number")).toHaveText([
+    "1",
+    "2",
+    "4",
+  ]);
+  const text = () => row().first().locator(".message-text");
+  const second = () =>
+    text().getByRole("button", { name: "[image 2]", exact: true });
+  const last = () =>
+    text().getByRole("button", { name: "[Image 4]", exact: true });
+  await expect(text()).toHaveText(caption);
+  await expect(text().getByRole("button")).toHaveCount(2);
+  await expect(row().first().locator("time[datetime]")).toBeVisible();
+  expect(
+    await gallery().evaluate((element) => {
+      const tiles = Array.from(element.querySelectorAll("button"), (tile) =>
+        tile.getBoundingClientRect(),
+      );
+      const bubble = element.parentElement!.getBoundingClientRect();
+      const gallery = element.getBoundingClientRect();
+      const caption = element.nextElementSibling!.getBoundingClientRect();
+      return {
+        flush:
+          bubble.left === gallery.left &&
+          bubble.right === gallery.right &&
+          bubble.top === gallery.top,
+        captionBelow: gallery.bottom === caption.top,
+        mosaic:
+          tiles[0].right === tiles[1].left &&
+          tiles[1].bottom === tiles[2].top &&
+          tiles[0].bottom === tiles[2].bottom,
+      };
+    }),
+  ).toEqual({ flush: true, captionBelow: true, mosaic: true });
+  await shell.page.screenshot({ path: info.outputPath("gallery-wide.png") });
+
+  await second().hover();
+  await expect(preview()).toHaveAttribute(
+    "src",
+    `data:image/png;base64,${imageMessages[1].data}`,
+  );
+  await shell.page.screenshot({ path: info.outputPath("gallery-hover.png") });
+  await gallery().locator("button").first().hover();
+  await expect(preview()).toHaveCount(0);
+  await tabTo(shell.page, second());
+  await expect(preview()).toBeVisible();
+  await shell.page.keyboard.press("Enter");
+  await expect(
+    viewer().getByRole("img", { name: "Configuration diff" }),
+  ).toBeVisible();
+  const close = viewer().getByRole("button", { name: "Close image" });
+  await expect(close).toBeFocused();
+  await expect(viewer().getByText("2 / 3")).toBeVisible();
+  await expect(preview()).toHaveCount(0);
+  await shell.page.screenshot({ path: info.outputPath("gallery-viewer.png") });
+  const controls = () =>
+    viewer()
+      .getByRole("button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          return { x, y, width, height };
+        }),
+      );
+  const placement = await controls();
+  expect(placement.every(({ width, height }) => width === height)).toBe(true);
+  await shell.page.keyboard.press("ArrowRight");
+  await expect(
+    viewer().getByRole("img", { name: "Mobile settings" }),
+  ).toBeVisible();
+  await expect(viewer().getByText("3 / 3")).toBeVisible();
+  await expect(
+    viewer().getByRole("button", { name: "Next image" }),
+  ).toBeDisabled();
+  expect(await controls()).toEqual(placement);
+  await shell.page.screenshot({
+    path: info.outputPath("gallery-viewer-portrait.png"),
+  });
+  await viewer().getByRole("button", { name: "Previous image" }).click();
+  await expect(viewer().getByText("2 / 3")).toBeVisible();
+  await shell.page.keyboard.press("Escape");
+  await expect(viewer()).toHaveCount(0);
+  await expect(second()).toBeFocused();
+
+  const firstTile = gallery().getByRole("button", {
+    name: "View image 1: Release checks",
+  });
+  await tabTo(shell.page, firstTile);
+  await shell.page.keyboard.press("Enter");
+  await expect(viewer().getByText("1 / 3")).toBeVisible();
+  await shell.page.keyboard.press("Escape");
+  await expect(firstTile).toBeFocused();
+
+  await second().hover();
+  await expect(preview()).toBeVisible();
+  const active = await shell.cli<AppState>("state");
+  const group = active.workspaces
+    .find(({ id }) => id === workspace)!
+    .groups.find(({ paneIds }) => paneIds.includes(chat.paneId))!;
+  await shell.cli(
+    "file",
+    "open",
+    "--workspace",
+    workspace,
+    "--path",
+    shell.file,
+    "--source-pane",
+    chat.paneId,
+    "--group",
+    group.id,
+    "--focus",
+    "true",
+  );
+  await expect(
+    shell.page.getByRole("tab", { name: "spec.md" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(second()).toBeHidden();
+  await expect(preview()).toHaveCount(0);
+  await shell.page
+    .getByRole("tab")
+    .and(shell.page.locator(`[data-tab-id="${chat.paneId}"]`))
+    .click();
+  await expect(second()).toBeVisible();
+
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await shell.stop();
+  await shell.start();
+  await setSize(760, 650);
+  await expect(gallery().locator(".chat-image-number")).toHaveText([
+    "1",
+    "2",
+    "4",
+  ]);
+  await expect(text()).toHaveText(caption);
+  await last().click();
+  await expect(
+    viewer().getByRole("img", { name: "Mobile settings" }),
+  ).toBeVisible();
+  await shell.page.keyboard.press("Escape");
+  await expect(last()).toBeFocused();
+
+  await shell.cli(
+    "pane",
+    "split",
+    "--workspace",
+    workspace,
+    "--id",
+    chat.paneId,
+    "--direction",
+    "right",
+  );
+  await expect
+    .poll(async () => (await shell.pane(chat.paneId).boundingBox())!.width)
+    .toBeLessThan(460);
+  await gallery().scrollIntoViewIfNeeded();
+  await shell.page.screenshot({ path: info.outputPath("gallery-narrow.png") });
+
+  await send("", [imageMessages[2]]);
+  const imageOnly = row().filter({
+    has: shell.page.locator('.chat-image-gallery[data-count="1"]'),
+  });
+  await expect(imageOnly.locator(".chat-image-number")).toHaveText(["4"]);
+  await expect(imageOnly.locator(".message-text")).toBeHidden();
+  await imageOnly
+    .getByRole("button", { name: "View image 4: Mobile settings" })
+    .click();
+  await expect(
+    viewer().getByRole("img", { name: "Mobile settings" }),
+  ).toBeVisible();
+  await expect(
+    viewer().getByRole("button", { name: "Next image" }),
+  ).toBeHidden();
+  await shell.page.keyboard.press("Escape");
+  expect(await shell.prompts()).toHaveLength(2);
+});
+
 test("Pasted images have stable references at the caret across removal and restart", async ({}, info) => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Image references");
@@ -7290,8 +7539,8 @@ test("Pasted images have stable references at the caret across removal and resta
   });
   await composer().press(`${modifier}+Enter`);
   await expect(
-    transcript(chat).locator(".message-images .image-reference"),
-  ).toHaveText(["[Image 2]"]);
+    transcript(chat).locator(".chat-image-gallery .chat-image-number"),
+  ).toHaveText(["2"]);
 });
 
 test("Repeated Backspace saves the chat draft without echoing full state on every key", async () => {
