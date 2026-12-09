@@ -187,8 +187,34 @@ type TurnCommand = {
 };
 type TurnWorkEntry = TurnCommand | { id: string; order: number; step: string };
 
-export function turnCommandHistory(conversation: Conversation) {
-  const history = new Map<string, TurnCommand[]>();
+function commentaryStep(
+  {
+    id,
+    order,
+    text,
+    role,
+    phase,
+    delivery,
+    interactive,
+    questions,
+  }: Conversation["messages"][number],
+  explicitPosts?: ReadonlySet<string>,
+): TurnWorkEntry | undefined {
+  if (
+    role !== "assistant" ||
+    phase !== "commentary" ||
+    delivery ||
+    interactive ||
+    questions?.length
+  )
+    return;
+  const step = text.trim();
+  if (step && !explicitPosts?.has(step))
+    return { id, order, step: step.slice(0, 512) };
+}
+
+export function turnWorkHistory(conversation: Conversation) {
+  const history = new Map<string, TurnWorkEntry[]>();
   if (conversation.provider !== "codex" && conversation.provider !== "claude")
     return history;
   const turns = new Map(conversation.turns?.map((turn) => [turn.id, turn]));
@@ -243,6 +269,39 @@ export function turnCommandHistory(conversation: Conversation) {
     if (rows) rows.push(row);
     else history.set(turnId, [row]);
   }
+  if (conversation.provider === "claude") {
+    const admitted = new Set<string>();
+    for (const { id, post, role, turnId } of conversation.messages) {
+      if (role !== "user" || !turnId) continue;
+      const turn = turns.get(turnId);
+      const inputId = turn?.acceptedInputId;
+      if (
+        inputId &&
+        !turn?.agentCallback &&
+        (id === inputId ||
+          post?.id === inputId ||
+          id === `claude/live/${conversation.nativeId}/${inputId}`)
+      )
+        admitted.add(turnId);
+    }
+    const explicitPosts = new Map<string, Set<string>>();
+    for (const { nativeId, turnId, text } of conversation.messengerMessages ??
+      []) {
+      if (nativeId !== conversation.nativeId || !turnId) continue;
+      const posts = explicitPosts.get(turnId);
+      if (posts) posts.add(text.trim());
+      else explicitPosts.set(turnId, new Set([text.trim()]));
+    }
+    for (const message of conversation.messages) {
+      const { turnId } = message;
+      if (!turnId || !admitted.has(turnId)) continue;
+      const step = commentaryStep(message, explicitPosts.get(turnId));
+      if (!step) continue;
+      const rows = history.get(turnId);
+      if (rows) rows.push(step);
+      else history.set(turnId, [step]);
+    }
+  }
   for (const rows of history.values()) rows.sort((a, b) => a.order - b.order);
   return history;
 }
@@ -270,24 +329,20 @@ export function commandHistoryList(
   return list;
 }
 
-export function turnWorkHistory(
+export function currentWorkHistory(
   conversation: Conversation,
-  commands: TurnCommand[],
-  turn = conversation.turns?.at(-1),
+  commands: TurnWorkEntry[],
 ): TurnWorkEntry[] {
+  const turn = conversation.turns?.at(-1);
   if (
-    (conversation.provider !== "codex" && conversation.provider !== "claude") ||
+    conversation.provider !== "codex" ||
     !turn?.acceptedInputId ||
     turn.agentCallback ||
     !conversation.messages.some(
       ({ id, post, role, turnId }) =>
         role === "user" &&
         turnId === turn.id &&
-        (id === turn.acceptedInputId ||
-          post?.id === turn.acceptedInputId ||
-          (conversation.provider === "claude" &&
-            id ===
-              `claude/live/${conversation.nativeId}/${turn.acceptedInputId}`)),
+        (id === turn.acceptedInputId || post?.id === turn.acceptedInputId),
     )
   )
     return commands;
@@ -310,22 +365,9 @@ export function turnWorkHistory(
       .map(({ text }) => text.trim()),
   );
   for (const message of conversation.messages) {
-    if (
-      message.turnId !== turn.id ||
-      message.role !== "assistant" ||
-      message.phase !== "commentary" ||
-      message.delivery ||
-      message.interactive ||
-      message.questions?.length
-    )
-      continue;
-    const text = message.text.trim();
-    if (text && !explicitPosts.has(text))
-      entries.push({
-        id: message.id,
-        order: message.order,
-        step: text.slice(0, 512),
-      });
+    if (message.turnId !== turn.id) continue;
+    const step = commentaryStep(message, explicitPosts);
+    if (step) entries.push(step);
   }
   return entries.sort((a, b) => a.order - b.order);
 }

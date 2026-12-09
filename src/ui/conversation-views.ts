@@ -48,9 +48,9 @@ import {
   toolCaption,
   compactToolCaption,
   currentWorkCalls,
+  currentWorkHistory,
   toolFailed,
   toolRequestsAnswer,
-  turnCommandHistory,
   turnWorkHistory,
   turnWorkStatus,
 } from "./turn-activity";
@@ -2135,7 +2135,7 @@ export function createConversationViews({
       ? conversation.turns?.at(-1)?.id
       : undefined;
     const tools = projectedTools(conversation);
-    const commandHistory = turnCommandHistory(conversation);
+    const historyByTurn = turnWorkHistory(conversation);
     const workTurn = conversation.turns?.at(-1);
     const selection =
       expandedActivity?.conversationId === conversation.id
@@ -2295,14 +2295,7 @@ export function createConversationViews({
         (!responding || turnId !== activeTurnId || workTurn?.finishedAt)
           ? turnId
           : undefined;
-      const commands = commandHistory.get(settledTurnId ?? "") ?? [];
-      const replyTurn =
-        conversation.provider === "claude" && settledTurnId
-          ? conversation.turns?.find(({ id }) => id === settledTurnId)
-          : undefined;
-      const history = replyTurn
-        ? turnWorkHistory(conversation, commands, replyTurn)
-        : commands;
+      const history = historyByTurn.get(settledTurnId ?? "") ?? [];
       if (!history.length) {
         if (time) {
           role.append(author);
@@ -3194,9 +3187,9 @@ export function createConversationViews({
             conversation.provider === "kimi"
               ? undefined
               : activityKind === "calls"
-                ? turnWorkHistory(
+                ? currentWorkHistory(
                     conversation,
-                    commandHistory.get(workTurn?.id ?? "") ?? [],
+                    historyByTurn.get(workTurn?.id ?? "") ?? [],
                   )
                 : [],
           ),
