@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Close tabs promptly in workspaces with large chat histories. ([#861](https://github.com/cod-editor/cod/issues/861))
-
+- Closing a workspace distinguishes open terminals from active agents and lists only what will close or stop. ([#862](https://github.com/cod-editor/cod/issues/862))
 - Refresh local Claude Code models after native gateway discovery is enabled, and show available saved-gateway models while preserving trusted project model defaults. ([#853](https://github.com/cod-editor/cod/issues/853))
 
 - Chat shows sending status beneath messages and question cards without shifting the transcript. ([#849](https://github.com/cod-editor/cod/issues/849))

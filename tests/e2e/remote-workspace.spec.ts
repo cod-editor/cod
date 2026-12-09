@@ -5135,7 +5135,7 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
   }
 });
 
-test("Overview closes and reopens a connected workspace without losing its session", async ({}) => {
+test("Overview closes and reopens a connected workspace without losing its session", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(75_000);
   const desktop = new ChatApp();
@@ -5277,9 +5277,12 @@ test("Overview closes and reopens a connected workspace without losing its sessi
       name: "Close workspace",
       exact: true,
     });
-    await expect(
-      closeGuard.getByText(/1 active agent and 1 running terminal/),
-    ).toBeVisible();
+    await expect(closeGuard.locator("p")).toHaveText(
+      "1 active agent will stop. 1 terminal will close.",
+    );
+    await desktop.page.screenshot({
+      path: info.outputPath("close-connected-agent-and-terminal.png"),
+    });
     await closeGuard
       .getByRole("button", { name: "Cancel", exact: true })
       .click();
