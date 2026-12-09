@@ -1186,8 +1186,8 @@ export class ConversationApplicationService {
     cwd: string,
     launch: Awaited<ReturnType<typeof resolveProviderExecutable>>,
   ) {
-    if (this.runtime !== "desktop") return;
-    const env = await this.claudeApi?.savedEnvironment(launch.env);
+    if (this.runtime !== "desktop" || !this.claudeApi) return;
+    const env = await this.claudeApi.savedEnvironment(launch.env);
     if (!env) return;
     const authority = await this.claudeGateways.authority(cwd, launch, env);
     if (authority) return { authority, env };
@@ -1286,6 +1286,9 @@ export class ConversationApplicationService {
       return options;
     }
     const resolved = await resolveProviderExecutable(original.provider);
+    // The SDK annotates process.env on import and query. Compare one launch
+    // environment while independently re-reading the current saved route.
+    if (original.provider === "claude") resolved.env = { ...resolved.env };
     let gatewayScope:
       | ReturnType<ConversationApplicationService["claudeGatewayScope"]>
       | undefined;
@@ -1725,6 +1728,7 @@ export class ConversationApplicationService {
     allowClaudeBypass = false,
   ): Promise<ProviderAdapter> {
     const resolved = await resolveProviderExecutable(conversation.provider);
+    if (conversation.provider === "claude") resolved.env = { ...resolved.env };
     if (this.store.closing) throw new Error("Cod is shutting down");
     if (!onEvent) {
       if (conversation.detachedOwner)
