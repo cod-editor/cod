@@ -416,6 +416,70 @@ test("Double click creates exactly one contextual tab only on free tab bar space
   expect((await active()).panes).toHaveLength(before + 1);
 });
 
+test("An unavailable saved chat opens a focused contextual draft from the empty tab strip", async ({}, info) => {
+  await app.startManagedCodex({ options: true });
+  const source = await app.newChat(workspace, "codex");
+  await app.stop();
+  const saved = readWorkspaceState(app.data);
+  const conversation = saved.conversations.find(({ id }) => id === source.id)!;
+  conversation.status = "failed";
+  delete conversation.initialSelection;
+  writeWorkspaceState(app.data, saved);
+  await app.start();
+  await expect(app.pane(source.paneId)).toBeVisible();
+  const group = (await active()).groups.find(
+    ({ activePaneId }) => activePaneId === source.paneId,
+  )!;
+  const nativeActivity = async () =>
+    (await app.records()).filter(({ message }) =>
+      ["thread/start", "thread/resume", "turn/start"].includes(
+        message?.method ?? "",
+      ),
+    );
+  const before = await nativeActivity();
+  const tabs = app.page.locator(`[data-group-id="${group.id}"] .tabs`);
+  const bounds = (await tabs.boundingBox())!;
+  await tabs.dblclick({
+    position: { x: bounds.width - 3, y: bounds.height / 2 },
+  });
+  const child = await selectedAfter(source.paneId);
+  const composer = app
+    .pane(child)
+    .getByRole("textbox", { name: "Message", exact: true });
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("");
+  const actual = await active();
+  expect(actual.groups.find(({ id }) => id === group.id)?.paneIds).toEqual([
+    ...group.paneIds,
+    child,
+  ]);
+  expect(actual.chatDrafts?.[child]).toEqual({
+    text: "",
+    provider: "codex",
+    cwd: conversation.cwd,
+  });
+  expect((await state()).conversations.map(({ nativeId }) => nativeId)).toEqual(
+    [source.nativeId],
+  );
+  expect(await nativeActivity()).toEqual(before);
+  await app.page.screenshot({
+    path: info.outputPath("contextual-default-draft.png"),
+  });
+  const fromCli = await app.cli<{ paneId: string }>(
+    "pane",
+    "new",
+    "--workspace",
+    workspace,
+    "--same-as",
+    source.paneId,
+  );
+  expect((await active()).chatDrafts?.[fromCli.paneId]).toEqual(
+    actual.chatDrafts?.[child],
+  );
+  await expect(composer).toBeFocused();
+  expect(await nativeActivity()).toEqual(before);
+});
+
 for (const scenario of ["browser content", "other pane", "newer selection"]) {
   test(`Double-click selects a blank browser before its view loads from ${scenario}`, async () => {
     test.skip(process.platform !== "linux", "Native pointer fixture uses X11");
