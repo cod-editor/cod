@@ -3379,6 +3379,10 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     await expect(desktop.page.locator("html")).toHaveCSS("font-size", "13px");
     await openDialog();
     await expect(alias()).toBeFocused();
+    await expect(
+      dialog().getByRole("button", { name: "Cancel", exact: true }),
+    ).toHaveText("Cancel");
+    await expect(connect()).toHaveText("Connect");
     await expect(dialog()).toHaveAccessibleDescription(
       /If the host has an active workspace, Cod opens it.*Overview from the workspace name in the title bar.*return to your local chat/,
     );
@@ -4563,8 +4567,8 @@ test("Linux connection keeps the native browser context and aligns dialog action
         await expect(alias).toHaveValue("saved-linux");
         await expect(socket).toHaveValue("/tmp/saved.sock");
       }
-      await expect(cancel.locator("kbd")).toHaveText("Esc");
-      await expect(connect.locator("kbd")).toHaveText("Enter");
+      await expect(cancel).toHaveText("Cancel");
+      await expect(connect).toHaveText("Connect");
       const geometry = await dialog.evaluate((element) => ({
         fits: element.scrollWidth === element.clientWidth,
         actions: [...element.querySelectorAll(".ui-dialog-actions button")].map(
@@ -4573,15 +4577,11 @@ test("Linux connection keeps the native browser context and aligns dialog action
             label.selectNode(button.firstChild!);
             const buttonRect = button.getBoundingClientRect();
             const labelRect = label.getBoundingClientRect();
-            const hintRect = button
-              .querySelector("kbd")!
-              .getBoundingClientRect();
             return {
               top: buttonRect.top,
               height: buttonRect.height,
               labelCenter:
                 labelRect.top - buttonRect.top + labelRect.height / 2,
-              hintCenter: hintRect.top - buttonRect.top + hintRect.height / 2,
               outlined:
                 getComputedStyle(button).borderTopColor !== "rgba(0, 0, 0, 0)",
             };
@@ -4601,7 +4601,6 @@ test("Linux connection keeps the native browser context and aligns dialog action
         expect(Math.abs(button.labelCenter - button.height / 2)).toBeLessThan(
           2,
         );
-        expect(Math.abs(button.hintCenter - button.height / 2)).toBeLessThan(2);
       }
       await expect(backdrop).toBeVisible();
       const imageUrl = await backdrop.evaluate(

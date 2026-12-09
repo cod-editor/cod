@@ -2,13 +2,7 @@ import { actionButton, showActionError } from "./action-feedback";
 import type { Invoke } from "./contracts";
 import { formField } from "./form-field";
 import type { WorkspaceHostSelection } from "../remote-workspace/protocol";
-import {
-  dialogRegions,
-  dialogSurface,
-  keyHintButton,
-  uiButton,
-  textField,
-} from "../ui-kit";
+import { dialogRegions, dialogSurface, uiButton, textField } from "../ui-kit";
 
 type WorkspaceConnection = {
   alias: string;
@@ -81,12 +75,9 @@ export function remoteWorkspaceDialog(
     event.preventDefault();
     cancel();
   };
-  const cancelButton = keyHintButton(
-    actionButton("Cancel", async () => cancel()),
-    "Esc",
-  );
+  const cancelButton = actionButton("Cancel", async () => cancel());
   cancelButton.classList.add("quiet");
-  const connect = keyHintButton(uiButton("Connect", "primary"), "Enter");
+  const connect = uiButton("Connect", "primary");
   connect.type = "submit";
   connect.setAttribute("form", form.id);
   actions.append(cancelButton, connect);

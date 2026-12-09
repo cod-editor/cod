@@ -3,6 +3,7 @@ import { highlight, languageFor } from "./editor-highlight";
 import { isMarkdownDocument } from "./markdown-document";
 import type { MarkdownImage } from "./markdown-view";
 import {
+  actionTooltip,
   uiButton,
   actionRow,
   selectField,
@@ -858,6 +859,7 @@ export function reviewPane(
   const previousFile = iconButton("chevron", "Previous changed file", () =>
     stepFile(-1),
   );
+  actionTooltip(previousFile, "Previous changed file");
   previousFile.classList.add("review-previous-file");
   host.addEventListener("cod:previous-change", (event) =>
     stepChange(-1, (event as CustomEvent<AbortSignal>).detail),
@@ -865,6 +867,7 @@ export function reviewPane(
   const nextFile = iconButton("chevron", "Next changed file", () =>
     stepFile(1),
   );
+  actionTooltip(nextFile, "Next changed file");
   nextFile.classList.add("review-next-file");
   host.addEventListener("cod:next-change", (event) =>
     stepChange(1, (event as CustomEvent<AbortSignal>).detail),

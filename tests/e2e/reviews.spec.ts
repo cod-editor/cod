@@ -2641,8 +2641,15 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   const previousButton = host.getByRole("button", {
     name: "Previous changed file",
   });
+  const tooltip = shell.page.getByRole("tooltip");
 
   await add(line("src/aaa.js", 3), "Discuss the saved addition");
+  await nextButton.hover();
+  await expect(tooltip).toHaveText("Next changed file");
+  await expect(tooltip.locator("kbd")).toBeHidden();
+  await shell.page.screenshot({
+    path: info.outputPath("review-next-file-tooltip.png"),
+  });
   const initialActions = await openReviewActions(host);
   await expect(
     initialActions.getByRole("button", { name: "Next change", exact: true }),
@@ -2723,6 +2730,13 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   await shell.page.keyboard.press(next);
   await expect(laterLine).toBeFocused();
   await expect(laterLine).toHaveAttribute("aria-pressed", "true");
+  await tabTo(shell.page, previousButton);
+  await expect(tooltip).toHaveText("Previous changed file");
+  await expect(tooltip.locator("kbd")).toBeHidden();
+  await shell.page.screenshot({
+    path: info.outputPath("review-previous-file-tooltip.png"),
+  });
+  await laterLine.focus();
   await shell.page.screenshot({
     path: info.outputPath("whole-git-review-keyboard.png"),
   });

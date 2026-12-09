@@ -1,14 +1,16 @@
 import {
+  actionTooltip,
   dismissOnBackdrop,
   dialogSurface,
   iconButton,
   selectField,
   uiButton,
 } from "../ui-kit";
+import { formatShortcut } from "../keyboard";
 import type { AppState, TerminalProcessState } from "../types";
 import type { DesktopOperationName, Invoke } from "./contracts";
 import type { createFocusManager } from "./focus";
-import { shortcutTitle } from "./keyboard-ui";
+import { keyboardPlatform } from "./keyboard-ui";
 import type { createTerminalViews } from "./terminal-views";
 
 type Location = "local" | "linux";
@@ -44,8 +46,11 @@ export function createQuickTerminal(
   // Mouse activation preserves the focused pane. Keyboard activation can
   // return directly to the trigger.
   trigger.onpointerdown = (event) => event.preventDefault();
+  const setShortcut = actionTooltip(trigger, "Quick Terminal");
   const updateShortcut = () => {
-    trigger.title = shortcutTitle("terminal.quickToggle");
+    setShortcut(
+      formatShortcut("terminal.quickToggle", keyboardPlatform, "shell"),
+    );
   };
   updateShortcut();
   document.addEventListener("cod:keymap-changed", updateShortcut);

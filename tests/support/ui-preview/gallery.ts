@@ -3,7 +3,6 @@ import {
   choiceTrigger,
   dialogRegions,
   dialogSurface,
-  keyHintButton,
   settingEntry,
   setChoiceTriggerCaption,
   toolbar,
@@ -125,7 +124,7 @@ open.onclick = () => {
     "Follow available system appearance",
   ])
     body.append(switchRow(name));
-  const cancel = keyHintButton(uiButton("Cancel", "quiet"), "Esc");
+  const cancel = uiButton("Cancel", "quiet");
   const done = uiButton("Done", "primary");
   cancel.onclick = done.onclick = () => dialog.close();
   actions.append(actionRow(cancel, done));

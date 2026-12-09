@@ -1263,9 +1263,9 @@ test("Overview describes a hidden Quick Terminal before closing its workspace", 
   });
   await action("workspace", workspace, "Close workspace");
   await expect(guard.locator("p")).toHaveText("1 terminal will close.");
-  await expect(
-    guard.getByRole("button", { name: "Cancel", exact: true }),
-  ).toBeFocused();
+  const cancel = guard.getByRole("button", { name: "Cancel", exact: true });
+  await expect(cancel).toBeFocused();
+  await expect(cancel).toHaveText("Cancel");
   await expect(
     guard.getByRole("button", { name: "Stop and close", exact: true }),
   ).toHaveCount(0);
@@ -1277,7 +1277,15 @@ test("Overview describes a hidden Quick Terminal before closing its workspace", 
   await expect(row("workspace", workspace)).toBeVisible();
   expect((await processInfo()).pid).toBe(pid);
   await action("workspace", workspace, "Close workspace");
-  await guard.getByRole("button", { name: "Close", exact: true }).click();
+  await app.page.keyboard.press("Enter");
+  await expect(search()).toBeFocused();
+  await expect(row("workspace", workspace)).toBeVisible();
+  await action("workspace", workspace, "Close workspace");
+  await app.page.keyboard.press("Tab");
+  await expect(
+    guard.getByRole("button", { name: "Close", exact: true }),
+  ).toBeFocused();
+  await app.page.keyboard.press("Enter");
   await expect(guard).toHaveCount(0);
   await expect(row("workspace", workspace)).toHaveCount(0);
   await expect.poll(shellState).toBeUndefined();
@@ -1386,7 +1394,7 @@ test("Overview reconciles review, streaming and removal updates without losing i
   const cancel = guard.getByRole("button", { name: "Cancel", exact: true });
   await expect(guard.locator("p")).toHaveText("1 active agent will stop.");
   await expect(cancel).toBeFocused();
-  await expect(cancel.locator("kbd")).toHaveText("Esc");
+  await expect(cancel).toHaveText("Cancel");
   await expect(
     guard
       .getByRole("button", { name: "Stop and close", exact: true })

@@ -96,11 +96,6 @@ export function shortcutHint(text = ""): HTMLElement {
   key.setAttribute("aria-hidden", "true");
   return key;
 }
-export function keyHintButton(button: HTMLButtonElement, key: string) {
-  button.classList.add("with-key-hint");
-  button.append(shortcutHint(key));
-  return button;
-}
 export function pickerShortcuts(activate: string): HTMLElement {
   const footer = document.createElement("footer");
   footer.className = "picker-footer";

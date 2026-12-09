@@ -1456,7 +1456,7 @@ test("Settings groups readable font choices and adjusts values without losing li
   }
 });
 
-test("Settings-related input dialogs retain native submission and exact cancel focus", async () => {
+test("Settings-related input dialogs retain native submission and exact cancel focus", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
   try {
@@ -1471,22 +1471,22 @@ test("Settings-related input dialogs retain native submission and exact cancel f
       node.setSelectionRange(2, 7),
     );
     await app.command("Chat maximum width");
-    let dialog = app.page.getByRole("dialog", {
+    const dialog = app.page.getByRole("dialog", {
       name: "Chat maximum width",
       exact: true,
     });
-    let value = dialog.getByRole("spinbutton", {
+    const value = dialog.getByRole("spinbutton", {
       name: "Chat maximum width (pixels)",
       exact: true,
     });
-    await expect(
-      dialog
-        .getByRole("button", { name: "Cancel", exact: true })
-        .locator("kbd"),
-    ).toHaveText("Esc");
-    await expect(
-      dialog.getByRole("button", { name: "Save", exact: true }).locator("kbd"),
-    ).toHaveText("Enter");
+    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    await expect(value).toBeFocused();
+    await expect(cancel).toHaveText("Cancel");
+    await expect(save).toHaveText("Save");
+    await app.page.screenshot({
+      path: info.outputPath("plain-text-dialog.png"),
+    });
     await value.fill("1250");
     await value.press("Escape");
     await expect(dialog).toHaveCount(0);
@@ -1498,15 +1498,18 @@ test("Settings-related input dialogs retain native submission and exact cancel f
         node.selectionEnd,
       ]),
     ).toEqual([2, 7]);
+    await app.page.setViewportSize({ width: 440, height: 620 });
     await app.command("Chat maximum width");
-    dialog = app.page.getByRole("dialog", {
-      name: "Chat maximum width",
-      exact: true,
+    await expect(value).toBeFocused();
+    await value.press("Tab");
+    await expect(cancel).toBeFocused();
+    await app.page.screenshot({
+      path: info.outputPath("plain-text-dialog-narrow.png"),
     });
-    value = dialog.getByRole("spinbutton", {
-      name: "Chat maximum width (pixels)",
-      exact: true,
-    });
+    await cancel.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await app.command("Chat maximum width");
     await value.fill("1250");
     await value.press("Enter");
     await expect(dialog).toHaveCount(0);
