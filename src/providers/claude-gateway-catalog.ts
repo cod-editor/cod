@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,7 @@ export const withoutClaudeGatewayDiscovery = (env: NodeJS.ProcessEnv) => ({
 });
 
 export class ClaudeGatewayCatalog {
+  private readonly scopeKey = randomBytes(32);
   private current?: {
     authority: string;
     expiresAt: number;
@@ -28,7 +29,12 @@ export class ClaudeGatewayCatalog {
     this.current = undefined;
   }
 
-  async authority(cwd: string, launch: Launch, env: NodeJS.ProcessEnv) {
+  async authority(
+    cwd: string,
+    launch: Launch,
+    env: NodeJS.ProcessEnv,
+    native = false,
+  ) {
     if (
       launch.args?.length ||
       (env[gatewayDiscovery] !== undefined && env[gatewayDiscovery] !== "1") ||
@@ -55,8 +61,37 @@ export class ClaudeGatewayCatalog {
         user.env[gatewayDiscovery] !== "1"
       )
         return;
+      if (native) {
+        // Only discover the literal route this ordinary native launch already
+        // uses. A profile flag must never move credentials to another origin.
+        if (
+          (user?.env?.[gatewayDiscovery] ?? env[gatewayDiscovery]) !== "1" ||
+          !env.ANTHROPIC_BASE_URL ||
+          !(env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY) ||
+          user?.apiKeyHelper ||
+          [
+            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_CUSTOM_HEADERS",
+          ].some(
+            (key) =>
+              user?.env?.[key] !== undefined && user.env[key] !== env[key],
+          )
+        )
+          return;
+        const url = new URL(env.ANTHROPIC_BASE_URL);
+        if (
+          !["https:", "http:"].includes(url.protocol) ||
+          url.username ||
+          url.password ||
+          url.search ||
+          url.hash
+        )
+          return;
+      }
       const executable = await stat(launch.executable, { bigint: true });
-      return createHash("sha256")
+      return createHmac("sha256", this.scopeKey)
         .update(
           JSON.stringify([
             await realpath(cwd),
@@ -64,6 +99,7 @@ export class ClaudeGatewayCatalog {
             String(executable.ino),
             String(executable.ctimeNs),
             user?.model,
+            native,
             Object.entries(env).sort(([a], [b]) => a.localeCompare(b)),
           ]),
         )
@@ -74,17 +110,20 @@ export class ClaudeGatewayCatalog {
     }
   }
 
+  hasCurrent(authority: string) {
+    return (
+      this.current?.authority === authority &&
+      this.current.expiresAt > Date.now()
+    );
+  }
+
   read(
     authority: string,
     cwd: string,
     executable: string,
     env: NodeJS.ProcessEnv,
   ) {
-    if (
-      this.current?.authority === authority &&
-      this.current.expiresAt > Date.now()
-    )
-      return this.current.models;
+    if (this.current && this.hasCurrent(authority)) return this.current.models;
     this.clear();
     const controller = new AbortController();
     this.current = {
@@ -106,7 +145,7 @@ export class ClaudeGatewayCatalog {
       path.join(os.tmpdir(), "cod-claude-catalog-"),
     );
     const profile = path.join(directory, "profile");
-    const timeout = setTimeout(() => controller.abort(), 4_000);
+    const timeout = setTimeout(() => controller.abort(), 5_500);
     const scoped = {
       ...env,
       HOME: directory,
@@ -116,7 +155,7 @@ export class ClaudeGatewayCatalog {
       XDG_DATA_HOME: path.join(directory, "data"),
       XDG_STATE_HOME: path.join(directory, "state"),
       [gatewayDiscovery]: "1",
-      CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: "1800",
+      CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: "3000",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     };
     const open = async () => {
@@ -158,7 +197,7 @@ export class ClaudeGatewayCatalog {
         );
         const cache = path.join(profile, "cache", "gateway-models.json");
         for (
-          let remaining = 20;
+          let remaining = 37;
           !(await access(cache).then(
             () => true,
             () => false,
@@ -177,7 +216,8 @@ export class ClaudeGatewayCatalog {
         return (await refreshed.query.supportedModels()).filter(
           ({ value, resolvedModel }) =>
             resolvedModel === value &&
-            /^claude-[a-zA-Z0-9._-]{1,120}$/.test(value) &&
+            /(?:claude|anthropic)/i.test(value) &&
+            /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{1,255}$/.test(value) &&
             !known.has(value),
         );
       } finally {

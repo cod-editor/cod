@@ -170,6 +170,8 @@ export interface ProviderOptions {
   /** Explicit host overrides, independent of native defaults. */
   pending?: ProviderOptions["current"];
   warning?: string;
+  /** Opaque ephemeral scope for refreshing a local Claude draft's choices. */
+  claudeCatalogRevision?: string;
   selectionEffect: "next-turn" | "immediate";
 }
 export interface ProviderCapabilities {

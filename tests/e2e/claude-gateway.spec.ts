@@ -20,7 +20,7 @@ const rotatedFinal = "Invented rotated gateway verified.";
 const recovery =
   "Choose an available Claude Code gateway model before sending this draft.";
 
-async function gateway() {
+async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
   const catalogs: string[] = [];
   const turns: Array<{
     account: string;
@@ -47,8 +47,8 @@ async function gateway() {
       return json({ error: { type: "authentication_error" } }, 401);
     if (route === "/gateway/v1/models" && request.method === "GET") {
       catalogs.push(account);
-      await delay(450);
-      const id = account === "A" ? modelA : modelB;
+      await delay(discoveryDelay);
+      const id = account === "A" ? modelA : model;
       return json({
         data: [
           {
@@ -558,7 +558,8 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
 
 test("A native Claude discovery setting refreshes an open composer and sends the exact gateway model", async ({}, info) => {
   const app = new ChatApp();
-  const route = await gateway();
+  const nativeModel = "invented/anthropic.claude-fable-5-2";
+  const route = await gateway({ model: nativeModel, discoveryDelay: 2200 });
   try {
     await app.prepare();
     const profile = path.join(app.temporary, "invented-native-gateway-profile");
@@ -632,7 +633,7 @@ test("A native Claude discovery setting refreshes an open composer and sends the
       menu.getByRole("button", { name: "Fable 5.1", exact: true }),
     ).toBeVisible();
     await expect(
-      menu.getByRole("button", { name: "Fable 5.2", exact: true }),
+      menu.getByRole("button", { name: /^Fable 5\.2(?: \(|$)/ }),
     ).toHaveCount(0);
     expect(route.catalogs).toEqual([]);
     expect(route.turns).toEqual([]);
@@ -640,13 +641,13 @@ test("A native Claude discovery setting refreshes an open composer and sends the
     await discovery("1");
     await model.press("Enter");
     await expect(
-      menu.getByRole("button", { name: "Fable 5.2", exact: true }),
+      menu.getByRole("button", { name: /^Fable 5\.2(?: \(|$)/ }),
     ).toBeVisible();
     await expect(input).toHaveValue(draft);
     await app.page.screenshot({
       path: info.outputPath("native-gateway-refreshed-picker.png"),
     });
-    await menu.getByRole("button", { name: "Fable 5.2", exact: true }).click();
+    await menu.getByRole("button", { name: /^Fable 5\.2(?: \(|$)/ }).click();
     await expect(model).toHaveText("Fable 5.2");
     await effort.press("Enter");
     await menu.getByRole("button", { name: "High", exact: true }).click();
@@ -666,13 +667,51 @@ test("A native Claude discovery setting refreshes an open composer and sends the
       .toMatchObject({
         account: "B",
         route: "/gateway/v1/messages",
-        model: modelB,
+        model: nativeModel,
         effort: "high",
       });
     await expect(app.page.getByText(final, { exact: true })).toHaveCount(1);
     expect(route.turns.filter(({ input }) => input === "draft")).toHaveLength(
       1,
     );
+    const state = () => app.cli<AppState>("state");
+    await expect
+      .poll(async () => (await state()).conversations[0]?.status)
+      .toBe("ready");
+    const settled = (await state()).conversations[0];
+    const before = route.turns.length;
+    await app.stop();
+    await app.start();
+    await app.cli("conversation", "show", "--id", settled.id);
+    const options = await app.cli<ProviderOptions>(
+      "conversation",
+      "options",
+      "--id",
+      settled.id,
+    );
+    expect(options.current).toMatchObject({
+      model: nativeModel,
+      reasoning: "high",
+    });
+    expect(route.turns).toHaveLength(before);
+    const reopened = app.page.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    await reopened.fill(resumedDraft);
+    await reopened.press(`${modifier}+Enter`);
+    await expect
+      .poll(() => route.turns.find(({ input }) => input === "resumed"))
+      .toMatchObject({
+        account: "B",
+        route: "/gateway/v1/messages",
+        model: nativeModel,
+        effort: "high",
+      });
+    await expect(app.page.getByText(resumedFinal, { exact: true })).toHaveCount(
+      1,
+    );
+    expect((await app.inspect(settled.id)).nativeId).toBe(settled.nativeId);
   } finally {
     try {
       await app.cleanup();
