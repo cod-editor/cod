@@ -4129,8 +4129,7 @@ test("Routine collaboration stays with Agents while failures remain in inspectio
 
   await shell.send(chat.id, "[collab-details] Coordinate invented work");
   await expect.poll(() => status(chat.id)).toBe("working");
-  const work = () =>
-    pane().getByRole("list", { name: "Current command history" });
+  const work = () => pane().getByRole("list", { name: "Current activity" });
   await expect(activity()).toHaveCount(0);
   const working = pane().getByRole("button", { name: "Working", exact: true });
   await working.click();
@@ -8369,7 +8368,7 @@ test("A recovered detached Codex shows its explicit post time and Working histor
     await activeCommand().focus();
     await activeCommand().press("Enter");
     await expect(
-      work().getByRole("list", { name: "Current command history" }),
+      work().getByRole("list", { name: "Current activity" }),
     ).toContainText(command);
     await shell.page.screenshot({
       path: info.outputPath("detached-chat-current-command-open.png"),
@@ -8408,7 +8407,7 @@ test("A recovered detached Codex shows its explicit post time and Working histor
     });
     await activeCommand().click();
     await expect(
-      work().getByRole("list", { name: "Current command history" }),
+      work().getByRole("list", { name: "Current activity" }),
     ).toHaveText("No commands yet.");
     await shell.page.keyboard.press("Escape");
     await expect(calls()).toHaveCount(0);
@@ -8450,9 +8449,14 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(effort).toBeVisible();
 
   const command = "npm install --prefix invented-directory --ignore-scripts";
+  const steps = [
+    "Check the invented release before installing dependencies.",
+    "Prepare the invented update check after the command starts.",
+  ];
   await shell.configureManagedCodex({
     ...options,
     foregroundCommand: command,
+    workPlan: steps,
     messengerBetweenTools: "Invented status from the agent",
     extraTools: 1,
     toolCommands: ["git clone https://example.invalid/invented"],
@@ -8497,15 +8501,21 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   });
   await calls.focus();
   await calls.press("Enter");
-  const list = row.getByRole("list", { name: "Current command history" });
-  await expect(list).toContainText(command);
-  await expect(list).toContainText(
-    "git clone https://example.invalid/invented",
+  const list = row.getByRole("list", { name: "Current activity" });
+  await expect(list.getByRole("listitem")).toHaveText([
+    steps[0],
+    /npm install --prefix invented-directory --ignore-scripts.*Running/,
+    steps[1],
+    /git clone https:\/\/example\.invalid\/invented.*Completed/,
+  ]);
+  await expect(transcript(chat)).not.toContainText(steps[0]);
+  await expect(list).not.toContainText(
+    /Invented (plan explanation|pending step|stale step|private|status from the agent)|Fixture detail/,
   );
-  await expect(list).not.toContainText("Fixture detail");
   expect(
     Math.abs((await list.boundingBox())!.x - (await calls.boundingBox())!.x),
   ).toBeLessThanOrEqual(1);
+  expect((await list.boundingBox())!.width).toBe(480);
   await list.focus();
   await shell.page.screenshot({
     path: info.outputPath("messenger-work-calls.png"),
@@ -8551,6 +8561,18 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await shell.page.screenshot({
     path: info.outputPath("messenger-work-running-narrow.png"),
   });
+  await shell.page.setViewportSize({ width: 380, height: 800 });
+  await calls.click();
+  await expect(list).toBeVisible();
+  expect((await list.boundingBox())!.width).toBe(
+    (await row.boundingBox())!.width - 16,
+  );
+  await shell.page.screenshot({
+    path: info.outputPath("messenger-working-380.png"),
+  });
+  await calls.press("Escape");
+  await expect(calls).toBeFocused();
+  await shell.page.setViewportSize({ width: 640, height: 800 });
   await stop.focus();
   await stop.press("Enter");
   await ready();
@@ -9578,7 +9600,7 @@ test("Active composer aligns choice labels, glyphs and adjacent controls", async
   expect(spread(measured.centers)).toBeLessThanOrEqual(0.5);
 });
 
-test("Codex late background results preserve the parent reply, composer and native continuation", async () => {
+test("Codex late background results preserve the parent reply, composer and native continuation", async ({}, info) => {
   const modelLabel = "Fixture model with a deliberately long readable name";
   await shell.startManagedCodex({
     backgroundActivity: true,
@@ -9699,6 +9721,10 @@ test("Codex late background results preserve the parent reply, composer and nati
       },
     },
   };
+  const retainedError =
+    "src/invented-release.ts:18:7  Unexpected unused variable `notes`.\n" +
+    "Invented failed shell output that wraps without clipping " +
+    "wrap-this-retained-shell-line-even-when-it-has-no-spaces";
   const commandDone = {
     method: "item/completed",
     params: {
@@ -9707,9 +9733,9 @@ test("Codex late background results preserve the parent reply, composer and nati
       item: {
         type: "commandExecution",
         id: "invented-shell",
-        status: "completed",
-        aggregatedOutput: "Invented checked output",
-        exitCode: 0,
+        status: "failed",
+        aggregatedOutput: retainedError,
+        exitCode: 1,
       },
     },
   };
@@ -9743,9 +9769,56 @@ test("Codex late background results preserve the parent reply, composer and nati
   await expect(shellList.getByRole("listitem").first()).toContainText(
     "echo additional checks",
   );
+  const failedCommand = shellList.getByRole("button", {
+    name: "echo test checks",
+    exact: true,
+  });
+  const failedRow = shellList
+    .getByRole("listitem")
+    .filter({ has: failedCommand });
+  const output = failedRow.locator("pre");
+  await expect(failedRow).toContainText(/Failed · \d+s · Exit 1/);
   await expect(
-    shellList.getByText("Invented checked output", { exact: true }),
-  ).toHaveCount(1);
+    shellList.getByRole("button", {
+      name: "echo additional checks",
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  await expect(output).toBeHidden();
+  expect((await shellList.boundingBox())!.width).toBe(320);
+  await shell.page.screenshot({
+    path: info.outputPath("shells-retained-collapsed.png"),
+  });
+  await tabTo(shell.page, failedCommand);
+  await shell.page.keyboard.press("Space");
+  await expect(failedCommand).toHaveAttribute("aria-expanded", "true");
+  await expect(output).toHaveText(retainedError);
+  await expect(output).toBeVisible();
+  await shell.page.screenshot({
+    path: info.outputPath("shells-retained-output.png"),
+  });
+  await tabTo(shell.page, output);
+  await shell.page.keyboard.press("Escape");
+  await expect(output).toBeHidden();
+  await expect(failedCommand).toBeFocused();
+  await shell.page.keyboard.press("Escape");
+  await expect(shellList).toHaveCount(0);
+  await expect(shells).toBeFocused();
+  await shells.press("Enter");
+  await expect(output).toBeHidden();
+  await failedCommand.click();
+  await expect(output).toBeVisible();
+  await shell.page.setViewportSize({ width: 380, height: 800 });
+  expect((await shellList.boundingBox())!.width).toBe(320);
+  await shell.page.screenshot({
+    path: info.outputPath("shells-retained-output-380.png"),
+  });
+  await failedCommand.click();
+  await expect(output).toBeHidden();
+  await shell.page.screenshot({
+    path: info.outputPath("shells-retained-collapsed-380.png"),
+  });
+  await shell.page.setViewportSize({ width: 1280, height: 800 });
   await shellList.focus();
   await expect(shellList).toBeFocused();
   await backgroundFixture(chat, "second-shell-done", [

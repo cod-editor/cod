@@ -3974,7 +3974,7 @@ test("Claude keeps Bash arguments in Working and the reopened reply history", as
     );
     await expect(calls).toBeVisible();
     await calls.press("Enter");
-    const details = row.getByRole("list", { name: "Current command history" });
+    const details = row.getByRole("list", { name: "Current activity" });
     await expect(details).toContainText(command);
     await app.page.screenshot({
       path: info.outputPath("claude-short-shell-call.png"),

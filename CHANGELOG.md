@@ -10,6 +10,8 @@
 - Escape goes to the running program in Quick Terminal. The Quick Terminal shortcut still hides it. ([#855](https://github.com/cod-editor/cod/issues/855))
 - Claude chats show Working while the main agent handles a finished background agent’s result. ([#858](https://github.com/cod-editor/cod/issues/858))
 
+- Working shows explicit Codex plan steps alongside commands, and Shells lets you expand retained output from the command itself. ([#859](https://github.com/cod-editor/cod/issues/859))
+
 ## 0.1.15
 
 Cod 0.1.15 adds numbered image galleries in chat, improves model and effort selection, and keeps internal agent replies out of the conversation. ([Image galleries](https://github.com/cod-editor/cod/pull/845), [Chat cleanup](https://github.com/cod-editor/cod/pull/842), [Claude model selection](https://github.com/cod-editor/cod/pull/847))

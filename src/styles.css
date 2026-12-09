@@ -2875,6 +2875,40 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   white-space: pre-wrap;
 }
 
+.activity-step {
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.composer-background-list button.shell-command {
+  display: block;
+  max-width: 100%;
+  min-block-size: 0;
+  margin-inline-start: -2px;
+  padding: 0 2px;
+  text-align: start;
+  color: var(--text-primary);
+  font-weight: 700;
+  line-height: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.shell-command[aria-expanded="true"] {
+  background: var(--element-selected);
+}
+
+.composer-background-list .shell-output {
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font-size: inherit;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .chat-work-row {
   position: relative;
   anchor-scope: --chat-work-calls;
@@ -2940,9 +2974,10 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   color: var(--text-muted);
 }
 
-.chat-work-history-trigger + .chat-work-calls {
+.chat-work-history-trigger + .chat-working-list {
   inset-inline-end: auto;
-  width: min(320px, calc(100% - 2 * var(--space-2)));
+  width: min(480px, calc(100% - 2 * var(--space-2)));
+  max-width: none;
 }
 
 .message-role .reply-command-trigger {

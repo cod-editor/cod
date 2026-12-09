@@ -25,7 +25,7 @@ import {
   readCodexDraftConfig,
   readCodexDraftOptions,
 } from "./selection.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import {
@@ -74,6 +74,7 @@ interface ActiveTurn {
   clientUserMessageId?: string;
   identifyInput?: (nativeTurnId: string, nativeItemId: string) => void;
   cancelRequested?: boolean;
+  announcedPlanSteps?: Set<string>;
   buffer: RpcMessage[];
   resolve(value: TurnOutcome): void;
   reject(error: Error): void;
@@ -1319,6 +1320,36 @@ export class NativeAdapter implements ProviderAdapter {
       return;
     }
     if (this.provider === "codex") {
+      if (message.method === "turn/plan/updated" && this.active) {
+        const announced = (this.active.announcedPlanSteps ??= new Set());
+        // The native plan is explicit progress. Free-form explanation and
+        // reasoning items are outside this user-visible projection.
+        if (Array.isArray(p.plan)) {
+          for (const entry of p.plan) {
+            if (announced.size >= 64) break;
+            const { step, status } = object(entry);
+            if (
+              typeof step !== "string" ||
+              (status !== "inProgress" && status !== "completed")
+            )
+              continue;
+            const text = step.trim().slice(0, 512);
+            if (!text || announced.has(text)) continue;
+            announced.add(text);
+            this.emit({
+              type: "tool",
+              phase: "completed",
+              replay: false,
+              details: {
+                type: "codexPlanStep",
+                id: `codex-plan:${this.active.id}:${createHash("sha256").update(text).digest("hex")}`,
+                text,
+              },
+            });
+          }
+        }
+        return;
+      }
       if (message.method === "rawResponseItem/completed") {
         const item = object(p.item);
         // Retained agent mail is a separate native item, not user-role text.

@@ -48,6 +48,7 @@ import {
   toolCaption,
   compactToolCaption,
   currentWorkCalls,
+  currentWorkHistory,
   toolFailed,
   toolRequestsAnswer,
   turnCommandHistory,
@@ -1945,7 +1946,12 @@ export function createConversationViews({
 
   type ActivityKind = BackgroundActivity["kind"] | "calls" | "reply";
   let expandedActivity:
-    | { conversationId: string; kind: ActivityKind; replyId?: string }
+    | {
+        conversationId: string;
+        kind: ActivityKind;
+        replyId?: string;
+        openShellOutputs?: Set<string>;
+      }
     | undefined;
   const activityEvents = new AbortController();
   dismissOnOutsideClick(
@@ -2096,7 +2102,12 @@ export function createConversationViews({
         : undefined;
     const chooseActivity = (kind?: ActivityKind, replyId?: string) => {
       expandedActivity = kind
-        ? { conversationId: conversation.id, kind, replyId }
+        ? {
+            conversationId: conversation.id,
+            kind,
+            replyId,
+            openShellOutputs: kind === "command" ? new Set() : undefined,
+          }
         : undefined;
       invalidate();
     };
@@ -3079,6 +3090,7 @@ export function createConversationViews({
         ? undefined
         : activityKind,
       chooseActivity,
+      selection?.openShellOutputs,
     );
     if (responding) {
       const stop = iconButton("stop", "Stop", () => {
@@ -3130,7 +3142,12 @@ export function createConversationViews({
             },
             conversation.provider === "kimi"
               ? undefined
-              : (commandHistory.get(workTurn?.id ?? "") ?? []),
+              : activityKind === "calls"
+                ? currentWorkHistory(
+                    conversation,
+                    commandHistory.get(workTurn?.id ?? "") ?? [],
+                  )
+                : [],
           ),
         );
       if (activity) workRow.append(activity);

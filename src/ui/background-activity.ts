@@ -66,6 +66,7 @@ export function backgroundActivity(
   activities: BackgroundActivity[] | undefined,
   expanded: BackgroundActivity["kind"] | undefined,
   choose: (kind: BackgroundActivity["kind"] | undefined) => void,
+  openShellOutputs?: Set<string>,
 ): HTMLElement | undefined {
   if (!activities?.length) return;
   const host = document.createElement("span");
@@ -100,6 +101,7 @@ export function backgroundActivity(
         `Background ${label.toLowerCase()}`,
         items,
         running,
+        kind === "command" ? openShellOutputs : undefined,
       );
       list.dataset.activityKind = kind;
       host.append(list);
@@ -109,6 +111,14 @@ export function backgroundActivity(
 }
 
 export function dismissBackgroundActivity(target: Element): boolean {
+  const command = target
+    .closest("li")
+    ?.querySelector<HTMLButtonElement>('.shell-command[aria-expanded="true"]');
+  if (command) {
+    command.click();
+    command.focus({ preventScroll: true });
+    return true;
+  }
   const trigger = target
     .closest(".chat-body")
     ?.querySelector<HTMLButtonElement>(
@@ -127,6 +137,7 @@ function backgroundList(
   label: string,
   activities: BackgroundActivity[],
   running: BackgroundActivity[],
+  openShellOutputs?: Set<string>,
 ): HTMLUListElement {
   const list = activityList(id, label);
   const ordered = [
@@ -146,7 +157,37 @@ function backgroundList(
     ]
       .filter(Boolean)
       .join(" · ");
-    const row = activityRow(item.id, item.label, parts, item.result);
+    const row = activityRow(
+      item.id,
+      item.label,
+      parts,
+      openShellOutputs ? undefined : item.result,
+    );
+    if (openShellOutputs && item.result) {
+      const command = uiButton(item.label, "quiet");
+      command.classList.add("embedded", "compact-text", "shell-command");
+      command.dataset.focusKey = `shell-command:${item.id}`;
+      const output = document.createElement("pre");
+      output.className = "shell-output";
+      output.id = `${id}-output-${list.childElementCount}`;
+      output.dataset.focusKey = `shell-output:${item.id}`;
+      output.tabIndex = 0;
+      output.setAttribute("aria-label", `Retained output for ${item.label}`);
+      output.textContent = item.result;
+      output.hidden = !openShellOutputs.has(item.id);
+      command.setAttribute("aria-controls", output.id);
+      command.setAttribute("aria-expanded", String(!output.hidden));
+      command.onclick = (event) => {
+        const trigger = event.currentTarget as HTMLButtonElement;
+        const retained = trigger.parentElement!.querySelector("pre")!;
+        retained.hidden = !retained.hidden;
+        trigger.setAttribute("aria-expanded", String(!retained.hidden));
+        if (retained.hidden) openShellOutputs.delete(item.id);
+        else openShellOutputs.add(item.id);
+      };
+      row.firstElementChild!.replaceWith(command);
+      row.append(output);
+    }
     if (item.state === "running") {
       const elapsed = document.createElement("span");
       elapsed.dataset.backgroundStarted = String(item.startedAt);
