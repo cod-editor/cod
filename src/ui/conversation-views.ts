@@ -51,7 +51,7 @@ import {
   currentWorkHistory,
   toolFailed,
   toolRequestsAnswer,
-  turnCommandHistory,
+  turnWorkHistory,
   turnWorkStatus,
 } from "./turn-activity";
 import {
@@ -2135,7 +2135,7 @@ export function createConversationViews({
       ? conversation.turns?.at(-1)?.id
       : undefined;
     const tools = projectedTools(conversation);
-    const commandHistory = turnCommandHistory(conversation);
+    const historyByTurn = turnWorkHistory(conversation);
     const workTurn = conversation.turns?.at(-1);
     const selection =
       expandedActivity?.conversationId === conversation.id
@@ -2161,7 +2161,9 @@ export function createConversationViews({
         turnId &&
         role === "assistant" &&
         !interactive &&
-        (phase == null || phase === "final")
+        (conversation.provider === "claude" ||
+          phase == null ||
+          phase === "final")
       )
         lastNativeReply.set(turnId, id);
     }
@@ -2288,12 +2290,13 @@ export function createConversationViews({
       const role = document.createElement("div");
       role.className = "message-role";
       const author = providerLabel(conversation.provider);
-      const commands =
+      const settledTurnId =
         turnId &&
         (!responding || turnId !== activeTurnId || workTurn?.finishedAt)
-          ? commandHistory.get(turnId)
+          ? turnId
           : undefined;
-      if (!commands?.length) {
+      const history = historyByTurn.get(settledTurnId ?? "") ?? [];
+      if (!history.length) {
         if (time) {
           role.append(author);
           if (!time.hidden) role.append(" ");
@@ -2320,7 +2323,7 @@ export function createConversationViews({
       }
       role.append(trigger);
       if (expanded) {
-        const list = commandHistoryList(id, `Commands for ${label}`, commands);
+        const list = commandHistoryList(id, `Commands for ${label}`, history);
         list.classList.add("reply-command-list");
         role.append(list);
       }
@@ -3186,7 +3189,7 @@ export function createConversationViews({
               : activityKind === "calls"
                 ? currentWorkHistory(
                     conversation,
-                    commandHistory.get(workTurn?.id ?? "") ?? [],
+                    historyByTurn.get(workTurn?.id ?? "") ?? [],
                   )
                 : [],
           ),

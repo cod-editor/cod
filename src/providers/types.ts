@@ -86,6 +86,7 @@ export type ProviderEvent = {
   | {
       type: "message-meta";
       itemId: string;
+      inputId?: string;
       phase?: "commentary" | "partial" | "final";
       delivery?: "async";
       interactive?: boolean;

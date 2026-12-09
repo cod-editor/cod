@@ -3863,11 +3863,14 @@ test("Local macOS Claude Bash uses login PATH across desktop restart", async () 
   }
 });
 
-test("Claude keeps Bash arguments in Working and the reopened reply history", async ({}, info) => {
+test("Claude keeps confirmed public steps and Bash arguments in Working and the reopened reply history", async ({}, info) => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
   const app = new WorkspaceApp();
   const prompt = "Inspect the invented shell work row";
+  const progress = imageReply;
   const reply = "The invented shell finished.";
+  const resumePrompt = "Check the same invented session after reopening";
+  const resumeReply = "The invented session continued.";
   const plainPrompt = "Reply without an invented command";
   const plainReply = "This reply did not need a command.";
   const command =
@@ -3878,6 +3881,7 @@ test("Claude keeps Bash arguments in Working and the reopened reply history", as
     undefined,
     {
       trigger: prompt,
+      progress,
       tools: [
         {
           name: "Bash",
@@ -3886,8 +3890,9 @@ test("Claude keeps Bash arguments in Working and the reopened reply history", as
       ],
     },
     new Map([
-      [prompt, { text: reply, final: true }],
-      [plainPrompt, { text: plainReply, final: true }],
+      [prompt, { text: reply, final: true, afterBackgroundTool: true }],
+      [plainPrompt, { text: plainReply, final: true, progress: plainReply }],
+      [resumePrompt, { text: resumeReply, final: true }],
     ]),
   );
   try {
@@ -3975,9 +3980,21 @@ test("Claude keeps Bash arguments in Working and the reopened reply history", as
     await expect(calls).toBeVisible();
     await calls.press("Enter");
     const details = row.getByRole("list", { name: "Current activity" });
-    await expect(details).toContainText(command);
+    await expect(details.getByRole("listitem")).toHaveCount(2);
+    await expect(details.getByRole("listitem").nth(0)).toHaveText(progress);
+    await expect(details.getByRole("listitem").nth(1)).toContainText(command);
+    await expect(
+      app.page
+        .locator(".transcript .chat-message.assistant > .message-text")
+        .filter({ hasText: progress }),
+    ).toHaveCount(0);
     await app.page.screenshot({
       path: info.outputPath("claude-short-shell-call.png"),
+    });
+    await app.page.setViewportSize({ width: 640, height: 800 });
+    await expect(details.getByRole("listitem").first()).toHaveText(progress);
+    await app.page.screenshot({
+      path: info.outputPath("claude-short-shell-call-narrow.png"),
     });
     await writeFile(path.join(app.folders[0], "invented-finish"), "");
     await expect.poll(async () => (await chat())?.status).toBe("ready");
@@ -3989,6 +4006,21 @@ test("Claude keeps Bash arguments in Working and the reopened reply history", as
         .filter({ hasText: reply })
         .getByRole("button", { name: /Claude Code · .* command history/ });
     await expect(replyHistory()).toBeVisible();
+    const rawRows = () =>
+      transcript()
+        .locator(".chat-message.assistant > .message-text")
+        .filter({ hasText: progress });
+    await expect(rawRows()).toHaveCount(0);
+    const turnId = (await chat())?.turns?.at(-1)?.id;
+    expect(turnId).toBeTruthy();
+    const steps = async () =>
+      (await chat())?.messages.filter(
+        ({ text, turnId: owner }) => text === progress && owner === turnId,
+      );
+    await expect
+      .poll(async () => (await steps())?.map(({ phase }) => phase))
+      .toEqual(["commentary", undefined]);
+    const originalMessages = (await steps())?.map(({ id }) => id);
     await input.fill(plainPrompt);
     await input.press("Enter");
     await expect.poll(async () => (await chat())?.status).toBe("ready");
@@ -3996,10 +4028,16 @@ test("Claude keeps Bash arguments in Working and the reopened reply history", as
       transcript()
         .locator(".chat-message.assistant")
         .filter({ hasText: plainReply });
+    await expect(plain()).toHaveCount(1);
     await expect(plain()).toBeVisible();
     await expect(
       plain().getByRole("button", { name: /command history/ }),
     ).toHaveCount(0);
+    expect(
+      (await chat())?.messages
+        .filter(({ text }) => text === plainReply)
+        .map(({ phase }) => phase),
+    ).toEqual([undefined]);
     await expect(
       transcript().locator(".tool-activity, .turn-activity"),
     ).toHaveCount(0);
@@ -4023,7 +4061,16 @@ test("Claude keeps Bash arguments in Working and the reopened reply history", as
     const history = transcript().getByRole("list", {
       name: /^Commands for Claude Code/,
     });
-    await expect(history).toContainText(command);
+    await expect(history.getByRole("listitem")).toHaveCount(2);
+    await expect(history.getByRole("listitem").first()).toHaveText(progress);
+    await expect(history.getByRole("listitem").last()).toContainText(command);
+    await expect
+      .poll(async () => (await steps())?.map(({ id }) => id))
+      .toEqual(originalMessages);
+    await expect
+      .poll(async () => (await steps())?.map(({ phase }) => phase))
+      .toEqual(["commentary", undefined]);
+    await expect(rawRows()).toHaveCount(0);
     await expect(history).toContainText("Completed");
     await expect(
       transcript().locator(".tool-activity, .turn-activity"),
@@ -4034,6 +4081,27 @@ test("Claude keeps Bash arguments in Working and the reopened reply history", as
     await history.focus();
     await app.page.keyboard.press("Escape");
     await expect(replyHistory()).toBeFocused();
+    const reopenedInput = app.page.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    const requestsBefore = model.turns.length;
+    await reopenedInput.fill(resumePrompt);
+    await reopenedInput.press("Enter");
+    await expect(
+      transcript().getByText(resumeReply, { exact: true }),
+    ).toBeVisible();
+    await expect.poll(async () => (await chat())?.status).toBe("ready");
+    expect((await chat())?.id).toBe(saved!.id);
+    expect((await chat())?.nativeId).toBe(saved!.nativeId);
+    expect(
+      model.turns
+        .slice(requestsBefore)
+        .filter(({ text }) => text === resumePrompt),
+    ).toHaveLength(1);
+    await expect
+      .poll(async () => (await steps())?.map(({ phase }) => phase))
+      .toEqual(["commentary", undefined]);
   } finally {
     try {
       await app.cleanup();

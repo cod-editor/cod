@@ -4638,10 +4638,27 @@ export class ConversationApplicationService {
         }
         break;
       case "message-meta": {
-        const messageId = `codex/live/${conversation.nativeId}/${event.itemId}`;
+        const messageId = `${conversation.provider}/live/${conversation.nativeId}/${event.itemId}`;
         let message = conversation.messages.find(
           (message) => message.id === messageId,
         );
+        if (conversation.provider === "claude") {
+          const turnId = this.currentTurn(conversation);
+          const inputId = `claude/live/${conversation.nativeId}/${event.inputId}`;
+          const input = conversation.messages.some(
+            ({ role, id, turnId: owner, post }) =>
+              role === "user" && owner === turnId && id === inputId && !!post,
+          );
+          if (
+            !event.inputId ||
+            event.nativeId !== conversation.nativeId ||
+            !input ||
+            !turnId ||
+            message?.turnId !== turnId ||
+            !message.text.trim()
+          )
+            return;
+        }
         if (!message) {
           message = {
             id: messageId,
