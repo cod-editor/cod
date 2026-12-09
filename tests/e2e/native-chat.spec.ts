@@ -9308,9 +9308,10 @@ test("Codex draft choices open when native config keys arrive in a different ord
     { workspace, paneId },
   );
   expect(rejected).toBe(true);
-  expect(
-    (await shell.workspace(workspace)).chatDrafts?.[paneId]?.initialSelection,
-  ).toBeUndefined();
+  const saved = (await shell.cli<AppState>("state")).workspaces.find(
+    ({ id }) => id === workspace,
+  );
+  expect(saved?.chatDrafts?.[paneId]?.initialSelection).toBeUndefined();
   await expect(model).toHaveText("Fixture model");
   await model.press("Enter");
   const menu = shell.page.getByRole("dialog", { name: "Actions", exact: true });
