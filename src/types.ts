@@ -441,6 +441,7 @@ export interface AppState {
   localDraftOptionsSeed?: {
     workspaceId: string;
     paneId: string;
+    provider: "codex" | "claude";
     authorityId: string;
     options: import("./providers/types").ProviderOptions;
   };

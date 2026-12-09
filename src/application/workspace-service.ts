@@ -69,6 +69,7 @@ export class WorkspaceApplicationService {
       | "reserve"
       | "release"
       | "prepareDefaultCodexDraft"
+      | "prepareEquivalentClaudeDraft"
     >,
     private readonly browserHost: BrowserHost | undefined,
     private readonly terminals: Pick<
@@ -1161,10 +1162,15 @@ export class WorkspaceApplicationService {
             const selection = object(request.initialSelection);
             for (const [key, value] of Object.entries(selection))
               if (
-                !["model", "reasoning"].includes(key) ||
-                typeof value !== "string" ||
-                !value.trim() ||
-                value.length > 512
+                !(
+                  key === "claudeGateway" &&
+                  provider === "claude" &&
+                  value === true
+                ) &&
+                (!["model", "reasoning"].includes(key) ||
+                  typeof value !== "string" ||
+                  !value.trim() ||
+                  value.length > 512)
               )
                 throw new Error("Invalid initial model selection");
             if (request.cwd !== undefined && typeof request.cwd !== "string")
@@ -1182,6 +1188,11 @@ export class WorkspaceApplicationService {
                 : {}),
               ...(typeof request.cwd === "string" ? { cwd: request.cwd } : {}),
             };
+            if (trustedUi && provider === "claude")
+              await this.conversations.prepareEquivalentClaudeDraft(
+                workspace,
+                id,
+              );
             return { workspaceId: workspace.id, paneId: id };
           }
           const launcher =

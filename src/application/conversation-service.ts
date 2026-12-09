@@ -26,10 +26,16 @@ import {
 } from "../providers/codex-draft-authority";
 import { StaleCodexMessengerStopError } from "../providers/codex-messenger-readiness";
 import {
+  claudeDraftAuthorityChanged,
   codexDraftAuthorityChanged,
+  gatewayChoiceChanged,
   ProviderOptionError,
 } from "../providers/option-error";
 import { ClaudeAdapter } from "../providers/claude-adapter";
+import {
+  ClaudeGatewayCatalog,
+  withoutClaudeGatewayDiscovery,
+} from "../providers/claude-gateway-catalog";
 import {
   verifyLinkedCodexRollout,
   type LinkedCodexRollout,
@@ -97,6 +103,7 @@ import {
   readClaudeSession,
 } from "../providers/claude-native";
 import type {
+  AppState,
   ConversationMessage,
   ConversationState,
   QueuedMessage,
@@ -539,6 +546,19 @@ export class ConversationApplicationService {
     seed?: ProviderOptions;
     refresh?: Promise<ProviderOptions>;
   };
+  private readonly claudeGateways = new ClaudeGatewayCatalog();
+  private recentClaudeDraft?: {
+    authority: string;
+    expiresAt: number;
+    options: ProviderOptions;
+  };
+  private warmClaudeDraft?: {
+    workspaceId: string;
+    paneId: string;
+    authorityId: string;
+    authority: string;
+    seed?: ProviderOptions;
+  };
   private readonly claudeRevisions = new WeakMap<ProviderAdapter, number>();
   private readonly messenger: MessengerBroker;
   private readonly detachedMediaImports = new Map<
@@ -581,10 +601,11 @@ export class ConversationApplicationService {
     if (!controller && conversation.initialSelection)
       return { ...conversation.initialSelection };
     if (!controller && conversation.claudeSelection?.model) {
-      const { model, reasoning } = conversation.claudeSelection;
+      const { model, reasoning, claudeGateway } = conversation.claudeSelection;
       return {
         model,
         ...(reasoning && reasoning !== "default" && { reasoning }),
+        ...(claudeGateway && { claudeGateway }),
       };
     }
     if (!controller)
@@ -986,7 +1007,14 @@ export class ConversationApplicationService {
     };
   }
 
+  clearClaudeGatewayCatalog() {
+    this.claudeGateways.clear();
+    this.recentClaudeDraft = undefined;
+    this.warmClaudeDraft = undefined;
+  }
+
   async shutdown(leaveRunning = false): Promise<void> {
+    this.clearClaudeGatewayCatalog();
     await Promise.allSettled(
       [...this.controllers].flatMap(([id, adapter]) =>
         adapter.provider === "claude" && this.messenger.hasWaiting(id)
@@ -1067,7 +1095,26 @@ export class ConversationApplicationService {
     );
   }
 
-  visibleDraftSeed(workspaceId: string, paneId: string) {
+  visibleDraftSeed(
+    workspaceId: string,
+    paneId: string,
+  ): AppState["localDraftOptionsSeed"] {
+    const claude = this.warmClaudeDraft;
+    if (
+      claude?.workspaceId === workspaceId &&
+      claude.paneId === paneId &&
+      claude.seed
+    ) {
+      const options = claude.seed;
+      claude.seed = undefined;
+      return {
+        workspaceId,
+        paneId,
+        provider: "claude",
+        authorityId: claude.authorityId,
+        options,
+      };
+    }
     const warm = this.warmCodexDraft;
     if (
       warm?.workspaceId !== workspaceId ||
@@ -1077,7 +1124,62 @@ export class ConversationApplicationService {
       return;
     const options = warm.seed;
     warm.seed = undefined;
-    return { workspaceId, paneId, authorityId: warm.authorityId, options };
+    return {
+      workspaceId,
+      paneId,
+      provider: "codex",
+      authorityId: warm.authorityId,
+      options,
+    };
+  }
+
+  async prepareEquivalentClaudeDraft(
+    workspace: WorkspaceState,
+    paneId: string,
+  ) {
+    const known = this.recentClaudeDraft;
+    const selection = workspace.chatDrafts?.[paneId]?.initialSelection;
+    const saved = known?.options.pending;
+    if (
+      !known ||
+      known.expiresAt <= Date.now() ||
+      !selection?.claudeGateway ||
+      !saved?.claudeGateway ||
+      selection.model !== saved.model ||
+      selection.reasoning !== saved.reasoning
+    )
+      return;
+    const revision = this.claudeApi?.revision;
+    const deadline = AbortSignal.timeout(150);
+    const prepare = async () => {
+      const cwd = this.draftCwd(workspace, paneId);
+      const launch = await resolveProviderExecutable("claude");
+      const scope = await this.claudeGatewayScope(cwd, {
+        ...launch,
+        env: { ...launch.env },
+      });
+      if (
+        deadline.aborted ||
+        this.store.closing ||
+        this.claudeApi?.revision !== revision ||
+        this.recentClaudeDraft !== known ||
+        scope?.authority !== known.authority
+      )
+        return;
+      this.warmClaudeDraft = {
+        workspaceId: workspace.id,
+        paneId,
+        authorityId: randomUUID(),
+        authority: known.authority,
+        seed: known.options,
+      };
+    };
+    await Promise.race([
+      prepare().catch(() => undefined),
+      new Promise<void>((done) =>
+        deadline.addEventListener("abort", () => done(), { once: true }),
+      ),
+    ]);
   }
 
   async prepareDefaultCodexDraft(workspace: WorkspaceState, paneId: string) {
@@ -1170,6 +1272,17 @@ export class ConversationApplicationService {
     ]);
   }
 
+  private async claudeGatewayScope(
+    cwd: string,
+    launch: Awaited<ReturnType<typeof resolveProviderExecutable>>,
+  ) {
+    if (this.runtime !== "desktop" || !this.claudeApi) return;
+    const env = await this.claudeApi.savedEnvironment(launch.env);
+    if (!env) return;
+    const authority = await this.claudeGateways.authority(cwd, launch, env);
+    if (authority) return { authority, env };
+  }
+
   private async draftOptions(request: OperationRequest, selecting: boolean) {
     const workspaceId = requiredString(request, "workspace");
     const paneId = requiredString(request, "paneId");
@@ -1223,7 +1336,9 @@ export class ConversationApplicationService {
         original.cwd !== current.cwd ||
         claudeRevision !== claudeApi?.revision ||
         selection.model !== current.draft?.initialSelection?.model ||
-        selection.reasoning !== current.draft?.initialSelection?.reasoning
+        selection.reasoning !== current.draft?.initialSelection?.reasoning ||
+        selection.claudeGateway !==
+          current.draft?.initialSelection?.claudeGateway
       )
         throw new Error("This draft setup changed. Open model choices again.");
       return current;
@@ -1239,11 +1354,31 @@ export class ConversationApplicationService {
       warm?.workspaceId === workspaceId && warm.paneId === paneId
         ? warm
         : undefined;
+    const claudeWarm = this.warmClaudeDraft;
+    const expectedClaude =
+      original.provider === "claude" &&
+      request.expectedDraftAuthority !== undefined
+        ? claudeWarm
+        : undefined;
+    if (
+      original.provider === "claude" &&
+      request.expectedDraftAuthority !== undefined &&
+      (expectedClaude?.authorityId !== request.expectedDraftAuthority ||
+        expectedClaude?.workspaceId !== workspaceId ||
+        expectedClaude?.paneId !== paneId)
+    )
+      throw new ProviderOptionError("not-ready", claudeDraftAuthorityChanged);
     const expected =
-      change && request.expectedDraftAuthority !== undefined
+      original.provider === "codex" &&
+      change &&
+      request.expectedDraftAuthority !== undefined
         ? paneAuthority
         : undefined;
-    if (change && request.expectedDraftAuthority !== undefined) {
+    if (
+      original.provider === "codex" &&
+      change &&
+      request.expectedDraftAuthority !== undefined
+    ) {
       if (
         !expected ||
         expected.authorityId !== request.expectedDraftAuthority ||
@@ -1261,13 +1396,66 @@ export class ConversationApplicationService {
       return options;
     }
     const resolved = await resolveProviderExecutable(original.provider);
+    // The SDK annotates process.env on import and query. Compare one launch
+    // environment while independently re-reading the current saved route.
+    if (original.provider === "claude") resolved.env = { ...resolved.env };
+    let gatewayScope:
+      | ReturnType<ConversationApplicationService["claudeGatewayScope"]>
+      | undefined;
+    if (expectedClaude) {
+      gatewayScope = this.claudeGatewayScope(original.cwd, resolved);
+      if ((await gatewayScope)?.authority !== expectedClaude.authority)
+        throw new ProviderOptionError("not-ready", claudeDraftAuthorityChanged);
+      latest();
+    }
     const adapter = createProviderAdapter(original.provider, {
       cwd: original.cwd,
       ...resolved,
       ...(claudeApi && {
         claudeEnvironment: () => claudeApi.environment(resolved.env),
+        claudeGatewayCatalog: async () => {
+          gatewayScope ??= this.claudeGatewayScope(original.cwd, resolved);
+          const scope = await gatewayScope;
+          if (!scope) return;
+          latest();
+          return {
+            baselineEnv: withoutClaudeGatewayDiscovery(scope.env),
+            models: this.claudeGateways.read(
+              scope.authority,
+              original.cwd,
+              resolved.executable,
+              scope.env,
+            ),
+          };
+        },
       }),
     });
+    const verifyGatewayScope = async (options: ProviderOptions) => {
+      const checked = await gatewayScope;
+      if (
+        checked &&
+        (await this.claudeGatewayScope(original.cwd, resolved))?.authority !==
+          checked.authority
+      )
+        throw new ProviderOptionError(
+          "not-ready",
+          expectedClaude ? claudeDraftAuthorityChanged : gatewayChoiceChanged,
+        );
+      if (
+        checked &&
+        options.pending?.claudeGateway &&
+        !options.warning &&
+        options.models.length < 128 &&
+        options.reasoning.length < 128
+      ) {
+        latest();
+        this.recentClaudeDraft = {
+          authority: checked.authority,
+          expiresAt: Date.now() + 30_000,
+          options,
+        };
+      }
+    };
     this.replays.add(adapter);
     try {
       let options: ProviderOptions;
@@ -1323,10 +1511,12 @@ export class ConversationApplicationService {
         await adapter.dispose();
       }
       if (!change) {
+        await verifyGatewayScope(options);
         latest();
         return options;
       }
       return await this.store.change(async () => {
+        await verifyGatewayScope(options);
         if (expected && adapter instanceof NativeAdapter)
           await assertCodexDraftAuthority(
             original.cwd,
@@ -1671,6 +1861,7 @@ export class ConversationApplicationService {
     allowClaudeBypass = false,
   ): Promise<ProviderAdapter> {
     const resolved = await resolveProviderExecutable(conversation.provider);
+    if (conversation.provider === "claude") resolved.env = { ...resolved.env };
     if (this.store.closing) throw new Error("Cod is shutting down");
     if (!onEvent) {
       if (conversation.detachedOwner)
@@ -1702,8 +1893,7 @@ export class ConversationApplicationService {
         return adapter;
       }
     }
-    const env: NodeJS.ProcessEnv = {
-      ...resolved.env,
+    const codEnvironment = {
       COD_CONVERSATION_ID: conversation.id,
       COD_WORKSPACE_ID: conversation.workspaceId,
       COD_SOCKET_PATH: defaultSocketPath(),
@@ -1711,6 +1901,7 @@ export class ConversationApplicationService {
       COD_CLI_PATH: path.join(__dirname, "cli.cjs"),
       COD_NODE_PATH: process.execPath,
     };
+    const env: NodeJS.ProcessEnv = { ...resolved.env, ...codEnvironment };
     let adapter: ProviderAdapter;
     const provider = conversation.provider;
     const directClaudeMessenger =
@@ -1799,6 +1990,43 @@ export class ConversationApplicationService {
       ...(conversation.provider === "claude" && {
         claudeBypassAllowed: allowClaudeBypass,
         claudeSelection: conversation.claudeSelection,
+        claudeGatewayChoice: async () => {
+          const { model, reasoning } = conversation.claudeSelection ?? {};
+          const scope =
+            model &&
+            (await this.claudeGatewayScope(conversation.cwd, resolved));
+          if (!model || !scope)
+            throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
+          const models = await this.claudeGateways.read(
+            scope.authority,
+            conversation.cwd,
+            resolved.executable,
+            scope.env,
+          );
+          const selected = models.find(({ value }) => value === model);
+          const effort = selected?.supportedEffortLevels?.find(
+            (level) => level === reasoning,
+          );
+          if (!selected || (reasoning && reasoning !== "default" && !effort))
+            throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
+          const verify = async () => {
+            if (
+              (await this.claudeGatewayScope(conversation.cwd, resolved))
+                ?.authority !== scope.authority
+            )
+              throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
+          };
+          await verify();
+          return {
+            env: withoutClaudeGatewayDiscovery({
+              ...scope.env,
+              ...codEnvironment,
+            }),
+            model: selected,
+            effort,
+            verify,
+          };
+        },
       }),
       onEvent:
         onEvent ??
@@ -2759,6 +2987,8 @@ export class ConversationApplicationService {
         trustedUi && !fromQueue && !questionId,
       );
       adapter = await this.ensureMessengerReady(conversation, adapter);
+      if (adapter instanceof ClaudeAdapter)
+        await adapter.prepareGatewayFirstTurn();
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
       const assertAnswerThread = () => {

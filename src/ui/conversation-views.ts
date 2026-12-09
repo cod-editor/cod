@@ -1,4 +1,8 @@
-import { codexDraftAuthorityChanged } from "../providers/option-error";
+import {
+  claudeDraftAuthorityChanged,
+  codexDraftAuthorityChanged,
+  gatewayChoiceChanged,
+} from "../providers/option-error";
 import {
   questionAnswers,
   questionHistory,
@@ -433,22 +437,21 @@ export function createConversationViews({
     const loaded = { location: state.location, selection, options };
     state.loaded = loaded;
     state.failedProbe = undefined;
-    state.error = undefined;
+    state.error = options.warning;
     const choices = cachedDraftOptions.get(paneId) ?? new Map();
     choices.set(expectedProvider, loaded);
     cachedDraftOptions.set(paneId, choices);
   }
   const isDraftAuthorityChange = (cause: unknown) =>
     cause instanceof Error &&
-    cause.message.endsWith(codexDraftAuthorityChanged);
+    (cause.message.endsWith(codexDraftAuthorityChanged) ||
+      cause.message.endsWith(claudeDraftAuthorityChanged));
   function draftChoiceFailure(
     state: DraftModelState,
     selection: string,
     cause: unknown,
   ) {
-    const authorityChanged =
-      state.target.expectedProvider === "codex" &&
-      isDraftAuthorityChange(cause);
+    const authorityChanged = isDraftAuthorityChange(cause);
     const preview = state.loaded?.preview;
     if (authorityChanged && preview) {
       preview.invalidated = true;
@@ -458,7 +461,9 @@ export function createConversationViews({
     if (state.loaded?.selection === selection && !authorityChanged) return;
     state.failedProbe = selection;
     state.error = authorityChanged
-      ? codexDraftAuthorityChanged
+      ? state.target.expectedProvider === "claude"
+        ? claudeDraftAuthorityChanged
+        : codexDraftAuthorityChanged
       : `Could not load ${providerLabel(state.target.expectedProvider)} choices. Reopen the menu to retry.`;
   }
   function draftProviderSelection(
@@ -470,7 +475,11 @@ export function createConversationViews({
       : draft?.inactiveSelections?.[provider];
   }
   const draftSelectionKey = (selection?: ProviderOptions["current"]) =>
-    JSON.stringify([selection?.model, selection?.reasoning]);
+    JSON.stringify([
+      selection?.model,
+      selection?.reasoning,
+      selection?.claudeGateway,
+    ]);
   function readDraftOptions(state: DraftModelState) {
     const target = state.target;
     state.read ??= Promise.resolve()
@@ -481,9 +490,20 @@ export function createConversationViews({
           pendingStarts.has(target.paneId)
         )
           throw new Error("This draft setup changed");
-        return invoke<ProviderOptions>("conversation.draft-options", target, {
-          reportError: false,
-        });
+        const preview =
+          target.expectedProvider === "claude"
+            ? state.loaded?.preview
+            : undefined;
+        return invoke<ProviderOptions>(
+          "conversation.draft-options",
+          {
+            ...target,
+            ...(preview && { expectedDraftAuthority: preview.authorityId }),
+          },
+          {
+            reportError: false,
+          },
+        );
       })
       .finally(() => {
         state.read = undefined;
@@ -516,15 +536,17 @@ export function createConversationViews({
     const selection = draftSelectionKey(saved);
     let current = draftModels.get(pane.id);
     if (current?.location !== location) {
+      current?.loaded?.preview?.closeMenu?.();
       const loaded = cachedDraftOptions.get(pane.id)?.get(provider);
       const candidate = app.localDraftOptionsSeed;
       const seed =
-        !saved?.model &&
-        !saved?.reasoning &&
         !owner &&
-        provider === "codex" &&
+        candidate?.provider === provider &&
         candidate?.workspaceId === workspace.id &&
-        candidate.paneId === pane.id
+        candidate.paneId === pane.id &&
+        (provider === "codex"
+          ? !saved?.model && !saved?.reasoning
+          : selection === draftSelectionKey(candidate.options.pending))
           ? candidate
           : undefined;
       current = {
@@ -913,9 +935,12 @@ export function createConversationViews({
         attachmentDrafts.delete(pane.id);
         skillDrafts.delete(pane.id);
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
         sendErrors.set(
           pane.id,
-          `Could not start ${providerLabel(draftProviders.get(pane.id) ?? "codex")}: ${error instanceof Error ? error.message : String(error)}`,
+          message.endsWith(gatewayChoiceChanged)
+            ? gatewayChoiceChanged
+            : `Could not start ${providerLabel(draftProviders.get(pane.id) ?? "codex")}: ${message}`,
         );
       } finally {
         pendingStarts.delete(pane.id);
@@ -1181,6 +1206,10 @@ export function createConversationViews({
     import("../providers/types").ProviderOptions
   >();
   const optionsLoading = new Set<string>();
+  const boundGatewayOptions = new Map<
+    string,
+    { revision: number | undefined; closeMenu?: () => void }
+  >();
   const pendingOptions = new Map<string, string>();
   function imageStrip(
     images: ChatImage[],
@@ -1342,6 +1371,27 @@ export function createConversationViews({
     const host = document.createElement("span");
     host.className = "model-choices";
     host.dataset.conversationId = conversation.id;
+    const state = getState();
+    const localGateway =
+      conversation.provider === "claude" &&
+      conversation.claudeSelection?.claudeGateway &&
+      !state.remoteWorkspace?.ids.includes(conversation.workspaceId);
+    let gateway = boundGatewayOptions.get(conversation.id);
+    if (
+      localGateway &&
+      (!gateway ||
+        (conversation.status === "ready" &&
+          gateway.revision !== state.localClaudeOptionsRevision))
+    ) {
+      gateway?.closeMenu?.();
+      providerOptions.delete(conversation.id);
+      gateway = { revision: state.localClaudeOptionsRevision };
+      boundGatewayOptions.set(conversation.id, gateway);
+    }
+    const currentGateway = gateway;
+    const optionsAreCurrent = () =>
+      !currentGateway ||
+      boundGatewayOptions.get(conversation.id) === currentGateway;
     const options = providerOptions.get(conversation.id);
     if (
       !options &&
@@ -1356,11 +1406,12 @@ export function createConversationViews({
         { reportError: false },
       )
         .then((result) => {
+          if (!optionsAreCurrent()) return;
           providerOptions.set(conversation.id, result);
           for (const current of panes.querySelectorAll<HTMLElement>(
             `.model-choices[data-conversation-id="${conversation.id}"]`,
           )) {
-            if (result.warning)
+            if (result.warning && result.warning !== gatewayChoiceChanged)
               showActionError(
                 new Error(result.warning),
                 current.closest(".composer") ?? current,
@@ -1374,9 +1425,13 @@ export function createConversationViews({
               ),
             );
           }
+          if (result.warning === gatewayChoiceChanged) invalidate();
         })
         .catch(() => undefined)
-        .finally(() => optionsLoading.delete(conversation.id));
+        .finally(() => {
+          optionsLoading.delete(conversation.id);
+          if (!optionsAreCurrent()) invalidate();
+        });
     }
     if (options)
       for (const [option, choices] of [
@@ -1434,15 +1489,17 @@ export function createConversationViews({
             latest.pending?.[option] ?? latest.current[option];
           const currentChoices =
             option === "model" ? latest.models : latest.reasoning;
-          menu(
+          const needsGatewayChoice = latest.warning === gatewayChoiceChanged;
+          const close = menu(
             button,
             currentChoices.map((choice) => ({
               label: choice.menuLabel ?? choiceLabel(choice),
-              selected: choice.value === currentValue,
+              selected: !needsGatewayChoice && choice.value === currentValue,
               run: () => {
                 button.focus({ preventScroll: true });
                 if (
-                  choice.value === currentValue ||
+                  !optionsAreCurrent() ||
+                  (!needsGatewayChoice && choice.value === currentValue) ||
                   pendingOptions.has(optionKey)
                 )
                   return;
@@ -1454,9 +1511,19 @@ export function createConversationViews({
                   { id: conversation.id, option, value: choice.value },
                   { reportError: false },
                 )
-                  .then((result) =>
-                    providerOptions.set(conversation.id, result),
-                  )
+                  .then((result) => {
+                    if (!optionsAreCurrent()) return;
+                    providerOptions.set(conversation.id, result);
+                    if (
+                      !result.warning &&
+                      (needsGatewayChoice ||
+                        sendErrors.get(conversation.id) ===
+                          gatewayChoiceChanged)
+                    ) {
+                      sendErrors.delete(conversation.id);
+                      invalidate();
+                    }
+                  })
                   .catch((error) =>
                     showActionError(error, button.closest(".composer") ?? host),
                   )
@@ -1477,6 +1544,7 @@ export function createConversationViews({
               },
             })),
           );
+          if (currentGateway) currentGateway.closeMenu = close;
         };
         host.append(button);
       }
@@ -2519,6 +2587,9 @@ export function createConversationViews({
     currentStatus.setAttribute("aria-label", "Conversation status");
     currentStatus.textContent =
       sendErrors.get(conversation.id) ??
+      (providerOptions.get(conversation.id)?.warning === gatewayChoiceChanged
+        ? gatewayChoiceChanged
+        : undefined) ??
       (remote && remoteHost
         ? hostProviderProblem(remoteHost, conversation.provider)
         : undefined) ??
@@ -3338,7 +3409,10 @@ export function createConversationViews({
       const message = error instanceof Error ? error.message : String(error);
       if (remote && !message.includes(unconfirmedRemoteSend))
         rememberRemoteSend(id, null);
-      sendErrors.set(id, message);
+      sendErrors.set(
+        id,
+        message.endsWith(gatewayChoiceChanged) ? gatewayChoiceChanged : message,
+      );
       invalidate();
       return;
     } finally {

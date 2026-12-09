@@ -1,0 +1,191 @@
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { resolveProviderExecutable } from "../provider-executables";
+import { openClaudeSession } from "./claude-native";
+import { claudeProjectTrusted } from "./claude-project-trust";
+
+type Launch = Awaited<ReturnType<typeof resolveProviderExecutable>>;
+const gatewayDiscovery = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY";
+export const withoutClaudeGatewayDiscovery = (env: NodeJS.ProcessEnv) => ({
+  ...env,
+  [gatewayDiscovery]: "0",
+});
+
+export class ClaudeGatewayCatalog {
+  private current?: {
+    authority: string;
+    expiresAt: number;
+    controller: AbortController;
+    models: Promise<ModelInfo[]>;
+  };
+
+  clear() {
+    this.current?.controller.abort();
+    this.current = undefined;
+  }
+
+  async authority(cwd: string, launch: Launch, env: NodeJS.ProcessEnv) {
+    if (
+      launch.args?.length ||
+      (env[gatewayDiscovery] !== undefined && env[gatewayDiscovery] !== "1") ||
+      (await claudeProjectTrusted(cwd, env))
+    )
+      return;
+    try {
+      const { resolveSettings } =
+        await import("@anthropic-ai/claude-agent-sdk");
+      const { sources } = await resolveSettings({
+        cwd,
+        settingSources: ["user"],
+      });
+      if (
+        sources.some(
+          ({ source, settings }) =>
+            source === "managed" && Object.keys(settings).length,
+        )
+      )
+        return;
+      const user = sources.find(({ source }) => source === "user")?.settings;
+      if (
+        user?.env?.[gatewayDiscovery] !== undefined &&
+        user.env[gatewayDiscovery] !== "1"
+      )
+        return;
+      const executable = await stat(launch.executable, { bigint: true });
+      return createHash("sha256")
+        .update(
+          JSON.stringify([
+            await realpath(cwd),
+            launch.executable,
+            String(executable.ino),
+            String(executable.ctimeNs),
+            user?.model,
+            Object.entries(env).sort(([a], [b]) => a.localeCompare(b)),
+          ]),
+        )
+        .digest("hex");
+    } catch {
+      // A native settings source that cannot be checked does not qualify.
+      return;
+    }
+  }
+
+  read(
+    authority: string,
+    cwd: string,
+    executable: string,
+    env: NodeJS.ProcessEnv,
+  ) {
+    if (
+      this.current?.authority === authority &&
+      this.current.expiresAt > Date.now()
+    )
+      return this.current.models;
+    this.clear();
+    const controller = new AbortController();
+    this.current = {
+      authority,
+      controller,
+      expiresAt: Date.now() + 30_000,
+      models: this.discover(cwd, executable, env, controller).catch(() => []),
+    };
+    return this.current.models;
+  }
+
+  private async discover(
+    cwd: string,
+    executable: string,
+    env: NodeJS.ProcessEnv,
+    controller: AbortController,
+  ) {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), "cod-claude-catalog-"),
+    );
+    const profile = path.join(directory, "profile");
+    const timeout = setTimeout(() => controller.abort(), 4_000);
+    const scoped = {
+      ...env,
+      HOME: directory,
+      CLAUDE_CONFIG_DIR: profile,
+      XDG_CONFIG_HOME: path.join(directory, "config"),
+      XDG_CACHE_HOME: path.join(directory, "cache"),
+      XDG_DATA_HOME: path.join(directory, "data"),
+      XDG_STATE_HOME: path.join(directory, "state"),
+      [gatewayDiscovery]: "1",
+      CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: "1800",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    };
+    const open = async () => {
+      controller.signal.throwIfAborted();
+      let finish!: () => void;
+      const finished = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const session = await openClaudeSession(
+        {
+          cwd,
+          executable,
+          env: scoped,
+          nativeId: randomUUID(),
+          resume: false,
+          persistSession: false,
+          abortController: controller,
+        },
+        (async function* () {
+          await finished;
+        })(),
+      );
+      return {
+        ...session,
+        close: async () => {
+          finish();
+          await session.dispose();
+        },
+      };
+    };
+    try {
+      await mkdir(profile);
+      const initial = await open();
+      let known: Set<string>;
+      try {
+        await initial.ready;
+        known = new Set(
+          (await initial.query.supportedModels()).map(({ value }) => value),
+        );
+        const cache = path.join(profile, "cache", "gateway-models.json");
+        for (
+          let remaining = 20;
+          !(await access(cache).then(
+            () => true,
+            () => false,
+          ));
+          remaining--
+        ) {
+          if (!remaining) return [];
+          await wait(90, undefined, { signal: controller.signal });
+        }
+      } finally {
+        await initial.close();
+      }
+      const refreshed = await open();
+      try {
+        await refreshed.ready;
+        return (await refreshed.query.supportedModels()).filter(
+          ({ value, resolvedModel }) =>
+            resolvedModel === value &&
+            /^claude-[a-zA-Z0-9._-]{1,120}$/.test(value) &&
+            !known.has(value),
+        );
+      } finally {
+        await refreshed.close();
+      }
+    } finally {
+      clearTimeout(timeout);
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+}
