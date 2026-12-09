@@ -1,6 +1,7 @@
 import {
   openWorkspaceState,
   readWorkspaceState,
+  writeWorkspaceState,
 } from "../support/workspace-state";
 import { writeWorkspaceHostInstallerShims } from "../support/workspace-host-installer";
 import {
@@ -1421,6 +1422,152 @@ test("A browser in a connected Linux workspace passes focus to a new chat after 
     if (host.exitCode === null) host.kill("SIGTERM");
     await exited;
     await linux.cleanup();
+  }
+});
+
+test("An unavailable saved Linux chat opens a focused contextual draft on its paired host", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  const desktop = new ChatApp();
+  const linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  linux.socket = path.join(linux.data, "cod.sock");
+  linux.environment.COD_SOCKET_PATH = linux.socket;
+  await mkdir(linux.data, { mode: 0o700 });
+  await prepareHostedCodex(linux, { options: true });
+  const workspace = randomUUID(),
+    group = randomUUID(),
+    pane = randomUUID();
+  const source: ConversationState = {
+    id: randomUUID(),
+    paneId: pane,
+    workspaceId: workspace,
+    nativeId: "invented-saved-codex-thread",
+    provider: "codex",
+    cwd: linux.folders[1],
+    status: "failed",
+    messages: [],
+    tools: [],
+    pendingPermissions: [],
+  };
+  writeWorkspaceState(linux.data, {
+    activeWorkspaceId: workspace,
+    workspaces: [
+      {
+        id: workspace,
+        name: "Invented contextual workspace",
+        folders: linux.folders,
+        panes: [{ id: pane, kind: "conversation", conversationId: source.id }],
+        activePaneId: pane,
+        groups: [{ id: group, paneIds: [pane], activePaneId: pane }],
+        groupLayout: { type: "leaf", paneId: group },
+        activeGroupId: group,
+      },
+    ],
+    conversations: [source],
+    terminals: [],
+    browsers: [],
+    drafts: {},
+  });
+  const key = path.join(desktop.temporary, "invented-contextual-key");
+  execFileSync("/usr/bin/ssh-keygen", [
+    "-q",
+    "-N",
+    "",
+    "-t",
+    "ed25519",
+    "-f",
+    key,
+  ]);
+  await writeFile(
+    path.join(linux.data, "desktop-signers"),
+    'cod-desktop namespaces="cod-review" ' +
+      (await readFile(key + ".pub", "utf8")),
+    { mode: 0o600 },
+  );
+  const host = spawn(
+    process.execPath,
+    ["dist/workspace-host.cjs", linux.data],
+    {
+      env: linux.environment,
+      stdio: "ignore",
+    },
+  );
+  const exited = once(host, "exit");
+  try {
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+    await installHostedCodex(linux);
+    await desktop.start();
+    await installWorkspaceRelay(desktop);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect
+      .poll(
+        async () =>
+          (
+            (await desktop.page.evaluate(() =>
+              window.cod.invoke({ op: "state" }),
+            )) as AppState
+          ).remoteWorkspace?.reviewAccess,
+      )
+      .toBe(true);
+    await expect(desktop.pane(pane)).toBeVisible();
+    const tabs = desktop.page.locator(`[data-group-id="${group}"] .tabs`);
+    const bounds = (await tabs.boundingBox())!;
+    await tabs.dblclick({
+      position: { x: bounds.width - 3, y: bounds.height / 2 },
+    });
+    const hostState = async () =>
+      (await linux.cli<AppState>("state")).workspaces.find(
+        ({ id }) => id === workspace,
+      )!;
+    await expect
+      .poll(async () => (await hostState()).activePaneId)
+      .not.toBe(pane);
+    const child = (await hostState()).activePaneId;
+    const composer = desktop
+      .pane(child)
+      .getByRole("textbox", { name: "Message", exact: true });
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("");
+    const draft = { text: "", provider: "codex", cwd: source.cwd };
+    expect((await hostState()).chatDrafts?.[child]).toEqual(draft);
+    const fromCli = await desktop.cli<{ paneId: string }>(
+      "pane",
+      "new",
+      "--workspace",
+      workspace,
+      "--same-as",
+      pane,
+    );
+    const actual = await hostState();
+    expect(actual.groups.find(({ id }) => id === group)?.paneIds).toEqual([
+      pane,
+      child,
+      fromCli.paneId,
+    ]);
+    expect(actual.chatDrafts?.[fromCli.paneId]).toEqual(draft);
+    await expect(composer).toBeFocused();
+    expect(
+      (await linux.cli<AppState>("state")).conversations.map(
+        ({ nativeId }) => nativeId,
+      ),
+    ).toEqual([source.nativeId]);
+    expect(
+      (await linux.records()).filter(({ message }) =>
+        ["thread/start", "thread/resume", "turn/start"].includes(
+          message?.method ?? "",
+        ),
+      ),
+    ).toHaveLength(0);
+    expect(await desktop.prompts()).toHaveLength(0);
+    await desktop.page.screenshot({
+      path: info.outputPath("paired-contextual-default-draft.png"),
+    });
+  } finally {
+    host.kill("SIGTERM");
+    await exited;
+    await Promise.all([desktop.cleanup(), linux.cleanup()]);
   }
 });
 
@@ -5135,7 +5282,7 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
   }
 });
 
-test("Overview closes and reopens a connected workspace without losing its session", async ({}) => {
+test("Overview closes and reopens a connected workspace without losing its session", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   test.setTimeout(75_000);
   const desktop = new ChatApp();
@@ -5277,9 +5424,12 @@ test("Overview closes and reopens a connected workspace without losing its sessi
       name: "Close workspace",
       exact: true,
     });
-    await expect(
-      closeGuard.getByText(/1 active agent and 1 running terminal/),
-    ).toBeVisible();
+    await expect(closeGuard.locator("p")).toHaveText(
+      "1 active agent will stop. 1 terminal will close.",
+    );
+    await desktop.page.screenshot({
+      path: info.outputPath("close-connected-agent-and-terminal.png"),
+    });
     await closeGuard
       .getByRole("button", { name: "Cancel", exact: true })
       .click();

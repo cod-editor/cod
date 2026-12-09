@@ -1229,7 +1229,72 @@ test("Overview stages browser pixels before native hide, accepts early input and
   await expect(destinationComposer).toHaveValue("Destination stays editable");
 });
 
-test("Overview reconciles review, streaming and removal updates without losing input, selected IDs or closure guards", async () => {
+test("Overview describes a hidden Quick Terminal before closing its workspace", async ({}, info) => {
+  const workspace = await app.create("Invented workspace with a terminal");
+  const quick = app.page.getByRole("dialog", { name: "Quick Terminal" });
+  const state = () => app.cli<AppState>("state");
+  const shellState = async () =>
+    (await state()).quickTerminals?.find(
+      ({ workspaceId }) => workspaceId === workspace,
+    );
+  await app.page
+    .getByRole("button", { name: "Quick Terminal", exact: true })
+    .click();
+  await expect(
+    quick.getByRole("textbox", { name: "Terminal input" }),
+  ).toBeFocused();
+  await expect.poll(async () => (await shellState())?.status).toBe("running");
+  const id = (await shellState())!.id;
+  const processInfo = () =>
+    app.cli<{ pid: number }>("terminal", "inspect", "--id", id);
+  const { pid } = await processInfo();
+  expect(pid).toBeGreaterThan(0);
+  expect(
+    (await state()).terminals.filter(
+      ({ workspaceId }) => workspaceId === workspace,
+    ),
+  ).toEqual([]);
+  await app.page.keyboard.press("Control+Backquote");
+  await expect(quick).toHaveCount(0);
+  await show();
+  const guard = app.page.getByRole("dialog", {
+    name: "Close workspace",
+    exact: true,
+  });
+  await action("workspace", workspace, "Close workspace");
+  await expect(guard.locator("p")).toHaveText("1 terminal will close.");
+  await expect(
+    guard.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeFocused();
+  await expect(
+    guard.getByRole("button", { name: "Stop and close", exact: true }),
+  ).toHaveCount(0);
+  await app.page.screenshot({
+    path: info.outputPath("close-hidden-quick-terminal.png"),
+  });
+  await app.page.keyboard.press("Escape");
+  await expect(search()).toBeFocused();
+  await expect(row("workspace", workspace)).toBeVisible();
+  expect((await processInfo()).pid).toBe(pid);
+  await action("workspace", workspace, "Close workspace");
+  await guard.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(guard).toHaveCount(0);
+  await expect(row("workspace", workspace)).toHaveCount(0);
+  await expect.poll(shellState).toBeUndefined();
+  await expect
+    .poll(() => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+        throw error;
+      }
+    })
+    .toBe(false);
+});
+
+test("Overview reconciles review, streaming and removal updates without losing input, selected IDs or closure guards", async ({}, info) => {
   await app.startManagedCodex();
   const workspace = await app.create("Invented guarded workspace");
   await app.cli(
@@ -1319,6 +1384,7 @@ test("Overview reconciles review, streaming and removal updates without losing i
     exact: true,
   });
   const cancel = guard.getByRole("button", { name: "Cancel", exact: true });
+  await expect(guard.locator("p")).toHaveText("1 active agent will stop.");
   await expect(cancel).toBeFocused();
   await expect(cancel.locator("kbd")).toHaveText("Esc");
   await expect(
@@ -1326,6 +1392,9 @@ test("Overview reconciles review, streaming and removal updates without losing i
       .getByRole("button", { name: "Stop and close", exact: true })
       .locator("kbd"),
   ).toHaveCount(0);
+  await app.page.screenshot({
+    path: info.outputPath("close-active-agent.png"),
+  });
   await cancel.press("Escape");
   await expect(search()).toHaveValue("guarded");
   await expect(search()).toBeFocused();

@@ -5,7 +5,7 @@ import type { resolveProviderExecutable } from "../provider-executables";
 import {
   codexDraftAuthorityChanged,
   ProviderOptionError,
-} from "./option-error";
+} from "./option-error.ts";
 
 type CodexLaunch = Awaited<ReturnType<typeof resolveProviderExecutable>>;
 
@@ -64,7 +64,18 @@ export function codexDraftConfigGeneration(config: Record<string, unknown>) {
     (config.model_provider != null && config.model_provider !== "openai")
   )
     return;
-  return createHash("sha256").update(JSON.stringify(config)).digest("hex");
+  // The app server can emit equal effective config maps in different orders.
+  // Object order has no meaning here. Arrays and all values remain exact.
+  const canonical = JSON.stringify(config, (_key, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, value[key]]),
+        )
+      : value,
+  );
+  return createHash("sha256").update(canonical).digest("hex");
 }
 
 export async function assertCodexDraftAuthority(

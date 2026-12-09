@@ -45,12 +45,21 @@ export function createWorkspaceNavigation(
         })
       ).closed !== false;
     if (!agents.length && !terminals.length) return close();
+    const consequences: string[] = [];
+    if (agents.length)
+      consequences.push(
+        `${agents.length} active agent${agents.length === 1 ? "" : "s"} will stop.`,
+      );
+    if (terminals.length)
+      consequences.push(
+        `${terminals.length} terminal${terminals.length === 1 ? "" : "s"} will close.`,
+      );
     return new Promise((resolve) => {
       let closed = false;
       const confirmation = confirmAction(
         `Close ${workspace.name}?`,
-        `${agents.length} active agent${agents.length === 1 ? "" : "s"} and ${terminals.length} running terminal${terminals.length === 1 ? "" : "s"} will stop.`,
-        "Stop and close",
+        consequences.join(" "),
+        agents.length ? "Stop and close" : "Close",
         async () => {
           closed = await close(true);
         },

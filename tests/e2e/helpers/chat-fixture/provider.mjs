@@ -46,6 +46,7 @@ let history = [];
 let selectedModel = "fixture-model";
 let managedMessengerTrustSnapshot;
 let reviewedHookHash;
+let draftConfigReads = 0;
 const kimiConfigOptions = () => [
   {
     id: "model",
@@ -581,15 +582,16 @@ function receive(message, external = false) {
     const options = configuration();
     const configured =
       !options.draftOptionsCwd || params.cwd === options.draftOptionsCwd;
+    const config = {
+      model: options.configuredDraftModel,
+      model_reasoning_effort: options.configuredDraftReasoning,
+      ...(options.draftFileAuth && { cli_auth_credentials_store: "file" }),
+    };
     reply(message, {
       config: configured
-        ? {
-            model: options.configuredDraftModel,
-            model_reasoning_effort: options.configuredDraftReasoning,
-            ...(options.draftFileAuth && {
-              cli_auth_credentials_store: "file",
-            }),
-          }
+        ? options.draftConfigChangesKeyOrder && ++draftConfigReads % 2 === 0
+          ? Object.fromEntries(Object.entries(config).reverse())
+          : config
         : {},
     });
     return;

@@ -593,14 +593,27 @@ export class ConversationApplicationService {
   ) {
     this.messenger = new MessengerBroker(store, readMessengerWorkspaceImage);
   }
-  selection(
+  contextualSelection(
     id: string,
-  ): import("../providers/types").ProviderOptions["current"] {
+  ): import("../providers/types").ProviderOptions["current"] | undefined {
     const conversation = this.store.conversation(id);
     const controller = this.controllers.get(conversation.id);
-    if (!controller && conversation.initialSelection)
+    if (controller) {
+      try {
+        const selection = controller.getSelection();
+        return selection.model ? selection : undefined;
+      } catch (error) {
+        if (
+          error instanceof ProviderOptionError &&
+          (error.code === "not-ready" || error.code === "busy")
+        )
+          return undefined;
+        throw error;
+      }
+    }
+    if (conversation.initialSelection?.model)
       return { ...conversation.initialSelection };
-    if (!controller && conversation.claudeSelection?.model) {
+    if (conversation.claudeSelection?.model) {
       const { model, reasoning, claudeGateway } = conversation.claudeSelection;
       return {
         model,
@@ -608,16 +621,7 @@ export class ConversationApplicationService {
         ...(claudeGateway && { claudeGateway }),
       };
     }
-    if (!controller)
-      throw new Error(
-        "The source chat model is unavailable. Open the chat or use New chat with provider defaults.",
-      );
-    const selection = controller.getSelection();
-    if (!selection.model)
-      throw new Error(
-        "The source chat model is unavailable. Use New chat with provider defaults.",
-      );
-    return selection;
+    return undefined;
   }
   private beginTurn(
     conversation: ConversationState,
@@ -1232,7 +1236,11 @@ export class ConversationApplicationService {
               ConversationApplicationService.codexDraftPreviewBudgetMs,
             ),
           );
-        const authority = discovery.then(verify, verify);
+        const authority = discovery.then(verify, verify).catch((cause) => {
+          if (this.recentCodexDraft === known)
+            this.recentCodexDraft = undefined;
+          throw cause;
+        });
         const refresh = authority
           .then(() => discovery)
           .then((options) => {
@@ -1391,7 +1399,15 @@ export class ConversationApplicationService {
     if (discoverCodexDefaults && paneAuthority?.refresh) {
       const refresh = paneAuthority.refresh;
       paneAuthority.refresh = undefined;
-      const options = await refresh;
+      const options = await refresh.catch((cause) => {
+        if (
+          this.warmCodexDraft === paneAuthority &&
+          cause instanceof ProviderOptionError &&
+          cause.message === codexDraftAuthorityChanged
+        )
+          this.warmCodexDraft = undefined;
+        throw cause;
+      });
       latest();
       return options;
     }
