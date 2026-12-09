@@ -17,6 +17,16 @@ import {
 
 type Launch = Awaited<ReturnType<typeof resolveProviderExecutable>>;
 const gatewayDiscovery = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY";
+const otherNativeProviders = [
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+  "CLAUDE_CODE_USE_MANTLE",
+  "CLAUDE_CODE_USE_GATEWAY",
+  "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+];
 export const withoutClaudeGatewayDiscovery = (env: NodeJS.ProcessEnv) => ({
   ...env,
   [gatewayDiscovery]: "0",
@@ -88,6 +98,15 @@ export class ClaudeGatewayCatalog {
           !env.ANTHROPIC_BASE_URL ||
           !(env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY) ||
           user?.apiKeyHelper ||
+          env.CLAUDE_CODE_OAUTH_TOKEN ||
+          user?.env?.CLAUDE_CODE_OAUTH_TOKEN ||
+          env.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
+          user?.env?.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
+          otherNativeProviders.some((key) =>
+            [env[key], user?.env?.[key]].some(
+              (value) => value && /^(?:1|true|yes|on)$/i.test(value.trim()),
+            ),
+          ) ||
           [
             "ANTHROPIC_BASE_URL",
             "ANTHROPIC_AUTH_TOKEN",

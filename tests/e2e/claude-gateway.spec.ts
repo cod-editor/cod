@@ -565,11 +565,14 @@ test("A native Claude discovery setting refreshes an open composer and sends the
     const profile = path.join(app.temporary, "invented-native-gateway-profile");
     const marker = path.join(app.temporary, "unexpected-native-discovery-hook");
     await mkdir(profile, { mode: 0o700 });
-    const discovery = async (value: string) =>
+    const discovery = async (value: string, extra = {}) =>
       writeFile(
         path.join(profile, "settings.json"),
         JSON.stringify({
-          env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: value },
+          env: {
+            CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: value,
+            ...extra,
+          },
           hooks: {
             SessionStart: [
               {
@@ -628,6 +631,17 @@ test("A native Claude discovery setting refreshes an open composer and sends the
       "Message Claude Code...",
     );
     await input.fill(draft);
+    await model.press("Enter");
+    await expect(
+      menu.getByRole("button", { name: "Fable 5.1", exact: true }),
+    ).toBeVisible();
+    await expect(
+      menu.getByRole("button", { name: /^Fable 5\.2(?: \(|$)/ }),
+    ).toHaveCount(0);
+    expect(route.catalogs).toEqual([]);
+    expect(route.turns).toEqual([]);
+    await app.page.keyboard.press("Escape");
+    await discovery("1", { CLAUDE_CODE_USE_BEDROCK: "1" });
     await model.press("Enter");
     await expect(
       menu.getByRole("button", { name: "Fable 5.1", exact: true }),
