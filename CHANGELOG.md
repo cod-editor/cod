@@ -5,6 +5,7 @@
 - Chat shows sending status beneath messages and question cards without shifting the transcript. ([#849](https://github.com/cod-editor/cod/issues/849))
 - Chat shows a timestamp when the author changes, even when both messages arrive in the same minute. ([#850](https://github.com/cod-editor/cod/issues/850))
 - Choice menus align their labels with regular menu items and mark the selected option on the right. ([#852](https://github.com/cod-editor/cod/issues/852))
+- Escape goes to the running program in Quick Terminal. The Quick Terminal shortcut still hides it. ([#855](https://github.com/cod-editor/cod/issues/855))
 
 ## 0.1.15
 

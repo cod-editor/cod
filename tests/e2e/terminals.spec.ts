@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -768,7 +768,7 @@ test("The terminal interrupt shortcut signals only the focused PTY", async () =>
   ).toBe(copyValue);
   expect((await inspect(quick.id)).status).toBe("running");
   await expect(quickInput).toBeFocused();
-  await quickInput.press("Escape");
+  await shell.page.keyboard.press("Control+Backquote");
   await expect(input(ordinary.paneId)).toBeFocused();
   await input(ordinary.paneId).press(shortcut);
   await expect.poll(() => alive(ordinaryPid)).toBe(false);
@@ -996,7 +996,7 @@ test.describe("macOS login terminals", () => {
         (item) => item.workspaceId === workspace,
       )!;
       expect(await resolveProbe(quick.id)).toContain(probe);
-      await quickInput.press("Escape");
+      await shell.page.keyboard.press("Control+Backquote");
 
       const pid = (await inspect(terminal.id)).pid;
       await shell.stop();
@@ -1293,7 +1293,7 @@ test("Quick Terminal inherits its focused local cwd, retains its shell across hi
     path: info.outputPath("quick-terminal-titlebar-closed.png"),
   });
 
-  await trigger.click();
+  await toggle();
   await expect(quickInput).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(trigger).toHaveCSS("color", "rgb(97, 175, 239)");
@@ -1312,21 +1312,59 @@ test("Quick Terminal inherits its focused local cwd, retains its shell across hi
     (await shell.cli<AppState>("state")).terminals.map(({ id }) => id),
   ).toEqual(before.terminals.map(({ id }) => id));
   await ready(first.id);
-  await quickInput.pressSequentially(
-    "stty raw -echo; printf 'QUICK_RAW_READY\\n'; od -An -tu1 -N1; stty sane; stty -echo",
+  const rawReader = path.join(shell.temporary, "raw-keys.cjs");
+  await writeFile(
+    rawReader,
+    `const input = [];
+process.stdin.setRawMode(true);
+process.stdin.on("data", (bytes) => {
+  input.push(...bytes);
+  if (!bytes.includes(0x0d)) return;
+  process.stdin.setRawMode(false);
+  process.stdin.pause();
+  console.log("RAW_KEYS:" + Buffer.from(input).toString("hex"));
+});
+console.log("RAW_KEYS_READY");`,
   );
-  await quickInput.press("Enter");
-  await output(first.id, /QUICK_RAW_READY/);
-  await quickInput.press("Escape");
+  async function checkEscape(id: string, keyInput: Locator) {
+    await expect(keyInput).toBeFocused();
+    await write(
+      id,
+      `${JSON.stringify(process.execPath)} ${JSON.stringify(rawReader)}\n`,
+    );
+    await output(id, /RAW_KEYS_READY/);
+    await shell.page.keyboard.press("Escape");
+    await expect(keyInput).toBeFocused();
+    await shell.page.keyboard.press("Enter");
+    const receipt = await output(id, /RAW_KEYS:[0-9a-f]+/);
+    expect(receipt.match(/RAW_KEYS:([0-9a-f]+)/)?.[1]).toBe("1b0d");
+  }
+  await checkEscape(first.id, quickInput);
+  await expect(dialog).toBeVisible();
+  await expect(quickInput).toBeFocused();
+  const hide = dialog.getByRole("button", { name: "Hide Quick Terminal" });
+  await hide.focus();
+  await shell.page.keyboard.press("Escape");
+  await expect(hide).toBeFocused();
+  await expect(dialog).toBeVisible();
+  await toggle();
   await expect(dialog).toHaveCount(0);
+  await expect(input(ordinary.paneId)).toBeFocused();
+  const normalInput = input(ordinary.paneId);
+  await shell.page.keyboard.press(`${modifier}+f`);
+  const find = shell.page.getByRole("search", {
+    name: "Find in current content",
+  });
+  await expect(find.getByRole("textbox")).toBeFocused();
+  await shell.page.keyboard.press("Escape");
+  await expect(find).toHaveCount(0);
+  await checkEscape(ordinary.id, normalInput);
   await expect(input(ordinary.paneId)).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await shell.page.mouse.move(0, 0);
   await expect(trigger).toHaveCSS("color", "rgb(169, 175, 188)");
   await trigger.click();
   await expect(quickInput).toBeFocused();
-  await quickInput.press("Control+[");
-  await output(first.id, /QUICK_RAW_READY[\s\S]*?\s27\r?\n/);
   await expect(dialog).toBeVisible();
   await write(first.id, "sleep .1; printf 'QUICK_HIDDEN_OUTPUT\\n'\n");
   // The native dialog owns backdrop clicks, including the trigger's position.
@@ -1356,6 +1394,9 @@ test("Quick Terminal inherits its focused local cwd, retains its shell across hi
   await expect(
     dialog.getByRole("region", { name: "Terminal output" }),
   ).toContainText("QUICK_HIDDEN_OUTPUT");
+  await expect(
+    dialog.getByRole("region", { name: "Terminal output" }),
+  ).toContainText("RAW_KEYS:1b0d");
   expect((await inspect(first.id)).pid).toBe(firstProcess.pid);
   await shell.page.screenshot({
     path: info.outputPath("quick-terminal-local.png"),
