@@ -608,7 +608,9 @@ export function commitHistory(
         message.images = cached.images;
         message.text = cached.text;
       }
-      message.phase ??= cached.phase;
+      // Claude text can repeat verbatim in a progress block and the final.
+      if (conversation.provider !== "claude" || byItem)
+        message.phase ??= cached.phase;
       message.questions ??= cached.questions;
       message.post ??= cached.post;
       message.nativeMessageId ??= cached.nativeMessageId;

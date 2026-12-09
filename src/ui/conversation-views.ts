@@ -48,10 +48,10 @@ import {
   toolCaption,
   compactToolCaption,
   currentWorkCalls,
-  currentWorkHistory,
   toolFailed,
   toolRequestsAnswer,
   turnCommandHistory,
+  turnWorkHistory,
   turnWorkStatus,
 } from "./turn-activity";
 import {
@@ -2161,7 +2161,9 @@ export function createConversationViews({
         turnId &&
         role === "assistant" &&
         !interactive &&
-        (phase == null || phase === "final")
+        (conversation.provider === "claude" ||
+          phase == null ||
+          phase === "final")
       )
         lastNativeReply.set(turnId, id);
     }
@@ -2288,12 +2290,20 @@ export function createConversationViews({
       const role = document.createElement("div");
       role.className = "message-role";
       const author = providerLabel(conversation.provider);
-      const commands =
+      const settledTurnId =
         turnId &&
         (!responding || turnId !== activeTurnId || workTurn?.finishedAt)
-          ? commandHistory.get(turnId)
+          ? turnId
           : undefined;
-      if (!commands?.length) {
+      const commands = commandHistory.get(settledTurnId ?? "") ?? [];
+      const replyTurn =
+        conversation.provider === "claude" && settledTurnId
+          ? conversation.turns?.find(({ id }) => id === settledTurnId)
+          : undefined;
+      const history = replyTurn
+        ? turnWorkHistory(conversation, commands, replyTurn)
+        : commands;
+      if (!history.length) {
         if (time) {
           role.append(author);
           if (!time.hidden) role.append(" ");
@@ -2320,7 +2330,7 @@ export function createConversationViews({
       }
       role.append(trigger);
       if (expanded) {
-        const list = commandHistoryList(id, `Commands for ${label}`, commands);
+        const list = commandHistoryList(id, `Commands for ${label}`, history);
         list.classList.add("reply-command-list");
         role.append(list);
       }
@@ -3184,7 +3194,7 @@ export function createConversationViews({
             conversation.provider === "kimi"
               ? undefined
               : activityKind === "calls"
-                ? currentWorkHistory(
+                ? turnWorkHistory(
                     conversation,
                     commandHistory.get(workTurn?.id ?? "") ?? [],
                   )

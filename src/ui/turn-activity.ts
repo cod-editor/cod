@@ -270,20 +270,24 @@ export function commandHistoryList(
   return list;
 }
 
-export function currentWorkHistory(
+export function turnWorkHistory(
   conversation: Conversation,
   commands: TurnCommand[],
+  turn = conversation.turns?.at(-1),
 ): TurnWorkEntry[] {
-  const turn = conversation.turns?.at(-1);
   if (
-    conversation.provider !== "codex" ||
+    (conversation.provider !== "codex" && conversation.provider !== "claude") ||
     !turn?.acceptedInputId ||
     turn.agentCallback ||
     !conversation.messages.some(
       ({ id, post, role, turnId }) =>
         role === "user" &&
         turnId === turn.id &&
-        (id === turn.acceptedInputId || post?.id === turn.acceptedInputId),
+        (id === turn.acceptedInputId ||
+          post?.id === turn.acceptedInputId ||
+          (conversation.provider === "claude" &&
+            id ===
+              `claude/live/${conversation.nativeId}/${turn.acceptedInputId}`)),
     )
   )
     return commands;

@@ -22,6 +22,7 @@ type AgentFixture = {
 
 type BackgroundFixture = {
   trigger: string;
+  progress?: string;
   tools: Array<{
     name: "Bash" | "Monitor";
     input: {
@@ -42,7 +43,12 @@ export async function loopbackModel(
   fixtureMessenger?: ReadonlyMap<
     string,
     | string
-    | { text: string; final: true }
+    | {
+        text: string;
+        final: true;
+        progress?: string;
+        afterBackgroundTool?: boolean;
+      }
     | { questions: MessengerQuestionItem[] }
   >,
   responseGate?: {
@@ -182,11 +188,21 @@ export async function loopbackModel(
     if (backgroundTools.length) backgroundOffered = true;
     const messengerPrompt =
       fixtureMessenger &&
-      [...fixtureMessenger.keys()].find(
-        (trigger) => text.includes(trigger) && !offeredTools.has(trigger),
-      );
+      [...fixtureMessenger.entries()].find(([trigger, fixture]) => {
+        if (offeredTools.has(trigger)) return false;
+        if (typeof fixture === "object" && "afterBackgroundTool" in fixture) {
+          return (
+            !backgroundTools.length && JSON.stringify(users).includes(trigger)
+          );
+        }
+        return text.includes(trigger);
+      })?.[0];
     const messengerInput =
       messengerPrompt && fixtureMessenger?.get(messengerPrompt);
+    const messengerProgress =
+      typeof messengerInput === "object" && "progress" in messengerInput
+        ? messengerInput.progress
+        : undefined;
     const messenger = messengerInput && {
       type: "tool_use",
       id: "toolu_" + randomUUID().replaceAll("-", ""),
@@ -200,7 +216,9 @@ export async function loopbackModel(
                 prompt: messengerInput,
               },
             }
-          : messengerInput,
+          : "final" in messengerInput
+            ? { text: messengerInput.text, final: messengerInput.final }
+            : messengerInput,
     };
     if (messengerPrompt) offeredTools.add(messengerPrompt);
     if (fixtureMessenger) messengerAnswers.push(JSON.stringify(body.messages));
@@ -211,8 +229,11 @@ export async function loopbackModel(
       ...(messenger ? [messenger] : []),
     ];
     const stopReason = output.length ? "tool_use" : "end_turn";
+    const progress =
+      messengerProgress ??
+      (backgroundTools.length && fixtureBackground?.progress);
     const contentBlocks = output.length
-      ? output
+      ? [...(progress ? [{ type: "text", text: progress }] : []), ...output]
       : [{ type: "text", text: answer }];
     if (!body.stream)
       return reply({

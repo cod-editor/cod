@@ -4,6 +4,7 @@
 
 - Quick Terminal shows its current shortcut on hover and keyboard focus. Review file arrows describe the file action, and ordinary dialog buttons use plain labels. ([#552](https://github.com/cod-editor/cod/issues/552))
 - Reduce the desktop download and installed size by removing redundant diagram files and source maps. ([#867](https://github.com/cod-editor/cod/issues/867))
+- In Claude chats, Working and completed reply history can show public progress text that Claude sent before running a tool. ([#869](https://github.com/cod-editor/cod/issues/869))
 
 ## 0.1.16
 

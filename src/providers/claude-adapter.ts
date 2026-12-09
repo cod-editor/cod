@@ -254,6 +254,11 @@ export class ClaudeAdapter implements ProviderAdapter {
   >();
   private backgroundResponsePending?: "notification" | "init";
   private streamedItem?: string;
+  private streamedWork?: {
+    itemId: string;
+    inputId: string;
+    stage: "start" | "text" | "tool";
+  };
   private sentText = new Set<string>();
   private model?: string;
   private observedPermissionMode: ClaudePermissionMode = "default";
@@ -573,8 +578,49 @@ export class ClaudeAdapter implements ProviderAdapter {
       return;
     }
     if (event.type === "stream_event" && !event.parent_tool_use_id) {
-      if (event.event.type === "message_start")
+      if (event.event.type === "message_start") {
         this.streamedItem = event.event.message.id;
+        // An input receipt on this response proves that it belongs to the
+        // live submission. Subsequent responses can lack that provenance.
+        this.streamedWork =
+          event.session_id === this.id &&
+          this.active &&
+          !this.active.backgroundResponse &&
+          this.activeInput &&
+          event.user_message_uuid === this.activeInput &&
+          !this.interrupting
+            ? {
+                itemId: this.streamedItem,
+                inputId: this.activeInput,
+                stage: "start",
+              }
+            : undefined;
+      }
+      if (
+        event.session_id === this.id &&
+        (event.event.type === "message_delta" ||
+          event.event.type === "message_stop")
+      ) {
+        const work = this.streamedWork;
+        if (
+          event.event.type === "message_delta" &&
+          event.event.delta.stop_reason === "tool_use" &&
+          work?.stage === "tool" &&
+          !this.interrupting &&
+          this.activeInput === work.inputId
+        )
+          this.emit({
+            type: "message-meta",
+            phase: "commentary",
+            itemId: work.itemId,
+            inputId: work.inputId,
+          });
+        if (
+          event.event.type === "message_stop" ||
+          event.event.delta.stop_reason
+        )
+          this.streamedWork = undefined;
+      }
       if (
         event.event.type === "content_block_delta" &&
         event.event.delta.type === "text_delta"
@@ -602,6 +648,20 @@ export class ClaudeAdapter implements ProviderAdapter {
         if (item.type === "tool_use" && event.session_id === this.id)
           this.rememberBackgroundTool(item.id, item.name);
         if (event.parent_tool_use_id) continue;
+        const work = this.streamedWork;
+        if (event.session_id === this.id && work?.itemId === event.message.id) {
+          if (item.type === "text" && item.text.trim()) {
+            if (work.stage === "tool") this.streamedWork = undefined;
+            else work.stage = "text";
+          } else if (item.type === "tool_use") {
+            if (
+              work.stage === "start" ||
+              item.name === `mcp__${messengerServerName}__${messengerToolName}`
+            )
+              this.streamedWork = undefined;
+            else work.stage = "tool";
+          }
+        }
         if (item.type === "text" && !this.sentText.has(event.message.id))
           this.emit({
             type: "text",
@@ -610,7 +670,7 @@ export class ClaudeAdapter implements ProviderAdapter {
             text: item.text,
             replay: false,
           });
-        else if (item.type === "tool_use")
+        else if (item.type === "tool_use") {
           this.emit({
             type: "tool",
             phase: "started",
@@ -622,6 +682,7 @@ export class ClaudeAdapter implements ProviderAdapter {
               input: item.input,
             },
           });
+        }
       }
       return;
     }
@@ -664,6 +725,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       return;
     this.active = undefined;
     this.activeInput = undefined;
+    this.streamedWork = undefined;
     this.closePermissions("Claude Code turn ended", active);
     const interrupted = this.interrupting;
     this.interrupting = false;
