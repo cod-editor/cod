@@ -1432,6 +1432,8 @@ test("An unavailable saved Linux chat opens a focused contextual draft on its pa
   await Promise.all([desktop.prepare(), linux.prepare()]);
   linux.socket = path.join(linux.data, "cod.sock");
   linux.environment.COD_SOCKET_PATH = linux.socket;
+  await mkdir(linux.data);
+  await prepareHostedCodex(linux, { options: true });
   const workspace = randomUUID(),
     group = randomUUID(),
     pane = randomUUID();
@@ -1495,6 +1497,7 @@ test("An unavailable saved Linux chat opens a focused contextual draft on its pa
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
+    await installHostedCodex(linux);
     await desktop.start();
     await installWorkspaceRelay(desktop);
     await connectWorkspace(desktop, linux.socket, key + ".pub");
