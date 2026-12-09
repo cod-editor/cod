@@ -12,6 +12,7 @@
 - Escape goes to the running program in Quick Terminal. The Quick Terminal shortcut still hides it. ([#855](https://github.com/cod-editor/cod/issues/855))
 - Claude chats show Working while the main agent handles a finished background agent’s result. ([#858](https://github.com/cod-editor/cod/issues/858))
 - Working shows explicit Codex progress and plan steps alongside commands, and Shells lets you expand retained output from the command itself. ([#859](https://github.com/cod-editor/cod/issues/859))
+- Opening a new tab from a chat uses provider defaults when the source chat’s model is unavailable. ([#863](https://github.com/cod-editor/cod/issues/863))
 
 ## 0.1.15
 

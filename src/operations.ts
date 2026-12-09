@@ -467,7 +467,7 @@ export class ApplicationOperations {
         group: group.id,
         provider: conversation?.provider ?? draft?.provider ?? "codex",
         selection: conversation
-          ? this.conversations.selection(conversation.id)
+          ? this.conversations.contextualSelection(conversation.id)
           : draft?.initialSelection,
         cwd: conversation?.cwd ?? draft?.cwd,
       };
