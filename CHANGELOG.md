@@ -1,6 +1,10 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.15
+
+Cod 0.1.15 adds numbered image galleries in chat, improves model and effort selection, and keeps internal agent replies out of the conversation. ([Image galleries](https://github.com/cod-editor/cod/pull/845), [Chat cleanup](https://github.com/cod-editor/cod/pull/842), [Claude model selection](https://github.com/cod-editor/cod/pull/847))
+
+If you use connected Linux workspaces, [update the workspace host](https://github.com/cod-editor/cod/blob/v0.1.15/README.md#linux-workspace-host) and reconnect to get the host-side Codex chat cleanup.
 
 - Local Claude Code chats can show models advertised by a saved API gateway, keep an available selection when reopened, and show confirmed choices immediately in another tab opened with the same settings. ([#834](https://github.com/cod-editor/cod/issues/834))
 - A new local Codex chat can show confirmed model and effort choices immediately when the same workspace configuration and account still apply. ([#834](https://github.com/cod-editor/cod/issues/834))
