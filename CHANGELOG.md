@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- Reduce the desktop download and installed size by removing redundant diagram files and source maps. ([#867](https://github.com/cod-editor/cod/issues/867))
+
 ## 0.1.16
 
 Cod 0.1.16 closes tabs more quickly in workspaces with large chat histories, makes agent activity easier to follow, and refreshes model choices when configuration changes.

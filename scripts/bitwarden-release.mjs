@@ -11,7 +11,11 @@ export const bitwardenRelease = {
   license:
     "https://github.com/bitwarden/clients/blob/browser-v2026.10.2/LICENSE.txt",
 };
-export async function extractBitwarden(archive, destination) {
+export async function extractBitwarden(
+  archive,
+  destination,
+  { sourceMaps = true } = {},
+) {
   const bytes = await readFile(archive);
   if (
     createHash("sha256").update(bytes).digest("hex") !== bitwardenRelease.sha256
@@ -20,9 +24,11 @@ export async function extractBitwarden(archive, destination) {
       "Bitwarden archive does not match the pinned official release",
     );
   await mkdir(destination, { recursive: true });
-  await promisify(execFile)("unzip", ["-q", archive, "-d", destination], {
-    timeout: 60000,
-  });
+  await promisify(execFile)(
+    "unzip",
+    ["-q", archive, "-d", destination, ...(sourceMaps ? [] : ["-x", "*.map"])],
+    { timeout: 60000 },
+  );
   const manifest = JSON.parse(
     await readFile(path.join(destination, "manifest.json"), "utf8"),
   );
