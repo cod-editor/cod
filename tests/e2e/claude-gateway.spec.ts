@@ -555,3 +555,129 @@ test("A saved Claude gateway discovers only current bearer models and sends the 
     }
   }
 });
+
+test("A native Claude discovery setting refreshes an open composer and sends the exact gateway model", async ({}, info) => {
+  const app = new ChatApp();
+  const route = await gateway();
+  try {
+    await app.prepare();
+    const profile = path.join(app.temporary, "invented-native-gateway-profile");
+    const marker = path.join(app.temporary, "unexpected-native-discovery-hook");
+    await mkdir(profile, { mode: 0o700 });
+    const discovery = async (value: string) =>
+      writeFile(
+        path.join(profile, "settings.json"),
+        JSON.stringify({
+          env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: value },
+          hooks: {
+            SessionStart: [
+              {
+                hooks: [
+                  { type: "command", command: `/usr/bin/touch '${marker}'` },
+                ],
+              },
+            ],
+          },
+        }),
+        { mode: 0o600 },
+      );
+    await discovery("0");
+    delete app.environment.COD_CLAUDE_ARGS;
+    delete app.environment.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY;
+    delete app.environment.ANTHROPIC_API_KEY;
+    delete app.environment.CLAUDE_CODE_OAUTH_TOKEN;
+    Object.assign(app.environment, {
+      COD_CLAUDE_EXECUTABLE: path.resolve(
+        "node_modules",
+        "@anthropic-ai",
+        `claude-agent-sdk-${process.platform}-${process.arch}`,
+        "claude",
+      ),
+      CLAUDE_CONFIG_DIR: profile,
+      ANTHROPIC_BASE_URL: route.endpoint,
+      ANTHROPIC_AUTH_TOKEN: "invented-route-b",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    });
+    const cwd = app.folders[0];
+    await app.start();
+    const workspace = await app.create("Invented native gateway workspace");
+    await app.cli("workspace", "add-folder", "--id", workspace, "--path", cwd);
+    await app.command("New chat");
+    const active = await app.workspace(workspace);
+    const pane = app.pane(active.activePaneId);
+    const menu = app.page.getByRole("dialog", { name: "Actions", exact: true });
+    const input = pane.getByRole("textbox", { name: "Message", exact: true });
+    const model = pane.getByRole("button", { name: "Model", exact: true });
+    const effort = pane.getByRole("button", {
+      name: "Reasoning effort",
+      exact: true,
+    });
+    await expect(input).toBeFocused();
+    const provider = pane.getByRole("button", {
+      name: "Provider",
+      exact: true,
+    });
+    await expect(provider).toBeEnabled();
+    await provider.press("Enter");
+    await menu
+      .getByRole("button", { name: "Claude Code", exact: true })
+      .click();
+    await expect(input).toHaveAttribute(
+      "placeholder",
+      "Message Claude Code...",
+    );
+    await input.fill(draft);
+    await model.press("Enter");
+    await expect(
+      menu.getByRole("button", { name: "Fable 5.1", exact: true }),
+    ).toBeVisible();
+    await expect(
+      menu.getByRole("button", { name: "Fable 5.2", exact: true }),
+    ).toHaveCount(0);
+    expect(route.catalogs).toEqual([]);
+    expect(route.turns).toEqual([]);
+    await app.page.keyboard.press("Escape");
+    await discovery("1");
+    await model.press("Enter");
+    await expect(
+      menu.getByRole("button", { name: "Fable 5.2", exact: true }),
+    ).toBeVisible();
+    await expect(input).toHaveValue(draft);
+    await app.page.screenshot({
+      path: info.outputPath("native-gateway-refreshed-picker.png"),
+    });
+    await menu.getByRole("button", { name: "Fable 5.2", exact: true }).click();
+    await expect(model).toHaveText("Fable 5.2");
+    await effort.press("Enter");
+    await menu.getByRole("button", { name: "High", exact: true }).click();
+    expect(route.catalogs.length).toBeGreaterThan(0);
+    expect(route.turns).toEqual([]);
+    expect(
+      await import("node:fs/promises").then((fs) =>
+        fs.access(marker).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    ).toBe(false);
+    await input.press(`${modifier}+Enter`);
+    await expect
+      .poll(() => route.turns.find(({ input }) => input === "draft"))
+      .toMatchObject({
+        account: "B",
+        route: "/gateway/v1/messages",
+        model: modelB,
+        effort: "high",
+      });
+    await expect(app.page.getByText(final, { exact: true })).toHaveCount(1);
+    expect(route.turns.filter(({ input }) => input === "draft")).toHaveLength(
+      1,
+    );
+  } finally {
+    try {
+      await app.cleanup();
+    } finally {
+      await route.close();
+    }
+  }
+});
