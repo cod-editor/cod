@@ -52,6 +52,7 @@ type PermissionCallback = NonNullable<Options["canUseTool"]>;
 type PermissionResult = NonNullable<Awaited<ReturnType<PermissionCallback>>>;
 type ActiveTurn = ReturnType<typeof deferred<TurnOutcome>> & {
   authenticationFailed?: boolean;
+  backgroundResponse?: true;
 };
 
 function modelChoice(models: ModelInfo[], value?: string) {
@@ -251,6 +252,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     string,
     { runId?: string; activity: BackgroundActivity }
   >();
+  private backgroundResponsePending?: "notification" | "init";
   private streamedItem?: string;
   private sentText = new Set<string>();
   private model?: string;
@@ -517,7 +519,35 @@ export class ClaudeAdapter implements ProviderAdapter {
           major > 2 ||
           (major === 2 && (minor > 1 || (minor === 1 && patch >= 332)));
       }
+      // A notification or init alone can precede an empty grouped result.
+      // Only a subsequent parent status or response frame proves live work.
+      if (
+        event.session_id === this.id &&
+        this.backgroundResponsePending &&
+        !this.active &&
+        !this.nextInput
+      )
+        this.backgroundResponsePending = "init";
       return;
+    }
+    if (
+      this.backgroundResponsePending === "init" &&
+      event.session_id === this.id &&
+      !this.active &&
+      !this.nextInput &&
+      ((event.type === "system" && event.subtype === "status") ||
+        (event.type === "stream_event" &&
+          !event.parent_tool_use_id &&
+          event.event.type === "message_start") ||
+        (event.type === "assistant" && !event.parent_tool_use_id))
+    ) {
+      this.backgroundResponsePending = undefined;
+      this.active = { ...deferred<TurnOutcome>(), backgroundResponse: true };
+      void this.active.promise.catch(() => {});
+      this.sentText.clear();
+      this.streamedItem = undefined;
+      this.emit({ type: "turn-started", nativeTurnId: event.uuid });
+      this.emit({ type: "state", state: "working" });
     }
     if (
       event.type === "system" &&
@@ -597,15 +627,20 @@ export class ClaudeAdapter implements ProviderAdapter {
             },
           });
       }
-    if (event.type !== "result" || !this.active) return;
-    // A resumed worker can settle an orphaned task before the next user prompt.
-    if (
+    if (event.type !== "result") return;
+    const backgroundResult =
       event.session_id === this.id &&
       event.origin?.kind === "task-notification" &&
-      !event.user_message_uuid
-    )
-      return;
+      !event.user_message_uuid;
     const active = this.active;
+    if (backgroundResult && !active?.backgroundResponse) {
+      if (event.is_error || event.num_turns !== 0)
+        this.backgroundResponsePending = undefined;
+      else if (this.backgroundResponsePending === "init")
+        this.backgroundResponsePending = "notification";
+      return;
+    }
+    if (!active || (active.backgroundResponse && !backgroundResult)) return;
     this.active = undefined;
     this.activeInput = undefined;
     this.closePermissions("Claude Code turn ended", active);
@@ -749,6 +784,13 @@ export class ClaudeAdapter implements ProviderAdapter {
       state: event.status === "stopped" ? "interrupted" : event.status,
       finishedAt: Date.now(),
     };
+    if (
+      previous.activity.kind === "agent" &&
+      event.status !== "stopped" &&
+      !event.reason &&
+      !this.interrupting
+    )
+      this.backgroundResponsePending = "notification";
     this.emit({ type: "background", activity: previous.activity });
   }
 
