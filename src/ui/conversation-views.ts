@@ -83,6 +83,7 @@ import { confirmAction } from "./dialogs";
 import { claudeModelName } from "../providers/claude-model-label";
 import type {
   AppState,
+  ConversationMessage,
   ConversationState,
   PaneState,
   QueuedMessage,
@@ -2161,14 +2162,19 @@ export function createConversationViews({
       body.append(feedback);
     }
     let previousDay: string | undefined;
-    let previousMinute: number | undefined;
+    let previousClock:
+      { minute: number; author: ConversationMessage["role"] } | undefined;
     const today = new Date();
     const dayFormats = new Map<string, Intl.DateTimeFormat>();
     let clockFormat: Intl.DateTimeFormat | undefined;
-    const messageTime = (postedAt: string | undefined, key: string) => {
+    const messageTime = (
+      postedAt: string | undefined,
+      key: string,
+      author: ConversationMessage["role"],
+    ) => {
       const date = postedAt ? new Date(postedAt) : undefined;
       if (!date || !postedAt || !Number.isFinite(date.getTime())) {
-        previousMinute = undefined;
+        previousClock = undefined;
         return;
       }
       const day = date.toDateString();
@@ -2203,9 +2209,10 @@ export function createConversationViews({
       });
       const time = document.createElement("time");
       time.dateTime = postedAt;
-      time.hidden = minute === previousMinute;
+      time.hidden =
+        previousClock?.minute === minute && previousClock.author === author;
       time.textContent = clockFormat.format(date);
-      previousMinute = minute;
+      previousClock = { minute, author };
       return time;
     };
     const assistantRole = (
@@ -2264,7 +2271,7 @@ export function createConversationViews({
         if (message.turnId) row.dataset.turnId = message.turnId;
         if (question && !message.answer) row.dataset.actionRequired = "true";
         const header = assistantRole(
-          messageTime(message.postedAt, `messenger:${message.id}`),
+          messageTime(message.postedAt, `messenger:${message.id}`, "assistant"),
           message.id,
           message.final && !question ? message.turnId : undefined,
         );
@@ -2343,6 +2350,7 @@ export function createConversationViews({
             ? undefined
             : (post?.postedAt ?? entry.message.postedAt),
           `message:${messageId}`,
+          entry.message.role,
         );
         row.dataset.messageId = messageId;
         if (entry.message.turnId) row.dataset.turnId = entry.message.turnId;
@@ -2736,9 +2744,8 @@ export function createConversationViews({
       }
       for (const message of waiting) {
         const inline = inlineRecovery(message);
-        const target = inline
-          ? (postRows.get(message.id) ?? currentStatus)
-          : queue;
+        const post = inline ? postRows.get(message.id) : undefined;
+        const target = post ?? (inline ? currentStatus : queue);
         const row = document.createElement("div");
         row.className = inline
           ? "queued-message chat-post-recovery"
@@ -2768,8 +2775,13 @@ export function createConversationViews({
               : message.status === "sending"
                 ? "Sending…"
                 : "Waiting to send";
-          row.append(status);
-          target.append(row);
+          if (post) {
+            status.className = "chat-send-status";
+            post.after(status);
+          } else {
+            row.append(status);
+            target.append(row);
+          }
           continue;
         }
         if (message.steering || message.status === "sending") {
@@ -2794,6 +2806,11 @@ export function createConversationViews({
               : claudeQueue
                 ? "Claude Code will read this when its current tools finish or its next response starts"
                 : "Waiting for the current turn to take this follow-up";
+          if (post && !message.steering) {
+            status.className = "chat-send-status";
+            post.after(status);
+            continue;
+          }
           row.append(status);
           if (message.status === "uncertain" && !claudeQueue) {
             const checkDelivery = () =>
