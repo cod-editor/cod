@@ -2736,9 +2736,8 @@ export function createConversationViews({
       }
       for (const message of waiting) {
         const inline = inlineRecovery(message);
-        const target = inline
-          ? (postRows.get(message.id) ?? currentStatus)
-          : queue;
+        const post = inline ? postRows.get(message.id) : undefined;
+        const target = post ?? (inline ? currentStatus : queue);
         const row = document.createElement("div");
         row.className = inline
           ? "queued-message chat-post-recovery"
@@ -2768,8 +2767,13 @@ export function createConversationViews({
               : message.status === "sending"
                 ? "Sending…"
                 : "Waiting to send";
-          row.append(status);
-          target.append(row);
+          if (post) {
+            status.className = "chat-send-status";
+            post.after(status);
+          } else {
+            row.append(status);
+            target.append(row);
+          }
           continue;
         }
         if (message.steering || message.status === "sending") {
@@ -2794,6 +2798,11 @@ export function createConversationViews({
               : claudeQueue
                 ? "Claude Code will read this when its current tools finish or its next response starts"
                 : "Waiting for the current turn to take this follow-up";
+          if (post && !message.steering) {
+            status.className = "chat-send-status";
+            post.after(status);
+            continue;
+          }
           row.append(status);
           if (message.status === "uncertain" && !claudeQueue) {
             const checkDelivery = () =>

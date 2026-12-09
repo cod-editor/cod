@@ -1901,6 +1901,210 @@ for (const route of ["direct", "detached live", "detached ended"] as const) {
   });
 }
 
+async function deliveryGeometry(surface: Locator) {
+  return surface.evaluate((element) => {
+    const rect = (node: Element | null) => {
+      if (!node) return null;
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    const row = element.closest(".chat-message")!;
+    return {
+      surface: rect(element),
+      row: rect(row),
+      previous: rect(row.previousElementSibling),
+      following: rect(row.nextElementSibling),
+    };
+  });
+}
+
+async function expectStatusBelow(surface: Locator, status: Locator) {
+  await expect(status).toBeVisible();
+  const box = (await surface.boundingBox())!;
+  const label = (await status.boundingBox())!;
+  expect(label.y).toBeGreaterThanOrEqual(box.y + box.height);
+  expect(label.y - (box.y + box.height)).toBeLessThan(5);
+}
+
+for (const width of [1280, 760]) {
+  test(`Chat delivery stays beneath an ordinary message at ${width}px`, async ({}, info) => {
+    const outgoing =
+      width === 1280
+        ? "Go ahead."
+        : "This is a longer invented reply for the narrow chat. Keep its original wrapping across the sending receipt. "
+            .repeat(2)
+            .trim();
+    await shell.startManagedCodex({
+      steering: "unsupported",
+      holdChatDelivery: outgoing,
+    });
+    const workspace = await shell.create("Invented delivery layout");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = shell.pane(chat.paneId);
+    await shell.page.setViewportSize({ width, height: 900 });
+    if (width === 760) {
+      await shell.cli("settings", "update", "--values", '{"ui.fontSize":24}');
+      await expect(shell.page.locator("html")).toHaveCSS(
+        "--ui-font-size",
+        "24px",
+      );
+    }
+    await shell.send(chat.id, "Review the invented command [approve]");
+    const approve = pane.getByRole("button", {
+      name: "Allow once",
+      exact: true,
+    });
+    await expect(approve).toBeVisible();
+    const composer = pane.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    await composer.fill(outgoing);
+    await composer.press("Enter");
+    const row = transcript(chat)
+      .locator(".chat-message.user")
+      .filter({ hasText: outgoing });
+    const bubble = row.locator(".chat-user-bubble");
+    const status = row.getByRole("status");
+    await expect(status).toHaveText("Waiting to send");
+    const following = "Keep this next message in place.";
+    await composer.fill(following);
+    await composer.press("Enter");
+    await expect(
+      transcript(chat)
+        .locator(".chat-message.user")
+        .filter({ hasText: following }),
+    ).toBeVisible();
+    const queued = await deliveryGeometry(bubble);
+    expect(queued.following).not.toBeNull();
+    await approve.click();
+    await expect(status).toHaveText("Sending…");
+    await expectStatusBelow(bubble, status);
+    const sending = await deliveryGeometry(bubble);
+    expect(sending.surface).toEqual(queued.surface);
+    expect(sending.row).toEqual(queued.row);
+    expect(sending.following).toEqual(queued.following);
+    await shell.page.screenshot({ path: info.outputPath("post-sending.png") });
+
+    await shell.configureManagedCodex({ steering: "unsupported" });
+    await expect(status).toHaveCount(0);
+    await expect.poll(() => deliveryGeometry(bubble)).toEqual(sending);
+    await expect(composer).toHaveValue("");
+    await expect.poll(() => statusForMessage()).toBe(1);
+    await shell.page.screenshot({
+      path: info.outputPath("post-acknowledged.png"),
+    });
+    async function statusForMessage() {
+      return (await shell.prompts()).filter(({ message }) =>
+        (message?.params?.input as Array<{ text?: string }> | undefined)?.some(
+          ({ text }) => text === outgoing,
+        ),
+      ).length;
+    }
+  });
+}
+
+for (const grouped of [false, true]) {
+  test(`Chat delivery stays beneath ${grouped ? "grouped questions" : "a single question"}`, async ({}, info) => {
+    await shell.startManagedCodex({
+      messengerQuestionGroup,
+      holdChatAnswerReceipt: true,
+    });
+    const workspace = await shell.create("Invented answer layout");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = shell.pane(chat.paneId);
+    await shell.page.setViewportSize({
+      width: grouped ? 1280 : 760,
+      height: 900,
+    });
+    const question = grouped
+      ? "Questions from the agent"
+      : "Which change should we keep?";
+    await shell.send(
+      chat.id,
+      grouped ? "[messenger-group]" : `[messenger-question] ${question}`,
+    );
+    const card = pane.getByRole("form", { name: question });
+    const composer = pane.getByRole("textbox", {
+      name: "Message",
+      exact: true,
+    });
+    await expect(card).toBeVisible();
+    await composer.fill("Preserve the independent draft");
+    if (grouped) {
+      await card.getByRole("radio", { name: "Linux" }).check();
+      await card.getByRole("button", { name: "Next", exact: true }).click();
+      await card.getByRole("checkbox", { name: "Unit tests" }).check();
+      await card.getByRole("button", { name: "Next", exact: true }).click();
+    }
+    await card
+      .getByRole("textbox", { name: "Your answer" })
+      .fill("Keep the invented result.");
+    await shell.app!.evaluate(({ ipcMain }) => {
+      const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      Object.assign(globalThis, { releaseChatAnswer: release });
+      ipcMain.removeHandler("cod:invoke");
+      ipcMain.handle("cod:invoke", async (event, request) => {
+        if (request.op === "conversation.messenger-answer") await gate;
+        return original(event, request);
+      });
+    });
+
+    const editable = await deliveryGeometry(card);
+    const submit = card.getByRole("button", {
+      name: grouped ? "Submit" : "Send answer",
+      exact: true,
+    });
+    const status = card.getByRole("status");
+    const sending = grouped ? "Sending answers…" : "Sending answer…";
+    await submit.press("Enter");
+    await expect(status).toHaveText(sending);
+    await expectStatusBelow(card, status);
+    expect(await deliveryGeometry(card)).toEqual(editable);
+    await expect(submit).toBeDisabled();
+    await shell.page.screenshot({
+      path: info.outputPath("answer-sending.png"),
+    });
+
+    await shell.app!.evaluate(() =>
+      Reflect.get(globalThis, "releaseChatAnswer")(),
+    );
+    const receipt = () =>
+      shell
+        .cli<ConversationState>("conversation", "inspect", "--id", chat.id)
+        .then(
+          ({ messengerMessages }) =>
+            messengerMessages?.find(
+              ({ question, questions }) => question || questions,
+            )?.answer?.delivery,
+        );
+    await expect.poll(receipt).toBe("sending");
+    await expect(card.getByRole("textbox")).toHaveCount(0);
+    await expect(status).toHaveText(sending);
+    await expectStatusBelow(card, status);
+    const persisted = await deliveryGeometry(card);
+    await shell.page.screenshot({
+      path: info.outputPath("answer-awaiting-receipt.png"),
+    });
+
+    await shell.configureManagedCodex({ messengerQuestionGroup });
+    await expect.poll(receipt).toBe("delivered");
+    if (grouped) {
+      await expect(status).toHaveText("Answers submitted");
+      await expect(status).toBeFocused();
+      await expectStatusBelow(card, status);
+    } else await expect(status).toHaveCount(0);
+    expect(await deliveryGeometry(card)).toEqual(persisted);
+    await expect(composer).toHaveValue("Preserve the independent draft");
+    expect(await shell.prompts()).toHaveLength(1);
+    await shell.page.screenshot({
+      path: info.outputPath("answer-acknowledged.png"),
+    });
+  });
+}
+
 test("Messenger stores a native tool question and delivers its answer once across restart", async ({}, info) => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Messenger fixture");

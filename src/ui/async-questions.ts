@@ -68,6 +68,12 @@ function questionStatus(text: string, error = false): HTMLElement {
   return element;
 }
 
+function sendingStatus(text: string): HTMLElement {
+  const status = questionStatus(text);
+  status.classList.add("chat-send-status");
+  return status;
+}
+
 function appendAnswerFields(
   field: HTMLFieldSetElement,
   key: string,
@@ -251,7 +257,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
         };
         field.append(actionRow(retry));
       } else if (delivery === "sending") {
-        status("Sending answer…");
+        form.append(sendingStatus("Sending answer…"));
       } else if (delivery === "uncertain") {
         status("Answer delivery unconfirmed.");
       }
@@ -281,7 +287,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
     field.append(actionRow(send));
     if (state.unavailable) status(state.unavailable);
     else if (draft.error) status(draft.error, true);
-    else if (draft.sending) status("Sending answer…");
+    else if (draft.sending) form.append(sendingStatus("Sending answer…"));
     form.onsubmit = (event) => {
       event.preventDefault();
       const current = event.currentTarget as HTMLFormElement;
@@ -396,6 +402,8 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
                 ? "Answers saved. The original request ended."
                 : "Answers saved. Delivery is pending.",
       );
+      if (receipt.delivery === "sending" || receipt.delivery === "delivered")
+        status.classList.add("chat-send-status");
       status.dataset.questionReceipt = "";
       status.tabIndex = -1;
       form.append(status, summary());
@@ -530,8 +538,9 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
     panel.append(field);
     if (unavailable) panel.append(questionStatus(unavailable));
     else if (draft.error) panel.append(questionStatus(draft.error, true));
-    else if (draft.sending) panel.append(questionStatus("Sending answers…"));
     form.append(tabs, panel);
+    if (!unavailable && !draft.error && draft.sending)
+      form.append(sendingStatus("Sending answers…"));
     form.onsubmit = (event) => {
       event.preventDefault();
       const current = event.currentTarget as HTMLFormElement;

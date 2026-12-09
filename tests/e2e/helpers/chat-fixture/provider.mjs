@@ -1272,6 +1272,23 @@ function receive(message, external = false) {
     later(acknowledge, 20);
     return;
   }
+  if (provider === "codex" && configuration().holdChatDelivery === prompt) {
+    const current = active;
+    const acknowledge = () => {
+      if (active !== current) return;
+      if (configuration().holdChatDelivery === prompt)
+        return later(acknowledge, 20);
+      reply(message, { turn: { id: current.turnId } });
+      notify("turn/started", {
+        threadId: nativeId,
+        turn: { id: current.turnId, status: "inProgress" },
+      });
+      notifyUserItem(current.turn.items[0], current.turnId);
+      complete();
+    };
+    later(acknowledge, 20);
+    return;
+  }
   if (provider === "codex") {
     const dropToolReply =
       toolResult && configuration().probeDropIdleToolResultReply;
@@ -1794,6 +1811,11 @@ function receive(message, external = false) {
     void messengerCall(nativeId, tool.id, tool.arguments)
       .then(
         async (result) => {
+          while (
+            active?.turnId === turnId &&
+            configuration().holdChatAnswerReceipt
+          )
+            await new Promise((resolve) => later(resolve, 20));
           if (active?.turnId !== turnId) return;
           tool.status = "completed";
           tool.result = result;
