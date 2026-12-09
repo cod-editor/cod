@@ -2117,7 +2117,8 @@ function receive(message, external = false) {
     text("FOREIGN_OUTPUT", true);
     if (configuration().narrative)
       text(configuration().narrative, false, "commentary");
-    text(`STREAM ${prompt}\n`, false, "commentary");
+    const workCommentary = configuration().workCommentary;
+    text(workCommentary ?? `STREAM ${prompt}\n`, false, "commentary");
     const workPlan =
       provider === "codex" ? configuration().workPlan : undefined;
     if (workPlan) {
@@ -2217,6 +2218,12 @@ function receive(message, external = false) {
             { step: workPlan[1], status: "inProgress" },
           ],
         });
+      }
+      if (workCommentary) {
+        text("Invented partial response", false, "partial_answer");
+        text("Invented final response", false, "final_answer");
+        text("Invented interactive status", false, "commentary", true);
+        text("Invented hidden child commentary", true, "commentary");
       }
       if (configuration().backgroundMcpResults) {
         const { turn, turnId } = active;

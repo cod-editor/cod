@@ -8453,10 +8453,12 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
     "Check the invented release before installing dependencies.",
     "Prepare the invented update check after the command starts.",
   ];
+  const workCommentary = "I’m checking the invented package before the update.";
   await shell.configureManagedCodex({
     ...options,
     foregroundCommand: command,
     workPlan: steps,
+    workCommentary,
     messengerBetweenTools: "Invented status from the agent",
     extraTools: 1,
     toolCommands: ["git clone https://example.invalid/invented"],
@@ -8471,8 +8473,8 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await expect(stop).toBeVisible();
   await expect
     .poll(async () => text(await shell.inspect(chat.id)))
-    .toContain("STREAM [hold] Prepare the invented release");
-  await expect(transcript(chat)).not.toContainText("STREAM [hold]");
+    .toContain(workCommentary);
+  await expect(transcript(chat)).not.toContainText(workCommentary);
   await expect(transcript(chat).locator(".turn-progress")).toHaveCount(0);
   await expect(transcript(chat)).not.toContainText("Worked for");
   await expect(transcript(chat).locator(".turn-activity")).toHaveCount(0);
@@ -8503,6 +8505,7 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   await calls.press("Enter");
   const list = row.getByRole("list", { name: "Current activity" });
   await expect(list.getByRole("listitem")).toHaveText([
+    workCommentary,
     steps[0],
     /npm install --prefix invented-directory --ignore-scripts.*Running/,
     steps[1],
@@ -8510,7 +8513,7 @@ test("The shared work row keeps counters still when Stop disappears", async ({},
   ]);
   await expect(transcript(chat)).not.toContainText(steps[0]);
   await expect(list).not.toContainText(
-    /Invented (plan explanation|pending step|stale step|private|status from the agent)|Fixture detail/,
+    /Invented (plan explanation|pending step|stale step|private|partial|final|interactive|hidden child|status from the agent)|Fixture detail/,
   );
   expect(
     Math.abs((await list.boundingBox())!.x - (await calls.boundingBox())!.x),
@@ -9773,9 +9776,12 @@ test("Codex late background results preserve the parent reply, composer and nati
     name: "echo test checks",
     exact: true,
   });
-  const failedRow = shellList
-    .getByRole("listitem")
-    .filter({ has: failedCommand });
+  const failedRow = shellList.getByRole("listitem").filter({
+    has: shell.page.getByRole("button", {
+      name: "echo test checks",
+      exact: true,
+    }),
+  });
   const output = failedRow.locator("pre");
   await expect(failedRow).toContainText(/Failed · \d+s · Exit 1/);
   await expect(

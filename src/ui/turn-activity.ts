@@ -275,7 +275,18 @@ export function currentWorkHistory(
   commands: TurnCommand[],
 ): TurnWorkEntry[] {
   const turn = conversation.turns?.at(-1);
-  if (conversation.provider !== "codex" || !turn) return commands;
+  if (
+    conversation.provider !== "codex" ||
+    !turn?.acceptedInputId ||
+    turn.agentCallback ||
+    !conversation.messages.some(
+      ({ id, post, role, turnId }) =>
+        role === "user" &&
+        turnId === turn.id &&
+        (id === turn.acceptedInputId || post?.id === turn.acceptedInputId),
+    )
+  )
+    return commands;
   const entries: TurnWorkEntry[] = [...commands];
   for (const { id, order, turnId, details } of conversation.tools) {
     const info = details as ToolDetails;
@@ -285,6 +296,32 @@ export function currentWorkHistory(
       typeof info.text === "string"
     )
       entries.push({ id, order, step: info.text });
+  }
+  const explicitPosts = new Set(
+    conversation.messengerMessages
+      ?.filter(
+        ({ nativeId, turnId }) =>
+          nativeId === conversation.nativeId && turnId === turn.id,
+      )
+      .map(({ text }) => text.trim()),
+  );
+  for (const message of conversation.messages) {
+    if (
+      message.turnId !== turn.id ||
+      message.role !== "assistant" ||
+      message.phase !== "commentary" ||
+      message.delivery ||
+      message.interactive ||
+      message.questions?.length
+    )
+      continue;
+    const text = message.text.trim();
+    if (text && !explicitPosts.has(text))
+      entries.push({
+        id: message.id,
+        order: message.order,
+        step: text.slice(0, 512),
+      });
   }
   return entries.sort((a, b) => a.order - b.order);
 }

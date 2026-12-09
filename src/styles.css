@@ -2875,9 +2875,14 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   white-space: pre-wrap;
 }
 
-.activity-step {
+.chat-working-list .activity-step {
   color: var(--text-primary);
   white-space: pre-wrap;
+}
+
+:is(.chat-working-list, .composer-background-list[data-activity-kind="command"])
+  strong {
+  color: var(--text-primary);
 }
 
 .composer-background-list button.shell-command {

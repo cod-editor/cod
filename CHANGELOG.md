@@ -9,8 +9,7 @@
 - Choice menus align their labels with regular menu items and mark the selected option on the right. ([#852](https://github.com/cod-editor/cod/issues/852))
 - Escape goes to the running program in Quick Terminal. The Quick Terminal shortcut still hides it. ([#855](https://github.com/cod-editor/cod/issues/855))
 - Claude chats show Working while the main agent handles a finished background agent’s result. ([#858](https://github.com/cod-editor/cod/issues/858))
-
-- Working shows explicit Codex plan steps alongside commands, and Shells lets you expand retained output from the command itself. ([#859](https://github.com/cod-editor/cod/issues/859))
+- Working shows explicit Codex progress and plan steps alongside commands, and Shells lets you expand retained output from the command itself. ([#859](https://github.com/cod-editor/cod/issues/859))
 
 ## 0.1.15
 
