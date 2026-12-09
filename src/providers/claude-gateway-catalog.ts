@@ -1,21 +1,39 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { resolveProviderExecutable } from "../provider-executables";
-import { openClaudeSession } from "./claude-native";
-import { claudeProjectTrusted } from "./claude-project-trust";
+import {
+  claudeGatewaySettingsOverride,
+  openClaudeSession,
+} from "./claude-native";
+import {
+  claudeProjectGatewayOverrides,
+  claudeProjectModelDefaultsOnly,
+  claudeProjectTrusted,
+} from "./claude-project-trust";
 
 type Launch = Awaited<ReturnType<typeof resolveProviderExecutable>>;
 const gatewayDiscovery = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY";
+const otherNativeProviders = [
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+  "CLAUDE_CODE_USE_MANTLE",
+  "CLAUDE_CODE_USE_GATEWAY",
+  "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+];
 export const withoutClaudeGatewayDiscovery = (env: NodeJS.ProcessEnv) => ({
   ...env,
   [gatewayDiscovery]: "0",
 });
 
 export class ClaudeGatewayCatalog {
+  private readonly scopeKey = randomBytes(32);
   private current?: {
     authority: string;
     expiresAt: number;
@@ -28,19 +46,26 @@ export class ClaudeGatewayCatalog {
     this.current = undefined;
   }
 
-  async authority(cwd: string, launch: Launch, env: NodeJS.ProcessEnv) {
+  async authority(
+    cwd: string,
+    launch: Launch,
+    env: NodeJS.ProcessEnv,
+    native = false,
+  ) {
     if (
       launch.args?.length ||
-      (env[gatewayDiscovery] !== undefined && env[gatewayDiscovery] !== "1") ||
-      (await claudeProjectTrusted(cwd, env))
+      (env[gatewayDiscovery] !== undefined && env[gatewayDiscovery] !== "1")
     )
       return;
     try {
+      const trusted = await claudeProjectTrusted(cwd, env);
+      if (trusted && (native || (await claudeProjectGatewayOverrides(cwd))))
+        return;
       const { resolveSettings } =
         await import("@anthropic-ai/claude-agent-sdk");
-      const { sources } = await resolveSettings({
+      const { sources, effective } = await resolveSettings({
         cwd,
-        settingSources: ["user"],
+        settingSources: trusted ? ["user", "project", "local"] : ["user"],
       });
       if (
         sources.some(
@@ -49,14 +74,62 @@ export class ClaudeGatewayCatalog {
         )
       )
         return;
+      if (
+        trusted &&
+        (sources.some(
+          ({ source, settings }) =>
+            (source === "project" || source === "local") &&
+            !claudeProjectModelDefaultsOnly(settings),
+        ) ||
+          claudeGatewaySettingsOverride(effective))
+      )
+        return;
       const user = sources.find(({ source }) => source === "user")?.settings;
       if (
         user?.env?.[gatewayDiscovery] !== undefined &&
         user.env[gatewayDiscovery] !== "1"
       )
         return;
+      if (native) {
+        // Only discover the literal route this ordinary native launch already
+        // uses. A profile flag must never move credentials to another origin.
+        if (
+          (user?.env?.[gatewayDiscovery] ?? env[gatewayDiscovery]) !== "1" ||
+          !env.ANTHROPIC_BASE_URL ||
+          !(env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY) ||
+          user?.apiKeyHelper ||
+          env.CLAUDE_CODE_OAUTH_TOKEN ||
+          user?.env?.CLAUDE_CODE_OAUTH_TOKEN ||
+          env.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
+          user?.env?.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
+          otherNativeProviders.some((key) =>
+            [env[key], user?.env?.[key]].some(
+              (value) => value && /^(?:1|true|yes|on)$/i.test(value.trim()),
+            ),
+          ) ||
+          [
+            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_CUSTOM_HEADERS",
+          ].some(
+            (key) =>
+              user?.env?.[key] !== undefined && user.env[key] !== env[key],
+          )
+        )
+          return;
+        const url = new URL(env.ANTHROPIC_BASE_URL);
+        if (
+          !["https:", "http:"].includes(url.protocol) ||
+          url.username ||
+          url.password ||
+          url.search ||
+          url.hash
+        )
+          return;
+      }
       const executable = await stat(launch.executable, { bigint: true });
-      return createHash("sha256")
+      const authority = createHmac("sha256", this.scopeKey)
         .update(
           JSON.stringify([
             await realpath(cwd),
@@ -64,14 +137,35 @@ export class ClaudeGatewayCatalog {
             String(executable.ino),
             String(executable.ctimeNs),
             user?.model,
+            native,
+            trusted ? effective : null,
             Object.entries(env).sort(([a], [b]) => a.localeCompare(b)),
           ]),
         )
         .digest("hex");
+      return {
+        authority,
+        trusted,
+        defaults: trusted
+          ? {
+              model: env.ANTHROPIC_MODEL ? undefined : effective.model,
+              reasoning: env.CLAUDE_CODE_EFFORT_LEVEL
+                ? undefined
+                : effective.effortLevel,
+            }
+          : undefined,
+      };
     } catch {
       // A native settings source that cannot be checked does not qualify.
       return;
     }
+  }
+
+  hasCurrent(authority: string) {
+    return (
+      this.current?.authority === authority &&
+      this.current.expiresAt > Date.now()
+    );
   }
 
   read(
@@ -80,11 +174,7 @@ export class ClaudeGatewayCatalog {
     executable: string,
     env: NodeJS.ProcessEnv,
   ) {
-    if (
-      this.current?.authority === authority &&
-      this.current.expiresAt > Date.now()
-    )
-      return this.current.models;
+    if (this.current && this.hasCurrent(authority)) return this.current.models;
     this.clear();
     const controller = new AbortController();
     this.current = {
@@ -106,7 +196,7 @@ export class ClaudeGatewayCatalog {
       path.join(os.tmpdir(), "cod-claude-catalog-"),
     );
     const profile = path.join(directory, "profile");
-    const timeout = setTimeout(() => controller.abort(), 4_000);
+    const timeout = setTimeout(() => controller.abort(), 5_500);
     const scoped = {
       ...env,
       HOME: directory,
@@ -116,7 +206,7 @@ export class ClaudeGatewayCatalog {
       XDG_DATA_HOME: path.join(directory, "data"),
       XDG_STATE_HOME: path.join(directory, "state"),
       [gatewayDiscovery]: "1",
-      CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: "1800",
+      CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: "3000",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     };
     const open = async () => {
@@ -158,7 +248,7 @@ export class ClaudeGatewayCatalog {
         );
         const cache = path.join(profile, "cache", "gateway-models.json");
         for (
-          let remaining = 20;
+          let remaining = 37;
           !(await access(cache).then(
             () => true,
             () => false,
@@ -177,7 +267,8 @@ export class ClaudeGatewayCatalog {
         return (await refreshed.query.supportedModels()).filter(
           ({ value, resolvedModel }) =>
             resolvedModel === value &&
-            /^claude-[a-zA-Z0-9._-]{1,120}$/.test(value) &&
+            /(?:claude|anthropic)/i.test(value) &&
+            /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{1,255}$/.test(value) &&
             !known.has(value),
         );
       } finally {

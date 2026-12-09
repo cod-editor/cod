@@ -388,6 +388,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         gatewayChoice: gateway && {
           model: gateway.model.value,
           effort: gateway.effort,
+          trusted: gateway.trusted,
         },
         nativeId: id,
         resume: Boolean(history),
@@ -1031,7 +1032,10 @@ export class ClaudeAdapter implements ProviderAdapter {
         throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
       const options = draftOptions(
         models,
-        { model: applied.model, reasoning: applied.effort },
+        {
+          model: gatewayCatalog?.defaults?.model ?? applied.model,
+          reasoning: gatewayCatalog?.defaults?.reasoning ?? applied.effort,
+        },
         selection,
         change,
       );

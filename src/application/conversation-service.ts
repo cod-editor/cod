@@ -1277,10 +1277,10 @@ export class ConversationApplicationService {
     launch: Awaited<ReturnType<typeof resolveProviderExecutable>>,
   ) {
     if (this.runtime !== "desktop" || !this.claudeApi) return;
-    const env = await this.claudeApi.savedEnvironment(launch.env);
-    if (!env) return;
-    const authority = await this.claudeGateways.authority(cwd, launch, env);
-    if (authority) return { authority, env };
+    const saved = await this.claudeApi.savedEnvironment(launch.env);
+    const env = saved ?? launch.env;
+    const scope = await this.claudeGateways.authority(cwd, launch, env, !saved);
+    if (scope) return { ...scope, env };
   }
 
   private async draftOptions(request: OperationRequest, selecting: boolean) {
@@ -1402,6 +1402,23 @@ export class ConversationApplicationService {
     let gatewayScope:
       | ReturnType<ConversationApplicationService["claudeGatewayScope"]>
       | undefined;
+    if (
+      original.provider === "claude" &&
+      claudeApi &&
+      typeof request.claudeCatalogRevision === "string"
+    ) {
+      gatewayScope = this.claudeGatewayScope(original.cwd, resolved);
+      const authority = (await gatewayScope)?.authority ?? "";
+      latest();
+      if (change && authority !== request.claudeCatalogRevision)
+        throw new ProviderOptionError("not-ready", claudeDraftAuthorityChanged);
+      if (
+        !change &&
+        authority === request.claudeCatalogRevision &&
+        (!authority || this.claudeGateways.hasCurrent(authority))
+      )
+        return null;
+    }
     if (expectedClaude) {
       gatewayScope = this.claudeGatewayScope(original.cwd, resolved);
       if ((await gatewayScope)?.authority !== expectedClaude.authority)
@@ -1420,6 +1437,7 @@ export class ConversationApplicationService {
           latest();
           return {
             baselineEnv: withoutClaudeGatewayDiscovery(scope.env),
+            defaults: scope.defaults,
             models: this.claudeGateways.read(
               scope.authority,
               original.cwd,
@@ -1441,6 +1459,8 @@ export class ConversationApplicationService {
           "not-ready",
           expectedClaude ? claudeDraftAuthorityChanged : gatewayChoiceChanged,
         );
+      if (claudeApi && this.runtime === "desktop")
+        options.claudeCatalogRevision = checked?.authority ?? "";
       if (
         checked &&
         options.pending?.claudeGateway &&
@@ -2024,6 +2044,7 @@ export class ConversationApplicationService {
             }),
             model: selected,
             effort,
+            trusted: scope.trusted,
             verify,
           };
         },

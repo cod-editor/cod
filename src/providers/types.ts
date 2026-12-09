@@ -126,6 +126,7 @@ export interface AdapterOptions {
   claudeGatewayCatalog?: () => Promise<
     | {
         baselineEnv: NodeJS.ProcessEnv;
+        defaults?: ProviderOptions["current"];
         models: Promise<import("@anthropic-ai/claude-agent-sdk").ModelInfo[]>;
       }
     | undefined
@@ -134,6 +135,7 @@ export interface AdapterOptions {
     env: NodeJS.ProcessEnv;
     model: import("@anthropic-ai/claude-agent-sdk").ModelInfo;
     effort?: import("@anthropic-ai/claude-agent-sdk").Options["effort"];
+    trusted?: boolean;
     verify(): Promise<void>;
   }>;
   cwd: string;
@@ -170,6 +172,8 @@ export interface ProviderOptions {
   /** Explicit host overrides, independent of native defaults. */
   pending?: ProviderOptions["current"];
   warning?: string;
+  /** Opaque ephemeral scope for refreshing a local Claude draft's choices. */
+  claudeCatalogRevision?: string;
   selectionEffect: "next-turn" | "immediate";
 }
 export interface ProviderCapabilities {

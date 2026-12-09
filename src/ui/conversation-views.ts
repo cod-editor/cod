@@ -691,7 +691,17 @@ export function createConversationViews({
           draftModels.get(pane.id) === state;
         let opened = false;
         try {
+          const knownRevision = retained?.options.claudeCatalogRevision;
+          const refreshed =
+            provider === "claude" && !preview && knownRevision !== undefined
+              ? await invoke<ProviderOptions | null>(
+                  "conversation.draft-options",
+                  { ...target, claudeCatalogRevision: knownRevision },
+                  { reportError: false },
+                )
+              : null;
           const loaded =
+            refreshed ??
             retained?.options ??
             (codex && (await refreshCodex(pane.id, codex)) === false
               ? undefined
@@ -725,6 +735,9 @@ export function createConversationViews({
                 option,
                 value,
                 ...(preview && { expectedDraftAuthority: preview.authorityId }),
+                ...(loaded.claudeCatalogRevision === undefined
+                  ? {}
+                  : { claudeCatalogRevision: loaded.claudeCatalogRevision }),
               },
               { reportError: false },
             )
