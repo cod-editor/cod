@@ -250,7 +250,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   private backgroundToolKinds = new Map<string, "command" | "monitor">();
   private nativeTasks = new Map<
     string,
-    { runId?: string; activity: BackgroundActivity }
+    { runId?: string; activity: BackgroundActivity; backgrounded?: boolean }
   >();
   private backgroundResponsePending?: "notification" | "init";
   private streamedItem?: string;
@@ -558,6 +558,20 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.nativeTask(event);
       return;
     }
+    if (
+      event.type === "system" &&
+      event.subtype === "task_updated" &&
+      event.session_id === this.id &&
+      event.patch.is_backgrounded !== undefined
+    ) {
+      const task = this.nativeTasks.get(event.task_id);
+      if (
+        task?.activity.state === "running" &&
+        (!event.run_id || event.run_id === task.runId)
+      )
+        task.backgrounded = event.patch.is_backgrounded;
+      return;
+    }
     if (event.type === "stream_event" && !event.parent_tool_use_id) {
       if (event.event.type === "message_start")
         this.streamedItem = event.event.message.id;
@@ -640,7 +654,14 @@ export class ClaudeAdapter implements ProviderAdapter {
         this.backgroundResponsePending = "notification";
       return;
     }
-    if (!active || (active.backgroundResponse && !backgroundResult)) return;
+    // The local parent lifecycle is live even if the SDK assigns another
+    // autonomous origin. Its result cannot settle an app-owned human input.
+    if (
+      !active ||
+      (active.backgroundResponse &&
+        (event.session_id !== this.id || event.user_message_uuid))
+    )
+      return;
     this.active = undefined;
     this.activeInput = undefined;
     this.closePermissions("Claude Code turn ended", active);
@@ -760,7 +781,11 @@ export class ClaudeAdapter implements ProviderAdapter {
         startedAt: Date.now(),
       };
       this.nativeTasks.delete(event.task_id);
-      this.nativeTasks.set(event.task_id, { runId: event.run_id, activity });
+      this.nativeTasks.set(event.task_id, {
+        runId: event.run_id,
+        activity,
+        backgrounded: event.is_backgrounded,
+      });
       const oldest =
         this.nativeTasks.size > 64
           ? this.nativeTasks.entries().next().value
@@ -786,6 +811,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     };
     if (
       previous.activity.kind === "agent" &&
+      previous.backgrounded &&
       event.status !== "stopped" &&
       !event.reason &&
       !this.interrupting
