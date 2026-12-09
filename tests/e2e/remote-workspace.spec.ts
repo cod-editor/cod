@@ -1443,7 +1443,7 @@ test("An unavailable saved Linux chat opens a focused contextual draft on its pa
     workspaceId: workspace,
     nativeId: "invented-saved-codex-thread",
     provider: "codex",
-    cwd: linux.folders[0],
+    cwd: linux.folders[1],
     status: "failed",
     messages: [],
     tools: [],
