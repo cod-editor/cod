@@ -2825,16 +2825,6 @@ test("Claude composer picks native model and effort without sending, then restor
       );
     }, pixel);
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
-    await app.page.locator(".composer").click({ button: "right" });
-    await expect(
-      menu.getByRole("button", { name: "Session info..." }),
-    ).toBeVisible();
-    const [actionInset] = await labelInsets();
-    await app.page.screenshot({
-      path: info.outputPath("claude-composer-actions.png"),
-    });
-    await app.page.keyboard.press("Escape");
-    await expect(menu).toHaveCount(0);
     await tabTo(app.page, selector("Model"));
     await app.page.keyboard.press("Enter");
     await expect(selector(sonnetLabel)).toBeVisible();
@@ -2905,6 +2895,16 @@ test("Claude composer picks native model and effort without sending, then restor
       model: sonnetModel,
       effort: "low",
     });
+    await selector("Model").click({ button: "right" });
+    await expect(
+      menu.getByRole("button", { name: "Session info..." }),
+    ).toBeVisible();
+    const [actionInset] = await labelInsets();
+    await app.page.screenshot({
+      path: info.outputPath("claude-composer-actions.png"),
+    });
+    await app.page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
     await selector("Model").click();
     const establishedMenu = app.page.locator("dialog.context-menu[open]");
     await expect(establishedMenu).toBeVisible();
