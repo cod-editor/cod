@@ -27,6 +27,6 @@ For decisions involving changing state, build a full-window interactive mock wit
 
 Open the rendered candidate at readable size. Inspect the relevant row or column in context, including its expanded state. Fix avoidable regressions before presenting it. Show the recommendation in the user's existing Cod preview tab, refreshing the same target across iterations. Explain where to look, the reason for the choice and its material cost. Follow the user's presentation preference.
 
-Attach each mockup to its GitHub issue or add a link the issue's readers can open. Use invented content for public issues. At implementation handoff, check that the issue points to the approved revision.
+Attach each mockup to its GitHub issue or add a link the issue's readers can open. Use invented content for public issues. At implementation handoff, check that the issue points to the approved revision. When the same interaction has several entry points or modes, name the affected variants and any intended differences on the issue. Compare equivalent rendered states against the same mock during acceptance.
 
 Treat repeated feedback as evidence about the interaction model. If several spacing corrections affect one row, compare its actual component and layout with Cod before adjusting another pixel. If two disclosures feel different, compare the open panels, anchoring and dismissal as well as their triggers. Use feedback to revise the candidate and verify the affected transition. Bring back a product choice when the user's priorities genuinely determine the answer.
