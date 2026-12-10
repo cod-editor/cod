@@ -875,6 +875,7 @@ export function createConversationViews({
   function renderDraftChat(
     workspace: WorkspaceState,
     pane: PaneState,
+    retained: Map<Node, Node>,
   ): HTMLElement {
     const body = document.createElement("div");
     body.className = "pane-body chat-body";
@@ -1080,7 +1081,7 @@ export function createConversationViews({
     )
       actions.append(draftModelChoices(workspace, pane, selected, codex));
     composer.append(input, actions);
-    bindImages(composer, input, pane.id);
+    bindImages(composer, input, pane.id, retained);
     const conflict = draftConflict(pane.id, pane.id);
     if (conflict) body.append(conflict);
     body.append(composer);
@@ -1264,6 +1265,7 @@ export function createConversationViews({
 
   type ChatImage = import("../providers/types").ImageAttachment;
   const attachmentDrafts = new Map<string, ChatImage[]>();
+  const composerImageStrips = new Map<string, StoredImageStrip>();
   const imageReads = new WeakMap<ChatImage, Promise<string>>();
   function readAttachment(image: ChatImage): Promise<string> {
     if (!image.read) return Promise.resolve(image.data);
@@ -1298,6 +1300,7 @@ export function createConversationViews({
     { revision: number | undefined; closeMenu?: () => void }
   >();
   const pendingOptions = new Map<string, string>();
+  let imageStripSequence = 0;
   function imageStrip(
     images: ChatImage[],
     remove?: (index: number) => void,
@@ -1305,6 +1308,7 @@ export function createConversationViews({
   ): HTMLElement {
     const strip = document.createElement("div");
     strip.className = remove ? "composer-images" : "message-images";
+    strip.dataset.focusKey = `chat-image-strip:${++imageStripSequence}`;
     const imagesForViewer = images.map((image) =>
       chatAttachmentImage(image, readAttachment),
     );
@@ -1336,34 +1340,47 @@ export function createConversationViews({
     composer: HTMLElement,
     input: HTMLTextAreaElement,
     key: string,
+    retained: Map<Node, Node>,
   ): void {
-    const refresh = () => {
-      composer.querySelector(".composer-images")?.remove();
-      const images = attachmentDrafts.get(key) ?? [];
-      if (images.length) {
+    const images = attachmentDrafts.get(key) ?? [];
+    if (images.length) {
+      let strip = composerImageStrips.get(key);
+      if (
+        !strip ||
+        strip.images.length !== images.length ||
+        images.some((image, index) => strip?.images[index] !== image)
+      ) {
         // Keep the visible draft's original bytes available for conflict recovery.
         for (const image of images)
           if (image.read) void readAttachment(image).catch(() => {});
-        composer.prepend(
-          imageStrip(images, (index) => {
-            const marker = `[Image ${images[index].reference ?? index + 1}]`;
-            const position = input.value.indexOf(marker);
+        const shown = [...images];
+        strip = {
+          images: shown,
+          element: imageStrip(shown, (index) => {
+            const current = attachmentDrafts.get(key);
+            const view = views.get("chat:" + key) ?? views.get("draft:" + key);
+            const field =
+              view?.querySelector<HTMLTextAreaElement>(".composer textarea");
+            if (!field || current?.[index] !== shown[index]) return;
+            const marker = `[Image ${current[index].reference ?? index + 1}]`;
+            const position = field.value.indexOf(marker);
             if (position >= 0)
-              input.setRangeText(
+              field.setRangeText(
                 "",
                 position,
                 position + marker.length,
                 "preserve",
               );
-            composerDrafts.set(key, input.value);
-            images.splice(index, 1);
-            attachmentDrafts.set(key, images);
-            persistComposer(key);
-            refresh();
+            composerDrafts.set(key, field.value);
+            current.splice(index, 1);
+            void persistComposer(key);
+            invalidate();
           }),
-        );
+        };
+        composerImageStrips.set(key, strip);
       }
-    };
+      composer.prepend(retainImageStrip(strip.element, retained));
+    } else composerImageStrips.delete(key);
     const add = async (files: File[]) => {
       if (loadingImages.has(key)) {
         setStatus("Wait for the image to finish loading");
@@ -1432,17 +1449,17 @@ export function createConversationViews({
         // A state snapshot can render the decoded image before this save replies.
         loadingImages.set(key, "saving");
         await persistComposer(key);
-        refresh();
       } catch (error) {
         if (unfinishedMarker) {
           input.value = input.value.replace(unfinishedMarker, "");
           composerDrafts.set(key, input.value);
         }
         await persistComposer(key);
-        refresh();
+        invalidate();
         setStatus(`Could not attach image: ${String(error)}`);
       } finally {
         loadingImages.delete(key);
+        invalidate();
         releaseClosedDraft(key);
       }
     };
@@ -1460,7 +1477,6 @@ export function createConversationViews({
       e.preventDefault();
       void add([...(e.dataTransfer?.files ?? [])]);
     };
-    refresh();
   }
   function modelChoices(
     conversation: import("../types").ConversationState,
@@ -2020,10 +2036,21 @@ export function createConversationViews({
     imageGallery?: ChatImageGallery;
   };
   let imageGallerySequence = 0;
+  type StoredImageStrip = { element: HTMLElement; images: ChatImage[] };
+  function retainImageStrip(element: HTMLElement, retained: Map<Node, Node>) {
+    if (!element.isConnected) return element;
+    const placement = element.cloneNode(false);
+    retained.set(placement, element);
+    return placement;
+  }
 
   const renderedMessages = new WeakMap<
     HTMLElement,
-    { workspace: string; contents: ReadonlyMap<string, MessageContent> }
+    {
+      workspace: string;
+      contents: ReadonlyMap<string, MessageContent>;
+      imageStrips: ReadonlyMap<string, StoredImageStrip>;
+    }
   >();
 
   type ActivityKind = BackgroundActivity["kind"] | "calls" | "reply";
@@ -2164,6 +2191,29 @@ export function createConversationViews({
       }
     const contents = new Map<string, MessageContent>();
     const retained = new Map<Node, Node>();
+    const imageStrips = new Map<string, StoredImageStrip>();
+    function appendStoredImages(
+      row: HTMLElement,
+      key: string,
+      images?: ChatImage[],
+    ) {
+      if (!images?.length) return;
+      const prior =
+        old?.workspace === conversation.workspaceId
+          ? old.imageStrips.get(key)
+          : undefined;
+      const strip =
+        prior &&
+        images.length === prior.images.length &&
+        images.every(
+          ({ read }, index) =>
+            read && read.token === prior.images[index].read?.token,
+        )
+          ? prior
+          : { element: imageStrip(images), images };
+      imageStrips.set(key, strip);
+      row.append(retainImageStrip(strip.element, retained));
+    }
     const body = document.createElement("div");
     body.className = "pane-body chat-body";
     const transcript = document.createElement("div");
@@ -2583,7 +2633,8 @@ export function createConversationViews({
             ),
           );
         }
-        if (!imageGallery && images?.length) content.append(imageStrip(images));
+        if (!imageGallery)
+          appendStoredImages(content, `message:${messageId}`, images);
         transcript.append(row);
       } else {
         const tool = document.createElement("details");
@@ -2903,7 +2954,7 @@ export function createConversationViews({
               ? answers.map(({ answer }) => answer).join("\n")
               : message.text || "Image attachment";
             row.append(preview);
-            if (message.images?.length) row.append(imageStrip(message.images));
+            appendStoredImages(row, `queue:${message.id}`, message.images);
           }
           const status = document.createElement("div");
           status.setAttribute("role", "status");
@@ -2950,7 +3001,7 @@ export function createConversationViews({
             preview.className = "queued-message-text";
             preview.textContent = message.text || "Image attachment";
             row.append(preview);
-            if (message.images?.length) row.append(imageStrip(message.images));
+            appendStoredImages(row, `queue:${message.id}`, message.images);
           }
           const absent = message.codexSubmission?.absent === true;
           const status = document.createElement("div");
@@ -3078,7 +3129,7 @@ export function createConversationViews({
             preview.className = "queued-message-text";
             preview.textContent = message.text || "Image attachment";
             row.append(preview);
-            if (message.images?.length) row.append(imageStrip(message.images));
+            appendStoredImages(row, `queue:${message.id}`, message.images);
           }
           if (ordinaryCodexPost(message) && conversation.queueStopped) {
             const status = document.createElement("div");
@@ -3211,7 +3262,7 @@ export function createConversationViews({
       ]);
     };
     composer.append(input, actions);
-    bindImages(composer, input, conversation.id);
+    bindImages(composer, input, conversation.id, retained);
     const conflict = draftConflict(conversation.id, conversation.paneId);
     if (conflict) body.append(conflict);
     if (responding || activity) {
@@ -3240,7 +3291,7 @@ export function createConversationViews({
       body.append(workRow);
     }
     body.append(composer);
-    return { body, contents, retained };
+    return { body, contents, retained, imageStrips };
   }
 
   function commandOptions(id: string) {
@@ -3717,8 +3768,14 @@ export function createConversationViews({
     return next;
   }
   return {
-    draft: (workspace: WorkspaceState, pane: PaneState) =>
-      stable("draft:" + pane.id, renderDraftChat(workspace, pane)),
+    draft: (workspace: WorkspaceState, pane: PaneState) => {
+      const retained = new Map<Node, Node>();
+      return stable(
+        "draft:" + pane.id,
+        renderDraftChat(workspace, pane, retained),
+        retained,
+      );
+    },
     conversation: (conversation: import("../types").ConversationState) => {
       const id = "chat:" + conversation.id;
       const previous = views.get(id);
@@ -3737,7 +3794,7 @@ export function createConversationViews({
       )
         ? focused.dataset.focusKey
         : undefined;
-      const { body, contents, retained } = renderConversation(
+      const { body, contents, retained, imageStrips } = renderConversation(
         conversation,
         previous,
       );
@@ -3757,6 +3814,7 @@ export function createConversationViews({
       renderedMessages.set(view, {
         workspace: conversation.workspaceId,
         contents,
+        imageStrips,
       });
       return view;
     },
@@ -3832,6 +3890,7 @@ export function createConversationViews({
               )
         ) {
           views.delete(id);
+          composerImageStrips.delete(id.slice(id.indexOf(":") + 1));
           historyCounts.delete(id.slice(id.indexOf(":") + 1));
           const conversationId = id.slice(id.indexOf(":") + 1);
           historyRequests.delete(conversationId);
