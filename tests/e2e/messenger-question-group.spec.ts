@@ -330,6 +330,11 @@ test("Equivalent standalone and grouped choices share fields and Submit", async 
       .getByRole("button", { name: "Submit", exact: true })
       .press("Enter");
     await expect(grouped.getByRole("status")).toHaveText("Answers submitted");
+    await expect(
+      grouped.getByText("Unit checks, Other, Check preserved tabs", {
+        exact: true,
+      }),
+    ).toBeVisible();
     await show(single.id);
     await standalone
       .getByRole("button", { name: "Submit", exact: true })
