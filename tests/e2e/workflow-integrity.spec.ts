@@ -652,6 +652,10 @@ test("Native session commands inspect without inference and saved explicit skill
       await expect(
         commands.getByRole("button", { name: "/skills", exact: true }),
       ).toHaveCount(0);
+      if (section === "config")
+        await app.page.screenshot({
+          path: info.outputPath("native-session-commands-without-skills.png"),
+        });
       await commands
         .getByRole("button", { name: `/${section}`, exact: true })
         .click();
