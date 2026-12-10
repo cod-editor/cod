@@ -52,7 +52,7 @@ jobs:
     name: Service tests
     needs: [scope, checks]
     if: ${{ needs.scope.outputs.mode == 'full' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -76,7 +76,7 @@ jobs:
     name: Electron shard ${{ matrix.shard }}/3
     needs: [scope, checks]
     if: ${{ needs.scope.outputs.mode == 'full' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
