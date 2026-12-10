@@ -135,6 +135,12 @@ esac
     await assert.rejects(readFile(releaseCall), { code: "ENOENT" });
 
     await writeFile(image, imageContent);
+    const checksumFile = path.join(directory, checksum);
+    await writeFile(path.join(directory, "unrelated.dmg"), imageContent);
+    await writeFile(checksumFile, `${digest}  unrelated.dmg\n`);
+    assert.equal(publish().status, 1);
+    await assert.rejects(readFile(releaseCall), { code: "ENOENT" });
+    await writeFile(checksumFile, `${digest}  ${diskImage}\n`);
     assert.equal(publish({ CHECK_PASSED: "false" }).status, 1);
     await assert.rejects(readFile(releaseCall), { code: "ENOENT" });
     const dryRun = publish({ VERIFY_ONLY: "true", CHECK_PASSED: "false" });

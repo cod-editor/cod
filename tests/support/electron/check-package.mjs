@@ -239,9 +239,9 @@ console.log(
       ...(expectedVersion && expectedVersion !== "0.0.0"
         ? { releaseNotes: "PASS exact tagged changelog section" }
         : {}),
-      macOSGui: verifyLaunch
-        ? "PASS installed package launch on hosted macOS"
-        : "SKIPPED outside hosted macOS",
+      ...(verifyLaunch
+        ? { macOSGui: "PASS installed package launch on hosted macOS" }
+        : {}),
       notarization: "NOT_PERFORMED",
     },
     null,
