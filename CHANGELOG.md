@@ -1,4 +1,4 @@
-# Cod changelog
+# Cod Changelog
 
 ## 0.1.17
 
