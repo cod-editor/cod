@@ -1,4 +1,4 @@
-// Same Check commands and shard boundaries, with independent fresh job directories.
+// Full Linux Check commands and shard boundaries in independent job directories.
 import { spawn } from "node:child_process";
 import { cp, mkdir, readFile, writeFile, chmod } from "node:fs/promises";
 import path from "node:path";
@@ -69,7 +69,13 @@ export function validateWorkflow(text) {
     JSON.stringify(commands) !== JSON.stringify(expected) ||
     !/shard: \[1, 2, 3\]/.test(text) ||
     !/fail-fast: false/.test(text) ||
-    !/node-version: 24/.test(text)
+    !/node-version: 24/.test(text) ||
+    !text.includes("run: node scripts/check-scope.mjs") ||
+    !text.includes("needs: [scope, checks, services, electron, macos]") ||
+    !text.includes("uses: ./.github/workflows/macos-package.yml") ||
+    !text.includes('test "$MACOS_RESULT" = success') ||
+    !text.includes('test "$MACOS_RESULT" = skipped') ||
+    !text.includes('test "$CLASSIFIER_RESULT" = success')
   )
     throw new Error(
       "Check workflow changed; update the full preflight plan before using it",
@@ -186,7 +192,16 @@ async function main() {
   };
   await writeFile(
     path.join(output, "preflight.json"),
-    JSON.stringify({ mode: "full-ci", environment, results }, null, 2) + "\n",
+    JSON.stringify(
+      {
+        mode: "full-ci",
+        environment,
+        appleSilicon: "requires hosted macOS verification",
+        results,
+      },
+      null,
+      2,
+    ) + "\n",
   );
   // Copied directories are created by the container's root orchestrator; the
   // unprivileged host collector must be able to remove them after retrieval.

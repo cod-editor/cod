@@ -52,7 +52,7 @@ for (const channel of [
       String.raw`#!/bin/sh
 set -eu
 case "$1" in
-  api) printf 'true\n' ;;
+  api) printf '%s\n' "$CHECK_PASSED" ;;
   release) printf '%s\n' "$@" >> "$RELEASE_CALL" ;;
   *) exit 2 ;;
 esac
@@ -116,10 +116,15 @@ esac
     );
 
     const script = await publishScript();
-    const publish = () =>
+    const publish = (overrides = {}) =>
       spawnSync("bash", ["-c", script], {
         cwd: directory,
-        env: { ...environment, GITHUB_SHA: revision },
+        env: {
+          ...environment,
+          GITHUB_SHA: revision,
+          CHECK_PASSED: "true",
+          ...overrides,
+        },
         encoding: "utf8",
         timeout: 10000,
       });
@@ -130,6 +135,12 @@ esac
     await assert.rejects(readFile(releaseCall), { code: "ENOENT" });
 
     await writeFile(image, imageContent);
+    assert.equal(publish({ CHECK_PASSED: "false" }).status, 1);
+    await assert.rejects(readFile(releaseCall), { code: "ENOENT" });
+    const dryRun = publish({ VERIFY_ONLY: "true", CHECK_PASSED: "false" });
+    assert.equal(dryRun.status, 0, dryRun.stderr);
+    assert.match(dryRun.stdout, /without publishing/);
+    await assert.rejects(readFile(releaseCall), { code: "ENOENT" });
     const result = publish();
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(

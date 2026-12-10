@@ -2,63 +2,31 @@ name: macOS releases
 on:
   push:
     tags: ["v[0-9]*"]
-  pull_request:
-    paths:
-      - ".github/workflows/macos-preview.yml"
-      - "scripts/package.mjs"
-      - "scripts/release-notes.mjs"
-      - "CHANGELOG.md"
-      - "src/macos/release-helper.swift"
-      - "scripts/macos-preview.sh"
-      - "tests/support/electron/check-package.mjs"
-      - "tests/support/electron/check-update-helper.mjs"
   workflow_dispatch:
+    inputs:
+      version:
+        description: Release version tag to verify without publishing
+        required: true
+        type: string
 permissions:
   contents: read
 
 jobs:
   package:
-    name: Verify Apple Silicon release
-    runs-on: macos-15
-    timeout-minutes: 25
-    outputs:
-      filename: ${{ steps.package.outputs.filename }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: node node_modules/electron/install.js
-      - run: npm run build
-      - run: npm run prepare:bitwarden
-      - run: node tests/support/electron/check-update-helper.mjs
-      - id: package
-        env:
-          RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
-        run: |
-          filename=$(scripts/macos-preview.sh "$RELEASE_VERSION")
-          echo "filename=$filename" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: macos-arm64-release
-          path: |
-            release/${{ steps.package.outputs.filename }}
-            release/${{ steps.package.outputs.filename }}.sha256
-          if-no-files-found: error
+    uses: ./.github/workflows/macos-package.yml
+    with:
+      version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+      product_checks: false
+      upload: true
 
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    name: Publish verified release
+    name: Verify release artifact and publish tags
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
-      checks: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,18 +38,25 @@ jobs:
       - name: Require a checked master revision and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION_TAG: ${{ github.ref_name }}
+          VERSION_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' }}
           DMG: ${{ needs.package.outputs.filename }}
         run: |
           set -euo pipefail
           [[ "$VERSION_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview\.(0|[1-9][0-9]*))?$ ]] || exit 1
           [[ "$DMG" == "Cod-${VERSION_TAG#v}-macOS-arm64.dmg" ]] || exit 1
+          sha256sum --check "$DMG.sha256"
+          node scripts/release-notes.mjs CHANGELOG.md "${VERSION_TAG#v}" > release-notes.md
+          test -s release-notes.md
+          if [[ "${VERIFY_ONLY:-false}" == true ]]; then
+            echo "Verified $DMG without publishing"
+            exit 0
+          fi
           revision=$(git rev-parse "refs/tags/${VERSION_TAG}^{commit}")
           [[ "$revision" == "$(git rev-parse HEAD)" && "$revision" == "$(git rev-parse "${GITHUB_SHA}^{commit}")" ]] || exit 1
           git merge-base --is-ancestor "$revision" origin/master
-          gh api "repos/${GITHUB_REPOSITORY}/commits/${revision}/check-runs?check_name=e2e&filter=latest" \
-            --jq '.check_runs | any(.app.slug == "github-actions" and .status == "completed" and .conclusion == "success")' | grep -Fx true
-          sha256sum --check "$DMG.sha256"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/check.yml/runs?branch=master&event=push&head_sha=${revision}&status=success" \
+            --jq ".workflow_runs | any(.event == \"push\" and .head_branch == \"master\" and .status == \"completed\" and .conclusion == \"success\" and .head_sha == \"$revision\")" | grep -Fx true
           title="Cod ${VERSION_TAG#v} (macOS)"
           channel=(--latest)
           if [[ "$VERSION_TAG" == *-preview.* ]]; then
@@ -92,7 +67,5 @@ jobs:
           remote_revision=$(git ls-remote --exit-code origin "$tag_ref" "$tag_ref^{}" |
             awk -v ref="$tag_ref" '$2 == ref { direct = $1 } $2 == ref "^{}" { peeled = $1 } END { print peeled ? peeled : direct }')
           [[ "$remote_revision" == "$revision" ]] || exit 1
-          node scripts/release-notes.mjs CHANGELOG.md "${VERSION_TAG#v}" > release-notes.md
-          test -s release-notes.md
           gh release create "$VERSION_TAG" "$DMG" "$DMG.sha256" --verify-tag "${channel[@]}" \
             --title "$title" --notes-file release-notes.md

@@ -16,7 +16,7 @@ scripts/verify-electron-linux.sh tests/e2e/FILE.spec.ts --grep 'SCENARIO'
 scripts/verify-electron-linux.sh --services
 ```
 
-Use Docker/Xvfb on an isolated display with Chromium's sandbox on. For the private Linux runner use `node scripts/verify-electron-remote.mjs --config PRIVATE_CONFIG --source WORKTREE -- TEST_ARGS`. Use `--no-wait` to submit without blocking, `--result RUN_ID` to retrieve an existing run, and `--recover-evidence RUN_ID` for a collection failure. Freeze and match test inputs to the candidate. Run `npm run test:preflight` or pass `--ci` to the remote runner for cross-cutting changes beyond scoped coverage. Required GitHub gates are fast checks, services, all three Electron shards and the aggregate `e2e` result.
+Use Docker/Xvfb on an isolated display with Chromium's sandbox on. For the private Linux runner use `node scripts/verify-electron-remote.mjs --config PRIVATE_CONFIG --source WORKTREE -- TEST_ARGS`. Use `--no-wait` to submit without blocking, `--result RUN_ID` to retrieve an existing run, and `--recover-evidence RUN_ID` for a collection failure. Freeze and match test inputs to the candidate. Run `npm run test:preflight` or pass `--ci` to the remote runner for cross-cutting changes beyond scoped coverage. The protected GitHub context is `e2e`. For a full product candidate it requires fast checks, services, all three Electron shards, and the hosted Apple Silicon package, launch, and installed upgrade/recovery checks. A release-notes candidate can inherit those checks from an equivalent successful master revision. Local preflight runs the Linux groups in full. Set the repository variable `COD_FORCE_FULL_CHECKS` to `true` to restore the full hosted path for every candidate.
 
 ## Visual review
 
