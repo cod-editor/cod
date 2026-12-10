@@ -36,6 +36,10 @@ export const messengerQuestionGroup: Array<
   },
 ];
 
+export const storedMessengerQuestionGroup = messengerQuestionGroup.map(
+  ({ allowOther: _allowOther, ...question }) => question,
+);
+
 export const messengerGroupAnswer: MessengerGroupAnswer = {
   kind: "group",
   answers: [

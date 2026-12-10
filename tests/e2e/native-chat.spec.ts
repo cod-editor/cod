@@ -55,6 +55,7 @@ import {
 import {
   messengerGroupAnswer,
   messengerQuestionGroup,
+  storedMessengerQuestionGroup,
 } from "./helpers/chat-fixture/messenger-group";
 import { modifier, tabTo } from "./helpers/workspace-app";
 import {
@@ -1842,7 +1843,7 @@ for (const route of ["direct", "detached live", "detached ended"] as const) {
       );
       await expect
         .poll(message)
-        .toMatchObject({ text: "", questions: messengerQuestionGroup });
+        .toMatchObject({ text: "", questions: storedMessengerQuestionGroup });
       const original = (await message())!;
       await draft().fill("Invented independent composer draft");
       await expect(
@@ -1863,7 +1864,7 @@ for (const route of ["direct", "detached live", "detached ended"] as const) {
         await shell.start();
         expect(await message()).toMatchObject({
           id: original.id,
-          questions: messengerQuestionGroup,
+          questions: storedMessengerQuestionGroup,
         });
       }
       await submit({
