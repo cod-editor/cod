@@ -5,7 +5,6 @@ import {
 } from "../codex-questions";
 import { normalizeGroups } from "../workspace-layout";
 import {
-  acknowledgeConversation,
   backgroundWithUnknownState,
   conversationHandoffReason,
   hasRunningBackground,
@@ -165,6 +164,22 @@ export class ConversationApplicationService {
         ({ id, post, presentPost, pageId }) =>
           !pageId && presentPost !== undefined && post?.id === id,
       )
+    );
+  }
+
+  private isPausedCodexPost(
+    conversation: ConversationState,
+    message: QueuedMessage,
+  ): boolean {
+    return (
+      conversation.provider === "codex" &&
+      conversation.queuePaused === true &&
+      message.status === "queued" &&
+      message.presentPost === true &&
+      message.post?.id === message.id &&
+      !message.pageId &&
+      !message.steering &&
+      !message.codexSubmission
     );
   }
 
@@ -396,8 +411,9 @@ export class ConversationApplicationService {
       conversation.queuedMessages?.[0] === message &&
       (retryMessageId
         ? retryMessageId === message.id &&
-          message.status === "uncertain" &&
-          message.codexSubmission?.absent === true
+          ((message.status === "uncertain" &&
+            message.codexSubmission?.absent === true) ||
+            (!automaticRetry && this.isPausedCodexPost(conversation, message)))
         : message.status === "queued") &&
       !message.editing &&
       (steering
@@ -3456,6 +3472,17 @@ export class ConversationApplicationService {
         const parked = await this.store.change(() => {
           this.assertCurrent(conversation);
           const owner = message.steering?.receiptOwner;
+          const lastTurn = conversation.turns?.at(-1);
+          // Method Not Found proves non-admission even if its response lands
+          // after this same owned turn settled.
+          const sameSettledTurn =
+            this.controllers.get(conversation.id) === adapter &&
+            lastTurn?.id === localTurnId &&
+            !!lastTurn.finishedAt &&
+            !this.isActive(conversation.id) &&
+            !conversation.handoffTerminalId &&
+            !conversation.transfer &&
+            !conversation.detachedOwner;
           const managedPost =
             this.runtime !== undefined &&
             adapter.messengerToolStatus === "ready" &&
@@ -3463,9 +3490,11 @@ export class ConversationApplicationService {
             message.post?.id === message.id &&
             owner?.workspaceId === conversation.workspaceId &&
             owner.nativeId === conversation.nativeId &&
-            isSameTurnOwner() &&
+            adapter.nativeId === conversation.nativeId &&
             adapter instanceof NativeAdapter &&
-            adapter.unsupportedSteeringTurnIdentity() === nativeTurnId;
+            ((isSameTurnOwner() &&
+              adapter.unsupportedSteeringTurnIdentity() === nativeTurnId) ||
+              sameSettledTurn);
           if (!showPendingPost && !managedPost) {
             conversation.queuedMessages = conversation.queuedMessages!.filter(
               (item) => item !== message,
@@ -5499,13 +5528,9 @@ export class ConversationApplicationService {
       }
 
       case "conversation.acknowledge":
-        return this.store.change(() => {
-          const conversation = this.store.conversation(
-            requiredString(request, "id"),
-          );
-          acknowledgeConversation(conversation);
-          return { id: conversation.id };
-        });
+        return this.store.acknowledgeConversation(
+          requiredString(request, "id"),
+        );
 
       case "conversation.report-status":
         return this.store.change(() => {
@@ -5645,6 +5670,24 @@ export class ConversationApplicationService {
         const messageId = requiredString(request, "messageId");
         const conversation = this.store.conversation(id);
         const message = conversation.queuedMessages?.[0];
+        if (
+          message?.id === messageId &&
+          this.isPausedCodexPost(conversation, message)
+        ) {
+          const nativeId = conversation.nativeId;
+          const workspaceId = conversation.workspaceId;
+          const adapter = await this.ensureController(conversation, true);
+          if (
+            !this.isCurrent(conversation) ||
+            this.controllers.get(id) !== adapter ||
+            conversation.workspaceId !== workspaceId ||
+            conversation.nativeId !== nativeId ||
+            adapter.nativeId !== nativeId ||
+            !(await this.drainQueue(id, messageId))
+          )
+            throw new Error("This message could not be retried yet");
+          return { id, messageId };
+        }
         if (
           conversation.provider !== "codex" ||
           message?.id !== messageId ||

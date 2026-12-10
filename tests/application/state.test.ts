@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { ApplicationStateStore } from "../../src/application/state.ts";
+import { conversationAttention } from "../../src/ui/navigation-model.ts";
 import type { ImageAttachment } from "../../src/providers/types.ts";
 import type { ConversationState, WorkspaceState } from "../../src/types.ts";
 import {
@@ -204,6 +205,123 @@ test("desktop snapshots keep image bodies with their exact owner and record", as
   } finally {
     store.beginShutdown();
     await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Acknowledgement skips settled chats and commits only the affected conversation", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-state-"));
+  const store = new ApplicationStateStore(directory);
+  const restored = new ApplicationStateStore(directory);
+  try {
+    await store.load();
+    const updatedAt = "2026-01-02T03:04:05.000Z";
+    await store.change(() => {
+      store.data.conversations.push(
+        {
+          id: "idle",
+          workspaceId: "fixture",
+          paneId: "idle-pane",
+          nativeId: "invented-idle",
+          provider: "codex",
+          cwd: directory,
+          status: "ready",
+          messages: [],
+          tools: [],
+          pendingPermissions: [],
+        },
+        {
+          id: "complete",
+          workspaceId: "fixture",
+          paneId: "complete-pane",
+          nativeId: "invented-complete",
+          provider: "codex",
+          cwd: directory,
+          status: "ready",
+          taskStatus: "ready",
+          taskStatusUpdatedAt: updatedAt,
+          completionRevision: 2,
+          acknowledgedCompletionRevision: 1,
+          messages: [],
+          tools: [],
+          pendingPermissions: [],
+        },
+      );
+    });
+    const idle = store.conversation("idle");
+    const complete = store.conversation("complete");
+    let notifications = 0;
+    store.onDidChange = () => notifications++;
+    using database = openWorkspaceState(directory);
+    database.exec(`
+      CREATE TABLE acknowledgement_writes(kind TEXT, id TEXT);
+      CREATE TRIGGER record_acknowledgement_write BEFORE INSERT ON records
+      BEGIN INSERT INTO acknowledgement_writes VALUES (NEW.kind, NEW.id); END;
+      CREATE TRIGGER reject_acknowledgement BEFORE INSERT ON records
+      WHEN NEW.kind = 'conversation' AND NEW.id = 'complete'
+      BEGIN SELECT RAISE(FAIL, 'Invented acknowledgement failure'); END;
+    `);
+    const writes = () =>
+      database.prepare("SELECT kind, id FROM acknowledgement_writes").all();
+    assert.deepEqual(await store.acknowledgeConversation(idle.id), {
+      id: idle.id,
+    });
+    assert.equal(idle.taskStatusAcknowledgedAt, undefined);
+    assert.equal(idle.acknowledgedCompletionRevision, undefined);
+    assert.deepEqual(writes(), []);
+    assert.equal(notifications, 0);
+
+    assert.equal(conversationAttention(store.data, complete), "ready");
+    await assert.rejects(
+      store.acknowledgeConversation(complete.id),
+      /Invented acknowledgement failure/,
+    );
+    assert.equal(complete.acknowledgedCompletionRevision, 1);
+    assert.equal(complete.taskStatusAcknowledgedAt, undefined);
+    assert.equal(conversationAttention(store.data, complete), "ready");
+    assert.equal(notifications, 0);
+    assert.deepEqual(writes(), []);
+
+    database.exec("DROP TRIGGER reject_acknowledgement");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const completion = store.serialize(async () => {
+      await gate;
+      complete.completionRevision = 3;
+      idle.messages.push({
+        id: "pending",
+        role: "assistant",
+        text: "Not part of this write",
+        order: 0,
+      });
+    });
+    const acknowledged = store.acknowledgeConversation(complete.id);
+    release();
+    await completion;
+    assert.deepEqual(await acknowledged, { id: complete.id });
+    assert.equal(complete.acknowledgedCompletionRevision, 3);
+    assert.equal(complete.taskStatusAcknowledgedAt, updatedAt);
+    assert.equal(conversationAttention(store.data, complete), "");
+    assert.equal(idle.messages.length, 1);
+    assert.deepEqual(
+      writes().map(({ kind, id }) => [kind, id]),
+      [["conversation", complete.id]],
+    );
+    assert.equal(notifications, 1);
+    await store.acknowledgeConversation(complete.id);
+    assert.equal(writes().length, 1);
+    assert.equal(notifications, 1);
+
+    await restored.load();
+    const saved = restored.conversation(complete.id);
+    assert.equal(saved.acknowledgedCompletionRevision, 3);
+    assert.equal(saved.taskStatusAcknowledgedAt, updatedAt);
+    assert.equal(conversationAttention(restored.data, saved), "");
+    assert.deepEqual(restored.conversation(idle.id).messages, []);
+  } finally {
+    await Promise.all([store.close(), restored.close()]);
     await rm(directory, { recursive: true, force: true });
   }
 });

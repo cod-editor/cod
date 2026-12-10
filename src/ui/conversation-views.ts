@@ -2884,9 +2884,7 @@ export function createConversationViews({
         legacyWaiting.length === waiting.length ? waiting : queueMessages;
       if (
         conversation.queuePaused &&
-        !(
-          conversation.queueStopped && queueMessages.every(ordinaryCodexPost)
-        ) &&
+        !queueMessages.every(ordinaryCodexPost) &&
         resumeCandidates.every((m) => m.status === "queued")
       ) {
         const resumeSending = () =>
@@ -2918,9 +2916,41 @@ export function createConversationViews({
           target.append(row);
           continue;
         }
+        const ordinaryPost = ordinaryCodexPost(message) && !message.editing;
+        const paused =
+          message.status === "queued" &&
+          conversation.queuePaused &&
+          !message.codexSubmission;
+        const absent =
+          message.status === "uncertain" &&
+          message.codexSubmission?.absent === true &&
+          (message.autoRetried || conversation.queuePaused);
+        if (ordinaryPost && post && !message.steering && (paused || absent)) {
+          const status = document.createElement("span");
+          status.setAttribute("role", "status");
+          status.textContent = paused ? "Paused" : "Not sent";
+          const operation = { id: conversation.id, messageId: message.id };
+          const actions = actionRow();
+          if (message === queueMessages[0])
+            actions.append(
+              postRecoveryButton("Retry", `retry-post:${message.id}`, () =>
+                invoke("conversation.retry-post", operation),
+              ),
+            );
+          const cancel = postRecoveryButton(
+            "Cancel",
+            `remove-post:${message.id}`,
+            () => invoke("conversation.queue-remove", operation),
+          );
+          cancel.classList.add("quiet");
+          actions.append(cancel);
+          row.className = "chat-post-footer";
+          row.append(status, actions);
+          post.parentElement!.after(row);
+          continue;
+        }
         if (
-          ordinaryCodexPost(message) &&
-          !message.editing &&
+          ordinaryPost &&
           !(message.status === "queued" && conversation.queueStopped) &&
           (message.status !== "uncertain" ||
             !message.codexSubmission?.absent ||

@@ -10957,6 +10957,177 @@ test("Ordinary Codex sends steer without a backlog and wait behind pending posts
   ).toHaveLength(2);
 });
 
+test("Codex drains a confirmed unsupported follow-up after the current turn already settled", async () => {
+  await shell.startManagedCodex({
+    steering: "unsupported",
+    holdSteeringRejection: true,
+  });
+  const workspace = await shell.create("Invented delayed receipt");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = shell.pane(chat.paneId);
+  const composer = pane.getByRole("textbox", { name: "Message", exact: true });
+  const accepted = async () =>
+    (await shell.prompts()).map(
+      ({ message }) =>
+        (message?.params?.input as Array<{ text?: string }>)?.[0]?.text,
+    );
+  const first = "Invented task with an approval [approve]";
+  const followup = "Invented follow-up after the first turn";
+  await shell.send(chat.id, first);
+  const allow = pane.getByRole("button", { name: "Allow once", exact: true });
+  await expect(allow).toBeVisible();
+  await composer.fill(followup);
+  await composer.press("Enter");
+  await expect
+    .poll(
+      async () =>
+        (await shell.records()).filter(
+          ({ message }) => message?.method === "turn/steer",
+        ).length,
+    )
+    .toBe(1);
+  await allow.click();
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  expect(await accepted()).toEqual([first]);
+  await shell.configureManagedCodex({ holdSteeringRejection: false });
+  await expect
+    .poll(async () =>
+      (await shell.records()).filter(
+        ({ event }) => event === "unsupported-steer-reply",
+      ),
+    )
+    .toMatchObject([{ code: -32601 }]);
+  await expect.poll(accepted).toEqual([first, followup]);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect
+    .poll(async () => (await inspectQueuedChat(chat.id)).queuedMessages ?? [])
+    .toEqual([]);
+  await expect(
+    transcript(chat).getByText(followup, { exact: true }),
+  ).toHaveCount(1);
+  await expect(composer).toHaveValue("");
+});
+
+test("Stopped Codex post actions stay below the bubble and retry one FIFO head", async ({}, info) => {
+  await shell.startManagedCodex({ steering: "unsupported" });
+  const workspace = await shell.create("Invented stopped posts");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = () => shell.pane(chat.paneId);
+  const composer = () =>
+    pane().getByRole("textbox", { name: "Message", exact: true });
+  const snapshot = () => inspectQueuedChat(chat.id);
+  const starts = async () =>
+    (await shell.prompts()).map(
+      ({ message }) =>
+        (message?.params?.input as Array<{ text?: string }>)?.[0]?.text,
+    );
+  const first = "Invented intake [hold]";
+  const labels = [
+    "First stopped post",
+    "Cancel this post",
+    "Third stopped post",
+  ];
+  const draft = "Keep my independent new draft";
+  await shell.send(chat.id, first);
+  await expect.poll(() => status(chat.id)).toBe("working");
+  for (const label of labels) {
+    await composer().fill(label);
+    await composer().press("Enter");
+    await expect(composer()).toHaveValue("");
+  }
+  const posts = (await snapshot()).queuedMessages!;
+  expect(posts.map(({ text }) => text)).toEqual(labels);
+  const row = (index: number) =>
+    transcript(chat).locator(`[data-message-id="${posts[index]!.id}"]`);
+  const footer = (index: number) =>
+    transcript(chat).locator(
+      `.chat-post-footer[data-focus-key="queued:${posts[index]!.id}"]`,
+    );
+  const retry = (index: number) =>
+    footer(index).getByRole("button", { name: "Retry", exact: true });
+  const cancel = (index: number) =>
+    footer(index).getByRole("button", { name: "Cancel", exact: true });
+  const bubble = (index: number) => row(index).locator(".chat-user-bubble");
+  const waiting = row(0).getByRole("status");
+  await expect(waiting).toHaveText("Waiting to send");
+  await expectStatusBelow(bubble(0), waiting);
+  await composer().fill(draft);
+  await expect
+    .poll(() => readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId))
+    .toContain(draft);
+  const initialBubble = (await bubble(0).boundingBox())!;
+  await shell.page.screenshot({
+    path: info.outputPath("stopped-post-waiting.png"),
+  });
+  await pane().getByRole("button", { name: "Stop", exact: true }).click();
+  await expect
+    .poll(snapshot)
+    .toMatchObject({ status: "ready", queuePaused: true, queueStopped: true });
+  expect(await starts()).toEqual([first]);
+  await expect(footer(0).getByRole("status")).toHaveText("Paused");
+  await expect(row(0).getByRole("button")).toHaveCount(0);
+  await expectStatusBelow(bubble(0), footer(0));
+  const pausedBubble = (await bubble(0).boundingBox())!;
+  expect(pausedBubble.width).toBe(initialBubble.width);
+  expect(pausedBubble.height).toBe(initialBubble.height);
+  await expect(retry(1)).toHaveCount(0);
+  await expect(retry(2)).toHaveCount(0);
+  await tabTo(shell.page, retry(0));
+  await shell.page.screenshot({
+    path: info.outputPath("stopped-post-retry.png"),
+  });
+  await shell.page.setViewportSize({ width: 640, height: 800 });
+  await expect(retry(0)).toBeFocused();
+  await expectStatusBelow(bubble(0), footer(0));
+  await shell.page.screenshot({
+    path: info.outputPath("stopped-post-retry-narrow.png"),
+  });
+
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await expect(composer()).toHaveValue(draft);
+  await expect(retry(0)).toBeVisible();
+  expect(await starts()).toEqual([first]);
+  await tabTo(shell.page, cancel(1));
+  await shell.page.keyboard.press("Enter");
+  await expect(row(1)).toHaveCount(0);
+  await expect(composer()).toBeFocused();
+  await tabTo(shell.page, retry(0));
+  await shell.page.keyboard.press("Enter");
+  await expect.poll(starts).toEqual([first, labels[0]]);
+  await expect.poll(snapshot).toMatchObject({
+    status: "ready",
+    queueStopped: true,
+    queuedMessages: [{ id: posts[2]!.id, status: "queued" }],
+  });
+  await expect(composer()).toHaveValue(draft);
+  await expect(composer()).toBeFocused();
+  await expect(retry(2)).toBeVisible();
+  await tabTo(shell.page, retry(2));
+  await shell.page.keyboard.press("Enter");
+  await expect.poll(starts).toEqual([first, labels[0], labels[2]]);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect
+    .poll(async () => (await snapshot()).queuedMessages ?? [])
+    .toEqual([]);
+  await expect(composer()).toHaveValue(draft);
+  await shell.stop();
+  await shell.start();
+  await shell.cli("conversation", "show", "--id", chat.id);
+  await expect(composer()).toHaveValue(draft);
+  expect(await starts()).toEqual([first, labels[0], labels[2]]);
+  const settled = await snapshot();
+  expect(settled.nativeId).toBe(chat.nativeId);
+  for (const index of [0, 2]) {
+    expect(
+      settled.messages.filter(({ post }) => post?.id === posts[index]!.id),
+    ).toHaveLength(1);
+    await expect(row(index)).toHaveCount(1);
+  }
+  await expect(row(1)).toHaveCount(0);
+});
+
 test("Detached Codex resumes an explicitly stopped backlog in order after the next send", async ({}, info) => {
   await shell.startManagedCodex({ steering: "unsupported" });
   try {
@@ -11916,54 +12087,20 @@ for (const mode of [
       await expect(resume()).toHaveCount(0);
       await expect(pending()).toHaveCount(0);
       await shell.page.screenshot({ path: info.outputPath("paused.png") });
-      const edit = bubble().getByRole("button", {
-        name: "Edit message",
-        exact: true,
-      });
-      await edit.focus();
-      await edit.press("Enter");
-      const editor = bubble().getByRole("textbox", {
-        name: "Edit message",
-        exact: true,
-      });
-      await expect(editor).toBeFocused();
-      await editor.fill("Invented unsaved edit");
-      await editor.press("Escape");
-      await expect(edit).toBeFocused();
-      await expect(editor).toHaveCount(0);
+      const recovery = transcript(chat).locator(
+        `.chat-post-footer[data-focus-key="queued:${post.id}"]`,
+      );
+      await expect(recovery.getByRole("status")).toHaveText("Paused");
+      await expect(
+        recovery.getByRole("button", { name: "Retry" }),
+      ).toBeVisible();
+      await expect(
+        recovery.getByRole("button", { name: "Cancel" }),
+      ).toBeVisible();
+      await expect(
+        bubble().getByRole("button", { name: "Edit message" }),
+      ).toHaveCount(0);
       await expect(bubble().locator(".message-text")).toHaveText(submitted);
-      await edit.press("Enter");
-      await expect(editor).toBeFocused();
-      await shell.app!.evaluate(({ ipcMain }, id) => {
-        const handler = (ipcMain as any)._invokeHandlers.get("cod:invoke");
-        let release!: () => void;
-        const gate = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        ipcMain.removeHandler("cod:invoke");
-        ipcMain.handle("cod:invoke", async (event, request) => {
-          if (request.op === "conversation.queue-edit" && request.id === id) {
-            (globalThis as any).queueCancelHeld = true;
-            await gate;
-          }
-          return handler(event, request);
-        });
-        (globalThis as any).releaseQueueCancel = () => {
-          ipcMain.removeHandler("cod:invoke");
-          ipcMain.handle("cod:invoke", handler);
-          release();
-        };
-      }, chat.id);
-      await editor.press("Escape");
-      await expect
-        .poll(() =>
-          shell.app!.evaluate(() => (globalThis as any).queueCancelHeld),
-        )
-        .toBe(true);
-      await input().focus();
-      await shell.app!.evaluate(() => (globalThis as any).releaseQueueCancel());
-      await expect(editor).toHaveCount(0);
-      await expect(input()).toBeFocused();
       await expect(input()).toHaveValue(draft);
       await expect(pane()).toHaveAttribute("data-active", "true");
       await shell.configureManagedCodex({
@@ -13099,19 +13236,18 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     await shell.send(chat.id, "Initial invented request [approve]");
     await expect.poll(() => status(chat.id)).toBe("waiting");
     await composer().fill(prompt);
-    await composer().evaluate((input) => {
-      const pixels = Uint8Array.from(
-        atob(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=",
-        ),
-        (byte) => byte.charCodeAt(0),
-      );
+    const pixels =
+      receipt === "unknown"
+        ? messengerChart.toString("base64")
+        : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=";
+    await composer().evaluate((input, pixels) => {
+      const bytes = Uint8Array.from(atob(pixels), (byte) => byte.charCodeAt(0));
       const data = new DataTransfer();
-      data.items.add(new File([pixels], "invented.png", { type: "image/png" }));
+      data.items.add(new File([bytes], "invented.png", { type: "image/png" }));
       input.dispatchEvent(
         new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
       );
-    });
+    }, pixels);
     await expect(pane().locator(".composer-images img")).toHaveCount(1);
     await composer().press("Enter");
     await expect(bubble()).toHaveCount(1);
@@ -13153,6 +13289,11 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     );
     await expect(bubble().locator(".message-text")).toHaveText(first.text);
     await expect(bubble().locator("img")).toHaveCount(1);
+    if (receipt === "unknown")
+      await expect(bubble().locator("img")).toHaveJSProperty(
+        "naturalWidth",
+        120,
+      );
     await expect(pane().locator(".message-queue")).toHaveCount(0);
     await expect(check()).toHaveCount(0);
     await expect(retry()).toHaveCount(0);

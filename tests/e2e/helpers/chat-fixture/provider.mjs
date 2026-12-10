@@ -1070,10 +1070,19 @@ function receive(message, external = false) {
   if (message.method === "turn/steer" && provider === "codex") {
     const mode = configuration().steering;
     if (mode === "unsupported") {
-      write({
-        id: message.id,
-        error: { code: -32601, message: "Unsupported fixture method" },
-      });
+      const rejectUnsupported = () => {
+        if (configuration().holdSteeringRejection) {
+          // The method receipt can outlive the target turn and its timers.
+          setTimeout(rejectUnsupported, 20).unref();
+          return;
+        }
+        record("unsupported-steer-reply", { code: -32601 });
+        write({
+          id: message.id,
+          error: { code: -32601, message: "Unsupported fixture method" },
+        });
+      };
+      rejectUnsupported();
       return;
     }
     if (

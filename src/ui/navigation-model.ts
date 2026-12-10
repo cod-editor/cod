@@ -1,4 +1,7 @@
-import { hasRunningBackground } from "../conversation-actions.ts";
+import {
+  acknowledgedTaskCompletion,
+  hasRunningBackground,
+} from "../conversation-actions.ts";
 import type { AppState, ConversationState } from "../types";
 import { conversationLabel } from "../message-label.ts";
 import { browserLabel } from "./browser-label.ts";
@@ -43,16 +46,6 @@ export function describeNavigationStatus(
   const text = label[status] ?? "Idle";
   return context ? `${text}: ${context}` : text;
 }
-function acknowledgedTaskCompletion(conversation: ConversationState): boolean {
-  const { taskStatus, taskStatusAcknowledgedAt, taskStatusUpdatedAt } =
-    conversation;
-  return (
-    taskStatus === "ready" &&
-    !!taskStatusAcknowledgedAt &&
-    (!taskStatusUpdatedAt || taskStatusAcknowledgedAt >= taskStatusUpdatedAt)
-  );
-}
-
 export function conversationAttention(
   state: AppState,
   conversation: ConversationState,
