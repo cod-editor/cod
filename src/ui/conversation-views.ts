@@ -3253,11 +3253,11 @@ export function createConversationViews({
         {
           label: "Session info...",
           run: () =>
-            showProviderCommands(commandOptions(conversation.id), "status"),
+            showProviderCommands({ id: conversation.id, invoke }, "status"),
         },
         {
           label: "Session commands...",
-          run: () => showProviderCommands(commandOptions(conversation.id)),
+          run: () => showProviderCommands({ id: conversation.id, invoke }),
         },
       ]);
     };
@@ -3294,45 +3294,6 @@ export function createConversationViews({
     return { body, contents, retained, imageStrips };
   }
 
-  function commandOptions(id: string) {
-    return {
-      id,
-      invoke,
-      insertSkill: (skill: { name: string; path: string }) => {
-        skillDrafts.set(id, [
-          ...(skillDrafts.get(id) ?? []).filter(
-            (item) => item.name !== skill.name,
-          ),
-          skill,
-        ]);
-        const text = composerDrafts.get(id) ?? "";
-        const names = new Set(text.match(/\$[\w.-]+/g) ?? []);
-        if (!names.has(`$${skill.name}`))
-          composerDrafts.set(
-            id,
-            text + (text && !/\s$/.test(text) ? " " : "") + `$${skill.name} `,
-          );
-        void persistComposer(id);
-        invalidate();
-        requestAnimationFrame(() => {
-          const pane = getState().conversations.find(
-            (c) => c.id === id,
-          )?.paneId;
-          const input = [
-            ...panes.querySelectorAll<HTMLTextAreaElement>(
-              ".composer textarea",
-            ),
-          ].find(
-            (node) =>
-              node.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId ===
-              pane,
-          );
-          input?.focus();
-          input?.setSelectionRange(input.value.length, input.value.length);
-        });
-      },
-    };
-  }
   type RemoteSend = { writer: string; version: string; fingerprint: string };
   const remoteSends = new Map<string, RemoteSend | null>();
   const checkingRemoteSends = new Set<string>();
@@ -3540,7 +3501,7 @@ export function createConversationViews({
     hydratedComposers.add(id);
     pendingSends.add(id);
     try {
-      if (routeProviderCommand(text, provider, commandOptions(id))) {
+      if (routeProviderCommand(text, provider, { id, invoke })) {
         if (composerDrafts.get(id) === text) {
           composerDrafts.delete(id);
           skillDrafts.delete(id);

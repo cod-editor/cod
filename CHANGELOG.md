@@ -6,6 +6,7 @@
 - Reduce the desktop download and installed size by removing redundant diagram files and source maps. ([#867](https://github.com/cod-editor/cod/issues/867))
 - In Claude chats, Working and completed reply history can show public progress text that Claude sent before running a tool. ([#869](https://github.com/cod-editor/cod/issues/869))
 - Keep typing responsive in chats with large image attachments by loading previews only where needed. Update and reconnect the Linux workspace host to reduce attachment traffic in connected workspaces. ([#501](https://github.com/cod-editor/cod/issues/501))
+- Type skill names directly in chat. Cod forwards `/skills` to the agent without opening a picker. ([#874](https://github.com/cod-editor/cod/issues/874))
 
 ## 0.1.16
 
