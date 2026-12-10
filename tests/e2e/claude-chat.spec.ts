@@ -961,13 +961,16 @@ test("Claude native messenger keeps a pending question across a full process res
     ).toHaveCount(0);
     expect((await messages()).length).toBe(2);
 
+    const savedQuestions = messengerQuestionGroup.map(
+      ({ allowOther: _allowOther, ...question }) => question,
+    );
     for (const route of ["live", "restart"]) {
       await expect.poll(async () => (await current()).status).toBe("ready");
       const index = (await messages()).length;
       await send(`Invented ${route} grouped chat question`);
       await expect
         .poll(async () => (await messages())[index]?.questions)
-        .toEqual(messengerQuestionGroup);
+        .toEqual(savedQuestions);
       const group = (await messages())[index];
       const submit = (sendSaved = false) =>
         app.page.evaluate(
