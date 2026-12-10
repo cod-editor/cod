@@ -13236,19 +13236,18 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     await shell.send(chat.id, "Initial invented request [approve]");
     await expect.poll(() => status(chat.id)).toBe("waiting");
     await composer().fill(prompt);
-    await composer().evaluate((input) => {
-      const pixels = Uint8Array.from(
-        atob(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=",
-        ),
-        (byte) => byte.charCodeAt(0),
-      );
+    const pixels =
+      receipt === "unknown"
+        ? messengerChart.toString("base64")
+        : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=";
+    await composer().evaluate((input, pixels) => {
+      const bytes = Uint8Array.from(atob(pixels), (byte) => byte.charCodeAt(0));
       const data = new DataTransfer();
-      data.items.add(new File([pixels], "invented.png", { type: "image/png" }));
+      data.items.add(new File([bytes], "invented.png", { type: "image/png" }));
       input.dispatchEvent(
         new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
       );
-    });
+    }, pixels);
     await expect(pane().locator(".composer-images img")).toHaveCount(1);
     await composer().press("Enter");
     await expect(bubble()).toHaveCount(1);
@@ -13290,6 +13289,11 @@ for (const receipt of ["saved", "not-saved", "unknown"] as const) {
     );
     await expect(bubble().locator(".message-text")).toHaveText(first.text);
     await expect(bubble().locator("img")).toHaveCount(1);
+    if (receipt === "unknown")
+      await expect(bubble().locator("img")).toHaveJSProperty(
+        "naturalWidth",
+        120,
+      );
     await expect(pane().locator(".message-queue")).toHaveCount(0);
     await expect(check()).toHaveCount(0);
     await expect(retry()).toHaveCount(0);
