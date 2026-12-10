@@ -5820,9 +5820,7 @@ test("Paired desktop answers the installed host native Codex question once acros
     await expect(first.getByRole("status")).toHaveText(
       "Pair this desktop to answer this question.",
     );
-    await expect(
-      first.getByRole("button", { name: "Send answer" }),
-    ).toBeDisabled();
+    await expect(first.getByRole("button", { name: "Submit" })).toBeDisabled();
     await desktop.page.screenshot({
       path: info.outputPath("native-codex-question-unpaired.png"),
     });
@@ -5860,9 +5858,7 @@ test("Paired desktop answers the installed host native Codex question once acros
     await draft.fill("Keep the unsent Linux composer draft");
     const preview = first.getByRole("radio", { name: "Preview" });
     await preview.check();
-    await expect(
-      first.getByRole("button", { name: "Send answer" }),
-    ).toBeEnabled();
+    await expect(first.getByRole("button", { name: "Submit" })).toBeEnabled();
     await desktop.page.screenshot({
       path: info.outputPath("native-codex-question-paired.png"),
     });
@@ -6317,7 +6313,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       .pane(chat.paneId)
       .getByRole("form", { name: questionTitle });
     await expect(
-      observerQuestion.getByRole("button", { name: "Send answer" }),
+      observerQuestion.getByRole("button", { name: "Submit" }),
     ).toBeDisabled();
     await expect(
       observer.page.evaluate((operation) => window.cod.invoke(operation), {
@@ -6816,9 +6812,7 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
       messageId: record.id,
       answer: { kind: "text", text: answerText },
     };
-    await expect(
-      form.getByRole("button", { name: "Send answer" }),
-    ).toBeDisabled();
+    await expect(form.getByRole("button", { name: "Submit" })).toBeDisabled();
     await expect(form.getByRole("status")).toHaveText(
       "Pair this desktop to answer this question.",
     );
@@ -6891,9 +6885,7 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     const input = form.getByRole("textbox", { name: "Your answer" });
     await input.fill(answerText);
     await expect(input).toBeFocused();
-    await expect(
-      form.getByRole("button", { name: "Send answer" }),
-    ).toBeVisible();
+    await expect(form.getByRole("button", { name: "Submit" })).toBeVisible();
     await desktop.page.screenshot({
       path: info.outputPath("paired-messenger-question.png"),
     });

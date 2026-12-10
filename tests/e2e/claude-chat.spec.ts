@@ -2,6 +2,7 @@ import { openWorkspaceState } from "../support/workspace-state";
 import {
   messengerGroupAnswer,
   messengerQuestionGroup,
+  storedMessengerQuestionGroup,
 } from "./helpers/chat-fixture/messenger-group";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -967,7 +968,7 @@ test("Claude native messenger keeps a pending question across a full process res
       await send(`Invented ${route} grouped chat question`);
       await expect
         .poll(async () => (await messages())[index]?.questions)
-        .toEqual(messengerQuestionGroup);
+        .toEqual(storedMessengerQuestionGroup);
       const group = (await messages())[index];
       const submit = (sendSaved = false) =>
         app.page.evaluate(

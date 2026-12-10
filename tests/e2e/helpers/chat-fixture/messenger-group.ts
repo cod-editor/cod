@@ -3,7 +3,9 @@ import type {
   MessengerQuestionItem,
 } from "../../../../src/messenger";
 
-export const messengerQuestionGroup: MessengerQuestionItem[] = [
+export const messengerQuestionGroup: Array<
+  MessengerQuestionItem & { allowOther?: boolean }
+> = [
   {
     id: "platform",
     label: "Platform",
@@ -33,6 +35,10 @@ export const messengerQuestionGroup: MessengerQuestionItem[] = [
     prompt: "Add an invented note.",
   },
 ];
+
+export const storedMessengerQuestionGroup = messengerQuestionGroup.map(
+  ({ allowOther: _allowOther, ...question }) => question,
+);
 
 export const messengerGroupAnswer: MessengerGroupAnswer = {
   kind: "group",

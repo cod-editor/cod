@@ -715,17 +715,35 @@ button.chat-image-reference:not(:disabled):hover {
 }
 .async-question-options {
   display: grid;
+  gap: 2px;
   margin-block: var(--space-1);
 }
 .async-question-options label {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
+  min-height: var(--control-height);
   padding: calc(var(--space-1) / 2) var(--space-1);
+  border-radius: var(--radius);
+  cursor: pointer;
 }
 .async-question-card .ui-actions {
-  justify-content: flex-start;
+  justify-content: flex-end;
   margin-top: var(--space-1);
+}
+.async-question-card button.primary:disabled {
+  color: var(--text-disabled);
+  background: var(--surface-control);
+}
+.async-question-options label:has(input:checked) {
+  background: var(--element-selected);
+}
+.async-question-options label:hover {
+  background: var(--element-hover);
+}
+.async-question-options input {
+  accent-color: var(--text-accent);
+  margin: 0;
 }
 .async-question-options label:has(:focus-visible) {
   outline: 1px solid var(--text-accent);
@@ -767,32 +785,6 @@ button.chat-image-reference:not(:disabled):hover {
 .async-question-tabs .ui-button[data-complete="true"] .icon {
   display: block;
 }
-.async-question-messenger .async-question-options {
-  gap: 2px;
-}
-.async-question-messenger .async-question-options label {
-  align-items: center;
-  min-height: var(--control-height);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-.async-question-messenger .async-question-options label:has(input:checked) {
-  background: var(--element-selected);
-}
-.async-question-messenger .async-question-options label:hover {
-  background: var(--element-hover);
-}
-.async-question-messenger .async-question-options input {
-  accent-color: var(--text-accent);
-  margin: 0;
-}
-.async-question-card.async-question-group .ui-actions {
-  justify-content: flex-end;
-}
-.async-question-group button.primary:disabled {
-  color: var(--text-disabled);
-  background: var(--surface-control);
-}
 .async-question-summary {
   display: grid;
   gap: var(--space-1);
@@ -811,7 +803,7 @@ button.chat-image-reference:not(:disabled):hover {
   margin: 0;
   white-space: pre-wrap;
 }
-.async-question-group [data-question-receipt] {
+.async-question-card [data-question-receipt] {
   width: fit-content;
 }
 .permission-card {

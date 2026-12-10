@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import type { ConversationState } from "../../src/types";
 import { ChatApp } from "./helpers/chat-fixture/harness";
 import { messengerQuestionGroup } from "./helpers/chat-fixture/messenger-group";
@@ -161,6 +161,242 @@ test("Messenger question tabs retain choices and submit one complete answer", as
     });
     expect(await app.prompts()).toHaveLength(1);
     await expect(input()).toHaveValue(composerDraft);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("Equivalent standalone and grouped choices share fields and Submit", async ({}, info) => {
+  const app = new ChatApp();
+  await app.prepare();
+  try {
+    const prompt = "Which invented profile?";
+    const options = [
+      { id: "empty", label: "Empty profile" },
+      { id: "literal", label: "Other" },
+    ];
+    await app.startManagedCodex({
+      messengerChoice: { options },
+      messengerQuestionGroup: [
+        {
+          id: "checks",
+          label: "Checks",
+          kind: "multiple",
+          prompt: "Which invented checks?",
+          options: [
+            { id: "unit", label: "Unit checks" },
+            { id: "provided-other", label: "Other" },
+          ],
+          allowOther: false,
+        },
+        {
+          id: "profile",
+          label: "Profile",
+          kind: "single",
+          prompt,
+          options,
+          allowOther: false,
+        },
+      ],
+    });
+    const workspace = await app.create("Invented shared question card");
+    const single = await app.newChat(workspace, "codex");
+    await app.send(single.id, `[messenger-single] ${prompt}`);
+    const standalone = app
+      .pane(single.paneId)
+      .getByRole("form", { name: prompt });
+    const enterCustom = async (card: Locator, text: string) => {
+      const provided = card.getByRole("radio", {
+        name: "Other (agent choice)",
+        exact: true,
+      });
+      await provided.check();
+      await expect(provided).toBeChecked();
+      await expect(
+        card.getByRole("textbox", { name: "Other answer" }),
+      ).toBeHidden();
+      const custom = card.getByRole("radio", { name: "Other", exact: true });
+      await custom.focus();
+      await custom.press("Space");
+      await custom.press("Enter");
+      const field = card.getByRole("textbox", { name: "Other answer" });
+      await expect(field).toBeFocused();
+      await expect(
+        card.getByRole("button", { name: "Submit", exact: true }),
+      ).toBeDisabled();
+      await field.fill(text);
+    };
+    await enterCustom(standalone, "An invented restored profile");
+    await expect(standalone.getByRole("tablist")).toHaveCount(0);
+
+    const group = await app.newChat(workspace, "codex");
+    await app.send(group.id, "[messenger-group]");
+    const grouped = app
+      .pane(group.paneId)
+      .getByRole("form", { name: "Questions from the agent" });
+    const panel = grouped.getByRole("tabpanel");
+    await panel.getByRole("checkbox", { name: "Unit checks" }).check();
+    const providedCheck = panel.getByRole("checkbox", {
+      name: "Other (agent choice)",
+      exact: true,
+    });
+    await providedCheck.check();
+    const customChecks = panel.getByRole("checkbox", {
+      name: "Other",
+      exact: true,
+    });
+    await customChecks.check();
+    await customChecks.press("Enter");
+    await panel
+      .getByRole("textbox", { name: "Other answer" })
+      .fill("Check preserved tabs");
+    await panel.getByRole("button", { name: "Next", exact: true }).click();
+    await enterCustom(panel, "An invented restored profile");
+    const back = panel.getByRole("button", { name: "Back", exact: true });
+    await back.click();
+    await expect(
+      panel.getByRole("checkbox", { name: "Unit checks" }),
+    ).toBeChecked();
+    await expect(providedCheck).toBeChecked();
+    await expect(
+      panel.getByRole("textbox", { name: "Other answer" }),
+    ).toHaveValue("Check preserved tabs");
+    await panel.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(
+      panel.getByRole("textbox", { name: "Other answer" }),
+    ).toHaveValue("An invented restored profile");
+
+    const show = (id: string) => app.cli("conversation", "show", "--id", id);
+    const measure = (form: Locator) =>
+      form.locator("fieldset").evaluate((field) => {
+        const button = field.querySelector<HTMLButtonElement>(
+          'button[type="submit"]',
+        )!;
+        const answer = field.querySelector("textarea")!;
+        const choice = field.querySelector("label")!;
+        const footer = button.parentElement!;
+        return {
+          choiceHeight: choice.getBoundingClientRect().height,
+          choiceGap: getComputedStyle(choice).gap,
+          answerWidth: answer.getBoundingClientRect().width,
+          answerBorder: getComputedStyle(answer).border,
+          answerBackground: getComputedStyle(answer).backgroundColor,
+          footerAlignment: getComputedStyle(footer).justifyContent,
+          submitRight:
+            field.getBoundingClientRect().right -
+            button.getBoundingClientRect().right,
+          submitHeight: button.getBoundingClientRect().height,
+          submitBackground: getComputedStyle(button).backgroundColor,
+        };
+      });
+    for (const width of [1280, 640]) {
+      await app.page.setViewportSize({ width, height: 800 });
+      await show(single.id);
+      const singleSubmit = standalone.getByRole("button", {
+        name: "Submit",
+        exact: true,
+      });
+      await expect(singleSubmit).toBeEnabled();
+      await standalone
+        .getByRole("textbox", { name: "Other answer" })
+        .press("Tab");
+      await expect(singleSubmit).toBeFocused();
+      const standaloneLayout = await measure(standalone);
+      await app.page.screenshot({
+        path: info.outputPath(`standalone-choice-${width}.png`),
+      });
+      await show(group.id);
+      const groupSubmit = panel.getByRole("button", {
+        name: "Submit",
+        exact: true,
+      });
+      await expect(groupSubmit).toBeEnabled();
+      await panel.getByRole("textbox", { name: "Other answer" }).press("Tab");
+      await expect(back).toBeFocused();
+      await back.press("Tab");
+      await expect(groupSubmit).toBeFocused();
+      expect(await measure(panel)).toEqual(standaloneLayout);
+      expect(standaloneLayout.footerAlignment).toBe("flex-end");
+      await app.page.screenshot({
+        path: info.outputPath(`group-final-choice-${width}.png`),
+      });
+    }
+
+    const readReceipt = async (id: string) =>
+      (
+        await app.cli<ConversationState>("conversation", "inspect", "--id", id)
+      ).messengerMessages?.find(({ answer }) => answer);
+    await panel
+      .getByRole("button", { name: "Submit", exact: true })
+      .press("Enter");
+    await expect(grouped.getByRole("status")).toHaveText("Answers submitted");
+    await expect(
+      grouped.getByText("Unit checks, Other, Check preserved tabs", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await show(single.id);
+    await standalone
+      .getByRole("button", { name: "Submit", exact: true })
+      .press("Enter");
+    await expect(standalone).toContainText(
+      "Your answer — An invented restored profile",
+    );
+    const singleton = await readReceipt(single.id);
+    const groupedReceipt = await readReceipt(group.id);
+    const other = {
+      kind: "single",
+      selected: [],
+      other: "An invented restored profile",
+    };
+    const groupedAnswer = {
+      kind: "group",
+      answers: [
+        {
+          id: "checks",
+          answer: {
+            kind: "multiple",
+            selected: ["unit", "provided-other"],
+            other: "Check preserved tabs",
+          },
+        },
+        { id: "profile", answer: other },
+      ],
+    };
+    expect(singleton?.answer).toMatchObject({
+      value: other,
+      delivery: "delivered",
+    });
+    expect(groupedReceipt?.answer).toMatchObject({
+      value: groupedAnswer,
+      delivery: "delivered",
+    });
+    const nativeAnswers = async () =>
+      (await app.records()).filter(
+        ({ event }) => event === "messenger-fixture-answered",
+      );
+    await expect.poll(nativeAnswers).toMatchObject([
+      { messageId: groupedReceipt!.id, answer: groupedAnswer },
+      { messageId: singleton!.id, answer: other },
+    ]);
+
+    await app.stop();
+    await app.start();
+    await show(single.id);
+    await expect(
+      app.pane(single.paneId).getByRole("form", { name: prompt }),
+    ).toContainText("Your answer — An invented restored profile");
+    await show(group.id);
+    await expect(
+      app
+        .pane(group.paneId)
+        .getByRole("form", { name: "Questions from the agent" })
+        .getByRole("status"),
+    ).toHaveText("Answers submitted");
+    expect((await readReceipt(single.id))?.id).toBe(singleton?.id);
+    expect((await readReceipt(group.id))?.id).toBe(groupedReceipt?.id);
+    expect(await nativeAnswers()).toHaveLength(2);
+    expect(await app.prompts()).toHaveLength(2);
   } finally {
     await app.cleanup();
   }

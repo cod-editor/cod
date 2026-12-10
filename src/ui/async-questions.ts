@@ -74,6 +74,29 @@ function sendingStatus(text: string): HTMLElement {
   return status;
 }
 
+function questionCard(key: string, label: string): HTMLFormElement {
+  const form = document.createElement("form");
+  form.className = "async-question-card";
+  form.dataset.focusKey = key;
+  form.setAttribute("aria-label", label);
+  return form;
+}
+
+function questionField(prompt: string): HTMLFieldSetElement {
+  const field = document.createElement("fieldset");
+  const legend = document.createElement("legend");
+  legend.textContent = prompt;
+  field.append(legend);
+  return field;
+}
+
+function questionSubmit(key: string): HTMLButtonElement {
+  const submit = uiButton("Submit", "primary");
+  submit.type = "submit";
+  submit.dataset.focusKey = key;
+  return submit;
+}
+
 function appendAnswerFields(
   field: HTMLFieldSetElement,
   key: string,
@@ -101,14 +124,7 @@ function appendAnswerFields(
   if (question.kind !== "text") {
     const options = document.createElement("div");
     options.className = "async-question-options";
-    const choices = [...question.options];
-    if (question.allowOther)
-      choices.push({
-        id: "",
-        label: choices.some(({ label }) => label === "Other")
-          ? "Write my own answer"
-          : "Other",
-      });
+    const choices = [...question.options, { id: "", label: "Other" }];
     for (const { id, label } of choices) {
       const input = document.createElement("input");
       input.type = question.kind === "multiple" ? "checkbox" : "radio";
@@ -139,7 +155,10 @@ function appendAnswerFields(
       };
       const item = document.createElement("label");
       const caption = document.createElement("span");
-      caption.textContent = label;
+      caption.textContent =
+        id && label.trim().toLowerCase() === "other"
+          ? `${label.trim()} (agent choice)`
+          : label;
       item.append(input, caption);
       options.append(item);
     }
@@ -187,14 +206,8 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       requestEnded?: boolean;
     } = {},
   ) {
-    const form = document.createElement("form");
-    form.className = "async-question-card";
-    form.dataset.focusKey = key;
-    form.setAttribute("aria-label", question.prompt);
-    const field = document.createElement("fieldset");
-    const legend = document.createElement("legend");
-    legend.textContent = question.prompt;
-    field.append(legend);
+    const form = questionCard(key, question.prompt);
+    const field = questionField(question.prompt);
     form.append(field);
     const status = (text: string, error = false) =>
       field.append(questionStatus(text, error));
@@ -267,9 +280,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       return form;
     }
 
-    const send = uiButton("Send answer", "primary");
-    send.type = "submit";
-    send.dataset.focusKey = `${key}:send`;
+    const send = questionSubmit(`${key}:send`);
     const sync = (target: HTMLFormElement) => {
       const button = target.querySelector<HTMLButtonElement>('[type="submit"]');
       if (button) button.disabled = !answerValue(question, draft);
@@ -312,11 +323,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
     unavailable?: string,
     requestEnded = false,
   ) {
-    const form = document.createElement("form");
-    form.className =
-      "async-question-card async-question-messenger async-question-group";
-    form.dataset.focusKey = key;
-    form.setAttribute("aria-label", "Questions from the agent");
+    const form = questionCard(key, "Questions from the agent");
     const draft: GroupDraft = groups.get(key) ?? {
       current: questions[0].id,
       answers: new Map(questions.map(({ id }) => [id, newDraft()])),
@@ -507,12 +514,9 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
           ? answerValue(question, answer)
           : groupAnswer());
     };
-    const field = document.createElement("fieldset");
+    const field = questionField(question.prompt);
     field.dataset.focusKey = `${key}:question:${question.id}`;
     field.disabled = disabled;
-    const legend = document.createElement("legend");
-    legend.textContent = question.prompt;
-    field.append(legend);
     appendAnswerFields(field, field.dataset.focusKey, question, answer, {
       textLabel: question.kind === "text" ? "Your answer" : "Other answer",
       sync,
@@ -527,12 +531,10 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
     });
     const controls = actionRow();
     if (index > 0) controls.append(go("Back", questions[index - 1].id));
-    const forward = next ? go("Next", next.id) : uiButton("Submit", "primary");
+    const forward = next
+      ? go("Next", next.id)
+      : questionSubmit(`${key}:submit`);
     forward.dataset.questionNext = "";
-    if (!next) {
-      forward.type = "submit";
-      forward.dataset.focusKey = `${key}:submit`;
-    }
     controls.append(forward);
     field.append(controls);
     panel.append(field);
@@ -575,7 +577,6 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
               kind: "single",
               prompt: question.title,
               options,
-              allowOther: true,
             }
           : { kind: "text", prompt: question.title },
         enabled,
@@ -626,14 +627,12 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
           unavailable,
           requestEnded,
         );
-      const card = render(key, message.question!, enabled, sendAnswer, {
+      return render(key, message.question!, enabled, sendAnswer, {
         answer: message.answer,
         canRetry,
         unavailable,
         requestEnded,
       });
-      card.classList.add("async-question-messenger");
-      return card;
     },
   };
 }
