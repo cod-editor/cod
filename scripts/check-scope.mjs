@@ -2,12 +2,6 @@ import { execFile } from "node:child_process";
 import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import {
-  changelogHeadings,
-  extractReleaseNotes,
-  releaseVersion,
-} from "./release-notes.mjs";
-
 export const fullCheckJobs = [
   "Fast checks",
   "Service tests",
@@ -33,30 +27,29 @@ export function hasFullCheck(jobs, commit) {
 export async function classifyCheck({
   candidate,
   base,
+  ancestors,
   paths,
-  changelog,
   evidence,
 }) {
   const full = { scope: "full" };
-  const notes = await changelog(candidate);
-  const version = changelogHeadings(notes)[0]?.[1];
-  if (!version || !releaseVersion.test(version)) return full;
-  try {
-    extractReleaseNotes(notes, version);
-  } catch {
-    return full;
-  }
+  const change = await paths(base, candidate);
+  if (change.length !== 1 || change[0] !== "CHANGELOG.md") return full;
 
-  const changed = await paths(base, candidate);
-  if (changed.length !== 1 || changed[0] !== "CHANGELOG.md") return full;
-  if (
-    changelogHeadings(await changelog(base)).some(
-      (heading) => heading[1] === version,
+  let child = base;
+  for (const commit of [base, ...(await ancestors(base))]) {
+    // Follow only equivalent tracked product trees. A reduced run is never
+    // evidence of the underlying application jobs.
+    if (
+      commit !== child &&
+      (await paths(commit, child)).some((file) => file !== "CHANGELOG.md")
     )
-  )
-    return full;
-  const verified = await evidence(base);
-  return verified ? { scope: "notes", version, base, ...verified } : full;
+      break;
+    const verified = await evidence(commit);
+    if (verified)
+      return { scope: "notes", base, verifiedCommit: commit, ...verified };
+    child = commit;
+  }
+  return full;
 }
 
 const execute = promisify(execFile);
@@ -123,6 +116,11 @@ async function main() {
       result = await classifyCheck({
         candidate,
         base,
+        ancestors: async (commit) =>
+          (await git("rev-list", "--first-parent", "--max-count=21", commit))
+            .trim()
+            .split("\n")
+            .slice(1),
         paths: async (base, commit) =>
           (
             await git(
@@ -137,7 +135,6 @@ async function main() {
           )
             .split("\0")
             .filter(Boolean),
-        changelog: (commit) => git("show", `${commit}:CHANGELOG.md`),
         evidence: (commit) => workflowEvidence(repository, commit),
       });
     }

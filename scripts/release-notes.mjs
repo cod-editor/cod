@@ -2,19 +2,10 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 export const releaseNotesFile = "release-notes.md";
-export const releaseVersion =
-  /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview\.(0|[1-9][0-9]*))?$/;
-
-export function changelogHeadings(text) {
-  return [...text.matchAll(/^## ([^\r\n]+)\r?$/gm)];
-}
 
 export async function readReleaseNotes(changelog, version) {
-  return extractReleaseNotes(await readFile(changelog, "utf8"), version);
-}
-
-export function extractReleaseNotes(changelogText, version) {
-  const sections = changelogHeadings(changelogText);
+  const changelogText = await readFile(changelog, "utf8");
+  const sections = [...changelogText.matchAll(/^## ([^\r\n]+)\r?$/gm)];
   const matching = sections.filter((section) => section[1] === version);
   if (matching.length !== 1)
     throw new Error(

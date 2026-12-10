@@ -125,7 +125,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require full product checks or validated release notes
+      - name: Require full product checks or an equivalent changelog-only tree
         env:
           CLASSIFIER_RESULT: ${{ needs.scope.result }}
           SCOPE: ${{ needs.scope.outputs.mode }}

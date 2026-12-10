@@ -24,87 +24,90 @@ const successfulJobs = fullCheckJobs.map((name) => ({
 }));
 const full = { scope: "full" };
 
-function verification(
-  after = notes,
-  evidence = () => ({ run: 10, attempt: 1 }),
-) {
+function verification(evidence = () => ({ run: 10, attempt: 1 })) {
   return {
     candidate,
     base,
+    ancestors: () => [],
     paths: () => ["CHANGELOG.md"],
-    changelog: (commit) => (commit === candidate ? after : previousNotes),
     evidence,
   };
 }
 
-test("notes-only candidates can inherit verification from the same product tree", async () => {
+test("a changelog-only candidate can inherit verification from the same product tree", async () => {
   assert.deepEqual(await classifyCheck(verification()), {
     scope: "notes",
-    version: "1.2.3",
     base,
+    verifiedCommit: base,
     run: 10,
     attempt: 1,
   });
 });
 
-test("a reduced base requires full checks even when an older full run passed", async () => {
+test("finds the original full product run through reduced changelog-only commits", async () => {
   const visited = [];
+  const scope = {
+    ...verification(),
+    base: inherited,
+    ancestors: () => [base],
+    evidence(commit) {
+      visited.push(commit);
+      const jobs =
+        commit === base
+          ? successfulJobs
+          : successfulJobs.map((job) => ({
+              ...job,
+              head_sha: commit,
+              conclusion: job.name === "e2e" ? "success" : "skipped",
+            }));
+      return hasFullCheck(jobs, commit) ? { run: 10, attempt: 1 } : undefined;
+    },
+  };
+  assert.deepEqual(await classifyCheck(scope), {
+    scope: "notes",
+    base: inherited,
+    verifiedCommit: base,
+    run: 10,
+    attempt: 1,
+  });
+  assert.deepEqual(visited, [inherited, base]);
+  visited.length = 0;
+  assert.deepEqual(
+    await classifyCheck({ ...scope, ancestors: () => [] }),
+    full,
+  );
+  assert.deepEqual(visited, [inherited]);
+  visited.length = 0;
   assert.deepEqual(
     await classifyCheck({
-      ...verification(),
-      base: inherited,
-      evidence(commit) {
-        visited.push(commit);
-        const jobs =
-          commit === base
-            ? successfulJobs
-            : successfulJobs.map((job) => ({
-                ...job,
-                head_sha: commit,
-                conclusion: job.name === "e2e" ? "success" : "skipped",
-              }));
-        return hasFullCheck(jobs, commit) ? { run: 10, attempt: 1 } : undefined;
-      },
+      ...scope,
+      paths: (older) => (older === base ? ["src/main.ts"] : ["CHANGELOG.md"]),
     }),
     full,
   );
   assert.deepEqual(visited, [inherited]);
 });
 
-test("ambiguous, empty, or non-release notes and every other changed path take full checks", async () => {
-  for (const after of [
-    "## 1.2.3\n",
-    "## 01.2.3\n\nInvalid version.\n",
-    `## Unreleased\n\nNew work.\n${notes}`,
-    notes.repeat(2),
-  ]) {
-    assert.deepEqual(await classifyCheck(verification(after)), full, after);
-  }
-  assert.deepEqual(
-    await classifyCheck({
-      ...verification(),
-      changelog: () => notes,
-    }),
-    full,
-  );
-  for (const path of [
-    "package-lock.json",
-    "scripts/package.mjs",
-    ".github/workflows/check.yml",
-    "src/main.ts",
-    "src/macos/release-helper.swift",
-    "unknown-file",
+test("every path outside the changelog in the exact base diff takes full checks", async () => {
+  for (const paths of [
+    [],
+    ["CHANGELOG.md", "package-lock.json"],
+    ["CHANGELOG.md", "scripts/package.mjs"],
+    [".github/workflows/check.yml"],
+    ["src/main.ts"],
+    ["src/macos/release-helper.swift"],
+    ["unknown-file"],
   ]) {
     assert.deepEqual(
       await classifyCheck({
         ...verification(),
-        paths: () => ["CHANGELOG.md", path],
+        paths: () => paths,
         evidence: () => {
           throw new Error("Product changes must not consult inherited checks");
         },
       }),
       full,
-      path,
+      JSON.stringify(paths),
     );
   }
 });
@@ -129,7 +132,7 @@ test("failed, skipped, missing, duplicated and wrong-commit job evidence require
   ]) {
     assert.deepEqual(
       await classifyCheck(
-        verification(notes, () =>
+        verification(() =>
           hasFullCheck(evidence, base) ? { run: 10, attempt: 1 } : undefined,
         ),
       ),
@@ -202,8 +205,9 @@ test("a disposable git candidate exercises the scope command and writes an exact
   const changelog = path.join(directory, "CHANGELOG.md");
   await writeFile(changelog, previousNotes);
   const baseSha = commit();
-  await writeFile(changelog, notes + previousNotes);
-  const candidateSha = commit();
+  const typo = previousNotes.replace("Earlier", "Previous");
+  const pending = "## Unreleased\n\nDocument an invented change.\n\n";
+  const contents = [typo, pending + typo, notes + "\n" + typo];
   await writeFile(
     record,
     JSON.stringify({
@@ -221,7 +225,7 @@ esac
 `,
     { mode: 0o755 },
   );
-  const run = (extraEnv = {}) =>
+  const run = (candidateSha, comparison, extraEnv = {}) =>
     execFileSync(
       process.execPath,
       [
@@ -234,29 +238,39 @@ esac
         env: {
           ...env,
           GITHUB_SHA: candidateSha,
-          CHECK_BASE_SHA: baseSha,
+          CHECK_BASE_SHA: comparison,
           ...extraEnv,
         },
         encoding: "utf8",
       },
     );
-  assert.deepEqual(JSON.parse(run()), {
-    candidate: candidateSha,
-    scope: "notes",
-    version: "1.2.3",
-    base: baseSha,
-    run: 10,
-    attempt: 1,
-  });
-  assert.equal(await readFile(output, "utf8"), "scope=notes\n");
-  assert.deepEqual(JSON.parse(run({ COD_FORCE_FULL_CHECKS: "true" })), {
-    candidate: candidateSha,
-    scope: "full",
-  });
+  let comparison = baseSha;
+  for (const content of contents) {
+    await writeFile(changelog, content);
+    const candidateSha = commit();
+    assert.deepEqual(JSON.parse(run(candidateSha, comparison)), {
+      candidate: candidateSha,
+      scope: "notes",
+      base: comparison,
+      verifiedCommit: baseSha,
+      run: 10,
+      attempt: 1,
+    });
+    comparison = candidateSha;
+  }
+
+  assert.equal(await readFile(output, "utf8"), "scope=notes\n".repeat(3));
+  assert.deepEqual(
+    JSON.parse(run(comparison, baseSha, { COD_FORCE_FULL_CHECKS: "true" })),
+    {
+      candidate: comparison,
+      scope: "full",
+    },
+  );
   await rm(record);
-  assert.match(run(), /Running full checks/);
+  assert.match(run(comparison, baseSha), /Running full checks/);
   assert.equal(
     await readFile(output, "utf8"),
-    "scope=notes\nscope=full\nscope=full\n",
+    "scope=notes\n".repeat(3) + "scope=full\nscope=full\n",
   );
 });
