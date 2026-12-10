@@ -5187,12 +5187,16 @@ export class ConversationApplicationService {
     }
   }
 
-  private settleDetachedCodexPost(conversation: ConversationState): void {
+  private settleDetachedCodexPost(
+    conversation: ConversationState,
+    confirmed?: ConversationMessage,
+  ): void {
     const message = conversation.queuedMessages?.[0];
     if (
       conversation.provider !== "codex" ||
       !message ||
-      message.status !== "uncertain" ||
+      (message.status !== "uncertain" &&
+        !(confirmed && message.status === "sending")) ||
       message.codexSubmission ||
       message.steering ||
       message.pageId ||
@@ -5200,14 +5204,11 @@ export class ConversationApplicationService {
       message.post?.id !== message.id
     )
       return;
-    if (
-      !conversation.messages.some(
-        ({ role, post, nativeMessageId }) =>
-          role === "user" &&
-          post?.id === message.id &&
-          nativeMessageId?.startsWith(`codex/${conversation.nativeId}/`),
-      )
-    )
+    const matches = ({ role, post, nativeMessageId }: ConversationMessage) =>
+      role === "user" &&
+      post?.id === message.id &&
+      nativeMessageId?.startsWith(`codex/${conversation.nativeId}/`);
+    if (confirmed ? !matches(confirmed) : !conversation.messages.some(matches))
       return;
     conversation.queuedMessages = conversation.queuedMessages!.slice(1);
     this.store.scheduleConversationCheckpoint(conversation.id);
@@ -5241,7 +5242,9 @@ export class ConversationApplicationService {
     )
       return;
     message.nativeMessageId = nativeMessageId;
-    this.settleDetachedCodexPost(conversation);
+    // The owner replies to send at turn completion, but its item receipt can
+    // settle delivery while the exact same turn is still working.
+    this.settleDetachedCodexPost(conversation, message);
     this.store.scheduleConversationCheckpoint(conversation.id);
   }
 

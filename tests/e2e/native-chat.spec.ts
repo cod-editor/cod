@@ -11181,6 +11181,10 @@ test("Detached Codex clears Sending on the exact native receipt while the turn i
         readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
       )
       .toContain(draft);
+    await shell.configureManagedCodex({
+      steering: "unsupported",
+      holdInitialReceipt: true,
+    });
     await allow.click();
     await expect.poll(starts).toEqual([first, head]);
     await expect.poll(async () => (await read()).status).toBe("working");
@@ -11188,6 +11192,16 @@ test("Detached Codex clears Sending on the exact native receipt while the turn i
       persisted().messages.find(
         ({ role, post }) => role === "user" && post?.id === queue[0]!.id,
       );
+    await expect(headRow().getByRole("status")).toHaveText("Sending…");
+    expect(
+      owner.readInitialInput(chat.id, owned.generation)?.nativeTurnId,
+    ).toBe("turn-1");
+    await expect.poll(() => match()?.id).toBeTruthy();
+    expect(match()?.nativeMessageId).toBeUndefined();
+    await shell.page.screenshot({
+      path: info.outputPath("detached-awaiting-receipt.png"),
+    });
+    await shell.configureManagedCodex({ steering: "unsupported" });
     await expect
       .poll(() => match()?.nativeMessageId)
       .toBe(`codex/${chat.nativeId}/turn-2/user-turn-2`);
@@ -11212,6 +11226,10 @@ test("Detached Codex clears Sending on the exact native receipt while the turn i
     await shell.page.screenshot({
       path: info.outputPath("detached-accepted-and-working.png"),
     });
+    await shell.page.setViewportSize({ width: 640, height: 800 });
+    await shell.page.screenshot({
+      path: info.outputPath("detached-accepted-and-working-narrow.png"),
+    });
     expect(await starts()).toEqual([first, head]);
 
     await shell.quitWithChoice("Leave Running");
@@ -11224,13 +11242,11 @@ test("Detached Codex clears Sending on the exact native receipt while the turn i
     expect(await starts()).toEqual([first, head]);
 
     await pane().getByRole("button", { name: "Stop", exact: true }).click();
-    await expect
-      .poll(read)
-      .toMatchObject({
-        status: "ready",
-        queuePaused: true,
-        queueStopped: true,
-      });
+    await expect.poll(read).toMatchObject({
+      status: "ready",
+      queuePaused: true,
+      queueStopped: true,
+    });
     expect(await starts()).toEqual([first, head]);
     const retry = transcript(chat)
       .locator(`.chat-post-footer[data-focus-key="queued:${queue[1]!.id}"]`)
