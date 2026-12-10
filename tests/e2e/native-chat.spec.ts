@@ -11128,6 +11128,146 @@ test("Stopped Codex post actions stay below the bubble and retry one FIFO head",
   await expect(row(1)).toHaveCount(0);
 });
 
+test("Detached Codex clears Sending on the exact native receipt while the turn is still working", async ({}, info) => {
+  await shell.startManagedCodex({ steering: "unsupported" });
+  const owner = new LocalProviderOwner(shell.data);
+  try {
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented detached queued admission");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const composer = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const read = () => inspectQueuedChat(chat.id);
+    const persisted = () =>
+      readWorkspaceState(shell.data).conversations.find(
+        ({ id }) => id === chat.id,
+      )!;
+    const starts = async () =>
+      (await shell.prompts()).map(
+        ({ message }) =>
+          (message?.params?.input as Array<{ text?: string }>)?.[0]?.text,
+      );
+    const first = "Invented initial task [approve]";
+    const head = "Invented accepted long-running post [hold]";
+    const later = "Invented next queued post";
+    const draft = "Keep the separate draft across reopening";
+    await shell.send(chat.id, first);
+    const allow = pane().getByRole("button", { name: "Allow once" });
+    await expect(allow).toBeVisible();
+    for (const text of [head, later]) {
+      await composer().fill(text);
+      await composer().press("Enter");
+      await expect(composer()).toHaveValue("");
+      await expect(
+        transcript(chat).getByText(text, { exact: true }),
+      ).toBeVisible();
+    }
+    const queue = (await read()).queuedMessages!;
+    expect(queue.map(({ text }) => text)).toEqual([head, later]);
+    const owned = (await read()).detachedOwner!;
+    const headRow = () =>
+      transcript(chat).locator(`[data-message-id="${queue[0]!.id}"]`);
+    const laterRow = () =>
+      transcript(chat).locator(`[data-message-id="${queue[1]!.id}"]`);
+    await composer().fill(draft);
+    await expect
+      .poll(() =>
+        readWorkspaceChatDraftBody(shell.data, workspace, chat.paneId),
+      )
+      .toContain(draft);
+    await shell.configureManagedCodex({
+      steering: "unsupported",
+      holdInitialReceipt: true,
+    });
+    await allow.click();
+    await expect.poll(starts).toEqual([first, head]);
+    await expect.poll(async () => (await read()).status).toBe("working");
+    const match = () =>
+      persisted().messages.find(
+        ({ role, post }) => role === "user" && post?.id === queue[0]!.id,
+      );
+    await expect(headRow().getByRole("status")).toHaveText("Sending…");
+    expect(
+      owner.readInitialInput(chat.id, owned.generation)?.nativeTurnId,
+    ).toBe("turn-1");
+    await expect.poll(() => match()?.id).toBeTruthy();
+    expect(match()?.nativeMessageId).toBeUndefined();
+    await shell.page.screenshot({
+      path: info.outputPath("detached-awaiting-receipt.png"),
+    });
+    await shell.configureManagedCodex({ steering: "unsupported" });
+    await expect
+      .poll(() => match()?.nativeMessageId)
+      .toBe(`codex/${chat.nativeId}/turn-2/user-turn-2`);
+    expect(owner.readInitialInput(chat.id, owned.generation)).toMatchObject({
+      turnId: match()!.turnId,
+      inputId: match()!.id,
+      nativeId: chat.nativeId,
+      nativeTurnId: "turn-2",
+      nativeItemId: "user-turn-2",
+    });
+    expect(match()!.id).not.toBe(queue[0]!.id);
+    await expect(headRow().getByRole("status")).toHaveCount(0);
+    await expect(laterRow().getByRole("status")).toHaveText("Waiting to send");
+    await expect
+      .poll(() => persisted().queuedMessages?.map(({ id }) => id))
+      .toEqual([queue[1]!.id]);
+    await expect(
+      pane().getByRole("button", { name: "Working", exact: true }),
+    ).toBeVisible();
+    await expect(composer()).toHaveValue(draft);
+    await composer().focus();
+    await shell.page.screenshot({
+      path: info.outputPath("detached-accepted-and-working.png"),
+    });
+    await shell.page.setViewportSize({ width: 640, height: 800 });
+    await shell.page.screenshot({
+      path: info.outputPath("detached-accepted-and-working-narrow.png"),
+    });
+    expect(await starts()).toEqual([first, head]);
+
+    await shell.quitWithChoice("Leave Running");
+    await shell.start();
+    await expect.poll(async () => (await read()).status).toBe("working");
+    await expect(headRow()).toHaveCount(1);
+    await expect(headRow().getByRole("status")).toHaveCount(0);
+    await expect(laterRow().getByRole("status")).toHaveText("Waiting to send");
+    await expect(composer()).toHaveValue(draft);
+    expect(await starts()).toEqual([first, head]);
+
+    await pane().getByRole("button", { name: "Stop", exact: true }).click();
+    await expect.poll(read).toMatchObject({
+      status: "ready",
+      queuePaused: true,
+      queueStopped: true,
+    });
+    expect(await starts()).toEqual([first, head]);
+    const retry = transcript(chat)
+      .locator(`.chat-post-footer[data-focus-key="queued:${queue[1]!.id}"]`)
+      .getByRole("button", { name: "Retry", exact: true });
+    await tabTo(shell.page, retry);
+    await shell.page.keyboard.press("Enter");
+    await expect.poll(starts).toEqual([first, head, later]);
+    await expect
+      .poll(async () => (await read()).queuedMessages ?? [])
+      .toEqual([]);
+    await expect(composer()).toHaveValue(draft);
+    const final = (await read()).messages.filter(
+      ({ post }) => post?.id === queue[0]!.id,
+    );
+    expect(final).toHaveLength(1);
+    expect(final[0]?.nativeMessageId).toBe(match()?.nativeMessageId);
+  } finally {
+    await owner.stop();
+  }
+});
+
 test("Detached Codex resumes an explicitly stopped backlog in order after the next send", async ({}, info) => {
   await shell.startManagedCodex({ steering: "unsupported" });
   try {
