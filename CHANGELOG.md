@@ -1,21 +1,28 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.17
 
-- If a damaged workspace database prevents startup, Cod can preserve the original files in a recovery folder and open a fresh workspace. ([#872](https://github.com/cod-editor/cod/issues/872))
-- A queued message in a detached Codex chat clears its Sending status as soon as Codex confirms receipt, even while the reply is still running. ([#878](https://github.com/cod-editor/cod/issues/878))
+Cod 0.1.17 keeps chat responsive with large attachments, clears stale sending indicators, and gives standalone and grouped questions the same controls. It also adds a recovery option when a damaged workspace database prevents startup.
 
-- Show paused Codex post actions below the message. Retry or cancel an unsent post, and let Codex drain a follow-up when confirmation arrives just after its previous turn ends. ([#875](https://github.com/cod-editor/cod/issues/875))
+For connected Linux workspaces, [update the workspace host](https://github.com/cod-editor/cod/blob/v0.1.17/README.md#linux-workspace-host) and reconnect to get lower attachment traffic and free-text answers in every choice question.
 
-- Quick Terminal shows its current shortcut on hover and keyboard focus. Review file arrows describe the file action, and ordinary dialog buttons use plain labels. ([#552](https://github.com/cod-editor/cod/issues/552))
-- Reduce the desktop download and installed size by removing redundant diagram files and source maps. ([#867](https://github.com/cod-editor/cod/issues/867))
-- In Claude chats, Working and completed reply history can show public progress text that Claude sent before running a tool. ([#869](https://github.com/cod-editor/cod/issues/869))
-- Keep typing responsive in chats with large image attachments by loading previews only where needed. Update and reconnect the Linux workspace host to reduce attachment traffic in connected workspaces. ([#501](https://github.com/cod-editor/cod/issues/501))
-- Type skill names directly in chat. Cod forwards `/skills` to the agent without opening a picker. ([#874](https://github.com/cod-editor/cod/issues/874))
-- Switching between open chat tabs stays responsive when their histories contain large attachments. ([#876](https://github.com/cod-editor/cod/issues/876))
-- Standalone and grouped chat questions share the same Submit button and layout. Every choice question accepts a free-text Other answer. ([#882](https://github.com/cod-editor/cod/issues/882))
+### Chat
 
-- Keep live chat messages, delivery checks and attention state when another operation fails to save. ([#871](https://github.com/cod-editor/cod/issues/871))
+- Standalone and grouped questions use the same fields and **Submit** button. Every choice question accepts a free-text **Other** answer. ([#885](https://github.com/cod-editor/cod/pull/885))
+- Sent messages clear **Sending** as soon as detached Codex confirms receipt. Paused messages show retry and cancel actions below the message, and late confirmations no longer keep the next message in the queue. ([#879](https://github.com/cod-editor/cod/pull/879), [#877](https://github.com/cod-editor/cod/pull/877))
+- In Claude chats, **Working** and completed replies can show progress text that Claude sent before running a tool. ([#870](https://github.com/cod-editor/cod/pull/870))
+- Type skill names directly in chat. Cod forwards `/skills` to the agent without opening a picker. ([#873](https://github.com/cod-editor/cod/pull/873))
+
+### Reliability and performance
+
+- Cod can preserve the files of a damaged workspace database in a recovery folder and start with a fresh workspace. ([#883](https://github.com/cod-editor/cod/pull/883))
+- A failed workspace operation preserves live chat updates, including the queue, delivery confirmations, and attention state. ([#880](https://github.com/cod-editor/cod/pull/880))
+- Load chat attachments on demand and reduce unnecessary writes when switching chats with large histories. ([#873](https://github.com/cod-editor/cod/pull/873), [#877](https://github.com/cod-editor/cod/pull/877))
+- Reduce the macOS download and installed size by removing redundant diagram files and source maps. ([#868](https://github.com/cod-editor/cod/pull/868))
+
+### Keyboard shortcuts
+
+- Quick Terminal shows its current shortcut on hover and keyboard focus. Review file arrows explain their actions, and dialog buttons use plain labels. ([#868](https://github.com/cod-editor/cod/pull/868))
 
 ## 0.1.16
 
