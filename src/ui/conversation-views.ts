@@ -352,6 +352,21 @@ export function createConversationViews({
         const onlyText = entry.textOnly;
         entry.again = false;
         entry.textOnly = true;
+        const request = {
+          workspace: workspace.id,
+          paneId,
+          text: composerDrafts.get(key) ?? "",
+          skills: selectedSkills(key),
+          ...(draftProviders.has(paneId)
+            ? { provider: draftProviders.get(paneId) }
+            : {}),
+          expectedVersion: versions.get(key) ?? "",
+          saveConflict: composerConflicts.has(key),
+          writer,
+        };
+        const images = onlyText
+          ? undefined
+          : await resolveImages(attachmentDrafts.get(key) ?? []);
         const result = await invoke<{
           version?: string;
           conflict?: boolean;
@@ -360,21 +375,8 @@ export function createConversationViews({
         }>(
           "conversation.composer",
           {
-            workspace: workspace.id,
-            paneId,
-            text: composerDrafts.get(key) ?? "",
-            ...(onlyText
-              ? {}
-              : {
-                  images: await resolveImages(attachmentDrafts.get(key) ?? []),
-                }),
-            skills: selectedSkills(key),
-            ...(draftProviders.has(paneId)
-              ? { provider: draftProviders.get(paneId) }
-              : {}),
-            expectedVersion: versions.get(key) ?? "",
-            saveConflict: composerConflicts.has(key),
-            writer,
+            ...request,
+            ...(images && { images }),
           },
           { reportError: false },
         );
@@ -3482,6 +3484,7 @@ export function createConversationViews({
       return;
     }
     const submittedVersion = started?.version ?? versions.get(id) ?? "";
+    const loadingSavedImages = images.some((image) => image.read);
     sendErrors.delete(id);
     hydratedComposers.add(id);
     pendingSends.add(id);
@@ -3509,6 +3512,21 @@ export function createConversationViews({
         if ((await refreshCodex(conversation.paneId, local)) === false) return;
       }
       const submittedImages = await resolveImages(images);
+      if (loadingSavedImages) {
+        const latest = attachmentDrafts.get(id) ?? [];
+        if (
+          versions.get(id) !== submittedVersion ||
+          composerConflicts.has(id) ||
+          dirtyComposers.has(id) ||
+          text !== (composerDrafts.get(id) ?? "") ||
+          images.length !== latest.length ||
+          latest.some((image, index) => image !== images[index]) ||
+          JSON.stringify(skills) !== JSON.stringify(selectedSkills(id))
+        )
+          throw new Error(
+            "The draft changed while loading the image. Send the updated message again.",
+          );
+      }
       if (remote) {
         rememberRemoteSend(id, {
           writer,
@@ -3516,7 +3534,8 @@ export function createConversationViews({
           fingerprint: await messageFingerprint(text, submittedImages, skills),
         });
       }
-      const imageAdmission = imagePhase === "saving" && {
+      const imageAdmission = (imagePhase === "saving" ||
+        loadingSavedImages) && {
         expectedImageDraftVersion: submittedVersion,
         ...(conversation?.provider === "claude" && {
           expectedClaudePermissionMode:
