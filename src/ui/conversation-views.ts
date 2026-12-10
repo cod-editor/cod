@@ -3587,7 +3587,11 @@ export function createConversationViews({
       }
       const imageAdmission = (imagePhase === "saving" ||
         loadingSavedImages) && {
-        expectedImageDraftVersion: submittedVersion,
+        // A saved image has already passed the renderer's hydration check.
+        // The next unsent draft may advance while this send is being admitted.
+        ...(imagePhase === "saving" && {
+          expectedImageDraftVersion: submittedVersion,
+        }),
         ...(conversation?.provider === "claude" && {
           expectedClaudePermissionMode:
             conversation.claudePermissionMode ?? null,
