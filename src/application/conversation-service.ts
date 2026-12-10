@@ -5,7 +5,6 @@ import {
 } from "../codex-questions";
 import { normalizeGroups } from "../workspace-layout";
 import {
-  acknowledgeConversation,
   backgroundWithUnknownState,
   conversationHandoffReason,
   hasRunningBackground,
@@ -5529,13 +5528,9 @@ export class ConversationApplicationService {
       }
 
       case "conversation.acknowledge":
-        return this.store.change(() => {
-          const conversation = this.store.conversation(
-            requiredString(request, "id"),
-          );
-          acknowledgeConversation(conversation);
-          return { id: conversation.id };
-        });
+        return this.store.acknowledgeConversation(
+          requiredString(request, "id"),
+        );
 
       case "conversation.report-status":
         return this.store.change(() => {

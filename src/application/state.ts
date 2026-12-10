@@ -18,6 +18,7 @@ import { requiredString } from "./request.ts";
 import { WorkspaceDatabase } from "./sqlite-state.ts";
 import type { ImageAttachment } from "../providers/types";
 import { detachedMessengerQuestionEnded } from "../messenger.ts";
+import { conversationAcknowledgement } from "../conversation-actions.ts";
 import {
   archiveSummary,
   workspacePaneRowId,
@@ -566,6 +567,41 @@ export class ApplicationStateStore {
     options: { notify?: boolean; messengerImages?: WorkspaceRow[] } = {},
   ): Promise<T> {
     return this.serialize(() => this.commitChange(mutation, options));
+  }
+  acknowledgeConversation(id: string): Promise<{ id: string }> {
+    return this.serialize(async () => {
+      const conversation = this.conversation(id);
+      const acknowledgement = conversationAcknowledgement(conversation);
+      if (!acknowledgement) return { id };
+      // Stage only this conversation row. A failed write never advances the
+      // in-memory acknowledgement or restores unrelated live state.
+      await this.database.request({
+        operation: "save",
+        scope: "partial",
+        rows: [
+          {
+            kind: "conversation",
+            id,
+            position: this.data.conversations.indexOf(conversation),
+            body: { ...conversation, ...acknowledgement },
+          },
+        ],
+      });
+      const { taskStatusAcknowledgedAt, acknowledgedCompletionRevision } =
+        acknowledgement;
+      if (taskStatusAcknowledgedAt !== undefined)
+        conversation.taskStatusAcknowledgedAt = taskStatusAcknowledgedAt;
+      // A native send can acknowledge a newer revision while SQLite commits.
+      if (
+        acknowledgedCompletionRevision !== undefined &&
+        acknowledgedCompletionRevision >
+          (conversation.acknowledgedCompletionRevision ?? 0)
+      )
+        conversation.acknowledgedCompletionRevision =
+          acknowledgedCompletionRevision;
+      this.notify();
+      return { id };
+    });
   }
   /** A tab close can update recovery rows and resources, but never chat history. */
   changeTabs<T>(mutation: () => T | Promise<T>): Promise<T> {

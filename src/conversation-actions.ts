@@ -1,10 +1,45 @@
 import type { AppState, ConversationState } from "./types";
 
+export function acknowledgedTaskCompletion(
+  conversation: ConversationState,
+): boolean {
+  const { taskStatus, taskStatusAcknowledgedAt, taskStatusUpdatedAt } =
+    conversation;
+  return (
+    taskStatus === "ready" &&
+    !!taskStatusAcknowledgedAt &&
+    (!taskStatusUpdatedAt || taskStatusAcknowledgedAt >= taskStatusUpdatedAt)
+  );
+}
+
+export function conversationAcknowledgement(conversation: ConversationState) {
+  const taskStatusAcknowledgedAt =
+    conversation.taskStatus === "ready" &&
+    !acknowledgedTaskCompletion(conversation)
+      ? (conversation.taskStatusUpdatedAt ?? new Date().toISOString())
+      : undefined;
+  const completionRevision = conversation.completionRevision ?? 0;
+  const acknowledgedCompletionRevision =
+    completionRevision > (conversation.acknowledgedCompletionRevision ?? 0)
+      ? completionRevision
+      : undefined;
+  if (
+    taskStatusAcknowledgedAt === undefined &&
+    acknowledgedCompletionRevision === undefined
+  )
+    return;
+  return {
+    ...(taskStatusAcknowledgedAt === undefined
+      ? {}
+      : { taskStatusAcknowledgedAt }),
+    ...(acknowledgedCompletionRevision === undefined
+      ? {}
+      : { acknowledgedCompletionRevision }),
+  };
+}
+
 export function acknowledgeConversation(conversation: ConversationState): void {
-  conversation.taskStatusAcknowledgedAt =
-    conversation.taskStatusUpdatedAt ?? new Date().toISOString();
-  conversation.acknowledgedCompletionRevision =
-    conversation.completionRevision ?? 0;
+  Object.assign(conversation, conversationAcknowledgement(conversation));
 }
 
 export function canStopResponse(
