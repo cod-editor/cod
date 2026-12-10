@@ -12,6 +12,152 @@ import {
   readWorkspaceState,
 } from "../support/workspace-state.ts";
 
+test("a failed layout checkpoint preserves intervening chat state and object identity", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-rollback-"));
+  const store = new ApplicationStateStore(directory);
+  try {
+    await store.load();
+    const conversation: ConversationState = {
+      id: "chat",
+      workspaceId: "workspace",
+      paneId: "chat-pane",
+      provider: "claude",
+      nativeId: "fixture-native",
+      cwd: directory,
+      status: "ready",
+      messages: [],
+      tools: [],
+      pendingPermissions: [],
+    };
+    await store.change(() => {
+      store.data.activeWorkspaceId = "workspace";
+      store.data.conversations.push(conversation);
+    });
+
+    using database = openWorkspaceState(directory);
+    database.exec(`
+      CREATE TRIGGER reject_layout BEFORE INSERT ON records
+      BEGIN SELECT RAISE(FAIL, 'Invented layout save failure'); END;
+    `);
+    const checkpoint = store.persist.bind(store);
+    const failWhileSaving = async (
+      operation: () => Promise<unknown>,
+      live: () => void,
+    ) => {
+      let enter!: () => void;
+      let resume!: () => void;
+      const entered = new Promise<void>((resolve) => (enter = resolve));
+      const gate = new Promise<void>((resolve) => (resume = resolve));
+      store.persist = async (...args) => {
+        enter();
+        await gate;
+        await checkpoint(...args);
+      };
+      const rejected = assert.rejects(
+        operation(),
+        /Invented layout save failure/,
+      );
+      try {
+        await entered;
+        live();
+      } finally {
+        resume();
+        await rejected;
+        store.persist = checkpoint;
+      }
+    };
+    const queued = {
+      id: "queued",
+      text: "Next prompt",
+      status: "queued",
+    } satisfies NonNullable<ConversationState["queuedMessages"]>[number];
+    const pending = { messageId: "pending" };
+    await failWhileSaving(
+      () =>
+        store.changeLayout(() => {
+          store.data.activeWorkspaceId = "phantom";
+        }),
+      () => {
+        conversation.queuedMessages = [queued];
+        conversation.claudeSubmission = pending;
+        conversation.taskStatus = "failed";
+        conversation.completionRevision = 2;
+      },
+    );
+
+    assert.equal(store.data.activeWorkspaceId, "workspace");
+    assert.equal(store.conversation(conversation.id), conversation);
+    assert.equal(conversation.queuedMessages?.[0], queued);
+    assert.equal(conversation.claudeSubmission, pending);
+    assert.equal(conversation.taskStatus, "failed");
+    assert.equal(conversation.completionRevision, 2);
+    assert.equal(readWorkspaceState(directory).activeWorkspaceId, "workspace");
+
+    await failWhileSaving(
+      () =>
+        store.changeConversation(conversation, () => {
+          conversation.displayName = "Failed rename";
+          store.edit(queued, () => {
+            queued.text = "Failed edit";
+          });
+        }),
+      () => {
+        conversation.messages.push({
+          id: "live",
+          role: "assistant",
+          order: 1,
+          text: "Arrived while saving",
+        });
+        conversation.taskStatus = "review";
+      },
+    );
+    assert.equal(conversation.displayName, undefined);
+    assert.equal(queued.text, "Next prompt");
+    assert.equal(conversation.queuedMessages?.[0], queued);
+
+    const earlier = {
+      id: "earlier",
+      text: "Earlier prompt",
+      status: "sending",
+    } as const;
+    const rejectedPost = {
+      id: "rejected",
+      text: "Rejected prompt",
+      status: "queued",
+    } as const;
+    conversation.queuedMessages = [earlier, queued];
+    await failWhileSaving(
+      () =>
+        store.change(() =>
+          store.appendQueuedMessage(conversation, rejectedPost),
+        ),
+      () => {
+        // The native receipt removes an earlier head, replacing the list
+        // while the operation's new post is still waiting for its checkpoint.
+        conversation.queuedMessages = conversation.queuedMessages!.filter(
+          (entry) => entry !== earlier,
+        );
+      },
+    );
+    assert.deepEqual(conversation.queuedMessages, [queued]);
+    assert.equal(conversation.queuedMessages?.[0], queued);
+
+    database.exec("DROP TRIGGER reject_layout;");
+    await store.persist();
+    const saved = readWorkspaceState(directory).conversations[0]!;
+    assert.deepEqual(saved.queuedMessages, [queued]);
+    assert.deepEqual(saved.claudeSubmission, pending);
+    assert.equal(saved.displayName, undefined);
+    assert.equal(saved.messages[0]?.id, "live");
+    assert.equal(saved.taskStatus, "review");
+    assert.equal(saved.completionRevision, 2);
+  } finally {
+    store.beginShutdown();
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("state transactions serialize and publish only durable commits", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cod-state-"));
   const store = new ApplicationStateStore(directory);

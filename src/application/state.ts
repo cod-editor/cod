@@ -6,6 +6,7 @@ import type {
   PaneState,
   ConversationState,
   OperationRequest,
+  QueuedMessage,
 } from "../types";
 import {
   assertWorkspaceLayout,
@@ -642,6 +643,93 @@ export class ApplicationStateStore {
     this.pendingDrafts.set(key, entry);
     return entry.promise;
   }
+  // Conversation objects also receive provider events outside the operation queue.
+  // Roll back only assignments made in this synchronous edit, and keep later
+  // assignments from the owning controller.
+  private rollbackEdits?: (() => void)[];
+  edit<T>(record: object, mutation: () => T): T {
+    const edits = this.rollbackEdits;
+    if (!edits) throw new Error("A state edit requires a transaction");
+    const fields = record as Record<string, unknown>;
+    const before = { ...fields };
+    try {
+      return mutation();
+    } finally {
+      const after = { ...fields };
+      for (const key of new Set([
+        ...Object.keys(before),
+        ...Object.keys(after),
+      ])) {
+        const had = Object.hasOwn(before, key);
+        const has = Object.hasOwn(after, key);
+        if (had === has && Object.is(before[key], after[key])) continue;
+        const written = after[key];
+        const previous = before[key];
+        const writtenLength = Array.isArray(written)
+          ? written.length
+          : undefined;
+        edits.push(() => {
+          if (
+            Object.hasOwn(fields, key) !== has ||
+            !Object.is(fields[key], written)
+          )
+            return;
+          // Provider callbacks can append to a replaced list while SQLite saves.
+          const appended =
+            writtenLength === undefined
+              ? []
+              : (written as unknown[]).slice(writtenLength);
+          if (appended.length) {
+            fields[key] = [
+              ...(Array.isArray(previous) ? previous : []),
+              ...appended,
+            ];
+          } else if (had) fields[key] = previous;
+          else delete fields[key];
+        });
+      }
+    }
+  }
+  appendQueuedMessage(
+    conversation: ConversationState,
+    message: QueuedMessage,
+  ): void {
+    const edits = this.rollbackEdits;
+    if (!edits) throw new Error("A queue edit requires a transaction");
+    const previousQueue = conversation.queuedMessages;
+    const queue = (conversation.queuedMessages ??= []);
+    queue.push(message);
+    edits.push(() => {
+      const current = conversation.queuedMessages;
+      const index = current?.indexOf(message) ?? -1;
+      if (!current || index === -1) return;
+      current.splice(index, 1);
+      if (!previousQueue && !current.length) delete conversation.queuedMessages;
+    });
+  }
+  removeQueuedMessage(
+    conversation: ConversationState,
+    message: QueuedMessage,
+  ): void {
+    const edits = this.rollbackEdits;
+    if (!edits) throw new Error("A queue edit requires a transaction");
+    const queue = conversation.queuedMessages!;
+    const index = queue.indexOf(message);
+    const following = queue.slice(index + 1);
+    conversation.queuedMessages = queue.filter((entry) => entry !== message);
+    edits.push(() => {
+      const current = (conversation.queuedMessages ??= []);
+      if (current.some(({ id }) => id === message.id)) return;
+      const next = current.findIndex((entry) => following.includes(entry));
+      current.splice(next === -1 ? current.length : next, 0, message);
+    });
+  }
+  changeConversation<T>(
+    conversation: ConversationState,
+    mutation: () => T,
+  ): Promise<T> {
+    return this.change(() => this.edit(conversation, mutation));
+  }
   private async commitChange<T>(
     mutation: () => T | Promise<T>,
     options: { notify?: boolean; messengerImages?: WorkspaceRow[] },
@@ -649,9 +737,6 @@ export class ApplicationStateStore {
   ): Promise<T> {
     const layoutOnly = scope === "layout";
     this.data.workspaces.forEach(normalizeGroups);
-    // rollbackState deliberately preserves live provider fields. Copying those
-    // transcripts here cannot help rollback and multiplies allocation on every
-    // unrelated pane, browser or workspace mutation.
     const before: AppState = structuredClone({
       ...this.data,
       workspaces: layoutOnly
@@ -663,14 +748,7 @@ export class ApplicationStateStore {
         ...terminal,
         output: "",
       })),
-      conversations: this.data.conversations.map((conversation) => ({
-        ...conversation,
-        messages: [],
-        tools: [],
-        turns: undefined,
-        backgroundActivities: undefined,
-        metadata: undefined,
-      })),
+      conversations: [],
     });
     // Archive mutations replace the record. Copy only the list so rollback
     // retains unloaded summaries rather than materializing archived payloads.
@@ -690,6 +768,8 @@ export class ApplicationStateStore {
       terminals: [...this.data.terminals],
     };
     const notify = options.notify !== false;
+    const edits: (() => void)[] = [];
+    this.rollbackEdits = edits;
     try {
       const result = await mutation();
       // Display layout selections while the existing checkpoint is saved.
@@ -699,11 +779,14 @@ export class ApplicationStateStore {
       if (notify && !layoutOnly) this.notify();
       return result;
     } catch (error) {
+      for (const restore of edits.reverse()) restore();
       rollbackState(this.data, before, original);
       // Native events can expose an in-flight mutation while persistence waits.
       // Publish the restored model too, so observers cannot keep a phantom tab/path.
       if (notify) this.notify();
       throw error;
+    } finally {
+      this.rollbackEdits = undefined;
     }
   }
   presentReview(paneId: string): void {

@@ -242,7 +242,7 @@ export class ConversationApplicationService {
     if (!stillParked()) return;
     try {
       const controller = await this.ensureController(conversation);
-      const resume = await this.store.change(() => {
+      const resume = await this.store.changeConversation(conversation, () => {
         if (
           !stillParked() ||
           !conversation.queuePaused ||
@@ -301,7 +301,7 @@ export class ConversationApplicationService {
         throw new Error("Origin conversation is unavailable");
       if ((conversation.queuedMessages?.length ?? 0) >= 100)
         throw new Error("Message queue is full");
-      (conversation.queuedMessages ??= []).push({
+      this.store.appendQueuedMessage(conversation, {
         id: submissionId,
         pageId,
         text: JSON.stringify({ pageId, submissionId, response: payload }),
@@ -313,7 +313,10 @@ export class ConversationApplicationService {
         page.submission = { ...accepted, payload };
       }
       if (form) form.submission = { ...accepted };
-      if (conversation.status === "failed") conversation.queuePaused = true;
+      if (conversation.status === "failed")
+        this.store.edit(conversation, () => {
+          conversation.queuePaused = true;
+        });
       return accepted;
     });
     this.scheduleQueue(conversationId);
@@ -424,9 +427,12 @@ export class ConversationApplicationService {
     try {
       const admitted = await this.store.change(() => {
         if (!canAdmit()) return false;
-        message.status = "sending";
-        if (automaticRetry) message.autoRetried = true;
-        delete message.resumeAfterReconnect;
+        this.store.edit(message, () => {
+          message.status = "sending";
+          if (automaticRetry) message.autoRetried = true;
+          delete message.resumeAfterReconnect;
+          if (steering) message.steering = steering;
+        });
         if (message.pageId)
           this.updatePageResponse(
             conversation,
@@ -434,7 +440,6 @@ export class ConversationApplicationService {
             message.id,
             "sending",
           );
-        if (steering) message.steering = steering;
         return true;
       });
       if (!admitted) return;
@@ -449,11 +454,13 @@ export class ConversationApplicationService {
             !conversation.queuedMessages?.includes(message)
           )
             return;
-          if (offered === "uncertain") message.status = "uncertain";
-          else {
-            delete message.steering;
-            message.status = "queued";
-          }
+          this.store.edit(message, () => {
+            if (offered === "uncertain") message.status = "uncertain";
+            else {
+              delete message.steering;
+              message.status = "queued";
+            }
+          });
         });
         return;
       }
@@ -2335,7 +2342,7 @@ export class ConversationApplicationService {
     const { items, nextCursor } = await adapter.earlierHistory(cursor);
     const staged = emptyHistory();
     stageCodexItemsPage(staged, items, conversation.nativeId);
-    return this.store.change(() => {
+    return this.store.changeConversation(conversation, () => {
       this.assertCurrent(conversation);
       // Resume, a moved cursor or controller replacement supersedes this page.
       if (
@@ -2379,7 +2386,9 @@ export class ConversationApplicationService {
         current &&
         object(current.details).outputDeferred
       )
-        current.details = details;
+        this.store.edit(current, () => {
+          current.details = details;
+        });
     });
   }
 
@@ -2723,7 +2732,7 @@ export class ConversationApplicationService {
         "Claude Code delivery could not be verified. Check the native session before sending again.",
       );
     const messageId = `claude/live/${conversation.nativeId}/${pending.messageId}`;
-    return this.store.change(() => {
+    return this.store.changeConversation(conversation, () => {
       this.assertCurrent(conversation);
       if (conversation.claudeSubmission !== pending)
         throw new Error("The Claude Code submission changed");
@@ -2924,7 +2933,7 @@ export class ConversationApplicationService {
           `Wait for the active or queued ${providerLabels[conversation.provider]} work before sending`,
         );
       const messageId = randomUUID();
-      await this.store.change(() => {
+      await this.store.changeConversation(conversation, () => {
         if (this.store.closing) throw new Error("Cod is shutting down");
         this.assertCurrent(conversation);
         this.assertStableClaudePermissions(conversation.id);
@@ -2984,7 +2993,7 @@ export class ConversationApplicationService {
             pausedManagedPost ||
             detachedCodexPost ||
             orderedCodexPost);
-        (conversation.queuedMessages ??= []).push({
+        const message: QueuedMessage = {
           id: messageId,
           text,
           ...((showPendingPost || presentAcceptedPost) && {
@@ -2994,7 +3003,8 @@ export class ConversationApplicationService {
           ...(images.length ? { images } : {}),
           ...(skills.length ? { skills } : {}),
           status: "queued",
-        });
+        };
+        this.store.appendQueuedMessage(conversation, message);
         if (
           directCodexSend &&
           !questionId &&
@@ -3405,13 +3415,13 @@ export class ConversationApplicationService {
 
     this.steering.add(conversation.id);
     try {
-      const reserved = await this.store.change(() => {
+      const reserved = await this.store.changeConversation(conversation, () => {
         this.assertCurrent(conversation);
         if (this.store.closing || !isTargetActive())
           throw new Error(
             "The selected turn has ended. Your message was not sent.",
           );
-        const queue = (conversation.queuedMessages ??= []);
+        const queue = conversation.queuedMessages ?? [];
         if (!questionId && queue.length) return false;
         if (queue.length >= 100) throw new Error("Message queue is full");
         message.steering = {
@@ -3447,7 +3457,7 @@ export class ConversationApplicationService {
         if (showPendingPost || presentAfterAdmission)
           message.post = this.createPost(conversation, message.id);
         if (presentAfterAdmission) message.presentPost = false;
-        queue.push(message);
+        this.store.appendQueuedMessage(conversation, message);
         return true;
       });
       if (!reserved) return;
@@ -3460,7 +3470,7 @@ export class ConversationApplicationService {
         status = await adapter.steer(message, nativeTurnId, message.id);
       } finally {
         if (!status)
-          await this.store.change(() => {
+          await this.store.changeConversation(conversation, () => {
             this.assertCurrent(conversation);
             conversation.queuedMessages = conversation.queuedMessages!.filter(
               (item) => item.id !== message.id,
@@ -3469,7 +3479,7 @@ export class ConversationApplicationService {
       }
       if (status === "unsupported") {
         // Method Not Found proves that native input was never admitted.
-        const parked = await this.store.change(() => {
+        const parked = await this.store.changeConversation(conversation, () => {
           this.assertCurrent(conversation);
           const owner = message.steering?.receiptOwner;
           const lastTurn = conversation.turns?.at(-1);
@@ -3504,18 +3514,20 @@ export class ConversationApplicationService {
           if (!conversation.queuedMessages?.includes(message))
             throw new Error("The pending post changed");
           this.clearSteeredDraft(conversation, message, writer);
-          delete message.steering;
-          message.status = "queued";
-          if (managedPost) message.presentPost = true;
-          if (
-            showPendingPost &&
-            !(adapter instanceof DetachedProviderAdapter) &&
-            !conversation.pendingPermissions.length
-          )
-            message.resumeAfterReconnect = {
-              workspaceId: conversation.workspaceId,
-              nativeId: conversation.nativeId,
-            };
+          this.store.edit(message, () => {
+            delete message.steering;
+            message.status = "queued";
+            if (managedPost) message.presentPost = true;
+            if (
+              showPendingPost &&
+              !(adapter instanceof DetachedProviderAdapter) &&
+              !conversation.pendingPermissions.length
+            )
+              message.resumeAfterReconnect = {
+                workspaceId: conversation.workspaceId,
+                nativeId: conversation.nativeId,
+              };
+          });
           return {
             id: conversation.id,
             status: "queued",
@@ -3534,11 +3546,12 @@ export class ConversationApplicationService {
         const current = conversation.queuedMessages?.find(
           (item) => item.id === message.id,
         );
-        if (current) {
-          if (current.presentPost === false) current.presentPost = true;
-          if (status === "uncertain" || !isTargetActive())
-            current.status = "uncertain";
-        }
+        if (current)
+          this.store.edit(current, () => {
+            if (current.presentPost === false) current.presentPost = true;
+            if (status === "uncertain" || !isTargetActive())
+              current.status = "uncertain";
+          });
         this.clearSteeredDraft(conversation, message, writer);
       });
       return { id: conversation.id, status, messageId: message.id };
@@ -3669,34 +3682,40 @@ export class ConversationApplicationService {
     )
       throw new Error("Answer from a connected Codex chat");
     await this.ensureController(conversation);
-    const { text, expectedTurn } = await this.store.change(() => {
-      this.assertCurrent(conversation);
-      if (this.store.closing) throw new Error("Cod is shutting down");
-      if (conversation.handoffTerminalId || conversation.transfer)
-        throw new Error("Answer from a connected Codex chat");
-      const history = questionHistory(conversation);
-      for (const replied of history.acknowledged.keys())
-        this.releaseQuestionAnswer(conversation, replied);
-      const question = conversation.messages
-        .filter((message) => message.order > history.latestPrompt)
-        .flatMap((message) => message.questions ?? [])
-        .find((question) => question.id === id);
-      if (!question) throw new Error("This question is no longer pending");
-      if (
-        conversation.reservedQuestionAnswers?.includes(id) ||
-        history.wasAnswered(question)
-      )
-        throw new Error(
-          "An answer was already submitted. Check the conversation before answering again.",
-        );
-      if ((conversation.reservedQuestionAnswers?.length ?? 0) >= 100)
-        throw new Error("Too many unconfirmed answers");
-      (conversation.reservedQuestionAnswers ??= []).push(id);
-      return {
-        text: encodeQuestionAnswer(question, answer),
-        expectedTurn: this.currentTurn(conversation),
-      };
-    });
+    const { text, expectedTurn } = await this.store.changeConversation(
+      conversation,
+      () => {
+        this.assertCurrent(conversation);
+        if (this.store.closing) throw new Error("Cod is shutting down");
+        if (conversation.handoffTerminalId || conversation.transfer)
+          throw new Error("Answer from a connected Codex chat");
+        const history = questionHistory(conversation);
+        for (const replied of history.acknowledged.keys())
+          this.releaseQuestionAnswer(conversation, replied);
+        const question = conversation.messages
+          .filter((message) => message.order > history.latestPrompt)
+          .flatMap((message) => message.questions ?? [])
+          .find((question) => question.id === id);
+        if (!question) throw new Error("This question is no longer pending");
+        if (
+          conversation.reservedQuestionAnswers?.includes(id) ||
+          history.wasAnswered(question)
+        )
+          throw new Error(
+            "An answer was already submitted. Check the conversation before answering again.",
+          );
+        if ((conversation.reservedQuestionAnswers?.length ?? 0) >= 100)
+          throw new Error("Too many unconfirmed answers");
+        conversation.reservedQuestionAnswers = [
+          ...(conversation.reservedQuestionAnswers ?? []),
+          id,
+        ];
+        return {
+          text: encodeQuestionAnswer(question, answer),
+          expectedTurn: this.currentTurn(conversation),
+        };
+      },
+    );
     try {
       if (expectedTurn !== this.currentTurn(conversation))
         throw new Error(
@@ -3715,7 +3734,7 @@ export class ConversationApplicationService {
         id,
       );
     } catch (error) {
-      await this.store.change(() => {
+      await this.store.changeConversation(conversation, () => {
         this.assertCurrent(conversation);
         const hasAdmissionRecord =
           conversation.messages.some(
@@ -3914,7 +3933,7 @@ export class ConversationApplicationService {
     }
 
     if (saved === undefined) return { status: "uncertain" };
-    const result = await this.store.change(() => {
+    const result = await this.store.changeConversation(conversation, () => {
       if (!this.isCurrent(conversation))
         return { status: "uncertain" } as const;
       if (!conversation.queuedMessages?.includes(message))
@@ -3927,8 +3946,10 @@ export class ConversationApplicationService {
       }
       if (this.controllers.get(conversation.id) !== adapter)
         return { status: "uncertain" } as const;
-      delete message.steering;
-      message.status = "queued";
+      this.store.edit(message, () => {
+        delete message.steering;
+        message.status = "queued";
+      });
       conversation.queuePaused = true;
       return { status: "queued" } as const;
     });
@@ -4052,7 +4073,7 @@ export class ConversationApplicationService {
       !!submission.ownerStopped && !this.isActive(conversation.id),
     );
     if (receipt === undefined) return "uncertain";
-    return this.store.change(() => {
+    return this.store.changeConversation(conversation, () => {
       if (!stillCurrent()) return "uncertain";
       if (receipt === null) {
         if (
@@ -4061,7 +4082,9 @@ export class ConversationApplicationService {
           submission.nativeMessageId
         )
           return "uncertain";
-        submission.absent = true;
+        this.store.edit(submission, () => {
+          submission.absent = true;
+        });
         conversation.messages = conversation.messages.filter(
           (item) => item.id !== submission.localMessageId,
         );
@@ -4167,7 +4190,7 @@ export class ConversationApplicationService {
     const { nativeTurnId } = steering;
     const clientId = message.id;
     const itemId = await adapter.findSteeredItem(nativeTurnId, clientId);
-    return this.store.change(() => {
+    return this.store.changeConversation(conversation, () => {
       if (!isOwner()) return { status: "uncertain" };
       if (!conversation.queuedMessages?.includes(message))
         return { status: "delivered" };
@@ -4207,11 +4230,13 @@ export class ConversationApplicationService {
       }
       const retry =
         this.canRecoverCodexPosts(conversation) && !message.autoRetried;
-      delete message.steering;
-      message.status = "queued";
-      if (message.presentPost === false) message.presentPost = true;
-      if (retry) message.autoRetried = true;
-      else conversation.queuePaused = true;
+      this.store.edit(message, () => {
+        delete message.steering;
+        message.status = "queued";
+        if (message.presentPost === false) message.presentPost = true;
+        if (retry) message.autoRetried = true;
+      });
+      if (!retry) conversation.queuePaused = true;
       return { status: "queued" };
     });
   }
@@ -4377,11 +4402,12 @@ export class ConversationApplicationService {
       (conversation.provider === "codex" &&
         this.messengerToolStatus(conversation) === "ready");
     if (parked?.length || stopCodexPosts)
-      await this.store.change(() => {
+      await this.store.changeConversation(conversation, () => {
         this.assertCurrent(conversation);
         conversation.queuePaused = true;
         if (stopCodexPosts) conversation.queueStopped = true;
-        for (const message of parked ?? []) delete message.resumeAfterReconnect;
+        for (const message of parked ?? [])
+          this.store.edit(message, () => delete message.resumeAfterReconnect);
       });
     await adapter.cancel();
     return { id: conversation.id };
@@ -4995,7 +5021,7 @@ export class ConversationApplicationService {
     checkpoints.set(post.messageId, generation);
     let admitted = false;
     try {
-      await this.store.change(() => {
+      await this.store.changeConversation(conversation, () => {
         if (
           this.store.closing ||
           !current() ||
@@ -5145,44 +5171,41 @@ export class ConversationApplicationService {
     if (!rows) return "unavailable";
     if (!current()) return this.store.closing ? "retry" : "unavailable";
     let admitted = false;
-    let rollbackCoverage: (() => void) | undefined;
     try {
       await this.store.change(
         () => {
           const turn = conversation.turns?.find(
             ({ id }) => id === receipt.turnId,
           );
-          const previousCoverage = turn?.messengerCompletion;
-          if (
-            !current() ||
-            !this.messenger.ledger.importDetachedFinal(
-              conversation,
-              generation,
-              receipt,
-            )
-          )
+          if (!turn || !current())
             throw new Error(
               "The detached media receipt no longer matches this conversation",
             );
-          saved()!.images = media.images;
-          admitted = true;
-          const coverage = turn?.messengerCompletion;
-          if (turn && coverage !== previousCoverage) {
-            // Store rollback preserves live turns, including native events that
-            // arrived during persistence. Only restore this attempted marker.
-            rollbackCoverage = () => {
-              if (turn.messengerCompletion !== coverage) return;
-              if (previousCoverage) turn.messengerCompletion = previousCoverage;
-              else delete turn.messengerCompletion;
-            };
-          }
+          this.store.edit(conversation, () =>
+            this.store.edit(turn, () => {
+              if (
+                !this.messenger.ledger.importDetachedFinal(
+                  conversation,
+                  generation,
+                  receipt,
+                )
+              )
+                throw new Error(
+                  "The detached media receipt no longer matches this conversation",
+                );
+              const message = saved()!;
+              this.store.edit(message, () => {
+                message.images = media.images;
+              });
+              admitted = true;
+            }),
+          );
         },
         { messengerImages: rows },
       );
       await removeDetachedMedia(this.store.directory, receipt);
       return "saved";
     } catch {
-      rollbackCoverage?.();
       return admitted || this.store.closing ? "retry" : "unavailable";
     }
   }
@@ -5397,7 +5420,9 @@ export class ConversationApplicationService {
           const name = requiredString(request, "name").trim();
           if (!name || name.length > 255)
             throw new Error("Name must contain 1-255 characters");
-          conversation.displayName = name;
+          this.store.edit(conversation, () => {
+            conversation.displayName = name;
+          });
           return { id: conversation.id, name };
         });
 
@@ -5549,12 +5574,14 @@ export class ConversationApplicationService {
             throw new Error("Unsupported task status");
           if (request.source === "hook" && conversation.taskStatus === "review")
             return { id: conversation.id, taskStatus: conversation.taskStatus };
-          conversation.taskStatus = status as ConversationState["taskStatus"];
-          conversation.taskStatusContext =
-            typeof request.context === "string"
-              ? request.context.slice(0, 1000)
-              : undefined;
-          conversation.taskStatusUpdatedAt = new Date().toISOString();
+          this.store.edit(conversation, () => {
+            conversation.taskStatus = status as ConversationState["taskStatus"];
+            conversation.taskStatusContext =
+              typeof request.context === "string"
+                ? request.context.slice(0, 1000)
+                : undefined;
+            conversation.taskStatusUpdatedAt = new Date().toISOString();
+          });
           return { id: conversation.id, taskStatus: conversation.taskStatus };
         });
 
@@ -5741,9 +5768,7 @@ export class ConversationApplicationService {
                 throw new Error(
                   "Check the message delivery before discarding it",
                 );
-              conversation.queuedMessages = conversation.queuedMessages!.filter(
-                (m) => m !== message,
-              );
+              this.store.removeQueuedMessage(conversation, message);
             } else {
               if (message.status !== "queued")
                 throw new Error(
@@ -5762,12 +5787,14 @@ export class ConversationApplicationService {
                   : this.validateImages(request.images);
               if (!text.trim() && !images?.length)
                 throw new Error("Message must not be blank");
-              delete message.resumeAfterReconnect;
-              message.text = text;
-              message.editing = request.editing === true;
-              message.images = images;
-              if (request.skills !== undefined)
-                message.skills = this.validateSkills(request.skills);
+              this.store.edit(message, () => {
+                delete message.resumeAfterReconnect;
+                message.text = text;
+                message.editing = request.editing === true;
+                message.images = images;
+                if (request.skills !== undefined)
+                  message.skills = this.validateSkills(request.skills);
+              });
             }
             return { id: conversation.id, messageId: message.id };
           })
@@ -5784,7 +5811,7 @@ export class ConversationApplicationService {
             "Resolve the uncertain message before continuing the queue",
           );
         await this.ensureController(conversation);
-        await this.store.change(() => {
+        await this.store.changeConversation(conversation, () => {
           conversation.queuePaused = false;
           delete conversation.queueStopped;
           conversation.error = undefined;

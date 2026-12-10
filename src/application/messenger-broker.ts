@@ -82,7 +82,9 @@ export class MessengerBroker {
       const save = (
         state: NonNullable<typeof turn.messengerCompletion>["state"],
       ) => {
-        turn.messengerCompletion = { inputId, state };
+        this.store.edit(turn, () => {
+          turn.messengerCompletion = { inputId, state };
+        });
       };
       if (
         conversation.queuedMessages?.some(
