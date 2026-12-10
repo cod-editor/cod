@@ -1645,12 +1645,15 @@ test("Held and rapid pane cycling preserves the latest target while selection is
     await expect(editor).toHaveValue("Keep the unsaved file during a burst.");
     await expect(composer).toBeVisible();
 
-    // Inject a realistic OS cadence without waiting for each focus operation.
+    // Check the first visible response, then send held repeats without
+    // waiting for intermediate selections to settle.
     const before = (await cadence()).presses.length;
     const beforeRequests = (await burstState()).targets.length;
     await keys.down("Alt");
-    for (let index = 0; index < 8; index++) {
-      if (index) await new Promise((resolve) => setTimeout(resolve, 100));
+    await keys.down("Tab");
+    await expect(composer).toBeFocused();
+    for (let index = 1; index < 8; index++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
       await keys.down("Tab");
     }
     await keys.up("Tab");

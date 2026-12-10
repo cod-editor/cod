@@ -75,7 +75,8 @@ export function validateWorkflow(text) {
     !text.includes("uses: ./.github/workflows/macos-package.yml") ||
     !text.includes('test "$MACOS_RESULT" = success') ||
     !text.includes('test "$MACOS_RESULT" = skipped') ||
-    !text.includes('test "$CLASSIFIER_RESULT" = success')
+    !text.includes('test "$CLASSIFIER_RESULT" = success') ||
+    !text.includes('test "$FAST_RESULT" = success')
   )
     throw new Error(
       "Check workflow changed; update the full preflight plan before using it",

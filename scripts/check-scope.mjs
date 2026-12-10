@@ -32,7 +32,7 @@ export function hasFullCheck(jobs, commit) {
 
 export async function classifyCheck({
   candidate,
-  parents,
+  base,
   paths,
   changelog,
   evidence,
@@ -47,21 +47,16 @@ export async function classifyCheck({
     return full;
   }
 
-  for (const parent of await parents(candidate)) {
-    // Stop at the first product delta. This also bounds the evidence lookup
-    // to a contiguous sequence of changelog-only revisions on the base branch.
-    const changed = await paths(parent, candidate);
-    if (changed.length !== 1 || changed[0] !== "CHANGELOG.md") break;
-    if (
-      changelogHeadings(await changelog(parent)).some(
-        (heading) => heading[1] === version,
-      )
+  const changed = await paths(base, candidate);
+  if (changed.length !== 1 || changed[0] !== "CHANGELOG.md") return full;
+  if (
+    changelogHeadings(await changelog(base)).some(
+      (heading) => heading[1] === version,
     )
-      continue;
-    const verified = await evidence(parent);
-    if (verified) return { scope: "notes", version, base: parent, ...verified };
-  }
-  return full;
+  )
+    return full;
+  const verified = await evidence(base);
+  return verified ? { scope: "notes", version, base, ...verified } : full;
 }
 
 const execute = promisify(execFile);
@@ -80,24 +75,25 @@ const gh = async (endpoint) =>
 
 async function workflowEvidence(repository, commit) {
   const prefix = `repos/${repository}/actions`;
-  const { workflow_runs: runs } = await gh(
-    `${prefix}/workflows/check.yml/runs?branch=master&event=push&head_sha=${commit}&status=success&per_page=10`,
+  const {
+    workflow_runs: [run],
+  } = await gh(
+    `${prefix}/workflows/check.yml/runs?branch=master&event=push&head_sha=${commit}&per_page=1`,
   );
-  for (const run of runs) {
-    if (
-      run.head_sha !== commit ||
-      run.head_branch !== "master" ||
-      run.event !== "push" ||
-      run.status !== "completed" ||
-      run.conclusion !== "success"
-    )
-      continue;
-    const { jobs } = await gh(
-      `${prefix}/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
-    );
-    if (hasFullCheck(jobs, commit))
-      return { run: run.id, attempt: run.run_attempt };
-  }
+  if (
+    !run ||
+    run.head_sha !== commit ||
+    run.head_branch !== "master" ||
+    run.event !== "push" ||
+    run.status !== "completed" ||
+    run.conclusion !== "success"
+  )
+    return;
+  const { jobs } = await gh(
+    `${prefix}/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
+  );
+  if (hasFullCheck(jobs, commit))
+    return { run: run.id, attempt: run.run_attempt };
 }
 
 async function main() {
@@ -105,6 +101,8 @@ async function main() {
     GITHUB_OUTPUT: output,
     GITHUB_SHA: candidate,
     GITHUB_REPOSITORY: repository,
+    GITHUB_EVENT_NAME: event,
+    CHECK_BASE_SHA: base,
   } = process.env;
   if (!output || !/^[0-9a-f]{40}$/.test(candidate) || !repository)
     throw new Error("Expected GitHub Actions candidate context");
@@ -112,14 +110,19 @@ async function main() {
   try {
     if ((await git("rev-parse", "HEAD")).trim() !== candidate)
       throw new Error("Checkout differs from workflow candidate");
-    if (process.env.COD_FORCE_FULL_CHECKS !== "true")
+    if (
+      process.env.COD_FORCE_FULL_CHECKS !== "true" &&
+      /^[0-9a-f]{40}$/.test(base)
+    ) {
+      if (
+        event === "pull_request" &&
+        (await git("rev-parse", "HEAD^1")).trim() !== base
+      )
+        throw new Error("Checkout parent differs from pull request base");
+      await git("merge-base", "--is-ancestor", base, candidate);
       result = await classifyCheck({
         candidate,
-        parents: async (commit) =>
-          (await git("rev-list", "--first-parent", "--max-count=21", commit))
-            .trim()
-            .split("\n")
-            .slice(1),
+        base,
         paths: async (base, commit) =>
           (
             await git(
@@ -137,6 +140,7 @@ async function main() {
         changelog: (commit) => git("show", `${commit}:CHANGELOG.md`),
         evidence: (commit) => workflowEvidence(repository, commit),
       });
+    }
   } catch (error) {
     console.log(
       `Scope evidence unavailable. Running full checks. ${error.message}`,

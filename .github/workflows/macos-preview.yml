@@ -55,7 +55,7 @@ jobs:
           revision=$(git rev-parse "refs/tags/${VERSION_TAG}^{commit}")
           [[ "$revision" == "$(git rev-parse HEAD)" && "$revision" == "$(git rev-parse "${GITHUB_SHA}^{commit}")" ]] || exit 1
           git merge-base --is-ancestor "$revision" origin/master
-          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/check.yml/runs?branch=master&event=push&head_sha=${revision}&status=success" \
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/check.yml/runs?branch=master&event=push&head_sha=${revision}&per_page=1" \
             --jq ".workflow_runs | any(.event == \"push\" and .head_branch == \"master\" and .status == \"completed\" and .conclusion == \"success\" and .head_sha == \"$revision\")" | grep -Fx true
           title="Cod ${VERSION_TAG#v} (macOS)"
           channel=(--latest)

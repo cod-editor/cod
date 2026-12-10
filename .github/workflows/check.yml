@@ -27,13 +27,13 @@ jobs:
       - id: scope
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           COD_FORCE_FULL_CHECKS: ${{ vars.COD_FORCE_FULL_CHECKS }}
         run: node scripts/check-scope.mjs
 
   checks:
     name: Fast checks
     needs: scope
-    if: ${{ needs.scope.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -49,7 +49,8 @@ jobs:
 
   services:
     name: Service tests
-    needs: checks
+    needs: [scope, checks]
+    if: ${{ needs.scope.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -72,7 +73,8 @@ jobs:
 
   electron:
     name: Electron shard ${{ matrix.shard }}/3
-    needs: checks
+    needs: [scope, checks]
+    if: ${{ needs.scope.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -132,15 +134,14 @@ jobs:
           MACOS_RESULT: ${{ needs.macos.result }}
         run: |
           test "$CLASSIFIER_RESULT" = success
+          test "$FAST_RESULT" = success
           case "$SCOPE" in
             full)
-              test "$FAST_RESULT" = success
               test "$SERVICE_RESULT" = success
               test "$ELECTRON_RESULT" = success
               test "$MACOS_RESULT" = success
               ;;
             notes)
-              test "$FAST_RESULT" = skipped
               test "$SERVICE_RESULT" = skipped
               test "$ELECTRON_RESULT" = skipped
               test "$MACOS_RESULT" = skipped

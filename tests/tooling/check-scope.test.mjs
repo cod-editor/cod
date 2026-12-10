@@ -30,7 +30,7 @@ function verification(
 ) {
   return {
     candidate,
-    parents: () => [base],
+    base,
     paths: () => ["CHANGELOG.md"],
     changelog: (commit) => (commit === candidate ? after : previousNotes),
     evidence,
@@ -38,11 +38,21 @@ function verification(
 }
 
 test("notes-only candidates can inherit verification from the same product tree", async () => {
+  assert.deepEqual(await classifyCheck(verification()), {
+    scope: "notes",
+    version: "1.2.3",
+    base,
+    run: 10,
+    attempt: 1,
+  });
+});
+
+test("a reduced base requires full checks even when an older full run passed", async () => {
   const visited = [];
   assert.deepEqual(
     await classifyCheck({
       ...verification(),
-      parents: () => [inherited, base],
+      base: inherited,
       evidence(commit) {
         visited.push(commit);
         const jobs =
@@ -51,14 +61,16 @@ test("notes-only candidates can inherit verification from the same product tree"
             : successfulJobs.map((job) => ({
                 ...job,
                 head_sha: commit,
-                conclusion: job.name === "e2e" ? "success" : "skipped",
+                conclusion: ["Fast checks", "e2e"].includes(job.name)
+                  ? "success"
+                  : "skipped",
               }));
         return hasFullCheck(jobs, commit) ? { run: 10, attempt: 1 } : undefined;
       },
     }),
-    { scope: "notes", version: "1.2.3", base, run: 10, attempt: 1 },
+    full,
   );
-  assert.deepEqual(visited, [inherited, base]);
+  assert.deepEqual(visited, [inherited]);
 });
 
 test("ambiguous, empty, or non-release notes and every other changed path take full checks", async () => {
@@ -141,7 +153,7 @@ test("the exact e2e aggregate requires all product jobs or a successful notes cl
         ...process.env,
         CLASSIFIER_RESULT: "success",
         SCOPE: scope,
-        FAST_RESULT: fallback,
+        FAST_RESULT: "success",
         SERVICE_RESULT: fallback,
         ELECTRON_RESULT: fallback,
         MACOS_RESULT: fallback,
@@ -152,6 +164,7 @@ test("the exact e2e aggregate requires all product jobs or a successful notes cl
   assert.equal(run("notes", "skipped"), 0);
   assert.equal(run("full", "success", { MACOS_RESULT: "failure" }), 1);
   assert.equal(run("notes", "skipped", { CLASSIFIER_RESULT: "failure" }), 1);
+  assert.equal(run("notes", "skipped", { FAST_RESULT: "failure" }), 1);
   assert.equal(run("unknown", "success"), 1);
 });
 
@@ -219,7 +232,12 @@ esac
       ],
       {
         cwd: directory,
-        env: { ...env, GITHUB_SHA: candidateSha, ...extraEnv },
+        env: {
+          ...env,
+          GITHUB_SHA: candidateSha,
+          CHECK_BASE_SHA: baseSha,
+          ...extraEnv,
+        },
         encoding: "utf8",
       },
     );
