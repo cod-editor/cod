@@ -37,6 +37,8 @@ if [[ "$tag" == *-preview.* ]]; then
   volume="Cod Preview"
 fi
 hdiutil create -volname "$volume" -srcfolder "$stage/image" -fs HFS+ -format UDZO "$stage/$name" >&2
+/usr/bin/codesign --sign - --identifier dev.cod.desktop.release "$stage/$name" >&2
+/usr/bin/codesign --verify --strict -R '=identifier "dev.cod.desktop.release"' "$stage/$name" >&2
 hdiutil verify "$stage/$name" >&2
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$stage/$name" >&2
 mounted=true

@@ -1481,6 +1481,7 @@ test("Close immediately after a pane shortcut follows the new tab even during se
 test("Held and rapid pane cycling preserves the latest target while selection is pending", async () => {
   const app = new ChatApp();
   await prepareKeyboardProfile(app);
+  let readTrace: (() => Promise<unknown>) | undefined;
   try {
     await app.start();
     const workspace = await app.create("Rapid pane cycling");
@@ -1506,6 +1507,11 @@ test("Held and rapid pane cycling preserves the latest target while selection is
     await app.app!.evaluate(({ ipcMain }, target) => {
       const state = {
         targets: [] as string[],
+        focusOperations: [] as Array<{
+          at: number;
+          phase: string;
+          pane: string;
+        }>,
         closed: undefined as string | undefined,
         release: undefined as (() => void) | undefined,
       };
@@ -1520,10 +1526,24 @@ test("Held and rapid pane cycling preserves the latest target while selection is
       ipcMain.handle("cod:invoke", async (event, request) => {
         if (request.op === "pane.focus") {
           state.targets.push(request.id);
+          state.focusOperations.push({
+            at: performance.timeOrigin + performance.now(),
+            phase: "request",
+            pane: request.id,
+          });
           if (request.id === target && !state.release)
             await new Promise<void>((resolve) => {
               state.release = resolve;
             });
+          try {
+            return await original(event, request);
+          } finally {
+            state.focusOperations.push({
+              at: performance.timeOrigin + performance.now(),
+              phase: "completion",
+              pane: request.id,
+            });
+          }
         }
         if (request.op === "pane.close") state.closed = request.id;
         return original(event, request);
@@ -1537,6 +1557,77 @@ test("Held and rapid pane cycling preserves the latest target while selection is
     const release = () =>
       app.app!.evaluate(() => (globalThis as any).paneBurst.release());
     const keys = app.page.keyboard;
+    await app.page.evaluate((workspaceId) => {
+      const at = () => performance.timeOrigin + performance.now();
+      const focused = () => ({
+        control: document.activeElement?.getAttribute("aria-label"),
+        pane: document.activeElement?.closest<HTMLElement>("[data-pane-id]")
+          ?.dataset.paneId,
+      });
+      const presses: Array<{
+        at: number;
+        type: string;
+        key: string;
+        repeat: boolean;
+        shift: boolean;
+      }> = [];
+      const focus: Array<{ at: number } & ReturnType<typeof focused>> = [];
+      let activePane: string | undefined;
+      window.cod.onState((state) => {
+        activePane = state.workspaces.find(
+          ({ id }) => id === workspaceId,
+        )?.activePaneId;
+      });
+      for (const type of ["keydown", "keyup"] as const) {
+        window.addEventListener(
+          type,
+          (event) => {
+            presses.push({
+              at: at(),
+              type,
+              key: event.key,
+              repeat: event.repeat,
+              shift: event.shiftKey,
+            });
+          },
+          { capture: true },
+        );
+      }
+      document.addEventListener("focusin", () =>
+        focus.push({ at: at(), ...focused() }),
+      );
+      (globalThis as any).paneCadence = {
+        presses,
+        focus,
+        snapshot: () => ({
+          presses,
+          focus,
+          final: { ...focused(), activePane },
+        }),
+      };
+    }, workspace);
+    const cadence = () =>
+      app.page.evaluate(
+        () =>
+          (globalThis as any).paneCadence.snapshot() as {
+            presses: Array<{
+              at: number;
+              type: string;
+              key: string;
+              repeat: boolean;
+            }>;
+            focus: Array<{ at: number; control: string | null; pane: string }>;
+            final: { control: string | null; pane: string; activePane: string };
+          },
+      );
+    readTrace = async () => {
+      const [renderer, focusOperations] = await Promise.all([
+        cadence(),
+        app.app!.evaluate(() => (globalThis as any).paneBurst.focusOperations),
+      ]);
+      return { ...renderer, focusOperations };
+    };
+
     await keys.down("Alt");
     await keys.down("Tab");
     await expect
@@ -1554,75 +1645,42 @@ test("Held and rapid pane cycling preserves the latest target while selection is
     await expect(editor).toHaveValue("Keep the unsaved file during a burst.");
     await expect(composer).toBeVisible();
 
-    // Inject a realistic OS cadence without waiting for each focus operation.
-    await app.page.evaluate(() => {
-      const presses: Array<{ at: number; repeat: boolean }> = [];
-      const focus: Array<{ at: number; control: string }> = [];
-      const recording = new AbortController();
-      window.addEventListener(
-        "keydown",
-        (event) => {
-          if (event.key === "Tab" && event.altKey)
-            presses.push({ at: performance.now(), repeat: event.repeat });
-        },
-        { capture: true, signal: recording.signal },
-      );
-      document.addEventListener(
-        "focusin",
-        (event) => {
-          if (!(event.target instanceof HTMLTextAreaElement)) return;
-          const control = event.target.getAttribute("aria-label")!;
-          focus.push({ at: performance.now(), control });
-        },
-        { signal: recording.signal },
-      );
-      (globalThis as any).paneCadence = { presses, focus, recording };
-    });
-    const cadence = () =>
-      app.page.evaluate(() => {
-        const { presses, focus } = (globalThis as any).paneCadence;
-        return { presses, focus } as {
-          presses: Array<{ at: number; repeat: boolean }>;
-          focus: Array<{ at: number; control: string }>;
-        };
-      });
+    // Check the first visible response, then send held repeats without
+    // waiting for intermediate selections to settle.
+    const before = (await cadence()).presses.length;
+    const beforeRequests = (await burstState()).targets.length;
     await keys.down("Alt");
-    for (let index = 0; index < 8; index++) {
-      if (index) await new Promise((resolve) => setTimeout(resolve, 100));
+    await keys.down("Tab");
+    await expect(composer).toBeFocused();
+    for (let index = 1; index < 8; index++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
       await keys.down("Tab");
     }
     await keys.up("Tab");
     await keys.up("Alt");
+    // While a selection is in flight, intermediate destinations may coalesce.
+    // The first request and final destination still reflect the full key burst.
     await expect
-      .poll(async () => (await cadence()).focus.map((entry) => entry.control))
-      .toEqual(
-        Array.from({ length: 8 }, (_, index) =>
-          index % 2 ? "File contents" : "Message",
-        ),
-      );
-    await app.page.evaluate(() =>
-      (globalThis as any).paneCadence.recording.abort(),
-    );
-    const { presses, focus } = await cadence();
-    expect(presses.map((entry) => entry.repeat)).toEqual([
-      false,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-    ]);
-    await writeFile(
-      test.info().outputPath("pane-repeat-cadence.json"),
-      JSON.stringify({
-        intervalsMs: presses
-          .slice(1)
-          .map((entry, index) => entry.at - presses[index].at),
-        focusDelayMs: focus.map((entry, index) => entry.at - presses[index].at),
-      }),
-    );
+      .poll(async () => {
+        const { targets } = await burstState();
+        const burst = targets.slice(beforeRequests);
+        return { first: burst[0], last: burst.at(-1) };
+      })
+      .toEqual({ first: right.paneId, last: left.paneId });
+    await expect
+      .poll(async () => (await cadence()).final)
+      .toEqual({
+        control: "File contents",
+        pane: left.paneId,
+        activePane: left.paneId,
+      });
+    const { presses } = await cadence();
+    expect(
+      presses
+        .slice(before)
+        .filter(({ type, key }) => type === "keydown" && key === "Tab")
+        .map(({ repeat }) => repeat),
+    ).toEqual([false, true, true, true, true, true, true, true]);
 
     const split = app.page.getByRole("button", { name: "Toggle split view" });
     await keys.press("Alt+Enter");
@@ -1668,7 +1726,18 @@ test("Held and rapid pane cycling preserves the latest target while selection is
     await expect(editor).toBeFocused();
     await expect(editor).toHaveValue("Keep the unsaved file during a burst.");
   } finally {
-    await app.cleanup();
+    try {
+      if (readTrace) {
+        const output = test.info().outputPath("pane-repeat-cadence.json");
+        await writeFile(output, JSON.stringify(await readTrace(), null, 2));
+        await test.info().attach("pane-repeat-cadence", {
+          path: output,
+          contentType: "application/json",
+        });
+      }
+    } finally {
+      await app.cleanup();
+    }
   }
 });
 

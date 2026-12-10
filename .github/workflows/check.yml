@@ -4,13 +4,37 @@ on:
     branches: [master]
   pull_request:
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
+  group: check-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
+  scope:
+    name: Classify verification scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          COD_FORCE_FULL_CHECKS: ${{ vars.COD_FORCE_FULL_CHECKS }}
+        run: node scripts/check-scope.mjs
+
   checks:
     name: Fast checks
+    needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -26,8 +50,9 @@ jobs:
 
   services:
     name: Service tests
-    needs: checks
-    runs-on: ubuntu-latest
+    needs: [scope, checks]
+    if: ${{ needs.scope.outputs.mode == 'full' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -49,8 +74,9 @@ jobs:
 
   electron:
     name: Electron shard ${{ matrix.shard }}/3
-    needs: checks
-    runs-on: ubuntu-latest
+    needs: [scope, checks]
+    if: ${{ needs.scope.outputs.mode == 'full' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -80,25 +106,47 @@ jobs:
           name: electron-failure-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
             test-results/**/trace.zip
+            test-results/**/pane-repeat-cadence.json
             test-results/**/error-context.md
             test-results/**/test-failed-*.png
           if-no-files-found: ignore
           retention-days: 7
 
+  macos:
+    name: Apple Silicon package
+    needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
+    uses: ./.github/workflows/macos-package.yml
+
   e2e:
-    # Keep the existing branch-protection context. Skipped or cancelled work fails
-    # this gate just like a failed shard; every test partition remains required.
+    # Keep the existing branch-protection context on this exact revision.
     if: ${{ always() }}
-    needs: [checks, services, electron]
+    needs: [scope, checks, services, electron, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every check and test partition
+      - name: Require full product checks or an equivalent changelog-only tree
         env:
+          CLASSIFIER_RESULT: ${{ needs.scope.result }}
+          SCOPE: ${{ needs.scope.outputs.mode }}
           FAST_RESULT: ${{ needs.checks.result }}
           SERVICE_RESULT: ${{ needs.services.result }}
           ELECTRON_RESULT: ${{ needs.electron.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
         run: |
-          test "$FAST_RESULT" = success
-          test "$SERVICE_RESULT" = success
-          test "$ELECTRON_RESULT" = success
+          test "$CLASSIFIER_RESULT" = success
+          case "$SCOPE" in
+            full)
+              test "$FAST_RESULT" = success
+              test "$SERVICE_RESULT" = success
+              test "$ELECTRON_RESULT" = success
+              test "$MACOS_RESULT" = success
+              ;;
+            notes)
+              test "$FAST_RESULT" = skipped
+              test "$SERVICE_RESULT" = skipped
+              test "$ELECTRON_RESULT" = skipped
+              test "$MACOS_RESULT" = skipped
+              ;;
+            *) exit 1 ;;
+          esac

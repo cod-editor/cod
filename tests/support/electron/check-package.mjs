@@ -25,6 +25,8 @@ const { stdout: plistJson } = await execute("plutil", [
   path.join(bundle, "Contents/Info.plist"),
 ]);
 const plist = JSON.parse(plistJson);
+if (plist.CFBundleIdentifier !== "dev.cod.desktop")
+  throw new Error("Packaged bundle has the wrong application identity");
 if (plist.CFBundleExecutable !== "Cod")
   throw new Error(
     "Packaged macOS executable must not be the Electron launcher",
@@ -103,15 +105,6 @@ for (const key of [
   if (typeof plist[key] !== "string" || !plist[key].trim())
     throw new Error(`Missing permission description: ${key}`);
 
-const { stdout: help } = await execute(
-  path.join(artifact, "codctl"),
-  ["--help"],
-  {
-    timeout: 10000,
-  },
-);
-if (!help.includes("conversation handoff") || !help.includes("page open"))
-  throw new Error("Packaged CLI misses implemented commands");
 const png = await readFile(path.join(app, "dist/cod-icon.png"));
 const logoHash = createHash("sha256").update(png).digest("hex");
 if (
@@ -129,7 +122,19 @@ const skill = await readFile(
 if (!skill.includes("COD_NODE_PATH"))
   throw new Error("Packaged skill is stale");
 await access(path.join(app, "plugins/cod/hooks/status-hook.mjs"));
-const ptyScript = `
+const mode = process.env.COD_VERIFY_PACKAGE_MODE;
+const verifyRuntime = mode !== "release-integrity";
+if (verifyRuntime) {
+  const { stdout: help } = await execute(
+    path.join(artifact, "codctl"),
+    ["--help"],
+    {
+      timeout: 10000,
+    },
+  );
+  if (!help.includes("conversation handoff") || !help.includes("page open"))
+    throw new Error("Packaged CLI misses implemented commands");
+  const ptyScript = `
 const pty = require(${JSON.stringify(path.join(app, "node_modules/@homebridge/node-pty-prebuilt-multiarch"))});
 const terminal = pty.spawn('/bin/sh', ['-c', 'test -t 0 && test -t 1 && test -t 2 && printf COD_PACKAGE_PTY_OK'], { cols: 80, rows: 24, env: process.env });
 let text = '';
@@ -137,15 +142,15 @@ const timer = setTimeout(() => { terminal.kill(); process.exit(2); }, 5000);
 terminal.onData(chunk => { text += chunk; });
 terminal.onExit(() => { clearTimeout(timer); if (!text.includes('COD_PACKAGE_PTY_OK')) process.exit(3); console.log('PASS native PTY'); });
 `;
-await execute(executable, ["-e", ptyScript], {
-  env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-  timeout: 10000,
-});
-const profile = await mkdtemp(path.join(tmpdir(), "cod-package-state-"));
-try {
-  const file = path.join(profile, "workspace.sqlite");
-  const worker = path.join(app, "dist/sqlite-state-worker.cjs");
-  const sqliteScript = `
+  await execute(executable, ["-e", ptyScript], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    timeout: 10000,
+  });
+  const profile = await mkdtemp(path.join(tmpdir(), "cod-package-state-"));
+  try {
+    const file = path.join(profile, "workspace.sqlite");
+    const worker = path.join(app, "dist/sqlite-state-worker.cjs");
+    const sqliteScript = `
 const { existsSync } = require('node:fs');
 const { Worker } = require('node:worker_threads');
 const file = ${JSON.stringify(file)};
@@ -163,26 +168,70 @@ db.on('message', ({ id, value, error }) => {
   }
 });
 `;
-  await execute(executable, ["-e", sqliteScript], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-    timeout: 10000,
-  });
-  if ((await readFile(file)).subarray(0, 16).toString() !== "SQLite format 3\0")
+    await execute(executable, ["-e", sqliteScript], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      timeout: 10000,
+    });
+    if (
+      (await readFile(file)).subarray(0, 16).toString() !== "SQLite format 3\0"
+    )
+      throw new Error(
+        "Packaged workspace worker did not create a SQLite database",
+      );
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+}
+const verifyLaunch = mode === "hosted-product";
+if (verifyLaunch) {
+  if (
+    process.env.GITHUB_ACTIONS !== "true" ||
+    process.env.RUNNER_ENVIRONMENT !== "github-hosted"
+  )
     throw new Error(
-      "Packaged workspace worker did not create a SQLite database",
+      "Packaged GUI verification requires the hosted macOS runner",
     );
-} finally {
-  await rm(profile, { recursive: true, force: true });
+  const { _electron } = await import("@playwright/test");
+  const data = await mkdtemp(path.join(tmpdir(), "cod-installed-launch-"));
+  try {
+    const app = await _electron.launch({
+      executablePath: executable,
+      args: [`--user-data-dir=${path.join(data, "chromium")}`],
+      env: { ...process.env, COD_DATA_DIR: data },
+      chromiumSandbox: true,
+      timeout: 30_000,
+    });
+    try {
+      const window = await app.firstWindow({ timeout: 30_000 });
+      await window
+        .locator("[data-pane-id]")
+        .first()
+        .waitFor({ timeout: 15_000 });
+      if (await app.evaluate(({ app }) => !app.isPackaged))
+        throw new Error(
+          "Verification launched an unpackaged Electron instance",
+        );
+    } finally {
+      await app.close();
+    }
+  } finally {
+    await rm(data, { recursive: true, force: true });
+  }
 }
 console.log(
   JSON.stringify(
     {
       artifact,
       signature: "PASS local ad-hoc codesign --verify --deep --strict",
-      cli: "PASS real packaged Electron-as-Node CLI help",
       updateHelper: "PASS packaged native update helper signature",
-      pty: "PASS packaged native PTY with three TTY descriptors",
-      workspaceState: "PASS packaged SQLite worker opens a workspace profile",
+      ...(verifyRuntime
+        ? {
+            cli: "PASS real packaged Electron-as-Node CLI help",
+            pty: "PASS packaged native PTY with three TTY descriptors",
+            workspaceState:
+              "PASS packaged SQLite worker opens a workspace profile",
+          }
+        : {}),
       originalLogoSha256: logoHash,
       agentPlugin: "PASS included",
       runtimeAssets:
@@ -190,7 +239,9 @@ console.log(
       ...(expectedVersion && expectedVersion !== "0.0.0"
         ? { releaseNotes: "PASS exact tagged changelog section" }
         : {}),
-      macOSGui: "BLOCKED: active desktop must not be used",
+      ...(verifyLaunch
+        ? { macOSGui: "PASS installed package launch on hosted macOS" }
+        : {}),
       notarization: "NOT_PERFORMED",
     },
     null,

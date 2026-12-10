@@ -1,0 +1,58 @@
+name: Apple Silicon package
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version tag to package
+        type: string
+        default: v0.0.0
+      product_checks:
+        description: Exercise installed startup and native upgrade recovery
+        type: boolean
+        default: true
+      upload:
+        description: Retain the verified release artifact
+        type: boolean
+        default: false
+    outputs:
+      filename:
+        value: ${{ jobs.package.outputs.filename }}
+permissions:
+  contents: read
+jobs:
+  package:
+    name: Verify Apple Silicon release
+    runs-on: macos-15
+    timeout-minutes: 25
+    outputs:
+      filename: ${{ steps.package.outputs.filename }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - run: npm run build
+      - run: npm run prepare:bitwarden
+      - name: Verify installed upgrade and recovery
+        if: ${{ inputs.product_checks }}
+        run: node tests/support/electron/check-update-helper.mjs
+      - id: package
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          COD_VERIFY_PACKAGE_MODE: ${{ inputs.product_checks && 'hosted-product' || 'release-integrity' }}
+        run: |
+          filename=$(scripts/macos-preview.sh "$RELEASE_VERSION")
+          echo "filename=$filename" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ inputs.upload }}
+        with:
+          name: macos-arm64-release
+          path: |
+            release/${{ steps.package.outputs.filename }}
+            release/${{ steps.package.outputs.filename }}.sha256
+          if-no-files-found: error
