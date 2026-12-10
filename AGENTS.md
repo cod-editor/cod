@@ -20,6 +20,8 @@
 
 ## Skills
 
+- Use the [Ponytail skill](.agents/skills/ponytail/SKILL.md) when implementing, fixing, refactoring, or reviewing Cod code. Follow Cod’s existing acceptance and delivery requirements. [Upstream revision](https://github.com/DietrichGebert/ponytail/tree/2f9ecb8af28c4a9382bf2004710a1b1078dc1ffb)
+
 - [cod-designer](.agents/skills/cod-designer/SKILL.md) for all UI design, whether working independently or with the user, including interaction design and prototype review.
 - [teamlead](.agents/skills/teamlead/SKILL.md) for issue ownership, delivery coordination and on-request retrospectives.
 - [cod-implement](.agents/skills/cod-implement/SKILL.md) for scoped repairs and delivery cleanup.

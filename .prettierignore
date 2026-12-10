@@ -29,3 +29,4 @@ experiments/**/.fixture-account.json
 
 # Local design mock
 output/
+.agents/skills/ponytail/SKILL.md
