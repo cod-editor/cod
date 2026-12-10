@@ -61,9 +61,7 @@ test("a reduced base requires full checks even when an older full run passed", a
             : successfulJobs.map((job) => ({
                 ...job,
                 head_sha: commit,
-                conclusion: ["Fast checks", "e2e"].includes(job.name)
-                  ? "success"
-                  : "skipped",
+                conclusion: job.name === "e2e" ? "success" : "skipped",
               }));
         return hasFullCheck(jobs, commit) ? { run: 10, attempt: 1 } : undefined;
       },
@@ -153,7 +151,7 @@ test("the exact e2e aggregate requires all product jobs or a successful notes cl
         ...process.env,
         CLASSIFIER_RESULT: "success",
         SCOPE: scope,
-        FAST_RESULT: "success",
+        FAST_RESULT: fallback,
         SERVICE_RESULT: fallback,
         ELECTRON_RESULT: fallback,
         MACOS_RESULT: fallback,
@@ -164,7 +162,8 @@ test("the exact e2e aggregate requires all product jobs or a successful notes cl
   assert.equal(run("notes", "skipped"), 0);
   assert.equal(run("full", "success", { MACOS_RESULT: "failure" }), 1);
   assert.equal(run("notes", "skipped", { CLASSIFIER_RESULT: "failure" }), 1);
-  assert.equal(run("notes", "skipped", { FAST_RESULT: "failure" }), 1);
+  assert.equal(run("full", "success", { FAST_RESULT: "failure" }), 1);
+  assert.equal(run("notes", "skipped", { FAST_RESULT: "success" }), 1);
   assert.equal(run("unknown", "success"), 1);
 });
 

@@ -34,6 +34,7 @@ jobs:
   checks:
     name: Fast checks
     needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -134,14 +135,15 @@ jobs:
           MACOS_RESULT: ${{ needs.macos.result }}
         run: |
           test "$CLASSIFIER_RESULT" = success
-          test "$FAST_RESULT" = success
           case "$SCOPE" in
             full)
+              test "$FAST_RESULT" = success
               test "$SERVICE_RESULT" = success
               test "$ELECTRON_RESULT" = success
               test "$MACOS_RESULT" = success
               ;;
             notes)
+              test "$FAST_RESULT" = skipped
               test "$SERVICE_RESULT" = skipped
               test "$ELECTRON_RESULT" = skipped
               test "$MACOS_RESULT" = skipped
