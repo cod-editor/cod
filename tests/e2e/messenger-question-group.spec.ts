@@ -183,7 +183,10 @@ test("Equivalent standalone and grouped choices share fields and Submit", async 
           label: "Checks",
           kind: "multiple",
           prompt: "Which invented checks?",
-          options: [{ id: "unit", label: "Unit checks" }],
+          options: [
+            { id: "unit", label: "Unit checks" },
+            { id: "provided-other", label: "Other" },
+          ],
           allowOther: false,
         },
         {
@@ -203,16 +206,16 @@ test("Equivalent standalone and grouped choices share fields and Submit", async 
       .pane(single.paneId)
       .getByRole("form", { name: prompt });
     const enterCustom = async (card: Locator, text: string) => {
-      const provided = card.getByRole("radio", { name: "Other", exact: true });
+      const provided = card.getByRole("radio", {
+        name: "Other (agent choice)",
+        exact: true,
+      });
       await provided.check();
       await expect(provided).toBeChecked();
       await expect(
         card.getByRole("textbox", { name: "Other answer" }),
       ).toBeHidden();
-      const custom = card.getByRole("radio", {
-        name: "Write my own answer",
-        exact: true,
-      });
+      const custom = card.getByRole("radio", { name: "Other", exact: true });
       await custom.focus();
       await custom.press("Space");
       await custom.press("Enter");
@@ -233,6 +236,11 @@ test("Equivalent standalone and grouped choices share fields and Submit", async 
       .getByRole("form", { name: "Questions from the agent" });
     const panel = grouped.getByRole("tabpanel");
     await panel.getByRole("checkbox", { name: "Unit checks" }).check();
+    const providedCheck = panel.getByRole("checkbox", {
+      name: "Other (agent choice)",
+      exact: true,
+    });
+    await providedCheck.check();
     const customChecks = panel.getByRole("checkbox", {
       name: "Other",
       exact: true,
@@ -249,6 +257,7 @@ test("Equivalent standalone and grouped choices share fields and Submit", async 
     await expect(
       panel.getByRole("checkbox", { name: "Unit checks" }),
     ).toBeChecked();
+    await expect(providedCheck).toBeChecked();
     await expect(
       panel.getByRole("textbox", { name: "Other answer" }),
     ).toHaveValue("Check preserved tabs");
@@ -342,7 +351,7 @@ test("Equivalent standalone and grouped choices share fields and Submit", async 
           id: "checks",
           answer: {
             kind: "multiple",
-            selected: ["unit"],
+            selected: ["unit", "provided-other"],
             other: "Check preserved tabs",
           },
         },

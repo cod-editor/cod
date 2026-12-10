@@ -124,17 +124,7 @@ function appendAnswerFields(
   if (question.kind !== "text") {
     const options = document.createElement("div");
     options.className = "async-question-options";
-    const choices = [
-      ...question.options,
-      {
-        id: "",
-        label: question.options.some(
-          ({ label }) => label.trim().toLowerCase() === "other",
-        )
-          ? "Write my own answer"
-          : "Other",
-      },
-    ];
+    const choices = [...question.options, { id: "", label: "Other" }];
     for (const { id, label } of choices) {
       const input = document.createElement("input");
       input.type = question.kind === "multiple" ? "checkbox" : "radio";
@@ -165,7 +155,10 @@ function appendAnswerFields(
       };
       const item = document.createElement("label");
       const caption = document.createElement("span");
-      caption.textContent = label;
+      caption.textContent =
+        id && label.trim().toLowerCase() === "other"
+          ? `${label.trim()} (agent choice)`
+          : label;
       item.append(input, caption);
       options.append(item);
     }
