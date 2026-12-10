@@ -58,7 +58,7 @@ test("Desktop offers to preserve a corrupt workspace bundle and opens a fresh wo
   const app = new WorkspaceApp();
   await app.prepare();
   try {
-    await mkdir(app.data);
+    await mkdir(app.data, { mode: 0o700 });
     const files = [
       workspaceDatabaseFile,
       `${workspaceDatabaseFile}-wal`,
@@ -71,11 +71,11 @@ test("Desktop offers to preserve a corrupt workspace bundle and opens a fresh wo
       ),
     );
 
-    const cancelled = await app.launch();
+    const cancelled = (await app.launch()).process();
     const first = await windowNamed("Workspace database recovery");
     await capture(app, info, "workspace-corruption-choice.png");
     await key(first, "Return");
-    await expect.poll(() => cancelled.process().exitCode).toBe(1);
+    await expect.poll(() => cancelled.exitCode).toBe(1);
     app.app = undefined;
     expect(
       await Promise.all(
@@ -128,18 +128,18 @@ test("Desktop distinguishes an unsupported database format without offering reco
   const app = new WorkspaceApp();
   await app.prepare();
   try {
-    await mkdir(app.data);
+    await mkdir(app.data, { mode: 0o700 });
     {
       using db = openWorkspaceState(app.data);
       db.exec(`PRAGMA user_version=${workspaceDatabaseVersion + 1};`);
     }
     const file = path.join(app.data, workspaceDatabaseFile);
     const before = await readFile(file);
-    const desktop = await app.launch();
+    const desktop = (await app.launch()).process();
     const unavailable = await windowNamed("Workspace database unavailable");
     await capture(app, info, "workspace-schema-unsupported.png");
     await key(unavailable, "Return");
-    await expect.poll(() => desktop.process().exitCode).toBe(1);
+    await expect.poll(() => desktop.exitCode).toBe(1);
     app.app = undefined;
     expect(await readFile(file)).toEqual(before);
     expect(
@@ -156,7 +156,7 @@ test("Headless workspace host reports malformed persisted workspace data without
   const app = new WorkspaceApp();
   await app.prepare();
   try {
-    await mkdir(app.data);
+    await mkdir(app.data, { mode: 0o700 });
     {
       using db = openWorkspaceState(app.data);
       db.exec(
