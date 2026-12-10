@@ -84,6 +84,7 @@ const pairedDesktopOperations = new Set<string>([
   "conversation.answer-question",
   "conversation.messenger-answer",
   "conversation.messenger-image",
+  "conversation.attachment",
   "conversation.send",
   "conversation.check-steer",
   "conversation.check-delivery",

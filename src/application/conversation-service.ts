@@ -5627,6 +5627,10 @@ export class ConversationApplicationService {
           requiredString(request, "image"),
         );
 
+      case "conversation.attachment":
+        if (!trustedUi) throw new Error("View the image in Cod");
+        return this.store.readAttachment(request);
+
       case "conversation.check-steer":
         return this.checkSteeredMessage(request);
 

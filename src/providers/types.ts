@@ -192,6 +192,15 @@ export interface ImageAttachment {
   name?: string;
   mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
   data: string;
+  /** Present only in the desktop projection when the owner retains the bytes. */
+  read?: {
+    token: string;
+    workspace: string;
+    paneId: string;
+    message?: string;
+    queued?: string;
+    encodedLength: number;
+  };
 }
 export interface ToolResult {
   name: string;

@@ -333,7 +333,19 @@ test("UI snapshots retain labels and attention without copying hidden history or
     assert.equal(app.store.snapshot().conversations[1].messages.length, 2);
     assert.equal(hidden.messages[0].images[0].data.length, 1024 * 1024);
     app.store.data.activeWorkspaceId = "background";
-    assert.deepEqual(app.store.snapshot(true).conversations[1], hidden);
+    const shown = app.store.snapshot(true).conversations[1];
+    assert.deepEqual(shown.messages[1], hidden.messages[1]);
+    assert.deepEqual(shown.tools, hidden.tools);
+    assert.deepEqual(shown.pendingPermissions, hidden.pendingPermissions);
+    const image = shown.messages[0].images[0];
+    assert.equal(image.data, "");
+    assert.equal(
+      app.store.readAttachment({
+        op: "conversation.attachment",
+        ...image.read,
+      }),
+      hidden.messages[0].images[0].data,
+    );
   } finally {
     await app.close();
   }

@@ -49,6 +49,7 @@ export class ApplicationStateStore {
   };
   private readonly database: WorkspaceDatabase;
   private readonly unloadedArchives = new WeakSet<ArchivedWorkspace>();
+  private readonly attachmentTokens = new WeakMap<ImageAttachment, string>();
   private queue: Promise<unknown> = Promise.resolve();
   private pendingDrafts = new Map<
     string,
@@ -224,6 +225,84 @@ export class ApplicationStateStore {
       throw error;
     }
   }
+  private projectImages(
+    images: ImageAttachment[] | undefined,
+    coordinates: Omit<
+      NonNullable<ImageAttachment["read"]>,
+      "token" | "encodedLength"
+    >,
+  ): ImageAttachment[] | undefined {
+    return images?.map((image) => {
+      let token = this.attachmentTokens.get(image);
+      if (!token) {
+        token = randomUUID();
+        this.attachmentTokens.set(image, token);
+      }
+      return {
+        ...image,
+        data: "",
+        read: { ...coordinates, token, encodedLength: image.data.length },
+      };
+    });
+  }
+
+  private projectDraft(
+    draft: NonNullable<WorkspaceState["chatDrafts"]>[string],
+    workspace: string,
+    paneId: string,
+  ): typeof draft {
+    return {
+      ...draft,
+      images: this.projectImages(draft.images, { workspace, paneId }),
+      ...(draft.localDraft && {
+        localDraft: {
+          ...draft.localDraft,
+          images: this.projectImages(draft.localDraft.images, {
+            workspace,
+            paneId,
+          }),
+        },
+      }),
+    };
+  }
+
+  readAttachment(request: OperationRequest): string {
+    const workspace = this.workspace(requiredString(request, "workspace"));
+    const pane = workspace.panes.find(({ id }) => id === request.paneId);
+    if (!pane) throw new Error("Attachment is no longer available");
+    const token = requiredString(request, "token");
+    const match = (images: ImageAttachment[] | undefined) =>
+      images?.find((image) => this.attachmentTokens.get(image) === token);
+    let image: ImageAttachment | undefined;
+    if (request.message === undefined && request.queued === undefined) {
+      const draft = workspace.chatDrafts?.[pane.id];
+      image = match(draft?.images) ?? match(draft?.localDraft?.images);
+    } else if (pane.kind === "conversation") {
+      const conversation = this.data.conversations.find(
+        ({ id, workspaceId, paneId }) =>
+          id === pane.conversationId &&
+          workspaceId === workspace.id &&
+          paneId === pane.id,
+      );
+      if (typeof request.message === "string" && request.queued === undefined) {
+        image = match(
+          conversation?.messages.find(({ id }) => id === request.message)
+            ?.images,
+        );
+      } else if (
+        typeof request.queued === "string" &&
+        request.message === undefined
+      ) {
+        image = match(
+          conversation?.queuedMessages?.find(({ id }) => id === request.queued)
+            ?.images,
+        );
+      }
+    }
+    if (!image) throw new Error("Attachment is no longer available");
+    return image.data;
+  }
+
   snapshot(visibleConversationsOnly = false): AppState {
     this.data.workspaces.forEach(normalizeGroups);
     if (!visibleConversationsOnly) return structuredClone(this.data);
@@ -245,17 +324,57 @@ export class ApplicationStateStore {
       // Editors read their resource through file.read; unrelated navigation does
       // not need every open or recoverable file buffer's text.
       drafts: {},
+      workspaces: this.data.workspaces.map((item) => ({
+        ...item,
+        chatDrafts:
+          item.chatDrafts &&
+          Object.fromEntries(
+            Object.entries(item.chatDrafts).map(([paneId, draft]) => [
+              paneId,
+              this.projectDraft(draft, item.id, paneId),
+            ]),
+          ),
+        // Reopening a closed tab restores its conversation from the owner.
+        closedTabs: item.closedTabs?.map(
+          ({ conversation: _conversation, ...tab }) => tab,
+        ),
+      })),
       // Terminal views hydrate through terminal.inspect and receive sequenced output events.
       terminals: this.data.terminals.map((terminal) => ({
         ...terminal,
         output: "",
       })),
       conversations: this.data.conversations.map((conversation) => {
+        const coordinates = {
+          workspace: conversation.workspaceId,
+          paneId: conversation.paneId,
+        };
+        const queuedMessages = conversation.queuedMessages?.map((message) => ({
+          ...message,
+          images: this.projectImages(message.images, {
+            ...coordinates,
+            queued: message.id,
+          }),
+        }));
         if (
           conversation.workspaceId === workspace?.id &&
           visiblePanes.has(conversation.paneId)
         )
-          return conversation;
+          return {
+            ...conversation,
+            queuedMessages,
+            messages: conversation.messages.map((message) =>
+              message.images?.length
+                ? {
+                    ...message,
+                    images: this.projectImages(message.images, {
+                      ...coordinates,
+                      message: message.id,
+                    }),
+                  }
+                : message,
+            ),
+          };
         // Hidden tabs need their label and attention state, not their complete
         // transcript, tool output or image payload on every navigation update.
         const first = conversation.messages.find(
@@ -263,6 +382,7 @@ export class ApplicationStateStore {
         );
         return {
           ...conversation,
+          queuedMessages,
           messages: first
             ? [
                 {

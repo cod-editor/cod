@@ -363,7 +363,11 @@ export function createConversationViews({
             workspace: workspace.id,
             paneId,
             text: composerDrafts.get(key) ?? "",
-            ...(onlyText ? {} : { images: attachmentDrafts.get(key) ?? [] }),
+            ...(onlyText
+              ? {}
+              : {
+                  images: await resolveImages(attachmentDrafts.get(key) ?? []),
+                }),
             skills: selectedSkills(key),
             ...(draftProviders.has(paneId)
               ? { provider: draftProviders.get(paneId) }
@@ -969,6 +973,7 @@ export function createConversationViews({
       input.disabled = true;
       invalidate();
       try {
+        const submittedImages = await resolveImages(images);
         const result = await invoke<{ id: string; paneId: string }>(
           "conversation.start",
           {
@@ -979,7 +984,7 @@ export function createConversationViews({
           { reportError: false },
         );
         composerDrafts.set(result.id, text);
-        attachmentDrafts.set(result.id, images);
+        attachmentDrafts.set(result.id, submittedImages);
         skillDrafts.set(result.id, selectedSkills(pane.id));
         await sendMessage(result.id, {
           workspace: workspace.id,
@@ -1257,6 +1262,30 @@ export function createConversationViews({
 
   type ChatImage = import("../providers/types").ImageAttachment;
   const attachmentDrafts = new Map<string, ChatImage[]>();
+  const imageReads = new WeakMap<ChatImage, Promise<string>>();
+  function readAttachment(image: ChatImage): Promise<string> {
+    if (!image.read) return Promise.resolve(image.data);
+    let pending = imageReads.get(image);
+    if (!pending) {
+      pending = invoke<string>("conversation.attachment", image.read, {
+        reportError: false,
+      }).catch((error) => {
+        imageReads.delete(image);
+        throw error;
+      });
+      imageReads.set(image, pending);
+    }
+    return pending;
+  }
+  function resolveImages(images: readonly ChatImage[]): Promise<ChatImage[]> {
+    return Promise.all(
+      images.map(async (image) => {
+        if (!image.read) return image;
+        const { read: _read, ...metadata } = image;
+        return { ...metadata, data: await readAttachment(image) };
+      }),
+    );
+  }
   const providerOptions = new Map<
     string,
     import("../providers/types").ProviderOptions
@@ -1274,7 +1303,9 @@ export function createConversationViews({
   ): HTMLElement {
     const strip = document.createElement("div");
     strip.className = remove ? "composer-images" : "message-images";
-    const imagesForViewer = images.map(chatAttachmentImage);
+    const imagesForViewer = images.map((image) =>
+      chatAttachmentImage(image, readAttachment),
+    );
     images.forEach((image, index) => {
       const item = document.createElement("div");
       const img = imagesForViewer[index];
@@ -1307,7 +1338,10 @@ export function createConversationViews({
     const refresh = () => {
       composer.querySelector(".composer-images")?.remove();
       const images = attachmentDrafts.get(key) ?? [];
-      if (images.length)
+      if (images.length) {
+        // Keep the visible draft's original bytes available for conflict recovery.
+        for (const image of images)
+          if (image.read) void readAttachment(image).catch(() => {});
         composer.prepend(
           imageStrip(images, (index) => {
             const marker = `[Image ${images[index].reference ?? index + 1}]`;
@@ -1326,6 +1360,7 @@ export function createConversationViews({
             refresh();
           }),
         );
+      }
     };
     const add = async (files: File[]) => {
       if (loadingImages.has(key)) {
@@ -1347,7 +1382,11 @@ export function createConversationViews({
           if (
             images.length >= 8 ||
             images.reduce(
-              (total, image) => total + Math.ceil((image.data.length * 3) / 4),
+              (total, image) =>
+                total +
+                Math.ceil(
+                  ((image.read?.encodedLength ?? image.data.length) * 3) / 4,
+                ),
               0,
             ) +
               file.size >
@@ -2449,6 +2488,7 @@ export function createConversationViews({
               : new ChatImageGallery(
                   images,
                   `chat-images:${++imageGallerySequence}`,
+                  readAttachment,
                 )
             : undefined;
         contents.set(messageId, { source, label: structured, imageGallery });
@@ -3288,7 +3328,11 @@ export function createConversationViews({
       const text = composerDrafts.get(id) ?? "";
       const images = attachmentDrafts.get(id) ?? [];
       const skills = selectedSkills(id);
-      const fingerprint = await messageFingerprint(text, images, skills);
+      const fingerprint = await messageFingerprint(
+        text,
+        await resolveImages(images),
+        skills,
+      );
       if (remoteSend(id) !== pending) return;
       if (
         fingerprint === pending.fingerprint &&
@@ -3464,11 +3508,12 @@ export function createConversationViews({
         );
         if ((await refreshCodex(conversation.paneId, local)) === false) return;
       }
+      const submittedImages = await resolveImages(images);
       if (remote) {
         rememberRemoteSend(id, {
           writer,
           version: submittedVersion,
-          fingerprint: await messageFingerprint(text, images, skills),
+          fingerprint: await messageFingerprint(text, submittedImages, skills),
         });
       }
       const imageAdmission = imagePhase === "saving" && {
@@ -3484,7 +3529,7 @@ export function createConversationViews({
           id,
           ...(started && { workspace: started.workspace }),
           text,
-          images,
+          images: submittedImages,
           skills,
           writer,
           draftVersion: submittedVersion,
