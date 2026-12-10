@@ -61,6 +61,19 @@ export async function inspectWorkspaceRecovery(directory: string) {
   return (await entry(index)) ? readFile(index) : undefined;
 }
 
+export async function workspaceRecoverySignature(
+  directory: string,
+): Promise<string> {
+  return JSON.stringify(
+    await Promise.all(
+      bundle.map(async (name) => {
+        const state = await entry(path.join(directory, name));
+        return state && [state.dev, state.ino, state.size, state.mtimeMs];
+      }),
+    ),
+  );
+}
+
 export async function preserveWorkspaceDatabase(
   directory: string,
   failure: WorkspaceDatabaseLoadError,
@@ -69,14 +82,22 @@ export async function preserveWorkspaceDatabase(
     throw failure;
   const staged = stagedBundle(directory);
   if (failure.kind === "corrupt") {
+    if (
+      !failure.recovery ||
+      failure.recovery.signature !==
+        (await workspaceRecoverySignature(directory))
+    )
+      throw new Error(
+        "The workspace database files changed. Reopen Cod to check them again.",
+      );
     const prepared = await mkdtemp(
       path.join(directory, ".workspace-recovery-preparing-"),
     );
     try {
-      if (failure.originalIndex)
+      if (failure.recovery.originalIndex)
         await writeFile(
           path.join(prepared, sharedIndex),
-          failure.originalIndex,
+          failure.recovery.originalIndex,
           { flag: "wx", mode: 0o600 },
         );
       await writeFile(path.join(prepared, recoveryIntent), "", {

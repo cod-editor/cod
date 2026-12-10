@@ -63,18 +63,20 @@ function load() {
         .get()
     )
       throw malformedWorkspaceRecords();
-    return db
+    const rows = db
       .prepare(
         "SELECT kind, id, position, body FROM records WHERE kind NOT IN ('archive', 'closed-chat', 'messenger-image') ORDER BY kind, position, id",
       )
-      .all()
-      .map(({ body, ...row }) => {
-        try {
-          return { ...row, body: JSON.parse(String(body)) };
-        } catch {
-          throw malformedWorkspaceRecords();
-        }
-      });
+      .all();
+    if (!rows.length && db.prepare("SELECT 1 FROM records LIMIT 1").get())
+      throw malformedWorkspaceRecords();
+    return rows.map(({ body, ...row }) => {
+      try {
+        return { ...row, body: JSON.parse(String(body)) };
+      } catch {
+        throw malformedWorkspaceRecords();
+      }
+    });
   } finally {
     db.close();
   }

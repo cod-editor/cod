@@ -3,16 +3,16 @@ export type WorkspaceDatabaseFailure =
 
 export class WorkspaceDatabaseLoadError extends Error {
   readonly kind: WorkspaceDatabaseFailure;
-  readonly originalIndex?: Uint8Array;
+  readonly recovery?: { originalIndex?: Uint8Array; signature: string };
   constructor(
     kind: WorkspaceDatabaseFailure,
     message: string,
-    originalIndex?: Uint8Array,
+    recovery?: WorkspaceDatabaseLoadError["recovery"],
   ) {
     super(message);
     this.name = "WorkspaceDatabaseLoadError";
     this.kind = kind;
-    this.originalIndex = originalIndex;
+    this.recovery = recovery;
   }
 }
 

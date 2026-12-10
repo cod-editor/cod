@@ -56,7 +56,17 @@ test("Startup preserves a corrupt SQLite file and its original sidecars", async 
     );
     const again = await store.load().catch((error: unknown) => error);
     assert.ok(again instanceof WorkspaceDatabaseLoadError);
-    const second = await preserveWorkspaceDatabase(directory, again);
+    await writeFile(
+      path.join(directory, workspaceDatabaseFile),
+      "Another change while repair was offered",
+    );
+    await assert.rejects(
+      preserveWorkspaceDatabase(directory, again),
+      /database files changed/,
+    );
+    const changed = await store.load().catch((error: unknown) => error);
+    assert.ok(changed instanceof WorkspaceDatabaseLoadError);
+    const second = await preserveWorkspaceDatabase(directory, changed);
     assert.notEqual(first, second);
     assert.deepEqual(
       await readFile(path.join(first, workspaceDatabaseFile)),
@@ -196,6 +206,26 @@ test("Unsupported schema and locked or inaccessible databases cannot be quaranti
       message: /regular files/,
     });
     assert.deepEqual(await readdir(directory), [workspaceDatabaseFile]);
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("An archive-only record set is not mistaken for a new database", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-db-archive-"));
+  const store = new ApplicationStateStore(directory);
+  try {
+    {
+      using db = openWorkspaceState(directory);
+      db.exec("INSERT INTO records VALUES ('archive','invented',0,'{}');");
+    }
+    await assert.rejects(store.load(), {
+      kind: "corrupt",
+      message: /malformed records/,
+    });
+    using db = openWorkspaceState(directory, true);
+    assert.equal(db.prepare("SELECT kind FROM records").get()?.kind, "archive");
   } finally {
     await store.close();
     await rm(directory, { recursive: true, force: true });

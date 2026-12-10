@@ -17,7 +17,10 @@ import {
 import { rollbackState } from "../state-rollback.ts";
 import { requiredString } from "./request.ts";
 import { WorkspaceDatabase } from "./sqlite-state.ts";
-import { inspectWorkspaceRecovery } from "./workspace-database-recovery.ts";
+import {
+  inspectWorkspaceRecovery,
+  workspaceRecoverySignature,
+} from "./workspace-database-recovery.ts";
 import {
   malformedWorkspaceRecords,
   workspaceDatabaseLoadError,
@@ -98,12 +101,11 @@ export class ApplicationStateStore {
     } catch (error) {
       await this.database.close().catch(() => undefined);
       const failure = workspaceDatabaseLoadError(error);
-      if (failure.kind === "corrupt" && originalIndex)
-        throw new WorkspaceDatabaseLoadError(
-          failure.kind,
-          failure.message,
+      if (failure.kind === "corrupt")
+        throw new WorkspaceDatabaseLoadError(failure.kind, failure.message, {
           originalIndex,
-        );
+          signature: await workspaceRecoverySignature(this.directory),
+        });
       throw failure;
     }
     // A crash during upload cannot have started a host import. Only a transfer
