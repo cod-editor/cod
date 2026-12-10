@@ -48,12 +48,11 @@ test("messenger validates explicit text, optional questions and a distinct final
   );
 });
 
-test("messenger answers preserve choice IDs and enforce Other and free-text constraints", () => {
+test("messenger answers preserve choice IDs and always accept a custom choice answer", () => {
   const multiple = {
     kind: "multiple" as const,
     prompt: "Which systems?",
     options,
-    allowOther: true,
   };
   assert.deepEqual(
     readMessengerAnswer(multiple, {
@@ -91,12 +90,14 @@ test("messenger answers preserve choice IDs and enforce Other and free-text cons
   assert.throws(() =>
     readMessengerAnswer(single, { kind: "single", selected: [], other: " " }),
   );
-  assert.throws(() =>
-    readMessengerAnswer(
-      { ...single, allowOther: false },
-      { kind: "single", selected: [], other: "Some system" },
-    ),
-  );
+  const savedChoice = { ...single, allowOther: false };
+  const custom = { kind: "single", selected: [], other: "Some system" };
+  assert.deepEqual(readMessengerAnswer(savedChoice, custom), custom);
+  for (const question of [single, savedChoice])
+    assert.deepEqual(
+      readMessengerAnswerValue(readMessengerInput({ question }), custom),
+      custom,
+    );
   const free = { kind: "text" as const, prompt: "Why?" };
   assert.deepEqual(
     readMessengerAnswer(free, { kind: "text", text: "Reason" }),

@@ -20,7 +20,6 @@ export type MessengerQuestion =
       kind: "single" | "multiple";
       prompt: string;
       options: Array<{ id: string; label: string }>;
-      allowOther: boolean;
     };
 
 export type MessengerAnswer =
@@ -187,7 +186,10 @@ const messengerQuestionProperties = {
       },
     },
   },
-  allowOther: { type: "boolean" },
+  allowOther: {
+    type: "boolean",
+    description: "Choice questions always accept a custom answer.",
+  },
 } as const;
 
 export const messengerToolSchema = {
@@ -256,12 +258,7 @@ function readQuestion(value: unknown): MessengerQuestion {
   });
   if (new Set(choices.map(({ id }) => id)).size !== choices.length)
     throw new Error("Choice IDs must be unique");
-  return {
-    kind,
-    prompt: title,
-    options: choices,
-    allowOther: allowOther === true,
-  };
+  return { kind, prompt: title, options: choices };
 }
 
 function boundedGroup(value: unknown, label: string): void {
@@ -363,8 +360,6 @@ export function readMessengerAnswer(
     other === undefined
       ? undefined
       : boundedText(other, 16_384, "Other answer");
-  if (custom !== undefined && !question.allowOther)
-    throw new Error("This question does not allow an Other answer");
   const count = ids.size + Number(custom !== undefined);
   if (!count || (kind === "single" && count !== 1))
     throw new Error(

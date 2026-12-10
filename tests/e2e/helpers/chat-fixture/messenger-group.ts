@@ -3,7 +3,9 @@ import type {
   MessengerQuestionItem,
 } from "../../../../src/messenger";
 
-export const messengerQuestionGroup: MessengerQuestionItem[] = [
+export const messengerQuestionGroup: Array<
+  MessengerQuestionItem & { allowOther?: boolean }
+> = [
   {
     id: "platform",
     label: "Platform",

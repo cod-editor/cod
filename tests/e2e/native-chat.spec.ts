@@ -1152,7 +1152,15 @@ test("Managed detached Messenger question keeps the original card and answer acr
         .getByRole("textbox", { name: "Message", exact: true });
     await draft().fill("Invented unsent separate draft");
     await shell.quitWithChoice("Leave Running");
-    await shell.configureManagedCodex({ offerDetachedQuestion: true });
+    await shell.configureManagedCodex({
+      offerDetachedQuestion: true,
+      detachedFixtureChoice: {
+        kind: "single",
+        prompt: "What should the fixture keep?",
+        options: [{ id: "appearance", label: "Appearance" }],
+        allowOther: false,
+      },
+    });
     await expect
       .poll(() => events("detached-question-fixture-offered"))
       .toHaveLength(1);
@@ -1176,7 +1184,11 @@ test("Managed detached Messenger question keeps the original card and answer acr
     await expect(card()).toHaveCount(1);
     expect(state().messengerMessages).toEqual([original]);
     await expect(draft()).toHaveValue("Invented unsent separate draft");
-    const answer = card().getByRole("textbox", { name: "Your answer" });
+    const other = card().getByRole("radio", { name: "Other", exact: true });
+    await other.check();
+    await other.press("Enter");
+    const answer = card().getByRole("textbox", { name: "Other answer" });
+    await expect(answer).toBeFocused();
     await answer.fill("Keep the isolated result");
     await shell.page.screenshot({
       path: info.outputPath("retained-detached-question.png"),
@@ -1200,7 +1212,11 @@ test("Managed detached Messenger question keeps the original card and answer acr
     expect(await events("detached-question-fixture-answer")).toMatchObject([
       {
         messageId: original.id,
-        answer: { kind: "text", text: "Keep the isolated result" },
+        answer: {
+          kind: "single",
+          selected: [],
+          other: "Keep the isolated result",
+        },
       },
     ]);
     expect(await events("detached-question-fixture-failed")).toHaveLength(0);
@@ -1280,7 +1296,7 @@ for (const phase of [
         await card()
           .getByRole("textbox", { name: "Your answer" })
           .fill(answerText);
-        await card().getByRole("button", { name: "Send answer" }).click();
+        await card().getByRole("button", { name: "Submit" }).click();
       };
       if (loseConfirmation) {
         await submit();
@@ -2054,7 +2070,7 @@ for (const grouped of [false, true]) {
 
     const editable = await deliveryGeometry(card);
     const submit = card.getByRole("button", {
-      name: grouped ? "Submit" : "Send answer",
+      name: "Submit",
       exact: true,
     });
     const status = card.getByRole("status");
@@ -2116,7 +2132,7 @@ test("Messenger stores a native tool question and delivers its answer once acros
   const messages = async () => (await current()).messengerMessages ?? [];
   const card = (name: string) => transcript(chat).getByRole("form", { name });
   const button = (name: string) =>
-    card(name).getByRole("button", { name: "Send answer" });
+    card(name).getByRole("button", { name: "Submit" });
   const ready = () => expect.poll(() => status(chat.id)).toBe("ready");
   const answerStatus = (index: number) =>
     expect
@@ -14778,9 +14794,9 @@ test("Codex async questions retain structured replies and composer draft across 
     .getByRole("button", { name: "Working", exact: true });
   for (const control of [
     working,
-    second().getByRole("button", { name: "Send answer" }),
+    second().getByRole("button", { name: "Submit" }),
     second().getByRole("radio", { name: "Project" }),
-    first().getByRole("button", { name: "Send answer" }),
+    first().getByRole("button", { name: "Submit" }),
     staging,
   ]) {
     await shell.page.keyboard.press("Shift+Tab");
@@ -14899,7 +14915,7 @@ test("Codex async question does not queue a reply to a turn that rejects steerin
   const first = transcript(chat).getByRole("form", {
     name: "Which test environment?",
   });
-  await first.getByRole("button", { name: "Send answer" }).click();
+  await first.getByRole("button", { name: "Submit" }).click();
   await expect(first.getByRole("alert")).toContainText("Wait for the active");
   const after = await shell.cli<ConversationState>(
     "conversation",
@@ -14911,9 +14927,7 @@ test("Codex async question does not queue a reply to a turn that rejects steerin
   expect(
     after.messages.flatMap(({ text }) => questionAnswers(text)),
   ).toHaveLength(0);
-  await expect(
-    first.getByRole("button", { name: "Send answer" }),
-  ).toBeEnabled();
+  await expect(first.getByRole("button", { name: "Submit" })).toBeEnabled();
   await shell.configureManagedCodex({});
   await expect.poll(() => status(chat.id)).toBe("ready");
   const question = after.messages.find(({ questions }) => questions?.length)
@@ -14943,13 +14957,11 @@ test("Codex async question reconciles a missing live echo without retry", async 
   await shell.send(chat.id, "[async-question] Prepare invented checks");
   const first = () =>
     transcript(chat).getByRole("form", { name: "Which test environment?" });
-  await first().getByRole("button", { name: "Send answer" }).click();
+  await first().getByRole("button", { name: "Submit" }).click();
   await expect(first().getByRole("status")).toHaveText(
     "Answer delivery unconfirmed",
   );
-  await expect(
-    first().getByRole("button", { name: "Send answer" }),
-  ).toHaveCount(0);
+  await expect(first().getByRole("button", { name: "Submit" })).toHaveCount(0);
   await shell.configureManagedCodex({});
   await expect.poll(() => status(chat.id)).toBe("ready");
   await shell.stop();

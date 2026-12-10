@@ -1406,7 +1406,7 @@ function receive(message, external = false) {
           ? { questions: configuration().messengerQuestionGroup }
           : {
               text: "Invented question from the retained owner",
-              question: {
+              question: configuration().detachedFixtureChoice ?? {
                 kind: "text",
                 prompt: "What should the fixture keep?",
               },
@@ -1797,11 +1797,13 @@ function receive(message, external = false) {
         : {
             kind: format,
             prompt: title,
-            options: [
-              { id: "linux", label: "Linux" },
-              { id: "mac", label: "macOS" },
-            ],
-            allowOther: true,
+            ...(configuration().messengerChoice ?? {
+              options: [
+                { id: "linux", label: "Linux" },
+                { id: "mac", label: "macOS" },
+              ],
+              allowOther: true,
+            }),
           };
     const tool = {
       id: randomUUID(),
@@ -1848,7 +1850,14 @@ function receive(message, external = false) {
             record("messenger-stop-decision", {
               decision: second.decision ?? "allow",
             });
-          } else text("Explicit tool answer received");
+          } else {
+            if (messengerQuestion || messengerGroup)
+              record("messenger-fixture-answered", {
+                messageId: result.structuredContent.messageId,
+                answer: result.structuredContent.answer,
+              });
+            text("Explicit tool answer received");
+          }
           complete();
         },
         (error) => {

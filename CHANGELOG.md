@@ -13,6 +13,7 @@
 - Keep typing responsive in chats with large image attachments by loading previews only where needed. Update and reconnect the Linux workspace host to reduce attachment traffic in connected workspaces. ([#501](https://github.com/cod-editor/cod/issues/501))
 - Type skill names directly in chat. Cod forwards `/skills` to the agent without opening a picker. ([#874](https://github.com/cod-editor/cod/issues/874))
 - Switching between open chat tabs stays responsive when their histories contain large attachments. ([#876](https://github.com/cod-editor/cod/issues/876))
+- Standalone and grouped chat questions share the same Submit button and layout. Every choice question accepts a free-text Other answer. ([#882](https://github.com/cod-editor/cod/issues/882))
 
 - Keep live chat messages, delivery checks and attention state when another operation fails to save. ([#871](https://github.com/cod-editor/cod/issues/871))
 
