@@ -1822,6 +1822,7 @@ async function start(): Promise<void> {
         request.op === "conversation.send" ||
         request.op === "conversation.messenger-answer" ||
         request.op === "conversation.messenger-image" ||
+        request.op === "conversation.attachment" ||
         request.op === "remote.update-status" ||
         request.op === "remote.activate-update"
       )

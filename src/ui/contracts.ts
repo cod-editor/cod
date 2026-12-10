@@ -5,6 +5,7 @@ export type DesktopOperationName =
   | "browser.continue-certificate"
   | "conversation.messenger-answer"
   | "conversation.messenger-image"
+  | "conversation.attachment"
   | "conversation.check-delivery"
   | "conversation.retry-post"
   | "remote.target"

@@ -7520,6 +7520,11 @@ test("Sent image tiles and caption references open the same gallery in saved cha
   await expect(text()).toHaveText(caption);
   await expect(text().getByRole("button")).toHaveCount(2);
   await expect(row().first().locator("time[datetime]")).toBeVisible();
+  for (const [index, width] of [900, 940, 280].entries())
+    await expect(gallery().locator("img").nth(index)).toHaveJSProperty(
+      "naturalWidth",
+      width,
+    );
   expect(
     await gallery().evaluate((element) => {
       const tiles = Array.from(element.querySelectorAll("button"), (tile) =>
@@ -12952,16 +12957,37 @@ test("Queued messages and images survive restart and resume explicitly without r
     "Edited image [Image 1]",
   );
   const pane = shell.pane(chat.paneId);
-  await expect(
-    pane.getByRole("region", { name: "Queued messages" }).locator("img"),
-  ).toHaveCount(1);
+  const queue = pane.getByRole("region", { name: "Queued messages" });
+  const queuedImage = queue.locator("img");
+  await expect(queuedImage).toHaveJSProperty("naturalWidth", 1);
+  const firstPreview = await queuedImage.elementHandle();
+  await shell.page.evaluate(async (workspace) => {
+    (window as any).renderedQueueUpdate = false;
+    window.cod.onState((state) => {
+      const owner = state.workspaces.find(({ id }) => id === workspace);
+      if (owner?.pinned)
+        requestAnimationFrame(() => {
+          (window as any).renderedQueueUpdate = true;
+        });
+    });
+    await window.cod.invoke({
+      op: "workspace.pin",
+      id: workspace,
+      pinned: true,
+    });
+  }, workspace);
+  await expect
+    .poll(() => shell.page.evaluate(() => (window as any).renderedQueueUpdate))
+    .toBe(true);
+  expect(
+    await queuedImage.evaluate((node, before) => node === before, firstPreview),
+  ).toBe(true);
   await shell.page.screenshot({
     path: test.info().outputPath("message-queue.png"),
   });
   await shell.app!.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(780, 650),
   );
-  const queue = pane.getByRole("region", { name: "Queued messages" });
   const edit = queue
     .getByRole("button", { name: "Edit queued message", exact: true })
     .first();

@@ -591,7 +591,7 @@ test("An agent moves its existing conversation during a turn without losing the 
   }
 });
 
-test("Native session commands inspect without inference and invoke only the selected skill path", async ({}, info) => {
+test("Native session commands inspect without inference and saved explicit skills keep their native path", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
   const skillPath = app.folders[0] + "/first/SKILL.md",
@@ -646,8 +646,17 @@ test("Native session commands inspect without inference and invoke only the sele
       await app.page
         .getByRole("button", { name: "Session commands...", exact: true })
         .click();
-      await app.page
-        .getByRole("dialog")
+      const commands = app.page.getByRole("dialog", {
+        name: "Session commands",
+      });
+      await expect(
+        commands.getByRole("button", { name: "/skills", exact: true }),
+      ).toHaveCount(0);
+      if (section === "config")
+        await app.page.screenshot({
+          path: info.outputPath("native-session-commands-without-skills.png"),
+        });
+      await commands
         .getByRole("button", { name: `/${section}`, exact: true })
         .click();
       return app.page.getByRole("dialog", {
@@ -680,7 +689,7 @@ test("Native session commands inspect without inference and invoke only the sele
     await agents.getByRole("button", { name: "Done", exact: true }).click();
     expect(await app.prompts()).toHaveLength(0);
     await app.configureManagedCodex({ nativeInspection: false });
-    const unavailable = await openSection("skills");
+    const unavailable = await openSection("plugins");
     await expect(unavailable).toContainText("inspection unavailable");
     await app.page.screenshot({
       path: info.outputPath("native-inspection-unavailable.png"),
@@ -691,23 +700,40 @@ test("Native session commands inspect without inference and invoke only the sele
     );
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
     await app.configureManagedCodex(inspection);
-    const skills = await openSection("skills");
-    await expect(skills).toContainText(duplicateSkillPath);
-    await app.page.screenshot({
-      path: info.outputPath("native-skills-disambiguated.png"),
-    });
-    await skills
-      .getByRole("button")
-      .filter({ hasText: duplicateSkillPath })
-      .click();
-    await expect(composer()).toBeFocused();
-    await expect(composer()).toHaveValue(/Retain this draft/);
-    await expect(composer()).toHaveValue(/\$fixture-review/);
+    const skill = { name: "fixture-review", path: duplicateSkillPath };
+    const inspectionResult = await app.cli<{
+      entries: Array<{ skill?: typeof skill }>;
+    }>(
+      "conversation",
+      "native-inspect",
+      "--id",
+      conversation.id,
+      "--section",
+      "skills",
+    );
+    expect(inspectionResult.entries.map((entry) => entry.skill)).toContainEqual(
+      skill,
+    );
+    const savedText =
+      "Retain this draft while I inspect the provider.[Image 1] $fixture-review";
+    await app.cli(
+      "conversation",
+      "composer",
+      "--workspace",
+      conversation.workspaceId,
+      "--pane-id",
+      conversation.paneId,
+      "--text",
+      savedText,
+      "--skills",
+      JSON.stringify([skill]),
+    );
+    await expect(composer()).toHaveValue(savedText);
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
     expect(await app.prompts()).toHaveLength(0);
     await app.stop();
     await app.start();
-    await expect(composer()).toHaveValue(/Retain this draft/);
+    await expect(composer()).toHaveValue(savedText);
     await expect(app.page.locator(".composer-images img")).toHaveCount(1);
     const beforeSend = (await app.records()).length;
     await composer().press(`${modifier}+Enter`);
@@ -1320,35 +1346,50 @@ test("Navigation disclosures and installation forms share compact geometry witho
   }
 });
 
-test("Skills are discoverable from the first empty composer without a model turn", async ({}, info) => {
+test("Typing a skill name and sending /skills use the ordinary composer", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
-  await app.configure({
-    codex: { nativeInspection: true, skillPath: app.folders[0] + "/SKILL.md" },
-  });
   try {
-    await app.start();
-    expect((await app.cli<AppState>("state")).conversations).toHaveLength(0);
+    await app.startManagedCodex();
+    const state = () => app.cli<AppState>("state");
+    expect((await state()).conversations).toHaveLength(0);
     const composer = app.page.locator(".composer textarea");
-    await composer.fill("/skills");
-    await composer.press(`${modifier}+Enter`);
-    const skills = app.page.getByRole("dialog", {
-      name: "Session skills",
-      exact: true,
-    });
-    await expect(skills).toContainText("fixture-review");
-    expect(await app.prompts()).toHaveLength(0);
-    const conversations = (await app.cli<AppState>("state")).conversations;
-    expect(conversations).toHaveLength(1);
-    expect(
-      conversations[0].messages.filter((m) => m.role === "user"),
-    ).toHaveLength(0);
-    await app.page.screenshot({
-      path: info.outputPath("first-use-native-skills.png"),
-    });
-    await app.page.keyboard.press("Escape");
+    const dialog = app.page.getByRole("dialog");
+    await composer.focus();
+    await composer.pressSequentially("/");
+    await expect(composer).toHaveValue("/");
     await expect(composer).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    await composer.pressSequentially("skills");
+    await expect(composer).toHaveValue("/skills");
+    await expect(composer).toBeFocused();
+    await expect(dialog).toHaveCount(0);
     expect(await app.prompts()).toHaveLength(0);
+    await composer.press(`${modifier}+Enter`);
+    await expect.poll(async () => (await app.prompts()).length).toBe(1);
+    await expect(dialog).toHaveCount(0);
+    await expect(composer).toHaveValue("");
+    const [conversation] = (await state()).conversations;
+    await expect
+      .poll(async () => (await app.inspect(conversation.id)).status)
+      .toBe("ready");
+    await expect(composer).toBeFocused();
+    const message = "Use fixture-review for the report";
+    await composer.pressSequentially(message);
+    await expect(composer).toHaveValue(message);
+    await expect(composer).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    await app.page.screenshot({
+      path: info.outputPath("typed-skill-stays-in-composer.png"),
+    });
+    await composer.press(`${modifier}+Enter`);
+    await expect.poll(async () => (await app.prompts()).length).toBe(2);
+    expect(
+      (await app.prompts()).map(({ message }) => message?.params?.input),
+    ).toEqual([
+      [expect.objectContaining({ type: "text", text: "/skills" })],
+      [expect.objectContaining({ type: "text", text: message })],
+    ]);
   } finally {
     await app.cleanup();
   }

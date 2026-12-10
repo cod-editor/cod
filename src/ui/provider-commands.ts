@@ -1,34 +1,24 @@
 import { textField } from "../ui-kit";
-import type {
-  InspectionSection,
-  ProviderId,
-  ProviderInspection,
-} from "../providers/types";
+import type { ProviderId, ProviderInspection } from "../providers/types";
 import type { Invoke } from "./contracts";
 import { createSearchList } from "./search-list";
 import {
   parseProviderCommand,
   providerCommandSections,
+  type ProviderCommandSection,
 } from "../provider-commands";
-interface Skill {
-  name: string;
-  path: string;
-}
 interface Options {
   id: string;
   invoke: Invoke;
-  insertSkill?: (skill: Skill) => void;
 }
-const titles: Record<InspectionSection, string> = {
+const titles: Record<ProviderCommandSection, string> = {
   status: "Session status",
-  skills: "Skills",
   plugins: "Plugins",
   config: "Provider settings",
   agents: "Child sessions",
 };
-const descriptions: Record<InspectionSection, string> = {
+const descriptions: Record<ProviderCommandSection, string> = {
   status: "Context usage and account limits",
-  skills: "Choose a skill for this prompt",
   plugins: "Installed provider plugins",
   config: "Effective settings for this session",
   agents: "Agents started by this session",
@@ -57,10 +47,10 @@ function fieldValue(value: string): string {
 }
 export function showProviderCommands(
   options: Options,
-  section?: InspectionSection,
+  section?: ProviderCommandSection,
 ): void {
   if (document.querySelector("dialog[open]")) return;
-  const searchable = !section || section === "skills";
+  const searchable = !section;
   const dialog = document.createElement("dialog");
   dialog.className = searchable
     ? "picker search-picker provider-inspector"
@@ -70,8 +60,7 @@ export function showProviderCommands(
     section ? `Session ${section}` : "Session commands",
   );
   const input = textField();
-  input.placeholder =
-    section === "skills" ? "Search skills..." : "Session commands...";
+  input.placeholder = "Session commands...";
   input.setAttribute("aria-label", "Filter session commands");
   const list = document.createElement("div");
   list.className = searchable ? "command-list" : "inspection-entries";
@@ -87,7 +76,7 @@ export function showProviderCommands(
   if (searchable) dialog.append(input, list, content);
   else {
     const heading = document.createElement("h2");
-    heading.textContent = titles[section!];
+    heading.textContent = titles[section];
     content.append(list);
     dialog.append(heading, content, actions);
   }
@@ -151,20 +140,10 @@ export function showProviderCommands(
           }
           content.prepend(fields);
         }
-        for (const item of result.entries)
-          entry(
-            item.label,
-            [item.detail, item.skill?.path].filter(Boolean).join("\n"),
-            item.skill && options.insertSkill
-              ? () => {
-                  dialog.close();
-                  options.insertSkill!(item.skill!);
-                }
-              : undefined,
-          );
+        for (const item of result.entries) entry(item.label, item.detail ?? "");
         if (
           !result.entries.length &&
-          ["skills", "plugins", "agents"].includes(section)
+          (section === "plugins" || section === "agents")
         ) {
           const empty = document.createElement("p");
           empty.textContent = `No ${section} reported.`;
@@ -176,7 +155,6 @@ export function showProviderCommands(
           note.textContent = message;
           content.append(note);
         }
-        selection?.update();
       })
       .catch((error) => {
         status.textContent =

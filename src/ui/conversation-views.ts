@@ -352,6 +352,21 @@ export function createConversationViews({
         const onlyText = entry.textOnly;
         entry.again = false;
         entry.textOnly = true;
+        const request = {
+          workspace: workspace.id,
+          paneId,
+          text: composerDrafts.get(key) ?? "",
+          skills: selectedSkills(key),
+          ...(draftProviders.has(paneId)
+            ? { provider: draftProviders.get(paneId) }
+            : {}),
+          expectedVersion: versions.get(key) ?? "",
+          saveConflict: composerConflicts.has(key),
+          writer,
+        };
+        const images = onlyText
+          ? undefined
+          : await resolveImages(attachmentDrafts.get(key) ?? []);
         const result = await invoke<{
           version?: string;
           conflict?: boolean;
@@ -360,17 +375,8 @@ export function createConversationViews({
         }>(
           "conversation.composer",
           {
-            workspace: workspace.id,
-            paneId,
-            text: composerDrafts.get(key) ?? "",
-            ...(onlyText ? {} : { images: attachmentDrafts.get(key) ?? [] }),
-            skills: selectedSkills(key),
-            ...(draftProviders.has(paneId)
-              ? { provider: draftProviders.get(paneId) }
-              : {}),
-            expectedVersion: versions.get(key) ?? "",
-            saveConflict: composerConflicts.has(key),
-            writer,
+            ...request,
+            ...(images && { images }),
           },
           { reportError: false },
         );
@@ -869,6 +875,7 @@ export function createConversationViews({
   function renderDraftChat(
     workspace: WorkspaceState,
     pane: PaneState,
+    retained: Map<Node, Node>,
   ): HTMLElement {
     const body = document.createElement("div");
     body.className = "pane-body chat-body";
@@ -969,6 +976,7 @@ export function createConversationViews({
       input.disabled = true;
       invalidate();
       try {
+        const submittedImages = await resolveImages(images);
         const result = await invoke<{ id: string; paneId: string }>(
           "conversation.start",
           {
@@ -979,7 +987,7 @@ export function createConversationViews({
           { reportError: false },
         );
         composerDrafts.set(result.id, text);
-        attachmentDrafts.set(result.id, images);
+        attachmentDrafts.set(result.id, submittedImages);
         skillDrafts.set(result.id, selectedSkills(pane.id));
         await sendMessage(result.id, {
           workspace: workspace.id,
@@ -1073,7 +1081,7 @@ export function createConversationViews({
     )
       actions.append(draftModelChoices(workspace, pane, selected, codex));
     composer.append(input, actions);
-    bindImages(composer, input, pane.id);
+    bindImages(composer, input, pane.id, retained);
     const conflict = draftConflict(pane.id, pane.id);
     if (conflict) body.append(conflict);
     body.append(composer);
@@ -1257,6 +1265,31 @@ export function createConversationViews({
 
   type ChatImage = import("../providers/types").ImageAttachment;
   const attachmentDrafts = new Map<string, ChatImage[]>();
+  const composerImageStrips = new Map<string, StoredImageStrip>();
+  const imageReads = new WeakMap<ChatImage, Promise<string>>();
+  function readAttachment(image: ChatImage): Promise<string> {
+    if (!image.read) return Promise.resolve(image.data);
+    let pending = imageReads.get(image);
+    if (!pending) {
+      pending = invoke<string>("conversation.attachment", image.read, {
+        reportError: false,
+      }).catch((error) => {
+        imageReads.delete(image);
+        throw error;
+      });
+      imageReads.set(image, pending);
+    }
+    return pending;
+  }
+  function resolveImages(images: readonly ChatImage[]): Promise<ChatImage[]> {
+    return Promise.all(
+      images.map(async (image) => {
+        if (!image.read) return image;
+        const { read: _read, ...metadata } = image;
+        return { ...metadata, data: await readAttachment(image) };
+      }),
+    );
+  }
   const providerOptions = new Map<
     string,
     import("../providers/types").ProviderOptions
@@ -1267,6 +1300,7 @@ export function createConversationViews({
     { revision: number | undefined; closeMenu?: () => void }
   >();
   const pendingOptions = new Map<string, string>();
+  let imageStripSequence = 0;
   function imageStrip(
     images: ChatImage[],
     remove?: (index: number) => void,
@@ -1274,7 +1308,10 @@ export function createConversationViews({
   ): HTMLElement {
     const strip = document.createElement("div");
     strip.className = remove ? "composer-images" : "message-images";
-    const imagesForViewer = images.map(chatAttachmentImage);
+    strip.dataset.focusKey = `chat-image-strip:${++imageStripSequence}`;
+    const imagesForViewer = images.map((image) =>
+      chatAttachmentImage(image, readAttachment),
+    );
     images.forEach((image, index) => {
       const item = document.createElement("div");
       const img = imagesForViewer[index];
@@ -1303,30 +1340,47 @@ export function createConversationViews({
     composer: HTMLElement,
     input: HTMLTextAreaElement,
     key: string,
+    retained: Map<Node, Node>,
   ): void {
-    const refresh = () => {
-      composer.querySelector(".composer-images")?.remove();
-      const images = attachmentDrafts.get(key) ?? [];
-      if (images.length)
-        composer.prepend(
-          imageStrip(images, (index) => {
-            const marker = `[Image ${images[index].reference ?? index + 1}]`;
-            const position = input.value.indexOf(marker);
+    const images = attachmentDrafts.get(key) ?? [];
+    if (images.length) {
+      let strip = composerImageStrips.get(key);
+      if (
+        !strip ||
+        strip.images.length !== images.length ||
+        images.some((image, index) => strip?.images[index] !== image)
+      ) {
+        // Keep the visible draft's original bytes available for conflict recovery.
+        for (const image of images)
+          if (image.read) void readAttachment(image).catch(() => {});
+        const shown = [...images];
+        strip = {
+          images: shown,
+          element: imageStrip(shown, (index) => {
+            const current = attachmentDrafts.get(key);
+            const view = views.get("chat:" + key) ?? views.get("draft:" + key);
+            const field =
+              view?.querySelector<HTMLTextAreaElement>(".composer textarea");
+            if (!field || current?.[index] !== shown[index]) return;
+            const marker = `[Image ${current[index].reference ?? index + 1}]`;
+            const position = field.value.indexOf(marker);
             if (position >= 0)
-              input.setRangeText(
+              field.setRangeText(
                 "",
                 position,
                 position + marker.length,
                 "preserve",
               );
-            composerDrafts.set(key, input.value);
-            images.splice(index, 1);
-            attachmentDrafts.set(key, images);
-            persistComposer(key);
-            refresh();
+            composerDrafts.set(key, field.value);
+            current.splice(index, 1);
+            void persistComposer(key);
+            invalidate();
           }),
-        );
-    };
+        };
+        composerImageStrips.set(key, strip);
+      }
+      composer.prepend(retainImageStrip(strip.element, retained));
+    } else composerImageStrips.delete(key);
     const add = async (files: File[]) => {
       if (loadingImages.has(key)) {
         setStatus("Wait for the image to finish loading");
@@ -1347,7 +1401,11 @@ export function createConversationViews({
           if (
             images.length >= 8 ||
             images.reduce(
-              (total, image) => total + Math.ceil((image.data.length * 3) / 4),
+              (total, image) =>
+                total +
+                Math.ceil(
+                  ((image.read?.encodedLength ?? image.data.length) * 3) / 4,
+                ),
               0,
             ) +
               file.size >
@@ -1391,17 +1449,17 @@ export function createConversationViews({
         // A state snapshot can render the decoded image before this save replies.
         loadingImages.set(key, "saving");
         await persistComposer(key);
-        refresh();
       } catch (error) {
         if (unfinishedMarker) {
           input.value = input.value.replace(unfinishedMarker, "");
           composerDrafts.set(key, input.value);
         }
         await persistComposer(key);
-        refresh();
+        invalidate();
         setStatus(`Could not attach image: ${String(error)}`);
       } finally {
         loadingImages.delete(key);
+        invalidate();
         releaseClosedDraft(key);
       }
     };
@@ -1419,7 +1477,6 @@ export function createConversationViews({
       e.preventDefault();
       void add([...(e.dataTransfer?.files ?? [])]);
     };
-    refresh();
   }
   function modelChoices(
     conversation: import("../types").ConversationState,
@@ -1979,10 +2036,21 @@ export function createConversationViews({
     imageGallery?: ChatImageGallery;
   };
   let imageGallerySequence = 0;
+  type StoredImageStrip = { element: HTMLElement; images: ChatImage[] };
+  function retainImageStrip(element: HTMLElement, retained: Map<Node, Node>) {
+    if (!element.isConnected) return element;
+    const placement = element.cloneNode(false);
+    retained.set(placement, element);
+    return placement;
+  }
 
   const renderedMessages = new WeakMap<
     HTMLElement,
-    { workspace: string; contents: ReadonlyMap<string, MessageContent> }
+    {
+      workspace: string;
+      contents: ReadonlyMap<string, MessageContent>;
+      imageStrips: ReadonlyMap<string, StoredImageStrip>;
+    }
   >();
 
   type ActivityKind = BackgroundActivity["kind"] | "calls" | "reply";
@@ -2123,6 +2191,29 @@ export function createConversationViews({
       }
     const contents = new Map<string, MessageContent>();
     const retained = new Map<Node, Node>();
+    const imageStrips = new Map<string, StoredImageStrip>();
+    function appendStoredImages(
+      row: HTMLElement,
+      key: string,
+      images?: ChatImage[],
+    ) {
+      if (!images?.length) return;
+      const prior =
+        old?.workspace === conversation.workspaceId
+          ? old.imageStrips.get(key)
+          : undefined;
+      const strip =
+        prior &&
+        images.length === prior.images.length &&
+        images.every(
+          ({ read }, index) =>
+            read && read.token === prior.images[index].read?.token,
+        )
+          ? prior
+          : { element: imageStrip(images), images };
+      imageStrips.set(key, strip);
+      row.append(retainImageStrip(strip.element, retained));
+    }
     const body = document.createElement("div");
     body.className = "pane-body chat-body";
     const transcript = document.createElement("div");
@@ -2449,6 +2540,7 @@ export function createConversationViews({
               : new ChatImageGallery(
                   images,
                   `chat-images:${++imageGallerySequence}`,
+                  readAttachment,
                 )
             : undefined;
         contents.set(messageId, { source, label: structured, imageGallery });
@@ -2541,7 +2633,8 @@ export function createConversationViews({
             ),
           );
         }
-        if (!imageGallery && images?.length) content.append(imageStrip(images));
+        if (!imageGallery)
+          appendStoredImages(content, `message:${messageId}`, images);
         transcript.append(row);
       } else {
         const tool = document.createElement("details");
@@ -2861,7 +2954,7 @@ export function createConversationViews({
               ? answers.map(({ answer }) => answer).join("\n")
               : message.text || "Image attachment";
             row.append(preview);
-            if (message.images?.length) row.append(imageStrip(message.images));
+            appendStoredImages(row, `queue:${message.id}`, message.images);
           }
           const status = document.createElement("div");
           status.setAttribute("role", "status");
@@ -2908,7 +3001,7 @@ export function createConversationViews({
             preview.className = "queued-message-text";
             preview.textContent = message.text || "Image attachment";
             row.append(preview);
-            if (message.images?.length) row.append(imageStrip(message.images));
+            appendStoredImages(row, `queue:${message.id}`, message.images);
           }
           const absent = message.codexSubmission?.absent === true;
           const status = document.createElement("div");
@@ -3036,7 +3129,7 @@ export function createConversationViews({
             preview.className = "queued-message-text";
             preview.textContent = message.text || "Image attachment";
             row.append(preview);
-            if (message.images?.length) row.append(imageStrip(message.images));
+            appendStoredImages(row, `queue:${message.id}`, message.images);
           }
           if (ordinaryCodexPost(message) && conversation.queueStopped) {
             const status = document.createElement("div");
@@ -3160,16 +3253,16 @@ export function createConversationViews({
         {
           label: "Session info...",
           run: () =>
-            showProviderCommands(commandOptions(conversation.id), "status"),
+            showProviderCommands({ id: conversation.id, invoke }, "status"),
         },
         {
           label: "Session commands...",
-          run: () => showProviderCommands(commandOptions(conversation.id)),
+          run: () => showProviderCommands({ id: conversation.id, invoke }),
         },
       ]);
     };
     composer.append(input, actions);
-    bindImages(composer, input, conversation.id);
+    bindImages(composer, input, conversation.id, retained);
     const conflict = draftConflict(conversation.id, conversation.paneId);
     if (conflict) body.append(conflict);
     if (responding || activity) {
@@ -3198,48 +3291,9 @@ export function createConversationViews({
       body.append(workRow);
     }
     body.append(composer);
-    return { body, contents, retained };
+    return { body, contents, retained, imageStrips };
   }
 
-  function commandOptions(id: string) {
-    return {
-      id,
-      invoke,
-      insertSkill: (skill: { name: string; path: string }) => {
-        skillDrafts.set(id, [
-          ...(skillDrafts.get(id) ?? []).filter(
-            (item) => item.name !== skill.name,
-          ),
-          skill,
-        ]);
-        const text = composerDrafts.get(id) ?? "";
-        const names = new Set(text.match(/\$[\w.-]+/g) ?? []);
-        if (!names.has(`$${skill.name}`))
-          composerDrafts.set(
-            id,
-            text + (text && !/\s$/.test(text) ? " " : "") + `$${skill.name} `,
-          );
-        void persistComposer(id);
-        invalidate();
-        requestAnimationFrame(() => {
-          const pane = getState().conversations.find(
-            (c) => c.id === id,
-          )?.paneId;
-          const input = [
-            ...panes.querySelectorAll<HTMLTextAreaElement>(
-              ".composer textarea",
-            ),
-          ].find(
-            (node) =>
-              node.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId ===
-              pane,
-          );
-          input?.focus();
-          input?.setSelectionRange(input.value.length, input.value.length);
-        });
-      },
-    };
-  }
   type RemoteSend = { writer: string; version: string; fingerprint: string };
   const remoteSends = new Map<string, RemoteSend | null>();
   const checkingRemoteSends = new Set<string>();
@@ -3288,7 +3342,11 @@ export function createConversationViews({
       const text = composerDrafts.get(id) ?? "";
       const images = attachmentDrafts.get(id) ?? [];
       const skills = selectedSkills(id);
-      const fingerprint = await messageFingerprint(text, images, skills);
+      const fingerprint = await messageFingerprint(
+        text,
+        await resolveImages(images),
+        skills,
+      );
       if (remoteSend(id) !== pending) return;
       if (
         fingerprint === pending.fingerprint &&
@@ -3438,11 +3496,12 @@ export function createConversationViews({
       return;
     }
     const submittedVersion = started?.version ?? versions.get(id) ?? "";
+    const loadingSavedImages = images.some((image) => image.read);
     sendErrors.delete(id);
     hydratedComposers.add(id);
     pendingSends.add(id);
     try {
-      if (routeProviderCommand(text, provider, commandOptions(id))) {
+      if (routeProviderCommand(text, provider, { id, invoke })) {
         if (composerDrafts.get(id) === text) {
           composerDrafts.delete(id);
           skillDrafts.delete(id);
@@ -3464,15 +3523,36 @@ export function createConversationViews({
         );
         if ((await refreshCodex(conversation.paneId, local)) === false) return;
       }
+      const submittedImages = await resolveImages(images);
+      if (loadingSavedImages) {
+        const latest = attachmentDrafts.get(id) ?? [];
+        if (
+          versions.get(id) !== submittedVersion ||
+          composerConflicts.has(id) ||
+          dirtyComposers.has(id) ||
+          text !== (composerDrafts.get(id) ?? "") ||
+          images.length !== latest.length ||
+          latest.some((image, index) => image !== images[index]) ||
+          JSON.stringify(skills) !== JSON.stringify(selectedSkills(id))
+        )
+          throw new Error(
+            "The draft changed while loading the image. Send the updated message again.",
+          );
+      }
       if (remote) {
         rememberRemoteSend(id, {
           writer,
           version: submittedVersion,
-          fingerprint: await messageFingerprint(text, images, skills),
+          fingerprint: await messageFingerprint(text, submittedImages, skills),
         });
       }
-      const imageAdmission = imagePhase === "saving" && {
-        expectedImageDraftVersion: submittedVersion,
+      const imageAdmission = (imagePhase === "saving" ||
+        loadingSavedImages) && {
+        // A saved image has already passed the renderer's hydration check.
+        // The next unsent draft may advance while this send is being admitted.
+        ...(imagePhase === "saving" && {
+          expectedImageDraftVersion: submittedVersion,
+        }),
         ...(conversation?.provider === "claude" && {
           expectedClaudePermissionMode:
             conversation.claudePermissionMode ?? null,
@@ -3484,7 +3564,7 @@ export function createConversationViews({
           id,
           ...(started && { workspace: started.workspace }),
           text,
-          images,
+          images: submittedImages,
           skills,
           writer,
           draftVersion: submittedVersion,
@@ -3653,8 +3733,14 @@ export function createConversationViews({
     return next;
   }
   return {
-    draft: (workspace: WorkspaceState, pane: PaneState) =>
-      stable("draft:" + pane.id, renderDraftChat(workspace, pane)),
+    draft: (workspace: WorkspaceState, pane: PaneState) => {
+      const retained = new Map<Node, Node>();
+      return stable(
+        "draft:" + pane.id,
+        renderDraftChat(workspace, pane, retained),
+        retained,
+      );
+    },
     conversation: (conversation: import("../types").ConversationState) => {
       const id = "chat:" + conversation.id;
       const previous = views.get(id);
@@ -3673,7 +3759,7 @@ export function createConversationViews({
       )
         ? focused.dataset.focusKey
         : undefined;
-      const { body, contents, retained } = renderConversation(
+      const { body, contents, retained, imageStrips } = renderConversation(
         conversation,
         previous,
       );
@@ -3693,6 +3779,7 @@ export function createConversationViews({
       renderedMessages.set(view, {
         workspace: conversation.workspaceId,
         contents,
+        imageStrips,
       });
       return view;
     },
@@ -3768,6 +3855,7 @@ export function createConversationViews({
               )
         ) {
           views.delete(id);
+          composerImageStrips.delete(id.slice(id.indexOf(":") + 1));
           historyCounts.delete(id.slice(id.indexOf(":") + 1));
           const conversationId = id.slice(id.indexOf(":") + 1);
           historyRequests.delete(conversationId);

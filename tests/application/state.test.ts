@@ -4,6 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { ApplicationStateStore } from "../../src/application/state.ts";
+import type { ImageAttachment } from "../../src/providers/types.ts";
+import type { ConversationState, WorkspaceState } from "../../src/types.ts";
 import {
   openWorkspaceState,
   readWorkspaceState,
@@ -49,6 +51,159 @@ test("state transactions serialize and publish only durable commits", async () =
   } finally {
     store.beginShutdown();
     await Promise.all([store.close(), restored.close()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("desktop snapshots keep image bodies with their exact owner and record", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-state-"));
+  const store = new ApplicationStateStore(directory);
+  try {
+    await store.load();
+    const image = (name: string, value: string): ImageAttachment => ({
+      name,
+      mimeType: "image/png",
+      data: value.repeat(20 * 1024 * 1024),
+    });
+    const draftImage = image("draft", "D");
+    const conflictImage = image("conflict", "C");
+    const messageImage = image("history", "H");
+    const queueImage = image("queued", "Q");
+    const active: WorkspaceState["panes"][number] = {
+      id: "active",
+      kind: "conversation",
+      conversationId: "chat",
+    };
+    const offscreen: WorkspaceState["panes"][number] = {
+      id: "offscreen",
+      kind: "conversation",
+      conversationId: "hidden-chat",
+    };
+    const conversation: ConversationState = {
+      id: "chat",
+      workspaceId: "work",
+      paneId: active.id,
+      nativeId: "native-id",
+      provider: "codex",
+      cwd: directory,
+      status: "ready",
+      messages: [
+        {
+          id: "m",
+          text: "Visible message",
+          role: "user",
+          order: 0,
+          images: [messageImage],
+        },
+      ],
+      tools: [],
+      pendingPermissions: [],
+    };
+    const workspace: WorkspaceState = {
+      id: "work",
+      name: "Invented attachments",
+      folders: [],
+      panes: [active, offscreen],
+      activePaneId: active.id,
+      activeGroupId: "group",
+      groups: [
+        {
+          id: "group",
+          paneIds: [active.id, offscreen.id],
+          activePaneId: active.id,
+        },
+      ],
+      groupLayout: { type: "leaf", paneId: "group" },
+      chatDrafts: {
+        [active.id]: {
+          text: "saved",
+          images: [draftImage],
+          localDraft: { text: "conflict", images: [conflictImage] },
+        },
+      },
+      closedTabs: [{ pane: { ...active, id: "closed" }, conversation }],
+    };
+    const state = store.data;
+    state.workspaces.push(workspace);
+    state.activeWorkspaceId = workspace.id;
+    state.conversations.push(conversation, {
+      ...conversation,
+      id: "hidden-chat",
+      paneId: offscreen.id,
+      messages: [],
+      queuedMessages: [
+        {
+          id: "q",
+          status: "queued",
+          text: "Hidden queue",
+          images: [queueImage],
+        },
+      ],
+    });
+    state.closedWorkspaces = [
+      { workspace, conversations: [conversation], terminals: [], browsers: [] },
+    ];
+    const ui = store.snapshot(true);
+    const draft = ui.workspaces[0]!.chatDrafts![active.id]!;
+    const projected = [
+      draft.images![0]!,
+      draft.localDraft!.images![0]!,
+      ui.conversations[0]!.messages[0]!.images![0]!,
+      ui.conversations[1]!.queuedMessages![0]!.images![0]!,
+    ];
+    assert.ok(JSON.stringify(ui).length < 10_000);
+    assert.equal(ui.workspaces[0]!.closedTabs![0]!.conversation, undefined);
+    assert.equal(ui.closedWorkspaces![0]!.workspace.chatDrafts, undefined);
+    assert.equal(ui.closedWorkspaces![0]!.conversations.length, 0);
+    const originals = [draftImage, conflictImage, messageImage, queueImage];
+    for (const [index, attachment] of projected.entries()) {
+      const read = attachment.read!;
+      assert.equal(attachment.data, "");
+      assert.equal(read.encodedLength, originals[index]!.data.length);
+      assert.equal(
+        store.readAttachment({ op: "conversation.attachment", ...read }),
+        originals[index]!.data,
+      );
+      assert.throws(
+        () =>
+          store.readAttachment({
+            op: "conversation.attachment",
+            ...read,
+            paneId: read.paneId === active.id ? offscreen.id : active.id,
+          }),
+        /Attachment is no longer available/,
+      );
+    }
+    assert.equal(
+      store.snapshot(true).workspaces[0]!.chatDrafts![active.id]!.images![0]!
+        .read!.token,
+      projected[0]!.read!.token,
+    );
+    assert.throws(
+      () =>
+        store.readAttachment({
+          op: "conversation.attachment",
+          ...projected[2]!.read!,
+          message: "other",
+        }),
+      /Attachment is no longer available/,
+    );
+    workspace.chatDrafts![active.id]!.images = [];
+    assert.throws(
+      () =>
+        store.readAttachment({
+          op: "conversation.attachment",
+          ...projected[0]!.read!,
+        }),
+      /Attachment is no longer available/,
+    );
+    assert.equal(
+      store.snapshot().conversations[0]!.messages[0]!.images![0]!.data,
+      messageImage.data,
+    );
+  } finally {
+    store.beginShutdown();
+    await store.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

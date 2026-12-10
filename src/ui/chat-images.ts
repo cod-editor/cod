@@ -1,9 +1,49 @@
 import type { ImageAttachment } from "../providers/types";
 import { dialogSurface, iconButton, uiButton } from "../ui-kit";
 
-export function chatAttachmentImage(attachment: ImageAttachment) {
+export type AttachmentData = (attachment: ImageAttachment) => Promise<string>;
+
+const pendingImages = new WeakMap<HTMLImageElement, () => Promise<void>>();
+const visibleImages = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (isIntersecting || !target.isConnected) visibleImages.unobserve(target);
+    if (isIntersecting)
+      void loadImage(target as HTMLImageElement).catch(() => {});
+  }
+});
+
+function loadImage(image: HTMLImageElement): Promise<void> {
+  return pendingImages.get(image)?.() ?? Promise.resolve();
+}
+
+export function chatAttachmentImage(
+  attachment: ImageAttachment,
+  read?: AttachmentData,
+) {
   const image = document.createElement("img");
-  image.src = `data:${attachment.mimeType};base64,${attachment.data}`;
+  const assign = (data: string) => {
+    image.src = `data:${attachment.mimeType};base64,${data}`;
+  };
+  if (attachment.data) assign(attachment.data);
+  else if (attachment.read && read) {
+    let loading: Promise<void> | undefined;
+    pendingImages.set(image, () => {
+      return (loading ??= read(attachment).then(
+        (data) => {
+          assign(data);
+          pendingImages.delete(image);
+        },
+        () => {
+          loading = undefined;
+          throw new Error("Image unavailable");
+        },
+      ));
+    });
+    requestAnimationFrame(() => {
+      if (image.isConnected && pendingImages.has(image))
+        visibleImages.observe(image);
+    });
+  }
   image.alt = attachment.name || "Attached image";
   return image;
 }
@@ -72,12 +112,16 @@ function showReferencePreview(
     },
     { signal },
   );
-  if (preview.complete && !preview.naturalWidth) close();
-  else if (preview.complete) display();
-  else {
-    preview.addEventListener("load", display, { signal, once: true });
-    preview.addEventListener("error", close, { signal, once: true });
-  }
+  void loadImage(image).then(() => {
+    if (signal.aborted) return;
+    if (preview.src !== image.src) preview.src = image.src;
+    if (preview.complete && !preview.naturalWidth) close();
+    else if (preview.complete) display();
+    else {
+      preview.addEventListener("load", display, { signal, once: true });
+      preview.addEventListener("error", close, { signal, once: true });
+    }
+  }, close);
 }
 
 export function showChatImageViewer(
@@ -111,8 +155,18 @@ export function showChatImageViewer(
   dialog.append(image, bar, closeButton);
   const render = () => {
     const current = sources[selected];
-    image.src = current.src;
+    image.removeAttribute("src");
     image.alt = current.alt;
+    void loadImage(current).then(
+      () => {
+        if (sources[selected] === current && dialog.open)
+          image.src = current.src;
+      },
+      () => {
+        if (sources[selected] === current && dialog.open)
+          image.alt = "Image unavailable";
+      },
+    );
     counter.textContent = `${selected + 1} / ${sources.length}`;
     previous.disabled = selected === 0;
     next.disabled = selected === sources.length - 1;
@@ -164,12 +218,15 @@ export class ChatImageGallery {
   constructor(
     private readonly attachments: readonly ImageAttachment[],
     readonly key: string,
+    read?: AttachmentData,
   ) {
     const { element } = this;
     element.className = "chat-image-gallery";
     element.dataset.count = String(attachments.length);
     element.dataset.focusKey = key;
-    this.images = attachments.map(chatAttachmentImage);
+    this.images = attachments.map((attachment) =>
+      chatAttachmentImage(attachment, read),
+    );
     this.images.forEach((image, index) => {
       const number = attachments[index].reference ?? index + 1;
       this.indexes.set(number, index);
@@ -196,6 +253,7 @@ export class ChatImageGallery {
           (image.reference === original.reference &&
             image.name === original.name &&
             image.mimeType === original.mimeType &&
+            image.read?.token === original.read?.token &&
             image.data === original.data)
         );
       })

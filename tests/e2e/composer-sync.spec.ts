@@ -119,12 +119,7 @@ test("Archived composer attachments leave the renderer and restore from disk", a
     ).toHaveValue(`Invented final draft ${index} [Image 1]`);
     const image = pane.locator(".composer-images img");
     await expect(image).toHaveAttribute("alt", `invented-${index}.png`);
-    expect(
-      await image.evaluate(async (element: HTMLImageElement) => {
-        await element.decode();
-        return element.naturalWidth;
-      }),
-    ).toBe(1024);
+    await expect(image).toHaveJSProperty("naturalWidth", 1024);
     if (index === 0) {
       await expect(
         pane.getByRole("button", { name: "Provider", exact: true }),
@@ -226,6 +221,9 @@ for (const choice of ["Keep my message", "Use saved version"])
       JSON.stringify([{ ...pixel, reference: 2, name: "local.png" }]),
     );
     await expect(input).toHaveValue("Baseline [Image 2]");
+    await expect(
+      shell.pane(chat.paneId).locator(".composer-images img"),
+    ).toHaveJSProperty("naturalWidth", 1);
     // A second writer commits before the local keystroke can be saved. Both use
     // production IPC and persistence; no provider inference is needed for the race.
     await input.evaluate(
@@ -281,6 +279,9 @@ for (const choice of ["Keep my message", "Use saved version"])
       .getByRole("textbox", { name: "Message", exact: true });
     await expect(input).toHaveValue("My revised local edits [Image 2]");
     await expect(conflict()).toBeVisible();
+    await expect(
+      shell.pane(chat.paneId).locator(".composer-images img"),
+    ).toHaveJSProperty("naturalWidth", 1);
     await conflict().getByRole("button", { name: choice, exact: true }).click();
     await expect(conflict()).toHaveCount(0);
     await expect(input).toHaveValue(
@@ -293,7 +294,7 @@ for (const choice of ["Keep my message", "Use saved version"])
       .toBeUndefined();
     await expect(
       shell.pane(chat.paneId).locator(".composer-images img"),
-    ).toHaveCount(1);
+    ).toHaveJSProperty("naturalWidth", 1);
     await expect(
       shell.pane(chat.paneId).locator(".composer-images .image-reference"),
     ).toHaveText(choice === "Keep my message" ? "[Image 2]" : "[Image 1]");
@@ -932,4 +933,83 @@ test("An unseen external edit during send admission remains a genuine conflict",
       return { external: saved?.text, local: saved?.localDraft?.text };
     })
     .toEqual({ external: "Other writer message", local: "Local next message" });
+});
+
+test("A saved image held during a draft conflict keeps both writers' attachments", async () => {
+  const workspace = await shell.create("Delayed image fixture");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = shell.pane(chat.paneId);
+  const input = pane.getByRole("textbox", { name: "Message", exact: true });
+  const retained = { ...pixel, reference: 2, name: "retained.png" };
+  await shell.app!.evaluate(({ ipcMain }) => {
+    const handler = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+    const test = { started: 0, release: () => {} };
+    const gate = new Promise<void>((resolve) => {
+      test.release = resolve;
+    });
+    (globalThis as any).attachmentRead = test;
+    ipcMain.removeHandler("cod:invoke");
+    ipcMain.handle("cod:invoke", async (event, request) => {
+      const result = await handler(event, request);
+      if (request.op === "conversation.attachment") {
+        test.started++;
+        await gate;
+      }
+      return result;
+    });
+  });
+  const save = (text: string, images: (typeof pixel)[]) =>
+    shell.cli(
+      "conversation",
+      "composer",
+      "--workspace",
+      workspace,
+      "--pane-id",
+      chat.paneId,
+      "--text",
+      text,
+      "--images",
+      JSON.stringify(images),
+    );
+  await save("Original [Image 1] [Image 2]", [pixel, retained]);
+  await expect(input).toHaveValue("Original [Image 1] [Image 2]");
+  await expect
+    .poll(() =>
+      shell.app!.evaluate(() => (globalThis as any).attachmentRead.started),
+    )
+    .toBe(2);
+  await pane
+    .getByRole("button", { name: "Remove image", exact: true })
+    .first()
+    .click();
+  await expect(input).toHaveValue("Original  [Image 2]");
+  await save("Other writer [Image 1]", [pixel]);
+  const conflict = pane.getByRole("region", { name: "Draft conflict" });
+  await expect(conflict).toBeVisible();
+  await shell.app!.evaluate(() => (globalThis as any).attachmentRead.release());
+  await expect
+    .poll(async () => {
+      const saved = await draft(workspace, chat.paneId);
+      return {
+        external: saved?.text,
+        externalImages: saved?.images,
+        local: saved?.localDraft?.text,
+        localImages: saved?.localDraft?.images,
+      };
+    })
+    .toEqual({
+      external: "Other writer [Image 1]",
+      externalImages: [pixel],
+      local: "Original  [Image 2]",
+      localImages: [retained],
+    });
+  expect(await shell.prompts()).toHaveLength(0);
+  await conflict.getByRole("button", { name: "Keep my message" }).click();
+  await expect
+    .poll(async () => (await draft(workspace, chat.paneId))?.images)
+    .toEqual([retained]);
+  await expect(pane.locator(".composer-images img")).toHaveJSProperty(
+    "naturalWidth",
+    1,
+  );
 });
