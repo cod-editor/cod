@@ -36,7 +36,7 @@ test("failed layout operation preserves native controller identity and interveni
   rollbackState(state, before, original);
   assert.equal(state.conversations[0], conversation);
   assert.equal(conversation.messages[0]!.text, "arrived during operation");
-  assert.equal(conversation.taskStatus, undefined);
+  assert.equal(conversation.taskStatus, "failed");
   assert.equal(conversation.completionRevision, 1);
 });
 

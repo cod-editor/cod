@@ -923,7 +923,9 @@ export class WorkspaceApplicationService {
         }
         if (!source.panes.some((pane) => pane.id === source.activePaneId))
           source.activePaneId = source.panes[0]!.id;
-        conversation.workspaceId = destination.id;
+        this.store.edit(conversation, () => {
+          conversation.workspaceId = destination.id;
+        });
         if (source.lastConversationId === conversation.id)
           source.lastConversationId = this.store.data.conversations.find(
             (item) => item.workspaceId === source.id,
@@ -1262,7 +1264,9 @@ export class WorkspaceApplicationService {
           workspace.activePaneId = conversation.paneId;
           this.store.data.activeWorkspaceId = workspace.id;
           if (request.acknowledge === true)
-            acknowledgeConversation(conversation);
+            this.store.edit(conversation, () =>
+              acknowledgeConversation(conversation),
+            );
           return { paneId: conversation.paneId };
         });
 

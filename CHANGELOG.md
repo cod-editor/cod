@@ -13,6 +13,8 @@
 - Type skill names directly in chat. Cod forwards `/skills` to the agent without opening a picker. ([#874](https://github.com/cod-editor/cod/issues/874))
 - Switching between open chat tabs stays responsive when their histories contain large attachments. ([#876](https://github.com/cod-editor/cod/issues/876))
 
+- Keep live chat messages, delivery checks and attention state when another operation fails to save. ([#871](https://github.com/cod-editor/cod/issues/871))
+
 ## 0.1.16
 
 Cod 0.1.16 closes tabs more quickly in workspaces with large chat histories, makes agent activity easier to follow, and refreshes model choices when configuration changes.

@@ -56,11 +56,11 @@ export type ReadWorkspaceImage = (
 export class MessengerLedger {
   private readonly store: Pick<
     ApplicationStateStore,
-    "change" | "conversation"
+    "change" | "conversation" | "edit"
   >;
   private readonly readWorkspaceImage?: ReadWorkspaceImage;
   constructor(
-    store: Pick<ApplicationStateStore, "change" | "conversation">,
+    store: Pick<ApplicationStateStore, "change" | "conversation" | "edit">,
     readWorkspaceImage?: ReadWorkspaceImage,
   ) {
     this.store = store;
@@ -83,8 +83,7 @@ export class MessengerLedger {
         const conversation = this.store.conversation(conversationId);
         if (!source.nativeId || conversation.nativeId !== source.nativeId)
           throw new Error("The agent session changed");
-        const messages = (conversation.messengerMessages ??= []);
-        const previous = messages.find(
+        const previous = conversation.messengerMessages?.find(
           (message) =>
             message.nativeId === source.nativeId &&
             message.callId === source.callId,
@@ -152,7 +151,12 @@ export class MessengerLedger {
           ...input,
           ...(images.length ? { images } : {}),
         };
-        messages.push(message);
+        this.store.edit(conversation, () => {
+          conversation.messengerMessages = [
+            ...(conversation.messengerMessages ?? []),
+            message,
+          ];
+        });
         return structuredClone(message);
       },
       { messengerImages },
@@ -178,7 +182,7 @@ export class MessengerLedger {
     )
       return false;
     const input = readMessengerInput({ text: receipt.text, final: true });
-    const messages = (conversation.messengerMessages ??= []);
+    const messages = conversation.messengerMessages ?? [];
     const previous = messages.find(
       ({ nativeId, callId }) =>
         nativeId === receipt.nativeId && callId === receipt.callId,
@@ -203,16 +207,19 @@ export class MessengerLedger {
         )
           order = Math.min(order, message.order - 0.5);
     }
-    messages.push({
-      id: receipt.messageId,
-      nativeId: receipt.nativeId,
-      callId: receipt.callId,
-      turnId: turn.id,
-      coveredInputId: receipt.inputId,
-      order,
-      postedAt: receipt.postedAt,
-      ...input,
-    });
+    conversation.messengerMessages = [
+      ...messages,
+      {
+        id: receipt.messageId,
+        nativeId: receipt.nativeId,
+        callId: receipt.callId,
+        turnId: turn.id,
+        coveredInputId: receipt.inputId,
+        order,
+        postedAt: receipt.postedAt,
+        ...input,
+      },
+    ];
     turn.messengerCompletion = { inputId: receipt.inputId, state: "covered" };
     return true;
   }
@@ -255,7 +262,7 @@ export class MessengerLedger {
     )
       return false;
     const input = readMessengerInput({ text: post.text });
-    const messages = (conversation.messengerMessages ??= []);
+    const messages = conversation.messengerMessages ?? [];
     const previous = messages.find(
       ({ nativeId, callId, turnId }) =>
         nativeId === post.nativeId &&
@@ -300,15 +307,18 @@ export class MessengerLedger {
       );
       order = (previousOrder + before) / 2;
     }
-    messages.push({
-      ...input,
-      id: post.messageId,
-      nativeId: post.nativeId,
-      callId: post.callId,
-      turnId: turn.id,
-      order,
-      postedAt: post.postedAt,
-    });
+    conversation.messengerMessages = [
+      ...messages,
+      {
+        ...input,
+        id: post.messageId,
+        nativeId: post.nativeId,
+        callId: post.callId,
+        turnId: turn.id,
+        order,
+        postedAt: post.postedAt,
+      },
+    ];
     return true;
   }
 
@@ -443,7 +453,9 @@ export class MessengerLedger {
         if (!isDeepStrictEqual(message.answer.value, answer))
           throw new Error("An answer was already saved");
       } else {
-        saveAnswer(message, answer, new Date().toISOString(), "recorded");
+        this.store.edit(message, () =>
+          saveAnswer(message, answer, new Date().toISOString(), "recorded"),
+        );
       }
       return { saved: structuredClone(message), newlyRecorded };
     });
@@ -458,7 +470,10 @@ export class MessengerLedger {
     return this.store.change(() => {
       const message = this.find(conversationId, messageId);
       if (message.answer?.delivery !== expected) return false;
-      message.answer.delivery = next;
+      const { answer } = message;
+      this.store.edit(answer, () => {
+        answer.delivery = next;
+      });
       return true;
     });
   }

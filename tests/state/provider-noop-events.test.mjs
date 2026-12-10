@@ -390,7 +390,9 @@ test("Failed navigation persistence rolls back layout while retaining live provi
     await assert.rejects(
       app.store.change(() => {
         app.store.data.workspaces[0].name = "Changed";
-        conversation.queuedMessages[0].text = "Changed queued message";
+        app.store.edit(conversation.queuedMessages[0], () => {
+          conversation.queuedMessages[0].text = "Changed queued message";
+        });
       }),
       /Invented disk failure/,
     );

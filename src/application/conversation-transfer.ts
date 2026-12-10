@@ -143,14 +143,17 @@ export class ConversationTransferService {
           ...destination,
           committing: false,
         };
-        chat.transfer = transfer;
+        this.store.edit(chat, () => {
+          chat.transfer = transfer;
+        });
         return { chat, transfer, draft: draft?.text };
       });
       const { chat, transfer } = prepared;
       const release = () =>
         this.store.change(() => {
           const current = this.store.conversation(id);
-          if (current.transfer?.id === transfer.id) delete current.transfer;
+          if (current.transfer?.id === transfer.id)
+            this.store.edit(current, () => delete current.transfer);
         });
       const payload = {
         op: "conversation.accept-transfer",
@@ -207,7 +210,9 @@ export class ConversationTransferService {
               throw new Error(
                 "The source chat changed while preparing the move",
               );
-            current.committing = true;
+            this.store.edit(current, () => {
+              current.committing = true;
+            });
           });
           committing = true;
         } else if (staged?.status !== "moved") {

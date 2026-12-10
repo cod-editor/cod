@@ -1,24 +1,10 @@
-import type { AppState, ConversationState } from "./types";
+import type { AppState } from "./types";
 /** Restore transactional UI changes without detaching objects held by native callbacks. */
 export function rollbackState(
   target: AppState,
   before: AppState,
   original: AppState,
 ): void {
-  const liveConversationKeys: (keyof ConversationState)[] = [
-    "nativeId",
-    "status",
-    "messages",
-    "turns",
-    "tools",
-    "backgroundActivities",
-    "pendingPermissions",
-    "metadata",
-    "initialSelection",
-    "error",
-    "historyPartial",
-    "completionRevision",
-  ];
   const restore = <T extends { id: string }>(
     saved: T[],
     references: T[],
@@ -37,11 +23,7 @@ export function rollbackState(
     });
   Object.assign(target, before, {
     workspaces: restore(before.workspaces, original.workspaces),
-    conversations: restore(
-      before.conversations,
-      original.conversations,
-      liveConversationKeys,
-    ),
+    conversations: original.conversations,
     browsers: restore(before.browsers, original.browsers),
     terminals: restore(before.terminals, original.terminals, [
       "status",
