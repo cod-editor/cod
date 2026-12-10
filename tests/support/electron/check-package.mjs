@@ -146,12 +146,21 @@ try {
   const file = path.join(profile, "workspace.sqlite");
   const worker = path.join(app, "dist/sqlite-state-worker.cjs");
   const sqliteScript = `
+const { existsSync } = require('node:fs');
 const { Worker } = require('node:worker_threads');
-const db = new Worker(${JSON.stringify(worker)}, { workerData: ${JSON.stringify(file)} });
+const file = ${JSON.stringify(file)};
+const db = new Worker(${JSON.stringify(worker)}, { workerData: file });
 db.postMessage({ id: 1, request: { operation: 'load' } });
-db.on('message', ({ value, error }) => {
-  if (error || !Array.isArray(value) || value.length) throw new Error(error || 'Invalid state');
-  void db.terminate();
+db.on('message', ({ id, value, error }) => {
+  if (error) throw new Error(error);
+  if (id === 1) {
+    if (!Array.isArray(value) || value.length || existsSync(file)) throw new Error('Invalid read-only state');
+    db.postMessage({ id: 2, request: { operation: 'open' } });
+  } else if (id === 2) {
+    db.postMessage({ id: 3, request: { operation: 'close' } });
+  } else {
+    void db.terminate();
+  }
 });
 `;
   await execute(executable, ["-e", sqliteScript], {

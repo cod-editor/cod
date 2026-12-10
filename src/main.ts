@@ -78,6 +78,8 @@ import {
 import { startCommandSocket } from "./application/command-socket";
 import { ReviewEditorChecks } from "./application/review-editor-checks";
 import { requiredString } from "./application/request";
+import { WorkspaceDatabaseLoadError } from "./application/workspace-database-error";
+import { preserveWorkspaceDatabase } from "./application/workspace-database-recovery";
 import {
   workspacePreparation,
   type PreparedWorkspace,
@@ -1221,6 +1223,66 @@ function createWindow(): void {
   void mainWindow.loadFile(rendererPath);
 }
 
+async function initializeDesktopWorkspace(
+  createOperations: () => ApplicationOperations,
+): Promise<boolean> {
+  operations = createOperations();
+  try {
+    await operations.initialize();
+    return true;
+  } catch (error) {
+    if (!(error instanceof WorkspaceDatabaseLoadError)) throw error;
+    await app.whenReady();
+    const interrupted = error.kind === "interrupted";
+    if (!interrupted && error.kind !== "corrupt") {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "Workspace database unavailable",
+        message: "Cod could not open the workspace database",
+        detail: error.message,
+        buttons: ["Quit"],
+      });
+      return false;
+    }
+    const { response } = await dialog.showMessageBox({
+      type: "warning",
+      title: "Workspace database recovery",
+      message: interrupted
+        ? "Finish workspace database recovery?"
+        : "Recover from a damaged workspace database?",
+      detail:
+        "Cod will preserve the previous workspace files in a recovery folder, then open a fresh workspace.",
+      buttons: ["Quit", interrupted ? "Finish recovery" : "Start fresh"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (response !== 1) return false;
+    let backup: string | undefined;
+    try {
+      backup = await preserveWorkspaceDatabase(dataDirectory, error);
+      operations = createOperations();
+      await operations.initialize();
+    } catch (cause) {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "Workspace recovery incomplete",
+        message: "Cod could not finish workspace recovery",
+        detail: `${backup ? `The previous files are saved in ${backup}.` : "Reopen Cod after checking access to the profile folder."}\n\n${cause instanceof Error ? cause.message : "Unable to finish recovery."}`,
+        buttons: ["Quit"],
+      });
+      return false;
+    }
+    await dialog.showMessageBox({
+      type: "info",
+      title: "Workspace database preserved",
+      message: "Cod recovered with a fresh workspace",
+      detail: `Previous workspace files are saved in:\n${backup}`,
+      buttons: ["Continue"],
+    });
+    return true;
+  }
+}
+
 async function start(): Promise<void> {
   try {
     const hourCycle = desktopHourCycle();
@@ -1242,19 +1304,25 @@ async function start(): Promise<void> {
           ? "local-file"
           : "keychain",
     );
-    operations = new ApplicationOperations(
-      dataDirectory,
-      runningBuild,
-      (store, conversations) =>
-        new BrowserApplicationService(
-          store,
-          conversations,
-          displayCommand,
-          placeRemoteBrowserTab,
+    const started = await initializeDesktopWorkspace(
+      () =>
+        new ApplicationOperations(
+          dataDirectory,
+          runningBuild,
+          (store, conversations) =>
+            new BrowserApplicationService(
+              store,
+              conversations,
+              displayCommand,
+              placeRemoteBrowserTab,
+            ),
+          claudeApi,
         ),
-      claudeApi,
     );
-    await operations.initialize();
+    if (!started) {
+      app.exit(1);
+      return;
+    }
     const startupUrls = process.argv.filter((argument) =>
       /^https?:\/\//i.test(argument),
     );

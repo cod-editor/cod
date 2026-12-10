@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- If a damaged workspace database prevents startup, Cod can preserve the original files in a recovery folder and open a fresh workspace. ([#872](https://github.com/cod-editor/cod/issues/872))
 - A queued message in a detached Codex chat clears its Sending status as soon as Codex confirms receipt, even while the reply is still running. ([#878](https://github.com/cod-editor/cod/issues/878))
 
 - Show paused Codex post actions below the message. Retry or cancel an unsent post, and let Codex drain a follow-up when confirmation arrives just after its previous turn ends. ([#875](https://github.com/cod-editor/cod/issues/875))

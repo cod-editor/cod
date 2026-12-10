@@ -2,6 +2,10 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type { WorkspaceDatabaseRequest } from "./sqlite-state-worker.ts";
 import { workspaceDatabaseFile } from "./sqlite-state-rows.ts";
+import {
+  WorkspaceDatabaseLoadError,
+  type WorkspaceDatabaseFailure,
+} from "./workspace-database-error.ts";
 
 export class WorkspaceDatabase {
   private worker?: Worker;
@@ -42,17 +46,24 @@ export class WorkspaceDatabase {
       ({
         id,
         error,
+        failure,
         value,
       }: {
         id: number;
         error?: string;
+        failure?: WorkspaceDatabaseFailure;
         value: unknown;
       }) => {
         const pending = this.pending.get(id);
         if (!pending) return;
         this.pending.delete(id);
         if (!this.pending.size) worker.unref();
-        if (error) pending.reject(new Error(error));
+        if (error)
+          pending.reject(
+            failure
+              ? new WorkspaceDatabaseLoadError(failure, error)
+              : new Error(error),
+          );
         else pending.resolve(value);
       },
     );
