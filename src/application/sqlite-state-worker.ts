@@ -8,9 +8,15 @@ import {
   type WorkspaceRow,
   type WorkspaceSaveScope,
 } from "./sqlite-state-rows.ts";
+import {
+  malformedWorkspaceRecords,
+  workspaceDatabaseLoadError,
+  WorkspaceDatabaseLoadError,
+} from "./workspace-database-error.ts";
 
 export type WorkspaceDatabaseRequest =
   | { operation: "load" }
+  | { operation: "open" }
   | {
       operation: "read";
       kind: "archive" | "closed-chat" | "messenger-image";
@@ -23,9 +29,59 @@ export type WorkspaceDatabaseRequest =
     }
   | { operation: "close" };
 
+const file = workerData as string;
+
+function versionOf(db: DatabaseSync) {
+  const { user_version: version } = db.prepare("PRAGMA user_version").get()!;
+  if (
+    (version !== 0 && version !== workspaceDatabaseVersion) ||
+    (version === 0 &&
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")
+        .get())
+  )
+    throw new WorkspaceDatabaseLoadError(
+      "unsupported",
+      `The workspace database format is unsupported (schema version ${version}). Open it with a compatible version of Cod.`,
+    );
+  return version;
+}
+
+function load() {
+  if (!existsSync(file)) return [];
+  // Validate persisted records before opening a writer, whose clean close
+  // can checkpoint and remove the previous WAL.
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout=2000;");
+    if (versionOf(db) === 0) return [];
+    if (
+      !db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='records'",
+        )
+        .get()
+    )
+      throw malformedWorkspaceRecords();
+    return db
+      .prepare(
+        "SELECT kind, id, position, body FROM records WHERE kind NOT IN ('archive', 'closed-chat', 'messenger-image') ORDER BY kind, position, id",
+      )
+      .all()
+      .map(({ body, ...row }) => {
+        try {
+          return { ...row, body: JSON.parse(String(body)) };
+        } catch {
+          throw malformedWorkspaceRecords();
+        }
+      });
+  } finally {
+    db.close();
+  }
+}
+
 function start() {
   // SQLite follows the DB file's permissions for its journal and WAL files.
-  const file = workerData as string;
   if (!existsSync(file)) {
     try {
       closeSync(openSync(file, "wx", 0o600));
@@ -37,12 +93,10 @@ function start() {
   try {
     db.exec("PRAGMA busy_timeout=2000;");
     db.exec("BEGIN IMMEDIATE;");
-    const { user_version: version } = db.prepare("PRAGMA user_version").get()!;
+    const version = versionOf(db);
     if (version === 0) {
       db.exec(createWorkspaceRecords);
       db.exec(`PRAGMA user_version=${workspaceDatabaseVersion};`);
-    } else if (version !== workspaceDatabaseVersion) {
-      throw new Error("Unsupported workspace database version");
     }
     db.exec("COMMIT;");
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
@@ -53,31 +107,42 @@ function start() {
   }
 }
 
-const db = start();
-const list = db.prepare(
-  "SELECT kind, id, position, body FROM records WHERE kind NOT IN ('archive', 'closed-chat', 'messenger-image') ORDER BY kind, position, id",
-);
-const read = db.prepare("SELECT body FROM records WHERE kind=? AND id=?");
-const existing = db.prepare("SELECT id FROM records WHERE kind=?");
-const remove = db.prepare("DELETE FROM records WHERE kind=? AND id=?");
-const update = db.prepare(`
+function open() {
+  const db = start();
+  return {
+    db,
+    read: db.prepare("SELECT body FROM records WHERE kind=? AND id=?"),
+    existing: db.prepare("SELECT id FROM records WHERE kind=?"),
+    remove: db.prepare("DELETE FROM records WHERE kind=? AND id=?"),
+    update: db.prepare(`
   INSERT INTO records(kind, id, position, body) VALUES (?, ?, ?, ?)
   ON CONFLICT(kind,id) DO UPDATE SET position=excluded.position, body=excluded.body
   WHERE records.position <> excluded.position OR records.body <> excluded.body
-`);
+`),
+  };
+}
+
+let connection: ReturnType<typeof open> | undefined;
 
 function handle(request: WorkspaceDatabaseRequest) {
-  if (request.operation === "load")
-    return list
-      .all()
-      .map(({ body, ...row }) => ({ ...row, body: JSON.parse(String(body)) }));
+  if (request.operation === "close") {
+    connection?.db.close();
+    connection = undefined;
+    return;
+  }
+  if (request.operation === "load" || request.operation === "open") {
+    try {
+      if (request.operation === "load") return load();
+      connection ??= open();
+      return;
+    } catch (error) {
+      throw workspaceDatabaseLoadError(error);
+    }
+  }
+  const { db, read, existing, remove, update } = (connection ??= open());
   if (request.operation === "read") {
     const row = read.get(request.kind, request.id);
     return row && JSON.parse(String(row.body));
-  }
-  if (request.operation === "close") {
-    db.close();
-    return;
   }
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -128,6 +193,8 @@ parentPort!.on(
       parentPort!.postMessage({
         id,
         error: error instanceof Error ? error.message : String(error),
+        failure:
+          error instanceof WorkspaceDatabaseLoadError ? error.kind : undefined,
       });
     }
   },

@@ -17,6 +17,12 @@ import {
 import { rollbackState } from "../state-rollback.ts";
 import { requiredString } from "./request.ts";
 import { WorkspaceDatabase } from "./sqlite-state.ts";
+import { inspectWorkspaceRecovery } from "./workspace-database-recovery.ts";
+import {
+  malformedWorkspaceRecords,
+  workspaceDatabaseLoadError,
+  WorkspaceDatabaseLoadError,
+} from "./workspace-database-error.ts";
 import type { ImageAttachment } from "../providers/types";
 import { detachedMessengerQuestionEnded } from "../messenger.ts";
 import { conversationAcknowledgement } from "../conversation-actions.ts";
@@ -75,11 +81,31 @@ export class ApplicationStateStore {
     this.database = new WorkspaceDatabase(directory);
   }
   async load(): Promise<void> {
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const saved = workspaceState(
-      await this.database.request<WorkspaceRow[]>({ operation: "load" }),
-    );
-    saved.workspaces?.forEach(assertWorkspaceLayout);
+    let saved: Partial<AppState>;
+    let originalIndex: Uint8Array | undefined;
+    try {
+      await mkdir(this.directory, { recursive: true, mode: 0o700 });
+      originalIndex = await inspectWorkspaceRecovery(this.directory);
+      saved = workspaceState(
+        await this.database.request<WorkspaceRow[]>({ operation: "load" }),
+      );
+      try {
+        saved.workspaces?.forEach(assertWorkspaceLayout);
+      } catch {
+        throw malformedWorkspaceRecords();
+      }
+      await this.database.request({ operation: "open" });
+    } catch (error) {
+      await this.database.close().catch(() => undefined);
+      const failure = workspaceDatabaseLoadError(error);
+      if (failure.kind === "corrupt" && originalIndex)
+        throw new WorkspaceDatabaseLoadError(
+          failure.kind,
+          failure.message,
+          originalIndex,
+        );
+      throw failure;
+    }
     // A crash during upload cannot have started a host import. Only a transfer
     // that reached the commit request can keep the source fenced on restart.
     for (const chat of saved.conversations ?? []) {

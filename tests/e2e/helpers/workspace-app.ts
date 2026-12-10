@@ -111,7 +111,7 @@ export class WorkspaceApp {
     };
   }
 
-  async start(packaged?: { executable: string; application: string }) {
+  async launch(packaged?: { executable: string; application: string }) {
     // Missing scaffold is an execution prerequisite, not an application behavior assertion.
     await access(path.join(this.root, "dist/main.cjs"));
     await access(path.join(this.root, "dist/cli.cjs"));
@@ -126,7 +126,12 @@ export class WorkspaceApp {
       env: this.environment,
       chromiumSandbox: true,
     });
-    await this.app.evaluate(({ dialog, net }) => {
+    return this.app;
+  }
+
+  async start(packaged?: { executable: string; application: string }) {
+    await this.launch(packaged);
+    await this.app!.evaluate(({ dialog, net }) => {
       // Tests that exercise autocomplete replace this handler with a local fixture.
       const request = net.fetch.bind(net);
       net.fetch = (target, options) => {

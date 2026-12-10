@@ -1,4 +1,5 @@
 import type { AppState, ConversationState, WorkspaceState } from "../types.ts";
+import { malformedWorkspaceRecords } from "./workspace-database-error.ts";
 
 export const workspaceDatabaseFile = "workspace.sqlite";
 export const workspaceDatabaseVersion = 1;
@@ -175,14 +176,31 @@ export function workspaceRows(
 }
 
 export function workspaceState(rows: WorkspaceRow[]): Partial<AppState> {
+  for (const { kind, body } of rows) {
+    const valid =
+      kind === "draft-images" || kind === "draft-local-images"
+        ? Array.isArray(body)
+        : body !== null && typeof body === "object" && !Array.isArray(body);
+    if (!valid) throw malformedWorkspaceRecords();
+  }
   const list = <T>(kind: string): T[] =>
     rows.filter((row) => row.kind === kind).map((row) => row.body as T);
   const meta = list<Partial<AppState>>("meta")[0];
   if (!meta) {
-    if (rows.length) throw new Error("Workspace database has missing metadata");
+    if (rows.length) throw malformedWorkspaceRecords();
     return {};
   }
   const workspaces = list<WorkspaceState>("workspace");
+  if (
+    workspaces.some(
+      (workspace) =>
+        typeof workspace.id !== "string" ||
+        typeof workspace.name !== "string" ||
+        !Array.isArray(workspace.folders) ||
+        !Array.isArray(workspace.panes),
+    )
+  )
+    throw malformedWorkspaceRecords();
   const workspaceById = new Map(
     workspaces.map((workspace) => [workspace.id, workspace]),
   );
@@ -204,10 +222,21 @@ export function workspaceState(rows: WorkspaceRow[]): Partial<AppState> {
   );
   for (const row of rows) {
     if (row.kind !== "draft-chat" && row.kind !== "closed-tab") continue;
-    const [workspaceId, paneId] = JSON.parse(row.id) as [string, string];
+    let key: unknown;
+    try {
+      key = JSON.parse(row.id);
+    } catch {
+      throw malformedWorkspaceRecords();
+    }
+    if (
+      !Array.isArray(key) ||
+      key.length !== 2 ||
+      key.some((part) => typeof part !== "string")
+    )
+      throw malformedWorkspaceRecords();
+    const [workspaceId, paneId] = key;
     const workspace = workspaceById.get(workspaceId);
-    if (!workspace)
-      throw new Error("Workspace database has a record without its workspace");
+    if (!workspace) throw malformedWorkspaceRecords();
     if (row.kind === "draft-chat") {
       const draft = row.body as ChatDraft;
       const images = draftParts.get(JSON.stringify(["draft-images", row.id]));

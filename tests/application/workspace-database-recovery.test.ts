@@ -1,0 +1,203 @@
+import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { ApplicationStateStore } from "../../src/application/state.ts";
+import {
+  createWorkspaceRecords,
+  workspaceDatabaseFile,
+  workspaceDatabaseVersion,
+} from "../../src/application/sqlite-state-rows.ts";
+import { WorkspaceDatabaseLoadError } from "../../src/application/workspace-database-error.ts";
+import { preserveWorkspaceDatabase } from "../../src/application/workspace-database-recovery.ts";
+import { openWorkspaceState } from "../support/workspace-state.ts";
+
+test("Startup preserves a corrupt SQLite file and its original sidecars", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-db-recovery-"));
+  const store = new ApplicationStateStore(directory);
+  try {
+    const files = [
+      workspaceDatabaseFile,
+      `${workspaceDatabaseFile}-wal`,
+      `${workspaceDatabaseFile}-shm`,
+    ];
+    const original = files.map((name) => Buffer.from(`Invented ${name} bytes`));
+    await Promise.all(
+      files.map((name, index) =>
+        writeFile(path.join(directory, name), original[index]),
+      ),
+    );
+    const failure = await store.load().catch((error: unknown) => error);
+    assert.ok(failure instanceof WorkspaceDatabaseLoadError);
+    assert.equal(failure.kind, "corrupt");
+    const first = await preserveWorkspaceDatabase(directory, failure);
+    assert.deepEqual(
+      await Promise.all(files.map((name) => readFile(path.join(first, name)))),
+      original,
+    );
+    await store.load();
+    assert.deepEqual(store.data.workspaces, []);
+    await store.close();
+
+    await writeFile(
+      path.join(directory, workspaceDatabaseFile),
+      "Another invented corrupt database",
+    );
+    const again = await store.load().catch((error: unknown) => error);
+    assert.ok(again instanceof WorkspaceDatabaseLoadError);
+    const second = await preserveWorkspaceDatabase(directory, again);
+    assert.notEqual(first, second);
+    assert.deepEqual(
+      await readFile(path.join(first, workspaceDatabaseFile)),
+      original[0],
+    );
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Malformed committed workspace rows are detected before a writable WAL close", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-db-malformed-"));
+  const store = new ApplicationStateStore(directory);
+  try {
+    const database = path.join(directory, workspaceDatabaseFile);
+    execFileSync(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `
+      import { DatabaseSync } from 'node:sqlite';
+      const db = new DatabaseSync(process.argv[1]);
+      db.exec(process.argv[2]);
+      db.exec("PRAGMA journal_mode=WAL; INSERT INTO records VALUES ('meta','state',0,'{}'); INSERT INTO records VALUES ('workspace','invented',0,'null');");
+      process.exit(0);
+    `,
+      database,
+      `${createWorkspaceRecords} PRAGMA user_version=${workspaceDatabaseVersion};`,
+    ]);
+    const sidecars = ["", "-wal", "-shm"].map(
+      (suffix) => workspaceDatabaseFile + suffix,
+    );
+    const before = await Promise.all(
+      sidecars.map((name) => readFile(path.join(directory, name))),
+    );
+    const failure = await store.load().catch((error: unknown) => error);
+    assert.ok(failure instanceof WorkspaceDatabaseLoadError);
+    assert.equal(failure.kind, "corrupt");
+    assert.match(failure.message, /malformed records/);
+    const preserved = await preserveWorkspaceDatabase(directory, failure);
+    assert.deepEqual(
+      await Promise.all(
+        sidecars.map((name) => readFile(path.join(preserved, name))),
+      ),
+      before,
+    );
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Recovery fences startup while a partial bundle is staged and never overwrites a different file", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "cod-db-interrupted-"),
+  );
+  const store = new ApplicationStateStore(directory);
+  try {
+    const database = path.join(directory, workspaceDatabaseFile);
+    const sidecar = database + "-wal";
+    const staged = path.join(directory, ".workspace-recovery");
+    await mkdir(staged);
+    await writeFile(path.join(staged, "recovery-in-progress"), "");
+    await writeFile(database, "Original database");
+    await writeFile(sidecar, "Original WAL");
+    await link(database, path.join(staged, workspaceDatabaseFile));
+    const competingWal = path.join(staged, `${workspaceDatabaseFile}-wal`);
+    await writeFile(competingWal, "Existing preserved bytes");
+    const failure = await store.load().catch((error: unknown) => error);
+    assert.ok(failure instanceof WorkspaceDatabaseLoadError);
+    assert.equal(failure.kind, "interrupted");
+    await assert.rejects(
+      preserveWorkspaceDatabase(directory, failure),
+      /Both copies were kept/,
+    );
+    assert.equal(
+      await readFile(competingWal, "utf8"),
+      "Existing preserved bytes",
+    );
+    assert.equal(await readFile(sidecar, "utf8"), "Original WAL");
+    await assert.rejects(store.load(), { kind: "interrupted" });
+    await unlink(competingWal);
+    const preserved = await preserveWorkspaceDatabase(directory, failure);
+    assert.equal(
+      await readFile(path.join(preserved, workspaceDatabaseFile), "utf8"),
+      "Original database",
+    );
+    assert.equal(
+      await readFile(
+        path.join(preserved, `${workspaceDatabaseFile}-wal`),
+        "utf8",
+      ),
+      "Original WAL",
+    );
+    await store.load();
+    assert.deepEqual(store.data.workspaces, []);
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Unsupported schema and locked or inaccessible databases cannot be quarantined", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "cod-db-unavailable-"),
+  );
+  const store = new ApplicationStateStore(directory);
+  try {
+    const file = path.join(directory, workspaceDatabaseFile);
+    {
+      using db = openWorkspaceState(directory);
+      db.exec(`PRAGMA user_version=${workspaceDatabaseVersion + 1};`);
+    }
+    const before = await readFile(file);
+    const future = await store.load().catch((error: unknown) => error);
+    assert.ok(future instanceof WorkspaceDatabaseLoadError);
+    assert.equal(future.kind, "unsupported");
+    await assert.rejects(preserveWorkspaceDatabase(directory, future), {
+      kind: "unsupported",
+    });
+    assert.deepEqual(await readFile(file), before);
+    {
+      using db = openWorkspaceState(directory);
+      db.exec(
+        `PRAGMA user_version=${workspaceDatabaseVersion}; BEGIN EXCLUSIVE;`,
+      );
+      await assert.rejects(store.load(), {
+        kind: "unavailable",
+        message: /locked/,
+      });
+      db.exec("ROLLBACK;");
+    }
+    await unlink(file);
+    await mkdir(file);
+    await assert.rejects(store.load(), {
+      kind: "unavailable",
+      message: /regular files/,
+    });
+    assert.deepEqual(await readdir(directory), [workspaceDatabaseFile]);
+  } finally {
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
