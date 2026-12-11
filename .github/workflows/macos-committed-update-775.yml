@@ -1,0 +1,79 @@
+name: Disposable installed macOS update shutdown audit 775
+on:
+  push:
+    branches: [audit/macos-committed-update-775]
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      COD775_AUDIT_REVISION: 9b75eeaa30998971c0a0a6ce5d6ed666cd991770
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COD775_AUDIT_REVISION }}
+          path: candidate-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: candidate-source/package-lock.json
+      - name: Install checked package in disposable Applications
+        working-directory: candidate-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == arm64 ]]
+          [[ ! -e /Applications/Cod.app && ! -e "$HOME/Library/Application Support/Cod" ]]
+          [[ "$(git rev-parse HEAD)" == "$COD775_AUDIT_REVISION" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          scratch="$(mktemp -d "$RUNNER_TEMP/cod775.XXXXXX")"
+          scratch="$(cd "$scratch" && pwd -P)"
+          evidence="$RUNNER_TEMP/cod775-evidence"
+          mkdir "$evidence"
+          sw_vers | tee "$evidence/macos.txt"
+          git rev-parse HEAD HEAD^{tree} > "$evidence/source.txt"
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
+          npm run build
+          npm run prepare:bitwarden
+          bundle="$(COD_PACKAGE_VERSION=0.0.0 node scripts/package.mjs | jq -r .artifact)/Cod.app"
+          sudo ditto "$bundle" /Applications/Cod.app
+          sudo chown -R "$(id -u):$(id -g)" /Applications/Cod.app
+          codesign --verify --deep --strict /Applications/Cod.app
+          cp /Applications/Cod.app/Contents/Resources/app/dist/build-info.json "$evidence/build-info.json"
+          helper=/Applications/Cod.app/Contents/MacOS/cod-update-helper
+          cmp "$bundle/Contents/MacOS/cod-update-helper" "$helper"
+          shasum -a 256 src/macos/release-helper.swift "$helper" > "$evidence/update-helper-sha256.txt"
+          echo "COD775_AUDIT_SCRATCH=$scratch" >> "$GITHUB_ENV"
+          echo "COD775_AUDIT_SOURCE=$PWD" >> "$GITHUB_ENV"
+      - name: Prepare pinned incoming release metadata for loopback feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$COD775_AUDIT_SCRATCH"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.1.18" --jq '[.]' > feed.json
+          jq -e 'length == 1 and (.[0] | .draft == false and .prerelease == false and any(.assets[]; .name == "Cod-0.1.18-macOS-arm64.dmg" and (.digest | startswith("sha256:"))))' feed.json >/dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=api.github.com' -keyout feed-key.pem -out feed-cert.pem
+          chmod 600 feed-key.pem
+      - name: Drive installed Stop, post-quit stall and automatic relaunch
+        working-directory: candidate-source
+        run: |
+          cp ../tests/e2e/installed-mac-committed-update-775.spec.ts tests/e2e/
+          npm run typecheck
+          npx playwright test tests/e2e/installed-mac-committed-update-775.spec.ts --output "$RUNNER_TEMP/cod775-evidence/test-results"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: macos-committed-update-775
+          path: ${{ runner.temp }}/cod775-evidence
+          if-no-files-found: warn
+          retention-days: 7
