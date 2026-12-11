@@ -113,6 +113,7 @@ test("Fixed-width pane tabs retain their controls and reveal keyboard selection 
     long,
     `<!doctype html><title>${title}</title><p>Invented docs</p>`,
   );
+  const launcher = await blank(right);
   const browser = await app.cli<{ id: string; paneId: string }>(
     "browser",
     "open",
@@ -120,6 +121,8 @@ test("Fixed-width pane tabs retain their controls and reveal keyboard selection 
     workspace,
     "--group",
     right,
+    "--replace-pane",
+    launcher.paneId,
     "--url",
     pathToFileURL(short).href,
   );
@@ -154,10 +157,13 @@ test("Fixed-width pane tabs retain their controls and reveal keyboard selection 
   await expect(browserTab).toHaveAccessibleName("Docs");
   await expect(plus(left)).toBeVisible();
   await expect(plus(right)).toBeVisible();
+  await expect(group(right).getByRole("tab", { name: "Docs" })).toBeVisible();
   const before = await geometry();
+  await browserTab.click();
+  await expect(browserTab).toHaveAttribute("aria-selected", "true");
+  expect(await geometry()).toEqual(before);
   await app.page.screenshot({ path: info.outputPath("tabs-short-title.png") });
 
-  await browserTab.click();
   await app.cli(
     "browser",
     "navigate",
@@ -194,7 +200,9 @@ test("Fixed-width pane tabs retain their controls and reveal keyboard selection 
   await app.app!.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setSize(800, 700),
   );
+  await expect.poll(() => app.page.evaluate(() => innerWidth)).toBe(800);
   await browserTab.focus();
+  await expect(browserTab).toBeFocused();
   await browserTab.press("ArrowRight");
   await expect(tab(next.paneId)).toHaveAttribute("aria-selected", "true");
   await expect(tab(next.paneId)).toBeFocused();
