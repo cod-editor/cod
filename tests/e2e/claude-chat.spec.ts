@@ -2039,6 +2039,106 @@ for (const outcome of ["saved", "absent", "unknown"]) {
   });
 }
 
+test("Claude tab attention follows native approval across late hook reports", async ({}, info) => {
+  const app = new WorkspaceApp();
+  try {
+    await app.prepare();
+    const profile = path.join(app.temporary, "native-approval-attention");
+    await mkdir(profile);
+    Object.assign(app.environment, {
+      COD_CLAUDE_EXECUTABLE: path.resolve(
+        "tests/e2e/helpers/claude-failed-turn.mjs",
+      ),
+      CLAUDE_CONFIG_DIR: profile,
+    });
+    await app.start();
+    const workspace = await app.create("Invented Claude approval workspace");
+    const chat = await app.cli<{ id: string; paneId: string }>(
+      "conversation",
+      "create",
+      "--workspace",
+      workspace,
+      "--provider",
+      "claude",
+      "--cwd",
+      app.folders[0],
+    );
+    const inspect = () =>
+      app.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const report = (status: string, context: string, source?: string) =>
+      app.cli(
+        "conversation",
+        "report-status",
+        "--id",
+        chat.id,
+        "--status",
+        status,
+        "--context",
+        context,
+        ...(source ? ["--source", source] : []),
+      );
+    const approvalHook = () => report("waiting", "Approval requested", "hook");
+    const tab = app.page.locator(`[role="tab"][data-tab-id="${chat.paneId}"]`);
+    const deny = app.pane(chat.paneId).getByRole("button", {
+      name: "Deny",
+      exact: true,
+    });
+
+    await app.cli(
+      "conversation",
+      "send",
+      "--id",
+      chat.id,
+      "--text",
+      "Hold the invented Claude approval",
+    );
+    await expect(deny).toHaveCount(1);
+    await approvalHook();
+    await expect(tab).toHaveAttribute("data-status", "waiting");
+    await expect(tab).toHaveAccessibleDescription("Needs attention");
+    await app.page.screenshot({
+      path: info.outputPath("native-approval-waiting.png"),
+    });
+
+    await deny.click();
+    await expect(deny).toHaveCount(0);
+    await expect.poll(async () => (await inspect()).status).toBe("working");
+    await expect.soft(tab).toHaveAttribute("data-status", "working");
+    await approvalHook();
+    await expect.soft(tab).toHaveAccessibleDescription("Working");
+    await app.page.screenshot({
+      path: info.outputPath("native-approval-resolved.png"),
+    });
+
+    await report("waiting", "Waiting for invented external input");
+    await approvalHook();
+    await expect(tab).toHaveAttribute("data-status", "waiting");
+    expect
+      .soft((await inspect()).taskStatusContext)
+      .toBe("Waiting for invented external input");
+
+    await report("working", "Invented task resumed");
+    await writeFile(path.join(profile, "next-approval"), "");
+    await expect(deny).toHaveCount(1);
+    await expect(tab).toHaveAttribute("data-status", "waiting");
+    await report("review", "Invented external review");
+    await approvalHook();
+    await deny.click();
+    await expect(deny).toHaveCount(0);
+    await expect(tab).toHaveAttribute("data-status", "review");
+
+    await writeFile(path.join(profile, "finish-approval-turn"), "");
+    await expect.poll(async () => (await inspect()).status).toBe("ready");
+    await approvalHook();
+    await expect(tab).toHaveAttribute("data-status", "review");
+    await report("ready", "Invented review complete");
+    await approvalHook();
+    await expect.soft(tab).toHaveAccessibleDescription("Completed");
+  } finally {
+    await app.cleanup();
+  }
+});
+
 test("Claude failure closes approvals without restoring an active turn", async ({}, info) => {
   test.skip(process.platform !== "linux", "Uses isolated native Claude");
   const app = new WorkspaceApp();
