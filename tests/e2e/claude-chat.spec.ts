@@ -1130,6 +1130,24 @@ test("Claude permission Settings apply on the first safe local send", async ({},
       );
     const ready = (id = workspace) =>
       expect.poll(async () => (await chatIn(id))?.status).toBe("ready");
+    const createFromCli = async (id: string) => {
+      const before = model.requests;
+      const chat = await app.cli<{ id: string; nativeId: string }>(
+        "conversation",
+        "create",
+        "--workspace",
+        id,
+        "--provider",
+        "claude",
+        "--cwd",
+        app.folders[0],
+      );
+      expect(model.requests).toBe(before);
+      expect((await chatIn(id))?.messages).toEqual([]);
+      return chat;
+    };
+    const sendFromCli = (id: string, text: string) =>
+      app.cli("conversation", "send", "--id", id, "--text", text);
     const send = async (prompt: string) => {
       await composer().fill(prompt);
       await composer().press(`${modifier}+Enter`);
@@ -1143,7 +1161,8 @@ test("Claude permission Settings apply on the first safe local send", async ({},
         )
         .toBe("invented");
     };
-    await send("Run the default fixture");
+    const local = await createFromCli(workspace);
+    await sendFromCli(local.id, "Run the default fixture");
     await expect(button("Deny")).toBeVisible();
     await expect(button("Permission mode")).toHaveCount(0);
     const chat = (await chatIn(workspace))!;
@@ -1230,7 +1249,7 @@ test("Claude permission Settings apply on the first safe local send", async ({},
     });
 
     const previousTurn = (await chatIn(workspace))?.turns?.at(-1)?.id;
-    await send("Run the bypass fixture");
+    await sendFromCli(local.id, "Run the bypass fixture");
     await usesMarker("fixture-bypass");
     await expect
       .poll(async () => {
@@ -1269,7 +1288,8 @@ test("Claude permission Settings apply on the first safe local send", async ({},
     await app.page.screenshot({
       path: info.outputPath("claude-permission-new-chat.png"),
     });
-    await send("Run the new chat fixture");
+    const newChat = await createFromCli(firstWorkspace);
+    await sendFromCli(newChat.id, "Run the new chat fixture");
     await ready(firstWorkspace);
     await usesMarker("fixture-new-chat");
     expect(
@@ -1283,10 +1303,14 @@ test("Claude permission Settings apply on the first safe local send", async ({},
     await expect(mode()).toBeEnabled();
     await expect(mode()).toHaveValue("default");
     await closeSettings();
-    await send("Run the restored default fixture");
+    await sendFromCli(newChat.id, "Run the restored default fixture");
     await expect(button("Deny")).toBeVisible();
     await button("Deny").click();
     await ready(firstWorkspace);
+    expect((await chatIn(firstWorkspace))?.nativeId).toBe(newChat.nativeId);
+    await expect(
+      access(path.join(app.folders[0], "fixture-restored")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
 
     await app.app!.evaluate(({ dialog }) => {
       const original = dialog.showMessageBox.bind(dialog);
@@ -1315,7 +1339,21 @@ test("Claude permission Settings apply on the first safe local send", async ({},
     const policyWorkspace = await newWorkspace(
       "Invented Claude policy restriction",
     );
+    const policy = await createFromCli(policyWorkspace);
     const beforePolicy = model.requests;
+    const rejected = await app.raw(
+      "conversation",
+      "send",
+      "--id",
+      policy.id,
+      "--text",
+      "Run the policy fixture",
+    );
+    expect(rejected.code).not.toBe(0);
+    expect(rejected.stderr).toContain(
+      "Claude Code did not allow Bypass confirmations.",
+    );
+    expect(model.requests).toBe(beforePolicy);
     await send("Run the policy fixture");
     await expect(
       app.page.getByText("Claude Code did not allow Bypass confirmations.", {
