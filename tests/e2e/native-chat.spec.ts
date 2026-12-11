@@ -1062,10 +1062,13 @@ test("Detached Messenger retains the acknowledged final for an earlier input in 
     });
     await expect
       .poll(() => event("detached-prior-final-next-stop"))
-      .toMatchObject({
-        turnId: admitted.turnId,
-        repeat: {},
-      });
+      .toMatchObject({ turnId: admitted.turnId });
+    const stops = (await event(
+      "detached-prior-final-next-stop",
+    )) as unknown as {
+      next: { decision?: string };
+      repeat: { decision?: string };
+    };
     await shell.start();
     await expect.poll(() => state()?.turns?.at(-1)?.outcome).toBe("completed");
     const finished = state();
@@ -1074,6 +1077,8 @@ test("Detached Messenger retains the acknowledged final for an earlier input in 
       acceptedInputId: inputB,
       messengerCompletion: { inputId: inputB, state: "missing" },
     });
+    expect(stops.next.decision).toBe("block");
+    expect(stops.repeat.decision).toBeUndefined();
     expect(finished.messengerMessages).toMatchObject([
       {
         id: admitted.messageId,
@@ -1082,6 +1087,10 @@ test("Detached Messenger retains the acknowledged final for an earlier input in 
         final: true,
       },
     ]);
+    const followup = finished.messages.find(
+      ({ id, post }) => id === inputB || post?.id === inputB,
+    )!;
+    expect(finished.messengerMessages![0]!.order).toBeLessThan(followup.order);
     const reply = transcript(chat).getByText(
       "Invented acknowledged conclusion for A",
       { exact: true },

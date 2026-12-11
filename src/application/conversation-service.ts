@@ -5034,19 +5034,39 @@ export class ConversationApplicationService {
     checkpoints.set(post.messageId, generation);
     let admitted = false;
     try {
-      await this.store.changeConversation(conversation, () => {
-        if (
-          this.store.closing ||
-          !current() ||
-          !this.messenger.ledger.importDetachedPlainPost(
-            conversation,
-            generation,
-            post,
-          )
-        )
-          throw new Error("This detached post no longer matches its input");
-        admitted = true;
-      });
+      const media = post.final && post.media;
+      const receipt = media && { ...post, state: "completed" as const };
+      const saved = conversation.messengerMessages?.some(
+        (message) =>
+          message.id === post.messageId &&
+          message.nativeId === post.nativeId &&
+          message.callId === post.callId &&
+          message.coveredInputId === post.inputId &&
+          JSON.stringify(message.images) ===
+            JSON.stringify(media && media.images),
+      );
+      const rows =
+        receipt && !saved
+          ? await readDetachedMedia(this.store.directory, receipt)
+          : undefined;
+      await this.store.change(
+        () =>
+          this.store.edit(conversation, () => {
+            if (
+              this.store.closing ||
+              !current() ||
+              !this.messenger.ledger.importDetachedPlainPost(
+                conversation,
+                generation,
+                post,
+              )
+            )
+              throw new Error("This detached post no longer matches its input");
+            admitted = true;
+          }),
+        { messengerImages: rows },
+      );
+      if (receipt) await removeDetachedMedia(this.store.directory, receipt);
       await removeDetachedPlainPost(this.store.directory, post);
       checkpoints.delete(post.messageId);
     } catch {
