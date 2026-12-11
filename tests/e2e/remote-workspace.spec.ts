@@ -6210,6 +6210,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     desktop.temporary,
     "invented-desktop-no-claude",
   );
+  let scenarioFailed = false;
   try {
     execFileSync(process.execPath, ["scripts/install-workspace-host.mjs"], {
       env: linux.environment,
@@ -6468,27 +6469,57 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     await expect(
       access(path.join(linux.folders[0], marker)),
     ).rejects.toMatchObject({ code: "ENOENT" });
+  } catch (error) {
+    scenarioFailed = true;
+    throw error;
   } finally {
     try {
-      await Promise.all([desktop.cleanup(), observer.cleanup()]);
-    } finally {
-      const pid = Number(
-        await readFile(path.join(linux.temporary, "pid"), "utf8").catch(
-          () => "",
-        ),
-      );
-      if (pid > 1) {
-        try {
-          process.kill(pid, "SIGTERM");
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      try {
+        const desktopCleanup = await Promise.allSettled([
+          desktop.cleanup(),
+          observer.cleanup(),
+        ]);
+        for (const result of desktopCleanup)
+          if (result.status === "rejected") throw result.reason;
+      } finally {
+        const pid = Number(
+          await readFile(path.join(linux.temporary, "pid"), "utf8").catch(
+            () => "",
+          ),
+        );
+        if (pid > 1) {
+          try {
+            process.kill(pid, "SIGTERM");
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          }
+          // The socket closes before the provider and SQLite checkpoint finish.
+          await expect
+            .poll(() => {
+              try {
+                process.kill(pid, 0);
+                return true;
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "ESRCH")
+                  return false;
+                throw error;
+              }
+            })
+            .toBe(false);
         }
-        await expect
-          .poll(async () => !!(await stat(linux.socket).catch(() => undefined)))
-          .toBe(false);
+        await linux.cleanup();
       }
-      await linux.cleanup();
-      await model.close();
+    } catch (error) {
+      // Keep the original assertion visible when teardown also fails.
+      if (!scenarioFailed) throw error;
+      console.error("Paired Claude fixture cleanup also failed", error);
+    } finally {
+      try {
+        await model.close();
+      } catch (error) {
+        if (!scenarioFailed) throw error;
+        console.error("Paired Claude model cleanup also failed", error);
+      }
     }
   }
 });
