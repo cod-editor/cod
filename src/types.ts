@@ -260,6 +260,7 @@ export interface ConversationState {
   handoffTerminalId?: string;
   taskStatus?: "working" | "waiting" | "review" | "ready" | "failed";
   taskStatusContext?: string;
+  taskStatusSource?: "hook" | "explicit";
   taskStatusUpdatedAt?: string;
   taskStatusAcknowledgedAt?: string;
   completionRevision?: number;

@@ -514,6 +514,7 @@ export class ApplicationOperations {
   async dispatch(
     request: OperationRequest,
     trustedUi = false,
+    localDesktopSocket = false,
   ): Promise<unknown> {
     if (
       !request ||
@@ -587,7 +588,11 @@ export class ApplicationOperations {
     )
       return this.workspaces.handle(request, trustedUi);
     if (domain === "conversation")
-      return this.conversations.handle(request, trustedUi);
+      return this.conversations.handle(
+        request,
+        trustedUi,
+        localDesktopSocket && !!this.browserHost,
+      );
     if (["file", "project", "git", "preview", "diff"].includes(domain!))
       return this.files.handle(request, trustedUi);
     if (domain === "browser" || domain === "page")

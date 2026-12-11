@@ -86,6 +86,12 @@ for await (const line of createInterface({ input: process.stdin })) {
   );
   emit({ ...incoming, isReplay: true });
   const text = incoming.message.content[0]?.text;
+  if (text === "Hold the invented Claude approval") {
+    ask(permissionIds[0]);
+    whenSignalled("next-approval", () => ask(permissionIds[1]));
+    whenSignalled("finish-approval-turn", () => result(false, incoming.uuid));
+    continue;
+  }
   if (text !== "Trigger the invented provider failure") {
     result(false, incoming.uuid);
     if (text === "An invented queued follow-up")

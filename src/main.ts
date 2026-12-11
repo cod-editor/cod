@@ -1044,7 +1044,11 @@ async function displayCommand(
   const navigation = selectsLocalWorkspace
     ? ++workspaceNavigation
     : workspaceNavigation;
-  const result = await operations.dispatch(request, trustedUi);
+  const result = await operations.dispatch(
+    request,
+    trustedUi,
+    caller === "socket" && request.op === "conversation.send",
+  );
   if (
     remoteView &&
     selectsLocalWorkspace &&

@@ -1,6 +1,7 @@
 import {
   acknowledgedTaskCompletion,
   hasRunningBackground,
+  isNativeClaudeApprovalReport,
 } from "../conversation-actions.ts";
 import type { AppState, ConversationState } from "../types";
 import { conversationLabel } from "../message-label.ts";
@@ -46,6 +47,16 @@ export function describeNavigationStatus(
   const text = label[status] ?? "Idle";
   return context ? `${text}: ${context}` : text;
 }
+function obsoleteApprovalReport(conversation: ConversationState): boolean {
+  return (
+    conversation.taskStatusSource !== "explicit" &&
+    isNativeClaudeApprovalReport(
+      conversation,
+      conversation.taskStatus,
+      conversation.taskStatusContext,
+    )
+  );
+}
 export function conversationAttention(
   state: AppState,
   conversation: ConversationState,
@@ -66,16 +77,19 @@ export function conversationAttention(
     )
   )
     return "review";
+  const taskStatus = obsoleteApprovalReport(conversation)
+    ? undefined
+    : conversation.taskStatus;
   if (
-    conversation.taskStatus === "failed" ||
-    conversation.taskStatus === "waiting" ||
-    conversation.taskStatus === "review"
+    taskStatus === "failed" ||
+    taskStatus === "waiting" ||
+    taskStatus === "review"
   )
-    return conversation.taskStatus;
+    return taskStatus;
   if (conversation.status === "working") return "working";
   if (hasRunningBackground(conversation)) return "background";
   const acknowledged = acknowledgedTaskCompletion(conversation);
-  if (conversation.taskStatus && !acknowledged) return conversation.taskStatus;
+  if (taskStatus && !acknowledged) return taskStatus;
   if (conversation.status === "ready")
     return (conversation.completionRevision ?? 0) >
       (conversation.acknowledgedCompletionRevision ?? 0)
@@ -135,7 +149,10 @@ export function projectNavigation(
         (status !== "ready" || acknowledgedTaskCompletion(conversation));
       return {
         status,
-        context: historicalContext ? undefined : conversation.taskStatusContext,
+        context:
+          historicalContext || obsoleteApprovalReport(conversation)
+            ? undefined
+            : conversation.taskStatusContext,
       };
     });
     const status =
