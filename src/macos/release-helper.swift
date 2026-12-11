@@ -235,14 +235,29 @@ private func watchExit(of parent: pid_t) throws -> Int32 {
     return queue
 }
 
-private func waitForExit(_ queue: Int32, parent: pid_t) throws {
-    var event = kevent()
-    var timeout = timespec(tv_sec: 30, tv_nsec: 0)
-    guard kevent(queue, nil, 0, &event, 1, &timeout) == 1,
-          event.ident == UInt(parent),
-          event.fflags & UInt32(NOTE_EXIT) != 0 else {
-        throw UpdateError("Cod did not finish quitting. The installed app was kept.")
+private func updateParentToken(_ parent: pid_t, installed: URL) -> audit_token_t? {
+    var token = audit_token_t()
+    var size = socklen_t(MemoryLayout<audit_token_t>.size)
+    // The stdin socket identifies its creator, including the PID generation.
+    guard getsockopt(STDIN_FILENO, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0,
+          size == MemoryLayout<audit_token_t>.size else { return nil }
+    let peerPID = token.val.5 // Darwin's PID slot in audit_token_t.
+    guard peerPID == UInt32(parent), runsInstalledExecutable(parent, installed: installed) else {
+        return nil
     }
+    return token
+}
+
+private func didExit(_ queue: Int32, parent: pid_t, within seconds: Int) throws -> Bool {
+    var event = kevent()
+    var timeout = timespec(tv_sec: seconds, tv_nsec: 0)
+    let count = kevent(queue, nil, 0, &event, 1, &timeout)
+    if count == 0 { return false }
+    guard count == 1, event.ident == UInt(parent), event.flags & UInt16(EV_ERROR) == 0,
+          event.fflags & UInt32(NOTE_EXIT) != 0 else {
+        throw UpdateError("Could not confirm Cod had quit.")
+    }
+    return true
 }
 
 private func showMessage(_ title: String, _ detail: String, buttons: [String]) -> NSApplication.ModalResponse {
@@ -440,8 +455,10 @@ private func install(receipt: URL, installed: URL, version: String, image: URL) 
         throw UpdateError("Another Cod update is waiting to finish.")
     }
     let parent = getppid()
+    guard parent > 1 else { throw UpdateError("The updater could not identify Cod.") }
     let queue = try watchExit(of: parent)
     defer { close(queue) }
+    let parentToken = updateParentToken(parent, installed: installed)
     let transaction = try stageApp(image: image, installed: installed, version: version)
     guard readCommit() else {
         try transaction.discardStaging(transaction.candidate)
@@ -449,7 +466,18 @@ private func install(receipt: URL, installed: URL, version: String, image: URL) 
     }
 
     do {
-        try waitForExit(queue, parent: parent)
+        #if COD_UPDATE_FIXTURE
+        let quitGrace = 1
+        #else
+        let quitGrace = 30
+        #endif
+        if try !didExit(queue, parent: parent, within: quitGrace) {
+            // Commit follows durable shutdown. Native teardown can still hang.
+            if var token = parentToken { _ = proc_signal_with_audittoken(&token, SIGKILL) }
+            guard try didExit(queue, parent: parent, within: 5) else {
+                throw UpdateError("Cod did not finish quitting.")
+            }
+        }
         guard runningApplications(at: installed, excluding: parent).isEmpty, !hasTranslocatedCod() else {
             throw UpdateError("Another Cod window is still running from this installation.")
         }

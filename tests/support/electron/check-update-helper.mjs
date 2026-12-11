@@ -36,10 +36,18 @@ async function run(program, args) {
 const controller = `
   const { spawn } = require("node:child_process");
   const { createInterface } = require("node:readline");
-  const { chmodSync, readFileSync } = require("node:fs");
-  const { dirname } = require("node:path");
+  const { chmodSync, closeSync, openSync, readFileSync, writeFileSync } = require("node:fs");
+  const { dirname, join } = require("node:path");
   const [decision, helper, ...args] = process.argv.slice(1);
-  const updater = spawn(helper, args, { detached: true, stdio: ["pipe", "pipe", "inherit"] });
+  const unauthenticated = decision === "stall-without-peer";
+  let input = "pipe";
+  if (unauthenticated) {
+    const file = join(args[1], "commit-fixture");
+    writeFileSync(file, "commit\\n", { flag: "wx" });
+    input = openSync(file, "r");
+  }
+  const updater = spawn(helper, args, { detached: true, stdio: [input, "pipe", "inherit"] });
+  if (unauthenticated) closeSync(input);
   const output = createInterface({ input: updater.stdout });
   let ready = false;
   updater.on("error", (error) => { throw error; });
@@ -55,7 +63,10 @@ const controller = `
       return;
     }
     if (decision === "deny") chmodSync(dirname(args[2]), 0o500);
-    updater.stdin.end("commit\\n", () => process.exit(0));
+    if (unauthenticated) return;
+    updater.stdin.end("commit\\n", () => {
+      if (decision !== "stall") process.exit(0);
+    });
   });
 `;
 
@@ -97,8 +108,8 @@ async function staged() {
   );
 }
 
-async function handoff(decision) {
-  return run(process.execPath, [
+async function handoff(decision, executable = process.execPath) {
+  return run(executable, [
     "-e",
     controller,
     decision,
@@ -313,6 +324,30 @@ int main(int argc, char **argv) {
   assert.equal(await appVersion(backup), "2.0.0");
   await run(helper, ["complete", storage, installed, "1.0.0"]);
   assert.deepEqual(await staged(), []);
+
+  // Use the installed executable as the updater's direct parent. A real
+  // socketpair proves its process identity even when it stalls after commit.
+  await copyFile(process.execPath, binary(installed));
+  await run("/usr/bin/codesign", ["--force", "--sign", "-", installed]);
+  await assert.rejects(handoff("stall-without-peer", binary(installed)), {
+    code: 1,
+    signal: null,
+    stderr: "Cod did not finish quitting.\n",
+  });
+  assert.equal(await appVersion(installed), "1.0.0");
+  assert.deepEqual(await staged(), []);
+  await assert.rejects(readFile(receipt, "utf8"), { code: "ENOENT" });
+
+  await assert.rejects(handoff("stall", binary(installed)), {
+    signal: "SIGKILL",
+  });
+  await waitFor(async () => (await appVersion(installed)) === "2.0.0");
+  await run(helper, ["restore", storage, installed, "2.0.0"]);
+  await run(helper, ["complete", storage, installed, "1.0.0"]);
+  assert.deepEqual(await staged(), []);
+  console.log(
+    "PASS committed quit recovers only the authenticated updater parent",
+  );
 
   // A record of an update that never finished keeps the native helper from
   // installing anything. It can neither be completed nor restored, so the

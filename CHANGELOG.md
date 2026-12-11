@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- macOS updates can finish when the old Cod process hangs after saving and closing the workspace. ([#775](https://github.com/cod-editor/cod/issues/775))
+
 ## 0.1.18
 
 Cod 0.1.18 reduces delays when switching workspaces and sending text in existing local chats.
