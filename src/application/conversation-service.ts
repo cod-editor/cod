@@ -133,6 +133,18 @@ const queuedApprovalPending = new Error("A Claude Code approval is pending");
 const detachedMediaRecoveryError =
   "Cod could not save the detached response. Reopen Cod to recover it.";
 
+class LocalComposerDraftChanged extends Error {
+  constructor(readonly currentVersion: string) {
+    super("The saved draft changed. Your message was not sent.");
+  }
+}
+
+type LocalComposerPost = {
+  id: string;
+  postedAt: string;
+  verifyDraft(conversation: ConversationState): void;
+};
+
 export class ConversationApplicationService {
   private controllers = new Map<string, ProviderAdapter>();
   private controllerInitializations = new Map<
@@ -141,6 +153,10 @@ export class ConversationApplicationService {
   >();
   private generations = new Map<string, number>();
   private activeTurns = new Set<string>();
+  private localComposerAdmissions = new Map<
+    string,
+    "preparing" | "dispatching"
+  >();
   private claudeAdmissions = new Set<string>();
   private claudePermissionChanges = new Set<string>();
   private externalTurns = new Set<string>();
@@ -2796,6 +2812,7 @@ export class ConversationApplicationService {
     questionId?: string,
     answerReceipt?: (received: boolean) => void,
     expectedNativeId?: string,
+    localPost?: LocalComposerPost,
   ): Promise<{ id: string; status: string; messageId?: string }> {
     const conversation = this.store.conversation(requiredString(request, "id"));
     this.assertCanSend(conversation);
@@ -2912,13 +2929,26 @@ export class ConversationApplicationService {
           adapter,
           localTurnId,
           nativeTurnId,
-          { id: randomUUID(), text, images, skills, status: "sending" },
+          {
+            id: localPost?.id ?? randomUUID(),
+            text,
+            images,
+            skills,
+            status: "sending",
+          },
           request.writer as string | undefined,
           questionId,
           submittedDraftVersion,
           showPendingPost,
+          localPost,
         );
-        if (steered) return steered;
+        if (steered) {
+          if (localPost) {
+            this.localComposerAdmissions.delete(localPost.id);
+            this.store.notify();
+          }
+          return steered;
+        }
       }
     }
     if (
@@ -2932,10 +2962,11 @@ export class ConversationApplicationService {
         throw new Error(
           `Wait for the active or queued ${providerLabels[conversation.provider]} work before sending`,
         );
-      const messageId = randomUUID();
-      await this.store.changeConversation(conversation, () => {
+      const messageId = localPost?.id ?? randomUUID();
+      const enqueue = () => {
         if (this.store.closing) throw new Error("Cod is shutting down");
         this.assertCurrent(conversation);
+        localPost?.verifyDraft(conversation);
         this.assertStableClaudePermissions(conversation.id);
         if ((conversation.queuedMessages?.length ?? 0) >= 100)
           throw new Error("Message queue is full");
@@ -2989,7 +3020,8 @@ export class ConversationApplicationService {
           trustedUi &&
           !questionId &&
           this.runtime !== undefined &&
-          (activeManagedPost ||
+          (localPost ||
+            activeManagedPost ||
             pausedManagedPost ||
             detachedCodexPost ||
             orderedCodexPost);
@@ -2997,7 +3029,7 @@ export class ConversationApplicationService {
           id: messageId,
           text,
           ...((showPendingPost || presentAcceptedPost) && {
-            post: this.createPost(conversation, messageId),
+            post: this.createPost(conversation, messageId, localPost?.postedAt),
           }),
           ...(presentAcceptedPost && { presentPost: true }),
           ...(images.length ? { images } : {}),
@@ -3021,7 +3053,14 @@ export class ConversationApplicationService {
           request.writer as string | undefined,
           submittedDraftVersion,
         );
+      };
+      await this.store.changeConversation(conversation, enqueue, {
+        notify: !localPost,
       });
+      if (localPost) {
+        this.localComposerAdmissions.delete(localPost.id);
+        this.store.notify();
+      }
       this.scheduleQueue(conversation.id);
       return { id: conversation.id, status: "queued", messageId };
     }
@@ -3054,6 +3093,7 @@ export class ConversationApplicationService {
         await adapter.prepareGatewayFirstTurn();
       await adapter.resolveSkills(text, skills);
       this.assertCurrent(conversation);
+      localPost?.verifyDraft(conversation);
       const assertAnswerThread = () => {
         if (expectedNativeId === undefined) return;
         this.assertReservedDispatch(conversation, adapter);
@@ -3072,7 +3112,7 @@ export class ConversationApplicationService {
       if (this.externalTurns.has(conversation.id))
         throw new Error("A turn is already active for this conversation");
       delete conversation.initialSelection;
-      const userMessageId = randomUUID();
+      const userMessageId = localPost?.id ?? randomUUID();
       const canIdentifyCodexInput =
         conversation.provider === "codex" &&
         !(adapter instanceof DetachedProviderAdapter);
@@ -3085,7 +3125,8 @@ export class ConversationApplicationService {
       // can identify its native input independently of the prompt text.
       const assignPost =
         !questionId &&
-        (showPendingPost ||
+        (localPost ||
+          showPendingPost ||
           canIdentifyCodexInput ||
           managedDetached ||
           conversation.provider === "claude");
@@ -3097,7 +3138,7 @@ export class ConversationApplicationService {
       const post = fromQueue
         ? queued?.post
         : assignPost
-          ? this.createPost(conversation, userMessageId)
+          ? this.createPost(conversation, userMessageId, localPost?.postedAt)
           : undefined;
       const turnId = this.beginTurn(
         conversation,
@@ -3151,12 +3192,14 @@ export class ConversationApplicationService {
           request.writer as string | undefined,
           draftVersion,
         );
-      if (awaitNativeReceipt) {
-        this.claudeAdmissions.add(conversation.id);
-        conversation.claudeSubmission = {
-          messageId: userMessageId,
-          draftVersion,
-        };
+      if (awaitNativeReceipt || localPost) {
+        if (awaitNativeReceipt) {
+          this.claudeAdmissions.add(conversation.id);
+          conversation.claudeSubmission = {
+            messageId: userMessageId,
+            draftVersion,
+          };
+        }
         const drafts = this.store.workspace(
           conversation.workspaceId,
         ).chatDrafts;
@@ -3186,6 +3229,8 @@ export class ConversationApplicationService {
           this.store.notify();
           throw error;
         }
+        if (!awaitNativeReceipt && localPost)
+          this.localComposerAdmissions.delete(localPost.id);
         this.assertCurrent(conversation);
         this.store.notify();
       } else if (queuedCodexSubmission) {
@@ -3242,6 +3287,8 @@ export class ConversationApplicationService {
         this.discardUnsentInput(conversation, turnId, userMessage.id);
         throw error;
       }
+      if (localPost && awaitNativeReceipt)
+        this.localComposerAdmissions.set(localPost.id, "dispatching");
       const turn = adapter.send(
         text,
         images,
@@ -3356,11 +3403,15 @@ export class ConversationApplicationService {
           ),
         ]);
         if (!received) {
-          if (!(await this.recoverClaudeSubmission(conversation))?.saved)
+          if (!(await this.recoverClaudeSubmission(conversation))?.saved) {
+            if (localPost)
+              this.localComposerAdmissions.set(localPost.id, "preparing");
             throw new Error(
               "Claude Code did not save this prompt. The draft is ready to retry.",
             );
+          }
         }
+        if (localPost) this.localComposerAdmissions.delete(localPost.id);
         this.assertCurrent(conversation);
         clearDraft();
         this.store.notify();
@@ -3402,6 +3453,7 @@ export class ConversationApplicationService {
     questionId?: string,
     submittedDraftVersion?: string,
     showPendingPost = false,
+    localPost?: LocalComposerPost,
   ) {
     const isSameTurnOwner = () =>
       this.currentTurn(conversation) === localTurnId &&
@@ -3423,6 +3475,7 @@ export class ConversationApplicationService {
           );
         const queue = conversation.queuedMessages ?? [];
         if (!questionId && queue.length) return false;
+        localPost?.verifyDraft(conversation);
         if (queue.length >= 100) throw new Error("Message queue is full");
         message.steering = {
           nativeTurnId,
@@ -3454,8 +3507,12 @@ export class ConversationApplicationService {
               submittedDraftVersion !== undefined &&
               this.ownsDetachedCodex(conversation, adapter) &&
               adapter.managedMessaging));
-        if (showPendingPost || presentAfterAdmission)
-          message.post = this.createPost(conversation, message.id);
+        if (localPost || showPendingPost || presentAfterAdmission)
+          message.post = this.createPost(
+            conversation,
+            message.id,
+            localPost?.postedAt,
+          );
         if (presentAfterAdmission) message.presentPost = false;
         this.store.appendQueuedMessage(conversation, message);
         return true;
@@ -3467,7 +3524,17 @@ export class ConversationApplicationService {
           throw new Error(
             "The selected turn has ended. Your message was not sent.",
           );
+        // A detached owner's connection can drop after dispatch. The
+        // direct native adapter instead returns "uncertain" for that case
+        // and throws only on a known rejection or failed preflight.
+        if (localPost && adapter instanceof DetachedProviderAdapter)
+          this.localComposerAdmissions.set(localPost.id, "dispatching");
         status = await adapter.steer(message, nativeTurnId, message.id);
+        if (localPost)
+          this.localComposerAdmissions.set(
+            localPost.id,
+            status === "unsupported" ? "preparing" : "dispatching",
+          );
       } finally {
         if (!status)
           await this.store.changeConversation(conversation, () => {
@@ -3479,7 +3546,7 @@ export class ConversationApplicationService {
       }
       if (status === "unsupported") {
         // Method Not Found proves that native input was never admitted.
-        const parked = await this.store.changeConversation(conversation, () => {
+        const park = () => {
           this.assertCurrent(conversation);
           const owner = message.steering?.receiptOwner;
           const lastTurn = conversation.turns?.at(-1);
@@ -3533,6 +3600,9 @@ export class ConversationApplicationService {
             status: "queued",
             messageId: message.id,
           };
+        };
+        const parked = await this.store.changeConversation(conversation, park, {
+          notify: !localPost,
         });
         if (parked) return parked;
         if (this.currentTurn(conversation) !== localTurnId)
@@ -3541,19 +3611,22 @@ export class ConversationApplicationService {
           );
         return;
       }
-      await this.store.change(() => {
-        this.assertCurrent(conversation);
-        const current = conversation.queuedMessages?.find(
-          (item) => item.id === message.id,
-        );
-        if (current)
-          this.store.edit(current, () => {
-            if (current.presentPost === false) current.presentPost = true;
-            if (status === "uncertain" || !isTargetActive())
-              current.status = "uncertain";
-          });
-        this.clearSteeredDraft(conversation, message, writer);
-      });
+      await this.store.change(
+        () => {
+          this.assertCurrent(conversation);
+          const current = conversation.queuedMessages?.find(
+            (item) => item.id === message.id,
+          );
+          if (current)
+            this.store.edit(current, () => {
+              if (current.presentPost === false) current.presentPost = true;
+              if (status === "uncertain" || !isTargetActive())
+                current.status = "uncertain";
+            });
+          this.clearSteeredDraft(conversation, message, writer);
+        },
+        { notify: !localPost },
+      );
       return { id: conversation.id, status, messageId: message.id };
     } finally {
       this.steering.delete(conversation.id);
@@ -5271,12 +5344,94 @@ export class ConversationApplicationService {
     this.store.scheduleConversationCheckpoint(conversation.id);
   }
 
-  private createPost(conversation: ConversationState, id: string) {
+  private createPost(
+    conversation: ConversationState,
+    id: string,
+    postedAt = new Date().toISOString(),
+  ) {
     return {
       id,
-      postedAt: new Date().toISOString(),
+      postedAt,
       order: this.nextOrder(conversation),
     };
+  }
+
+  private assertLocalComposerPost(
+    conversation: ConversationState,
+    request: OperationRequest,
+    id: string,
+  ): void {
+    const draft = this.store.workspace(conversation.workspaceId).chatDrafts?.[
+      conversation.paneId
+    ];
+    if (
+      draft?.version !== request.draftVersion ||
+      draft?.text !== request.text ||
+      draft?.localDraft ||
+      draft?.images?.length ||
+      draft?.skills?.length
+    )
+      throw new LocalComposerDraftChanged(draft?.version ?? "");
+    if (
+      conversation.queuedMessages?.some((message) => message.id === id) ||
+      conversation.messages.some(
+        (message) => message.id === id || message.post?.id === id,
+      )
+    )
+      throw new Error("This message is already in the chat.");
+  }
+
+  private async sendLocalComposerPost(request: OperationRequest) {
+    const { id, postedAt } = object(request.localPost);
+    if (
+      typeof id !== "string" ||
+      !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(id) ||
+      typeof postedAt !== "string" ||
+      new Date(postedAt).toJSON() !== postedAt ||
+      typeof request.draftVersion !== "string" ||
+      typeof request.writer !== "string" ||
+      !Array.isArray(request.images) ||
+      request.images.length ||
+      !Array.isArray(request.skills) ||
+      request.skills.length
+    )
+      throw new Error("Invalid local chat submission");
+    if (this.localComposerAdmissions.has(id))
+      throw new Error("This message is already being sent.");
+    this.localComposerAdmissions.set(id, "preparing");
+    const post: LocalComposerPost = {
+      id,
+      postedAt,
+      verifyDraft: (conversation) =>
+        this.assertLocalComposerPost(conversation, request, id),
+    };
+    try {
+      post.verifyDraft(this.store.conversation(requiredString(request, "id")));
+      return await this.sendConversation(
+        request,
+        false,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        post,
+      );
+    } catch (error) {
+      if (this.localComposerAdmissions.get(id) !== "preparing") throw error;
+      return {
+        status: "rejected",
+        error: error instanceof Error ? error.message : String(error),
+        ...(error instanceof LocalComposerDraftChanged && {
+          currentDraftVersion: error.currentVersion,
+        }),
+      };
+    } finally {
+      if (this.localComposerAdmissions.delete(id)) this.store.notify(true);
+    }
+  }
+
+  pendingLocalComposerPosts(): string[] {
+    return [...this.localComposerAdmissions.keys()];
   }
 
   addApplicationMessage(conversation: ConversationState, text: string): void {
@@ -5653,6 +5808,11 @@ export class ConversationApplicationService {
         return this.createConversation(request, true);
 
       case "conversation.send":
+        if (request.localPost !== undefined) {
+          if (!trustedUi || this.runtime !== "desktop")
+            throw new Error("Send the message from the local Cod chat");
+          return this.sendLocalComposerPost(request);
+        }
         return this.sendConversation(request, false, trustedUi);
 
       case "conversation.send-tool-result":

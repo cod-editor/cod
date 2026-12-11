@@ -755,8 +755,9 @@ export class ApplicationStateStore {
   changeConversation<T>(
     conversation: ConversationState,
     mutation: () => T,
+    options?: { notify?: boolean },
   ): Promise<T> {
-    return this.change(() => this.edit(conversation, mutation));
+    return this.change(() => this.edit(conversation, mutation), options);
   }
   private async commitChange<T>(
     mutation: () => T | Promise<T>,
