@@ -5435,6 +5435,36 @@ export class ConversationApplicationService {
         });
 
       case "conversation.composer": {
+        if (request.confirmCommittedDraft === true) {
+          if (!trustedUi || this.runtime !== "desktop")
+            throw new Error("Open the local Cod chat to check its saved draft");
+          return this.store.serialize(() => {
+            const workspace = this.store.workspace(
+              requiredString(request, "workspace"),
+            );
+            const pane = this.store.pane(
+              workspace,
+              requiredString(request, "paneId"),
+            );
+            if (
+              pane.kind !== "conversation" ||
+              this.store.conversation(pane.conversationId).transfer
+            )
+              return null;
+            const draft = workspace.chatDrafts?.[pane.id];
+            return typeof request.writer === "string" &&
+              typeof request.expectedVersion === "string" &&
+              draft?.writer === request.writer &&
+              draft.text === request.text &&
+              Boolean(draft.version) &&
+              draft.version !== request.expectedVersion &&
+              !draft.localDraft &&
+              !draft.images?.length &&
+              !draft.skills?.length
+              ? { version: draft.version }
+              : null;
+          });
+        }
         const versioned =
           trustedUi ||
           (typeof request.expectedVersion === "string" &&
