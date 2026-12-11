@@ -216,8 +216,7 @@ export async function macReleaseRestart(executable: string, home: string) {
       child.stderr.on("data", (chunk: string) => {
         if (diagnostic.length < 1024) diagnostic += chunk.slice(0, 1024);
       });
-      // The helper must never outlive the desktop process. Release its pipe
-      // handles and stop holding it once the decision no longer needs it.
+      // Once the decision is sent, the helper waits for Cod to exit independently.
       const release = () => {
         child.stdout.destroy();
         child.stderr.destroy();
