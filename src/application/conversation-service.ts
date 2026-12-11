@@ -2547,8 +2547,8 @@ export class ConversationApplicationService {
     const id = conversation.id;
     const preferred = this.claudePermissionPreference?.() ?? "default";
     const bypassing = original.permissionMode === "bypassPermissions";
-    // Adoption requires an explicit send from the local composer. Starting
-    // queued work or admitting an agent-page request cannot elevate a session.
+    // Starting queued work or admitting an agent-page request cannot adopt
+    // the desktop preference for a session in Default mode.
     const wantsBypass =
       preferred === "bypassPermissions" && (explicitLocalSend || bypassing);
     if (wantsBypass === bypassing) return original;
@@ -2792,11 +2792,12 @@ export class ConversationApplicationService {
   async sendConversation(
     request: OperationRequest,
     fromQueue = false,
-    trustedUi = false,
+    source: boolean | "local-desktop-socket" = false,
     questionId?: string,
     answerReceipt?: (received: boolean) => void,
     expectedNativeId?: string,
   ): Promise<{ id: string; status: string; messageId?: string }> {
+    const trustedUi = source === true;
     const conversation = this.store.conversation(requiredString(request, "id"));
     this.assertCanSend(conversation);
     this.assertStableClaudePermissions(conversation.id);
@@ -3047,7 +3048,9 @@ export class ConversationApplicationService {
       let adapter = await this.applyClaudePermissionPreference(
         conversation,
         await this.ensureController(conversation, true),
-        trustedUi && !fromQueue && !questionId,
+        (trustedUi || source === "local-desktop-socket") &&
+          !fromQueue &&
+          !questionId,
       );
       adapter = await this.ensureMessengerReady(conversation, adapter);
       if (adapter instanceof ClaudeAdapter)
@@ -5333,7 +5336,11 @@ export class ConversationApplicationService {
       );
   }
 
-  async handle(request: OperationRequest, trustedUi = false): Promise<unknown> {
+  async handle(
+    request: OperationRequest,
+    trustedUi = false,
+    localDesktopSocket = false,
+  ): Promise<unknown> {
     switch (request.op) {
       case "conversation.discover": {
         const provider = providerId(request);
@@ -5653,7 +5660,11 @@ export class ConversationApplicationService {
         return this.createConversation(request, true);
 
       case "conversation.send":
-        return this.sendConversation(request, false, trustedUi);
+        return this.sendConversation(
+          request,
+          false,
+          localDesktopSocket ? "local-desktop-socket" : trustedUi,
+        );
 
       case "conversation.send-tool-result":
         return this.sendToolResult(request);

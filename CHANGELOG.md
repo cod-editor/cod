@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Check again** reloads Codex model and effort choices after a missing CLI is restored. ([#894](https://github.com/cod-editor/cod/issues/894))
+- Local `codctl` sends to Claude Code use the permission mode selected in Cod Settings.
 
 ## 0.1.17
 
