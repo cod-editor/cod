@@ -35,10 +35,8 @@ export const groups = [
       [
         "xvfb-run",
         "-a",
-        "npm",
-        "run",
-        "test:e2e",
-        "--",
+        "./node_modules/.bin/playwright",
+        "test",
         `--shard=${shard}/3`,
         "--workers=1",
       ],
@@ -63,7 +61,7 @@ export function validateWorkflow(text) {
     "node node_modules/electron/install.js",
     "npm run build",
     "xvfb-run -a node tests/support/electron/check-sandbox.mjs",
-    "xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/3 --workers=1",
+    "xvfb-run -a ./node_modules/.bin/playwright test --shard=${{ matrix.shard }}/3 --workers=1",
   ];
   if (
     JSON.stringify(commands) !== JSON.stringify(expected) ||

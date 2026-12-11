@@ -209,10 +209,22 @@ export function createConversationViews({
       .catch(() => null)
       .then((available) => {
         state.request = undefined;
-        if (state.available !== available) {
-          state.available = available;
-          if (codexReadiness.get(paneId) === state) invalidate();
+        const previous = state.available;
+        if (previous === available) return available;
+        state.available = available;
+        if (codexReadiness.get(paneId) !== state) return available;
+        if (previous === false && available === true) {
+          const draft = draftModels.get(paneId);
+          if (
+            draft?.target.workspace === state.workspace &&
+            draft.target.expectedProvider === "codex"
+          ) {
+            // A probe that ran before CLI recovery must not block a fresh one.
+            discardDraftOptions(draft);
+            draftModels.delete(paneId);
+          }
         }
+        invalidate();
         return available;
       });
     return state.request;
