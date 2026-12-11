@@ -5,6 +5,7 @@
 - Queuing a text message in a working local chat avoids rewriting other chats' attachments. ([#899](https://github.com/cod-editor/cod/issues/899))
 - macOS updates can finish when the old Cod process hangs after saving and closing the workspace. ([#775](https://github.com/cod-editor/cod/issues/775))
 - Keyboard submission moves focus to the grouped answer receipt when it appears. ([#907](https://github.com/cod-editor/cod/issues/907))
+- Pane tabs stay 200 px wide when titles change. Long titles remain available on hover. ([#911](https://github.com/cod-editor/cod/issues/911))
 
 ## 0.1.18
 

@@ -549,24 +549,6 @@ export function createPaneLayout(
         close.dataset.icon = endIcon;
       }
       close.title = pane.pinned ? "Unpin tab" : shortcutTitle("tab.close");
-      close.onpointerdown = () => {
-        // A page title may change while the mouse is held. Keep the close target
-        // in place until release rather than moving it under the pointer.
-        item.style.width = `${item.getBoundingClientRect().width}px`;
-        const press = new AbortController();
-        const release = () => {
-          press.abort();
-          requestAnimationFrame(() => item.style.removeProperty("width"));
-        };
-        window.addEventListener("pointerup", release, {
-          signal: press.signal,
-          once: true,
-        });
-        window.addEventListener("pointercancel", release, {
-          signal: press.signal,
-          once: true,
-        });
-      };
       const closeAndReturnFocus = async () => {
         const restore = item.contains(document.activeElement);
         const { closed } = await invoke<{ closed?: boolean }>("pane.close", {

@@ -81,6 +81,145 @@ test("Tab selection and tab actions are separate and return keyboard focus on cl
   await expect(firstTab).toBeFocused();
 });
 
+test("Fixed-width pane tabs retain their controls and reveal keyboard selection in both groups", async ({}, info) => {
+  const left = (await state()).activeGroupId;
+  await app.cli(
+    "file",
+    "open",
+    "--workspace",
+    workspace,
+    "--path",
+    app.file,
+    "--group",
+    left,
+  );
+  const { groupId: right } = await app.cli<{ groupId: string }>(
+    "group",
+    "ensure",
+    "--workspace",
+    workspace,
+    "--side",
+    "right",
+  );
+  const short = path.join(app.folders[0], "short-tab.html");
+  const long = path.join(app.folders[0], "long-tab.html");
+  const title =
+    "Complete instructions for preparing the invented workspace before launch";
+  await writeFile(
+    short,
+    "<!doctype html><title>Docs</title><p>Invented docs</p>",
+  );
+  await writeFile(
+    long,
+    `<!doctype html><title>${title}</title><p>Invented docs</p>`,
+  );
+  const browser = await app.cli<{ id: string; paneId: string }>(
+    "browser",
+    "open",
+    "--workspace",
+    workspace,
+    "--group",
+    right,
+    "--url",
+    pathToFileURL(short).href,
+  );
+  const next = await blank(right);
+  const tab = (pane: string) =>
+    app.page.locator(`[role="tab"][data-tab-id="${pane}"]`);
+  const browserTab = tab(browser.paneId);
+  const close = browserTab.locator("..").locator(".tab-close");
+  const group = (id: string) => app.page.locator(`[data-group-id="${id}"]`);
+  const plus = (id: string) =>
+    group(id).getByRole("button", { name: "Choose new tab type" });
+  const geometry = () =>
+    app.page.locator(".tab-group:visible .tab").evaluateAll((tabs) =>
+      tabs.map((item) => {
+        const strip = item.parentElement!;
+        const { x, width } = item.getBoundingClientRect();
+        const action = item
+          .querySelector(".tab-close")!
+          .getBoundingClientRect();
+        return {
+          x: x - strip.getBoundingClientRect().x + strip.scrollLeft,
+          width,
+          endX: action.x - x,
+          endY: action.y,
+          endWidth: action.width,
+        };
+      }),
+    );
+  await app.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setSize(1280, 800),
+  );
+  await expect(browserTab).toHaveAccessibleName("Docs");
+  await expect(plus(left)).toBeVisible();
+  await expect(plus(right)).toBeVisible();
+  const before = await geometry();
+  await app.page.screenshot({ path: info.outputPath("tabs-short-title.png") });
+
+  await browserTab.click();
+  await app.cli(
+    "browser",
+    "navigate",
+    "--id",
+    browser.id,
+    "--url",
+    pathToFileURL(long).href,
+  );
+  await expect(browserTab).toHaveAttribute("title", title);
+  await browserTab.hover();
+  await expect(close).toHaveCSS("opacity", "1");
+  const cropped = browserTab.locator(".tab-label");
+  await app.page.screenshot({ path: info.outputPath("tabs-long-title.png") });
+  expect(await geometry()).toEqual(before);
+  expect(before.length).toBeGreaterThanOrEqual(3);
+  expect(before.every(({ width }) => width === 200)).toBe(true);
+  expect(
+    await cropped.evaluate((label) => label.scrollWidth > label.clientWidth),
+  ).toBe(true);
+
+  await app.cli(
+    "pane",
+    "pin",
+    "--workspace",
+    workspace,
+    "--id",
+    browser.paneId,
+    "--pinned",
+    "true",
+  );
+  await expect(close).toHaveAccessibleName(`Unpin ${title}`);
+  expect(await geometry()).toEqual(before);
+
+  await app.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setSize(800, 700),
+  );
+  await browserTab.focus();
+  await browserTab.press("ArrowRight");
+  await expect(tab(next.paneId)).toHaveAttribute("aria-selected", "true");
+  await expect(tab(next.paneId)).toBeFocused();
+  await expect
+    .poll(() =>
+      tab(next.paneId).evaluate((target) => {
+        const item = target.parentElement!;
+        const container = item.parentElement!;
+        const bounds = item.getBoundingClientRect();
+        const viewport = container.getBoundingClientRect();
+        return (
+          container.scrollLeft > 0 &&
+          bounds.left >= viewport.left - 1 &&
+          bounds.right <= viewport.right + 1
+        );
+      }),
+    )
+    .toBe(true);
+  await app.page.screenshot({ path: info.outputPath("tabs-narrow-focus.png") });
+  await plus(right).click();
+  await expect(app.page.getByRole("dialog", { name: "Actions" })).toBeVisible();
+  await app.page.keyboard.press("Escape");
+  await expect(plus(right)).toBeFocused();
+});
+
 test("The pane separator exposes its live and restored position", async ({}, info) => {
   await app.page.getByRole("button", { name: "Toggle split view" }).click();
   let separator = app.page.getByRole("separator", { name: "Resize panes" });
