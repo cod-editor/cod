@@ -203,7 +203,10 @@ test("Fixed-width pane tabs retain their controls and reveal keyboard selection 
   await expect.poll(() => app.page.evaluate(() => innerWidth)).toBe(800);
   await browserTab.focus();
   await expect(browserTab).toBeFocused();
-  await browserTab.press("ArrowRight");
+  expect(
+    (await state()).groups.find(({ id }) => id === right)?.paneIds.at(-1),
+  ).toBe(next.paneId);
+  await browserTab.press("ArrowLeft");
   await expect(tab(next.paneId)).toHaveAttribute("aria-selected", "true");
   await expect(tab(next.paneId)).toBeFocused();
   await expect
