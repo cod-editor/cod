@@ -1,5 +1,6 @@
 import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
 import {
+  openWorkspaceState,
   readWorkspaceState,
   writeWorkspaceState,
 } from "../support/workspace-state";
@@ -1013,3 +1014,233 @@ test("A saved image held during a draft conflict keeps both writers' attachments
     1,
   );
 });
+
+for (const active of [false, true]) {
+  test(`A committed composer save can send before its delayed reply (${active ? "active" : "idle"})`, async ({}) => {
+    await shell.startManagedCodex({ steering: "unsupported" });
+    const workspace = await shell.create(
+      "Invented delayed draft acknowledgement",
+    );
+    const chat = await shell.newChat(workspace, "codex");
+    const inspect = () =>
+      shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+    const input = () =>
+      shell
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    const submitted = "Send the already saved invented draft";
+    const next = "Keep the separate next draft";
+    await shell.send(
+      chat.id,
+      active ? "Previous invented turn [hold]" : "Previous invented turn",
+    );
+    await expect
+      .poll(async () => (await inspect()).status)
+      .toBe(active ? "working" : "ready");
+
+    await shell.app!.evaluate(({ ipcMain }, text) => {
+      const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const held = { saved: false, release };
+      Object.assign(globalThis, { heldComposerReply: held });
+      ipcMain.removeHandler("cod:invoke");
+      ipcMain.handle("cod:invoke", async (event, request) => {
+        if (
+          request.op !== "conversation.composer" ||
+          request.confirmCommittedDraft ||
+          request.text !== text ||
+          held.saved
+        )
+          return original(event, request);
+        const result = await original(event, request);
+        held.saved = true;
+        await gate;
+        return result;
+      });
+    }, submitted);
+    const release = () =>
+      shell.app!.evaluate(() =>
+        (globalThis as any).heldComposerReply.release(),
+      );
+    try {
+      await input().fill(submitted);
+      await expect
+        .poll(() =>
+          shell.app!.evaluate(
+            () => (globalThis as any).heldComposerReply.saved,
+          ),
+        )
+        .toBe(true);
+      expect((await draft(workspace, chat.paneId))?.text).toBe(submitted);
+      await input().press("Enter");
+      await expect(input()).toHaveValue("", { timeout: 1000 });
+      await expect(input()).toBeFocused();
+      if (active) {
+        expect(
+          (await inspect()).queuedMessages?.map(({ text }) => text),
+        ).toEqual([submitted]);
+        expect(await shell.prompts()).toHaveLength(1);
+      } else {
+        await expect.poll(() => shell.prompts()).toHaveLength(2);
+      }
+      await input().fill(next);
+      await expect
+        .poll(async () => (await draft(workspace, chat.paneId))?.text)
+        .toBe(next);
+      await release();
+      await expect(input()).toHaveValue(next);
+      if (active) {
+        await shell
+          .pane(chat.paneId)
+          .getByRole("button", { name: "Stop", exact: true })
+          .click();
+        await expect
+          .poll(inspect)
+          .toMatchObject({ status: "ready", queueStopped: true });
+      }
+      await shell.stop();
+      await shell.start();
+      await expect(input()).toHaveValue(next);
+      const posts = await inspect();
+      expect(
+        [...posts.messages, ...(posts.queuedMessages ?? [])].filter(
+          ({ text }) => text === submitted,
+        ),
+      ).toHaveLength(1);
+      expect(await shell.prompts()).toHaveLength(active ? 1 : 2);
+    } finally {
+      if (shell.app) await release().catch(() => undefined);
+    }
+  });
+}
+
+for (const mode of ["uncommitted", "other writer", "failed write"] as const) {
+  test(`Enter waits for its own committed draft (${mode})`, async () => {
+    await shell.startManagedCodex();
+    const workspace = await shell.create("Invented composer authority");
+    const chat = await shell.newChat(workspace, "codex");
+    const input = shell
+      .pane(chat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true });
+    const text = "Invented composer authority test";
+    await shell.app!.evaluate(
+      ({ ipcMain }, { text, mode }) => {
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const evidence = {
+          started: false,
+          saved: false,
+          checked: false,
+          completed: false,
+          matched: false,
+          release,
+        };
+        Object.assign(globalThis, { composerAuthority: evidence });
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (request.op !== "conversation.composer" || request.text !== text)
+            return original(event, request);
+          if (request.confirmCommittedDraft) {
+            evidence.checked = true;
+            const result = await original(event, request);
+            evidence.matched = Boolean(result?.version);
+            evidence.completed = true;
+            return result;
+          }
+          if (evidence.started) return original(event, request);
+          evidence.started = true;
+          if (mode === "failed write") {
+            await gate;
+            throw new Error("Invented composer write failure");
+          }
+          const result = await original(event, request);
+          evidence.saved = true;
+          await gate;
+          return result;
+        });
+      },
+      { text, mode },
+    );
+    const evidence = () =>
+      shell.app!.evaluate(() => {
+        const { started, saved, checked, completed, matched } = (
+          globalThis as any
+        ).composerAuthority;
+        return { started, saved, checked, completed, matched };
+      });
+    const release = () =>
+      shell.app!.evaluate(() =>
+        (globalThis as any).composerAuthority.release(),
+      );
+    using db = openWorkspaceState(shell.data);
+    try {
+      if (mode === "uncommitted") db.exec("BEGIN IMMEDIATE");
+      try {
+        await input.fill(text);
+        await expect.poll(evidence).toMatchObject({ started: true });
+        if (mode === "other writer") {
+          await expect.poll(evidence).toMatchObject({ saved: true });
+          await shell.page.evaluate(
+            async ({ workspace, paneId, text }) => {
+              await window.cod.invoke({
+                op: "conversation.composer",
+                workspace,
+                paneId,
+                text,
+                writer: "invented-other-writer",
+              });
+            },
+            { workspace, paneId: chat.paneId, text },
+          );
+          expect((await draft(workspace, chat.paneId))?.writer).toBe(
+            "invented-other-writer",
+          );
+        }
+        await input.press("Enter");
+        await expect.poll(evidence).toMatchObject({
+          checked: true,
+          completed: mode !== "uncommitted",
+          matched: false,
+        });
+        await expect(input).toHaveValue(text);
+        expect(await shell.prompts()).toHaveLength(0);
+        if (mode === "uncommitted") {
+          expect((await evidence()).saved).toBe(false);
+          const committed = readWorkspaceState(shell.data).workspaces.find(
+            ({ id }) => id === workspace,
+          )?.chatDrafts?.[chat.paneId];
+          expect(committed?.text).not.toBe(text);
+        }
+      } finally {
+        if (mode === "uncommitted") db.exec("ROLLBACK");
+      }
+      if (mode === "uncommitted") {
+        await expect
+          .poll(evidence)
+          .toMatchObject({ saved: true, matched: true });
+        await expect(input).toHaveValue("");
+        await expect.poll(() => shell.prompts()).toHaveLength(1);
+      } else {
+        await release();
+        if (mode === "failed write") {
+          await expect(
+            shell.page.getByText(
+              "Resolve or save this unsent message before sending.",
+              { exact: true },
+            ),
+          ).toBeVisible();
+          await expect(input).toHaveValue(text);
+          expect(await shell.prompts()).toHaveLength(0);
+        }
+      }
+    } finally {
+      await release();
+    }
+  });
+}

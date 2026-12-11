@@ -6,6 +6,7 @@
 - Local `codctl` sends to Claude Code use the permission mode selected in Cod Settings.
 - Claude chat tabs return to Working after an approval is resolved. ([#900](https://github.com/cod-editor/cod/issues/900))
 - Browser updates no longer rewrite chat history, reducing contention when switching workspaces. ([#902](https://github.com/cod-editor/cod/issues/902))
+- In existing local text chats, Enter no longer waits for a delayed reply once the composer draft is already saved. ([#899](https://github.com/cod-editor/cod/issues/899))
 
 ## 0.1.17
 

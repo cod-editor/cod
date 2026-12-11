@@ -289,15 +289,24 @@ export function createConversationViews({
   const dirtyComposers = new Set<string>();
   const composerConflicts = new Map<string, ComposerDraft>();
   let openComposers = new Set<string | undefined>();
-  const saves = new Map<
-    string,
-    {
-      again: boolean;
-      revision: number;
-      textOnly: boolean;
-      promise: Promise<void>;
-    }
-  >();
+  type ComposerSaveResult = {
+    version?: string;
+    conflict?: boolean;
+    conflictSaved?: boolean;
+    draft?: ComposerDraft;
+  };
+  type ComposerSave = {
+    again: boolean;
+    revision: number;
+    textOnly: boolean;
+    promise: Promise<void>;
+    awaitingCommit?: {
+      text: string;
+      previousVersion: string;
+      confirm: (result: ComposerSaveResult) => void;
+    };
+  };
+  const saves = new Map<string, ComposerSave>();
   function acceptDraft(key: string, paneId: string, draft: ComposerDraft) {
     versions.set(key, draft.version ?? "");
     composerDrafts.set(key, draft.text);
@@ -346,7 +355,7 @@ export function createConversationViews({
       pending.textOnly &&= textOnly;
       return pending.promise;
     }
-    const entry = {
+    const entry: ComposerSave = {
       again: true,
       revision: 0,
       textOnly,
@@ -379,12 +388,7 @@ export function createConversationViews({
         const images = onlyText
           ? undefined
           : await resolveImages(attachmentDrafts.get(key) ?? []);
-        const result = await invoke<{
-          version?: string;
-          conflict?: boolean;
-          conflictSaved?: boolean;
-          draft?: ComposerDraft;
-        }>(
+        const writing = invoke<ComposerSaveResult>(
           "conversation.composer",
           {
             ...request,
@@ -392,6 +396,20 @@ export function createConversationViews({
           },
           { reportError: false },
         );
+        const confirmation =
+          onlyText && conversation && !request.saveConflict
+            ? new Promise<ComposerSaveResult>((confirm) => {
+                entry.awaitingCommit = {
+                  text: request.text,
+                  previousVersion: request.expectedVersion,
+                  confirm,
+                };
+              })
+            : undefined;
+        const result = confirmation
+          ? await Promise.race([writing, confirmation])
+          : await writing;
+        delete entry.awaitingCommit;
         if (result.conflict && result.draft) {
           composerConflicts.set(key, result.draft);
           invalidate();
@@ -3466,6 +3484,37 @@ export function createConversationViews({
         ?.focus({ preventScroll: true });
     const save = saves.get(id);
     const draftRevision = save?.revision;
+    const pending = save?.awaitingCommit;
+    if (
+      pending?.text === text &&
+      !save?.again &&
+      conversation &&
+      !started &&
+      !remote &&
+      !imagePhase &&
+      !images.length &&
+      !skills.length
+    )
+      // A late autosave reply can hold Enter after the write has finished.
+      // Let the exact written version complete that same save.
+      void invoke<ComposerSaveResult | null>(
+        "conversation.composer",
+        {
+          workspace: conversation.workspaceId,
+          paneId: conversation.paneId,
+          text,
+          writer,
+          expectedVersion: pending.previousVersion,
+          confirmCommittedDraft: true,
+        },
+        { reportError: false },
+      ).then(
+        (committed) => {
+          if (committed?.version && save?.awaitingCommit === pending)
+            pending.confirm(committed);
+        },
+        () => {},
+      );
     await save?.promise;
     if (pendingSends.has(id)) return;
     if (imagePhase === "saving") {
