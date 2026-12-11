@@ -76,9 +76,12 @@ test("Rename from a chat tab edits its title inline without changing the selecte
     name: "Overview",
     exact: true,
   });
+  const before = (await item.boundingBox())!;
   await tab.click({ button: "right" });
   await rename();
   await expect(input).toBeFocused();
+  expect(await item.boundingBox()).toEqual(before);
+  expect(before.width).toBe(200);
   await expect(input).toHaveValue("The transport update");
   expect(
     await input.evaluate((field: HTMLInputElement) => [

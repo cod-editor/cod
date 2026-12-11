@@ -208,7 +208,7 @@ body {
   flex: none;
   gap: var(--space-2);
   align-items: center;
-  max-width: 240px;
+  width: 200px;
   height: var(--tab-height);
   padding: 0 var(--space-2);
   border: 0;
@@ -231,6 +231,7 @@ body {
 }
 .tab-select {
   display: flex;
+  flex: 1;
   align-items: center;
   align-self: stretch;
   gap: inherit;
@@ -264,7 +265,6 @@ body {
 .tab:has(> .tab-title-editor) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  min-inline-size: min(160px, 100%);
 }
 .tab:has(> .tab-title-editor) .tab-select,
 .tab-title-editor {
