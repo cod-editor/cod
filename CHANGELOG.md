@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- **Check again** reloads Codex model and effort choices after a missing CLI is restored. ([#894](https://github.com/cod-editor/cod/issues/894))
+
 ## 0.1.17
 
 Cod 0.1.17 keeps chat responsive with large attachments, clears stale sending indicators, and gives standalone and grouped questions the same controls. It also adds a recovery option when a damaged workspace database prevents startup.
