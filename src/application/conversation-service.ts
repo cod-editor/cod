@@ -2935,7 +2935,16 @@ export class ConversationApplicationService {
           `Wait for the active or queued ${providerLabels[conversation.provider]} work before sending`,
         );
       const messageId = randomUUID();
-      await this.store.changeConversation(conversation, () => {
+      const changeQueue =
+        trustedUi &&
+        this.runtime === "desktop" &&
+        this.isActive(conversation.id) &&
+        submittedDraftVersion !== undefined &&
+        !images.length &&
+        !skills.length
+          ? this.store.changeConversationAndDraft.bind(this.store)
+          : this.store.changeConversation.bind(this.store);
+      await changeQueue(conversation, () => {
         if (this.store.closing) throw new Error("Cod is shutting down");
         this.assertCurrent(conversation);
         this.assertStableClaudePermissions(conversation.id);

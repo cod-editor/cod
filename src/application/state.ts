@@ -761,9 +761,49 @@ export class ApplicationStateStore {
   ): Promise<T> {
     return this.change(() => this.edit(conversation, mutation));
   }
+  changeConversationAndDraft<T>(
+    conversation: ConversationState,
+    mutation: () => T,
+  ): Promise<T> {
+    return this.serialize(() => {
+      const { id, paneId, workspaceId } = conversation;
+      const previous = this.workspace(workspaceId).chatDrafts?.[paneId];
+      return this.commitChange(() => this.edit(conversation, mutation), {
+        save: () => {
+          const draft = this.workspace(workspaceId).chatDrafts?.[paneId];
+          const rows: WorkspaceRow[] = [
+            {
+              kind: "conversation",
+              id,
+              position: this.data.conversations.indexOf(conversation),
+              body: conversation,
+            },
+          ];
+          if (draft !== previous)
+            rows.push(
+              ...chatDraftRows(
+                workspacePaneRowId(workspaceId, paneId),
+                draft,
+                previous,
+              ),
+            );
+          // Commit the queue and draft together without consuming other chat checkpoints.
+          return this.database.request({
+            operation: "save",
+            scope: "partial",
+            rows,
+          });
+        },
+      });
+    });
+  }
   private async commitChange<T>(
     mutation: () => T | Promise<T>,
-    options: { notify?: boolean; messengerImages?: WorkspaceRow[] },
+    options: {
+      notify?: boolean;
+      messengerImages?: WorkspaceRow[];
+      save?: () => Promise<void>;
+    },
     scope: WorkspaceSaveScope = "all",
   ): Promise<T> {
     const layoutOnly = scope === "layout";
@@ -806,7 +846,8 @@ export class ApplicationStateStore {
       // Display layout selections while the existing checkpoint is saved.
       // The operation and subsequent mutations still wait for that checkpoint.
       if (notify && layoutOnly) this.notify();
-      await this.persist(scope, options.messengerImages);
+      if (options.save) await options.save();
+      else await this.persist(scope, options.messengerImages);
       if (notify && !layoutOnly) this.notify();
       return result;
     } catch (error) {

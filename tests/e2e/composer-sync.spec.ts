@@ -1030,6 +1030,7 @@ for (const active of [false, true]) {
         .getByRole("textbox", { name: "Message", exact: true });
     const submitted = "Send the already saved invented draft";
     const next = "Keep the separate next draft";
+    const earlier = "Discover that Codex cannot steer this turn";
     await shell.send(
       chat.id,
       active ? "Previous invented turn [hold]" : "Previous invented turn",
@@ -1037,6 +1038,23 @@ for (const active of [false, true]) {
     await expect
       .poll(async () => (await inspect()).status)
       .toBe(active ? "working" : "ready");
+    if (active) {
+      // The first follow-up asks native Codex about steering before it queues.
+      // Measure ordinary queue admission after that capability is known.
+      await input().fill(earlier);
+      await input().press("Enter");
+      await expect(input()).toHaveValue("");
+      await expect
+        .poll(async () =>
+          (await inspect()).queuedMessages?.map(({ text }) => text),
+        )
+        .toEqual([earlier]);
+      expect(
+        (await shell.records()).filter(
+          ({ message }) => message?.method === "turn/steer",
+        ),
+      ).toHaveLength(1);
+    }
 
     await shell.app!.evaluate(({ ipcMain }, text) => {
       const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
@@ -1075,13 +1093,24 @@ for (const active of [false, true]) {
         )
         .toBe(true);
       expect((await draft(workspace, chat.paneId))?.text).toBe(submitted);
-      await input().press("Enter");
-      await expect(input()).toHaveValue("", { timeout: 1000 });
-      await expect(input()).toBeFocused();
+      using db = openWorkspaceState(shell.data);
+      if (active)
+        db.exec(`
+          CREATE TRIGGER reject_full_admission BEFORE INSERT ON records
+          WHEN NEW.kind = 'meta'
+          BEGIN SELECT RAISE(FAIL, 'Queue admission rewrote the workspace'); END;
+        `);
+      try {
+        await input().press("Enter");
+        await expect(input()).toHaveValue("", { timeout: 1000 });
+        await expect(input()).toBeFocused();
+      } finally {
+        if (active) db.exec("DROP TRIGGER reject_full_admission");
+      }
       if (active) {
         expect(
           (await inspect()).queuedMessages?.map(({ text }) => text),
-        ).toEqual([submitted]);
+        ).toEqual([earlier, submitted]);
         expect(await shell.prompts()).toHaveLength(1);
       } else {
         await expect.poll(() => shell.prompts()).toHaveLength(2);

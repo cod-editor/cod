@@ -202,6 +202,125 @@ test("state transactions serialize and publish only durable commits", async () =
   }
 });
 
+test("queue admission saves the post and draft atomically without consuming other chat checkpoints", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-queue-save-"));
+  const store = new ApplicationStateStore(directory);
+  const reopened = new ApplicationStateStore(directory);
+  try {
+    await store.load();
+    const draft = {
+      text: "Submitted text",
+      version: "original",
+      writer: "composer",
+    };
+    await store.change(() => {
+      store.data.activeWorkspaceId = "work";
+      store.data.workspaces.push({
+        id: "work",
+        name: "Workspace",
+        folders: [],
+        panes: [
+          { id: "chat-pane", kind: "conversation", conversationId: "chat" },
+          { id: "other-pane", kind: "conversation", conversationId: "other" },
+        ],
+        activePaneId: "chat-pane",
+        groups: [
+          {
+            id: "group",
+            paneIds: ["chat-pane", "other-pane"],
+            activePaneId: "chat-pane",
+          },
+        ],
+        groupLayout: { type: "leaf", paneId: "group" },
+        activeGroupId: "group",
+        chatDrafts: { "chat-pane": draft },
+      });
+      const chat: ConversationState = {
+        id: "chat",
+        workspaceId: "work",
+        paneId: "chat-pane",
+        provider: "codex",
+        nativeId: "invented-native",
+        status: "working",
+        cwd: directory,
+        messages: [],
+        tools: [],
+        pendingPermissions: [],
+      };
+      store.data.conversations.push(chat, {
+        ...chat,
+        id: "other",
+        paneId: "other-pane",
+        messages: [],
+      });
+    });
+    const chat = store.conversation("chat");
+    const other = store.conversation("other");
+    const draftAt = () => store.workspace("work").chatDrafts?.["chat-pane"];
+    const post = { id: "queued", text: draft.text, status: "queued" } as const;
+    const commit = () =>
+      store.changeConversationAndDraft(chat, () => {
+        store.appendQueuedMessage(chat, post);
+        if (draftAt()?.version === draft.version)
+          store.workspace("work").chatDrafts!["chat-pane"] = {
+            text: "",
+            version: "cleared",
+            writer: draft.writer,
+            clearedFromVersion: draft.version,
+          };
+      });
+    using database = openWorkspaceState(directory);
+    database.exec(`
+      CREATE TRIGGER reject_draft BEFORE INSERT ON records
+      WHEN NEW.kind = 'draft-chat'
+      BEGIN SELECT RAISE(FAIL, 'Invented draft write failure'); END;
+      CREATE TRIGGER reject_unrelated BEFORE INSERT ON records
+      WHEN NOT (NEW.kind = 'draft-chat' OR (NEW.kind = 'conversation' AND NEW.id = 'chat'))
+      BEGIN SELECT RAISE(FAIL, 'Unexpected unrelated row write'); END;
+    `);
+    other.messages.push({
+      id: "live",
+      role: "assistant",
+      order: 0,
+      text: "New reply",
+    });
+    store.scheduleConversationCheckpoint(other.id);
+    await assert.rejects(commit(), /Invented draft write failure/);
+    const rejected = readWorkspaceState(directory);
+    assert.deepEqual(rejected.workspaces[0]!.chatDrafts?.["chat-pane"], draft);
+    assert.equal(rejected.conversations[0]!.queuedMessages, undefined);
+    assert.deepEqual(draftAt(), draft);
+    assert.equal(chat.queuedMessages, undefined);
+    assert.equal(other.messages[0]?.id, "live");
+
+    database.exec("DROP TRIGGER reject_draft");
+    await commit();
+    const accepted = readWorkspaceState(directory);
+    assert.deepEqual(accepted.conversations[0]!.queuedMessages, [post]);
+    assert.equal(
+      accepted.workspaces[0]!.chatDrafts?.["chat-pane"]?.clearedFromVersion,
+      draft.version,
+    );
+    assert.equal(accepted.conversations[1]!.messages.length, 0);
+    database.exec("DROP TRIGGER reject_unrelated");
+    t.mock.timers.tick(2_000);
+    await store.serialize(() => undefined);
+    await store.close();
+    await reopened.load();
+    assert.deepEqual(reopened.conversation(chat.id).queuedMessages, [post]);
+    assert.deepEqual(
+      reopened.workspace("work").chatDrafts?.["chat-pane"],
+      draftAt(),
+    );
+    assert.deepEqual(reopened.conversation(other.id).messages, other.messages);
+  } finally {
+    store.beginShutdown();
+    await Promise.all([store.close(), reopened.close()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("browser checkpoints save navigation without consuming other pending writes", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const directory = await mkdtemp(path.join(os.tmpdir(), "cod-browser-save-"));
