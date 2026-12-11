@@ -1,5 +1,18 @@
 import type { AppState, ConversationState } from "./types";
 
+export function isNativeClaudeApprovalReport(
+  conversation: ConversationState,
+  status: unknown,
+  context: unknown,
+): boolean {
+  return (
+    conversation.provider === "claude" &&
+    !conversation.handoffTerminalId &&
+    status === "waiting" &&
+    context === "Approval requested"
+  );
+}
+
 export function acknowledgedTaskCompletion(
   conversation: ConversationState,
 ): boolean {

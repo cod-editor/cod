@@ -2117,6 +2117,11 @@ test("Claude tab attention follows native approval across late hook reports", as
       .soft((await inspect()).taskStatusContext)
       .toBe("Waiting for invented external input");
 
+    await report("waiting", "Approval requested");
+    await approvalHook();
+    await expect(tab).toHaveAttribute("data-status", "waiting");
+    expect((await inspect()).taskStatusSource).toBe("explicit");
+
     await report("working", "Invented task resumed");
     await writeFile(path.join(profile, "next-approval"), "");
     await expect(deny).toHaveCount(1);

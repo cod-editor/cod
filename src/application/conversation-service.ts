@@ -8,6 +8,7 @@ import {
   backgroundWithUnknownState,
   conversationHandoffReason,
   hasRunningBackground,
+  isNativeClaudeApprovalReport,
 } from "../conversation-actions";
 import { conversationLabel } from "../message-label";
 import { jsonPayload, type BoundSubmission } from "../agent-pages/form-payload";
@@ -5579,10 +5580,20 @@ export class ConversationApplicationService {
             )
           )
             throw new Error("Unsupported task status");
-          if (request.source === "hook" && conversation.taskStatus === "review")
+          const hook = request.source === "hook";
+          if (
+            hook &&
+            (conversation.taskStatus === "review" ||
+              isNativeClaudeApprovalReport(
+                conversation,
+                status,
+                request.context,
+              ))
+          )
             return { id: conversation.id, taskStatus: conversation.taskStatus };
           this.store.edit(conversation, () => {
             conversation.taskStatus = status as ConversationState["taskStatus"];
+            conversation.taskStatusSource = hook ? "hook" : "explicit";
             conversation.taskStatusContext =
               typeof request.context === "string"
                 ? request.context.slice(0, 1000)

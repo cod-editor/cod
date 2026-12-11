@@ -135,6 +135,47 @@ test("Working overrides older completion while approvals, reviews and failures r
   assert.equal(projectNavigation(state)[1].context, undefined);
 });
 
+test("An old Claude approval report yields to native status without hiding explicit or CLI attention", () => {
+  const state = fixture();
+  const chat = state.conversations[0];
+  Object.assign(chat, {
+    provider: "claude",
+    status: "working",
+    taskStatus: "waiting",
+    taskStatusContext: "Approval requested",
+  });
+  const attention = () =>
+    projectNavigation(state)
+      .slice(0, 2)
+      .map(({ status, context }) => [status, context]);
+
+  assert.deepEqual(attention(), [
+    ["working", undefined],
+    ["working", undefined],
+  ]);
+  chat.status = "waiting";
+  assert.deepEqual(attention(), [
+    ["waiting", undefined],
+    ["waiting", undefined],
+  ]);
+  chat.status = "ready";
+  assert.deepEqual(attention(), [
+    ["ready", undefined],
+    ["ready", undefined],
+  ]);
+  chat.taskStatusSource = "explicit";
+  assert.deepEqual(attention(), [
+    ["waiting", "Approval requested"],
+    ["waiting", "Approval requested"],
+  ]);
+  chat.taskStatusSource = "hook";
+  chat.handoffTerminalId = "invented-terminal";
+  assert.deepEqual(attention(), [
+    ["waiting", "Approval requested"],
+    ["waiting", "Approval requested"],
+  ]);
+});
+
 test("Search includes ownership and URL context while preserving unfiltered grouping", () => {
   const items = projectNavigation(fixture());
   assert.deepEqual(
