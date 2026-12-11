@@ -1,12 +1,13 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.18
 
-- **Check again** reloads Codex model and effort choices after a missing CLI is restored. ([#894](https://github.com/cod-editor/cod/issues/894))
-- Local `codctl` sends to Claude Code use the permission mode selected in Cod Settings.
-- Claude chat tabs return to Working after an approval is resolved. ([#900](https://github.com/cod-editor/cod/issues/900))
-- Browser updates no longer rewrite chat history, reducing contention when switching workspaces. ([#902](https://github.com/cod-editor/cod/issues/902))
-- In existing local text chats, Enter no longer waits for a delayed reply once the composer draft is already saved. ([#899](https://github.com/cod-editor/cod/issues/899))
+Cod 0.1.18 reduces delays when switching workspaces and sending text in existing local chats.
+
+- Browser updates save browser and workspace state without rewriting unrelated chat history. ([#903](https://github.com/cod-editor/cod/pull/903))
+- In existing local text chats, Enter can continue sending when a draft has been saved and its autosave reply is delayed. ([#905](https://github.com/cod-editor/cod/pull/905))
+- Local `codctl` sends to Claude Code use the permission mode chosen in Cod Settings. Claude tabs return to **Working** after an approval is resolved. ([#901](https://github.com/cod-editor/cod/pull/901))
+- **Check again** reloads Codex model and effort choices after a missing CLI is restored. ([#896](https://github.com/cod-editor/cod/pull/896))
 
 ## 0.1.17
 
