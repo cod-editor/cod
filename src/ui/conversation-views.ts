@@ -14,7 +14,9 @@ import {
   messengerSavedAnswerPrompt,
   messengerServerName,
   messengerToolName,
+  nextConversationOrder,
 } from "../messenger";
+import { parseProviderCommand } from "../provider-commands";
 import {
   activityTrigger,
   backgroundActivity,
@@ -178,6 +180,17 @@ export function createConversationViews({
   }
   const queueEdits = new Map<string, string>();
   const pendingSends = new Set<string>();
+  type LocalSubmission = {
+    id: string;
+    postedAt: string;
+    order: number;
+    text: string;
+    next?: string;
+    status: "sending" | "rejected" | "uncertain" | "admitted";
+    draftVersion?: string;
+    nextToSend?: string;
+  };
+  const localSubmissions = new Map<string, LocalSubmission>();
   const pendingStarts = new Set<string>();
   const loadingImages = new Map<string, "decoding" | "saving">();
   const sendErrors = new Map<string, string>();
@@ -331,6 +344,8 @@ export function createConversationViews({
       const remote = composerConflicts.get(key);
       if (!remote) return;
       acceptDraft(key, paneId, remote);
+      const staged = localSubmissions.get(key);
+      if (staged?.status === "rejected") staged.next = remote.text;
       await persistComposer(key);
       invalidate();
     };
@@ -1394,6 +1409,10 @@ export function createConversationViews({
       composer.prepend(retainImageStrip(strip.element, retained));
     } else composerImageStrips.delete(key);
     const add = async (files: File[]) => {
+      if (localSubmissions.has(key)) {
+        setStatus("Wait for the current send before attaching an image");
+        return;
+      }
       if (loadingImages.has(key)) {
         setStatus("Wait for the image to finish loading");
         return;
@@ -1737,9 +1756,9 @@ export function createConversationViews({
     const pendingPosts = (conversation.queuedMessages ?? []).filter(
       presentsPendingPost,
     );
-    const messages = pendingPosts.length
-      ? nativeMessages.slice()
-      : nativeMessages;
+    const staged = localSubmissions.get(conversation.id);
+    const messages =
+      pendingPosts.length || staged ? nativeMessages.slice() : nativeMessages;
     if (pendingPosts.length) {
       const admitted = new Set(messages.map(({ post }) => post?.id));
       for (const { post, text, images, steering } of pendingPosts)
@@ -1754,6 +1773,17 @@ export function createConversationViews({
             turnId: steering?.localTurnId,
           });
     }
+    if (
+      staged &&
+      !messages.some(({ id, post }) => (post?.id ?? id) === staged.id)
+    )
+      messages.push({
+        id: staged.id,
+        role: "user",
+        text: staged.text,
+        post: { id: staged.id, order: staged.order, postedAt: staged.postedAt },
+        order: staged.order,
+      });
     const messenger = conversation.messengerMessages;
     if (!messenger?.length) return messages;
     const answerPrompts = new Set(messenger.map(messengerSavedAnswerPrompt));
@@ -2136,8 +2166,11 @@ export function createConversationViews({
   async function stopResponse(id: string) {
     if (
       canStopResponse(getState().conversations.find((item) => item.id === id))
-    )
+    ) {
+      const staged = localSubmissions.get(id);
+      if (staged) delete staged.nextToSend;
       await invoke("conversation.interrupt", { id });
+    }
   }
 
   function postRecoveryButton(
@@ -2699,6 +2732,37 @@ export function createConversationViews({
         transcript.append(tool);
       }
     }
+    const staged = localSubmissions.get(conversation.id);
+    if (staged && staged.status !== "admitted") {
+      const post = postRows.get(staged.id);
+      const status = document.createElement("span");
+      status.setAttribute("role", "status");
+      status.textContent =
+        staged.status === "rejected"
+          ? "Not sent"
+          : staged.status === "uncertain"
+            ? "Delivery unconfirmed"
+            : "Sending…";
+      if (staged.status === "rejected") {
+        const row = document.createElement("div");
+        row.className = "chat-post-footer";
+        row.append(
+          status,
+          actionRow(
+            postRecoveryButton("Retry", `retry-post:${staged.id}`, () =>
+              sendMessage(conversation.id, undefined, staged),
+            ),
+            postRecoveryButton("Cancel", `remove-post:${staged.id}`, async () =>
+              finishLocalSubmission(conversation.id, staged, false),
+            ),
+          ),
+        );
+        post?.parentElement?.after(row);
+      } else {
+        status.className = "chat-send-status";
+        post?.after(status);
+      }
+    }
     if (conversation.provider === "kimi") groupTurnActivity(transcript);
     const remoteHost = getState().remoteWorkspace;
     const remote = remoteHost?.ids.includes(conversation.workspaceId);
@@ -3243,8 +3307,17 @@ export function createConversationViews({
     input.setAttribute("aria-label", "Message");
     input.placeholder = `Message ${providerLabel(conversation.provider)}...`;
     input.readOnly = !!conversation.transfer;
-    input.value = composerDrafts.get(conversation.id) ?? "";
+    input.value =
+      (staged && staged.status !== "admitted"
+        ? staged.next
+        : composerDrafts.get(conversation.id)) ?? "";
     input.addEventListener("input", () => {
+      const pending = localSubmissions.get(conversation.id);
+      if (pending) delete pending.nextToSend;
+      if (pending && pending.status !== "admitted") {
+        pending.next = input.value;
+        return;
+      }
       composerDrafts.set(conversation.id, input.value);
       persistComposer(conversation.id, true);
     });
@@ -3423,8 +3496,20 @@ export function createConversationViews({
       provider: ProviderId;
       version?: string;
     },
+    retry?: LocalSubmission,
   ): Promise<void> {
+    const existing = localSubmissions.get(id);
     if (pendingSends.has(id)) return;
+    if (existing && existing !== retry) {
+      if (existing.status === "sending" || existing.status === "admitted") {
+        const text =
+          existing.status === "sending"
+            ? existing.next
+            : composerDrafts.get(id);
+        if (text?.trim()) existing.nextToSend = text;
+      }
+      return;
+    }
     if (remoteSend(id)) {
       setStatus("Wait for confirmation or discard the unconfirmed draft.");
       return;
@@ -3450,10 +3535,43 @@ export function createConversationViews({
       setStatus("Exit the CLI and use Return to chat before sending.");
       return;
     }
-    const text = composerDrafts.get(id) ?? "";
+    const text = retry?.text ?? composerDrafts.get(id) ?? "";
     const images = [...(attachmentDrafts.get(id) ?? [])];
     const skills = selectedSkills(id);
     if (!text.trim() && !images.length) return;
+    const local: LocalSubmission | undefined =
+      retry ??
+      (conversation &&
+      !started &&
+      !remote &&
+      !imagePhase &&
+      !images.length &&
+      !skills.length &&
+      !conversation.transfer &&
+      !composerConflicts.has(id) &&
+      codexReadiness.get(conversation.paneId)?.available !== false &&
+      !parseProviderCommand(text, provider)
+        ? {
+            id: crypto.randomUUID(),
+            postedAt: new Date().toISOString(),
+            order: nextConversationOrder(conversation),
+            text,
+            status: "sending" as const,
+          }
+        : undefined);
+    const rejectLocal = (message: string) => {
+      if (!local) return;
+      local.status = "rejected";
+      delete local.nextToSend;
+      sendErrors.set(id, message);
+      invalidate();
+    };
+    if (local) {
+      local.status = "sending";
+      localSubmissions.set(id, local);
+      sendErrors.delete(id);
+      invalidate();
+    }
     if (
       conversation &&
       owner === state.activeWorkspaceId &&
@@ -3464,6 +3582,8 @@ export function createConversationViews({
         .get("chat:" + id)
         ?.querySelector<HTMLTextAreaElement>(".composer textarea")
         ?.focus({ preventScroll: true });
+    if (retry && dirtyComposers.has(id) && !composerConflicts.has(id))
+      void persistComposer(id, true);
     const save = saves.get(id);
     const draftRevision = save?.revision;
     await save?.promise;
@@ -3530,18 +3650,20 @@ export function createConversationViews({
       }
     }
     if (composerConflicts.has(id) || dirtyComposers.has(id)) {
-      setStatus(
+      const message =
         imagePhase === "saving" && !composerConflicts.has(id)
           ? "Could not save the image draft. Your message was not sent."
-          : "Resolve or save this unsent message before sending.",
-      );
+          : "Resolve or save this unsent message before sending.";
+      if (local) rejectLocal(message);
+      else setStatus(message);
       return;
     }
     const submittedVersion = started?.version ?? versions.get(id) ?? "";
+    if (local) local.draftVersion = submittedVersion;
     const loadingSavedImages = images.some((image) => image.read);
     sendErrors.delete(id);
     hydratedComposers.add(id);
-    pendingSends.add(id);
+    if (!local) pendingSends.add(id);
     try {
       if (routeProviderCommand(text, provider, { id, invoke })) {
         if (composerDrafts.get(id) === text) {
@@ -3563,7 +3685,10 @@ export function createConversationViews({
           conversation.paneId,
           conversation.cwd,
         );
-        if ((await refreshCodex(conversation.paneId, local)) === false) return;
+        if ((await refreshCodex(conversation.paneId, local)) === false) {
+          rejectLocal(missingCodex);
+          return;
+        }
       }
       const submittedImages = await resolveImages(images);
       if (loadingSavedImages) {
@@ -3600,7 +3725,11 @@ export function createConversationViews({
             conversation.claudePermissionMode ?? null,
         }),
       };
-      await invoke(
+      const result = await invoke<{
+        status: string;
+        error?: string;
+        currentDraftVersion?: string;
+      }>(
         "conversation.send",
         {
           id,
@@ -3610,6 +3739,9 @@ export function createConversationViews({
           skills,
           writer,
           draftVersion: submittedVersion,
+          ...(local && {
+            localPost: { id: local.id, postedAt: local.postedAt },
+          }),
           ...imageAdmission,
           ...((expectedTurn || imageAdmission) && {
             expectedTurn: expectedTurn ?? null,
@@ -3617,9 +3749,35 @@ export function createConversationViews({
         },
         { reportError: false },
       );
+      if (local) {
+        if (result.status === "rejected") {
+          rejectLocal(result.error ?? "Your message was not sent.");
+          if (
+            local.next !== undefined &&
+            result.currentDraftVersion !== undefined &&
+            result.currentDraftVersion !== submittedVersion
+          ) {
+            // The original version was replaced by another writer. Submit
+            // the next draft with the old version to use normal conflict
+            // recovery without silently overwriting the other writer.
+            versions.set(id, submittedVersion);
+            composerDrafts.set(id, local.next);
+            void persistComposer(id, true);
+          }
+        } else {
+          if (result.status === "uncertain") delete local.nextToSend;
+          finishLocalSubmission(id, local, true, false);
+        }
+        return;
+      }
       if (remote) rememberRemoteSend(id, null);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (local) {
+        if (localSubmissions.get(id) !== local) return;
+        local.status = "uncertain";
+        delete local.nextToSend;
+      }
       if (remote && !message.includes(unconfirmedRemoteSend))
         rememberRemoteSend(id, null);
       sendErrors.set(
@@ -3629,7 +3787,7 @@ export function createConversationViews({
       invalidate();
       return;
     } finally {
-      pendingSends.delete(id);
+      if (!local) pendingSends.delete(id);
     }
 
     const currentVersion =
@@ -3676,6 +3834,53 @@ export function createConversationViews({
     invalidate();
   }
 
+  function finishLocalSubmission(
+    id: string,
+    staged: LocalSubmission,
+    admitted: boolean,
+    projected = true,
+  ): void {
+    if (localSubmissions.get(id) !== staged) return;
+    if (projected) {
+      localSubmissions.delete(id);
+      const next = staged.nextToSend;
+      if (admitted && next !== undefined)
+        queueMicrotask(() => {
+          if (
+            openComposers.has(id) &&
+            composerDrafts.get(id) === next &&
+            !composerConflicts.has(id)
+          )
+            void sendMessage(id);
+        });
+    }
+    if (staged.status === "admitted") return;
+    if (admitted) staged.status = "admitted";
+    sendErrors.delete(id);
+    if (staged.next !== undefined || composerDrafts.get(id) === staged.text) {
+      composerDrafts.set(id, staged.next ?? "");
+      if (!admitted || staged.next !== undefined) {
+        const state = getState();
+        const conversation = state.conversations.find((item) => item.id === id);
+        const draft = state.workspaces.find(
+          (item) => item.id === conversation?.workspaceId,
+        )?.chatDrafts?.[conversation?.paneId ?? ""];
+        if (
+          draft &&
+          staged.draftVersion !== undefined &&
+          draft.version !== staged.draftVersion &&
+          !(
+            draft.writer === writer &&
+            draft.clearedFromVersion === staged.draftVersion
+          )
+        )
+          composerConflicts.set(id, draft);
+        void persistComposer(id, true);
+      }
+    }
+    if (!admitted || !projected) invalidate();
+  }
+
   function releaseClosedDraft(key: string) {
     if (
       openComposers.has(key) ||
@@ -3683,6 +3888,7 @@ export function createConversationViews({
       saves.has(key) ||
       loadingImages.has(key) ||
       pendingSends.has(key) ||
+      localSubmissions.has(key) ||
       pendingStarts.has(key) ||
       checkingRemoteSends.has(key)
     )
@@ -3759,6 +3965,26 @@ export function createConversationViews({
         } else acceptDraft(key, paneId, draft);
       }
     for (const key of attachmentDrafts.keys()) releaseClosedDraft(key);
+    for (const conversation of state.conversations) {
+      const staged = localSubmissions.get(conversation.id);
+      if (
+        !staged ||
+        state.localComposerPostsPendingAdmission?.includes(staged.id) ||
+        conversation.claudeSubmission?.messageId === staged.id
+      )
+        continue;
+      const queued = conversation.queuedMessages?.find(
+        ({ id }) => id === staged.id,
+      );
+      if (queued?.status === "uncertain") delete staged.nextToSend;
+      if (
+        queued ||
+        conversation.messages.some(
+          ({ id, post }) => (post?.id ?? id) === staged.id,
+        )
+      )
+        finishLocalSubmission(conversation.id, staged, true);
+    }
   }
   const views = new Map<string, HTMLElement>();
   function stable(

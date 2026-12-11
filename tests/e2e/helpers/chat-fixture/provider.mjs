@@ -1104,6 +1104,17 @@ function receive(message, external = false) {
       rejectSteer();
       return;
     }
+    if (mode === "uncertain") {
+      const finish = () => {
+        if (configuration().steering === "uncertain") {
+          later(finish, 20);
+          return;
+        }
+        reply(message, { turnId: "invented-different-turn" });
+      };
+      finish();
+      return;
+    }
     const turn = active.turn;
     const item = {
       type: "userMessage",

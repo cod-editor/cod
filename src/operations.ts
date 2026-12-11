@@ -396,6 +396,8 @@ export class ApplicationOperations {
   }
 
   private withDesktopState(state: AppState, publishing = false): AppState {
+    const pending = this.conversations.pendingLocalComposerPosts();
+    if (pending.length) state.localComposerPostsPendingAdmission = pending;
     if (this.claudeApi)
       state.localClaudeOptionsRevision = this.claudeApi.revision;
     if (publishing) {

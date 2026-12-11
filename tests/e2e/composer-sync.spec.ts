@@ -1,5 +1,6 @@
 import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
 import {
+  openWorkspaceState,
   readWorkspaceState,
   writeWorkspaceState,
 } from "../support/workspace-state";
@@ -1013,3 +1014,334 @@ test("A saved image held during a draft conflict keeps both writers' attachments
     1,
   );
 });
+
+test("Stop leaves a deferred Enter as a draft when the admission snapshot arrives later", async () => {
+  await shell.startManagedCodex({ steering: "unsupported" });
+  const workspace = await shell.create("Invented delayed Stop");
+  const chat = await shell.newChat(workspace, "codex");
+  const pane = shell.pane(chat.paneId);
+  const input = pane.getByRole("textbox", { name: "Message", exact: true });
+  const stop = pane.getByRole("button", { name: "Stop", exact: true });
+  const inspect = () =>
+    shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+  const initial = "Invented initial stopped turn [hold]";
+  const first = "Invented durable parked post";
+  const next = "Invented Enter from before Stop";
+  await shell.send(chat.id, initial);
+  await expect(stop).toBeVisible();
+
+  await shell.app!.evaluate(({ webContents }) => {
+    const view = webContents
+      .getAllWebContents()
+      .find((contents) => contents.getURL().endsWith("/index.html"))!;
+    const send = view.send.bind(view);
+    Object.assign(globalThis, {
+      releaseStoppedComposerState: () => {
+        view.send = send;
+      },
+    });
+    view.send = ((channel: string, ...args: unknown[]) => {
+      if (channel !== "cod:state") send(channel, ...args);
+    }) as typeof view.send;
+  });
+  const release = () =>
+    shell.app!.evaluate(() =>
+      (globalThis as any).releaseStoppedComposerState(),
+    );
+  try {
+    await input.fill(first);
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+    await input.fill(next);
+    await input.press("Enter");
+    await expect
+      .poll(async () =>
+        (await inspect()).queuedMessages?.map(({ text }) => text),
+      )
+      .toEqual([first]);
+    await stop.click();
+    await expect
+      .poll(inspect)
+      .toMatchObject({ status: "ready", queueStopped: true });
+    await release();
+    await shell.cli("conversation", "show", "--id", chat.id);
+    await expect(pane.getByText("Paused", { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => (await draft(workspace, chat.paneId))?.text)
+      .toBe(next);
+    // Let a post-admission continuation run and still require the explicit
+    // Stop to hold both the native turn and the original durable FIFO head.
+    await pane.evaluate(async () => {
+      for (let frame = 0; frame < 3; frame++)
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve()),
+        );
+    });
+    await expect(input).toHaveValue(next);
+    expect(await inspect()).toMatchObject({
+      status: "ready",
+      queueStopped: true,
+    });
+    expect((await inspect()).queuedMessages?.map(({ text }) => text)).toEqual([
+      first,
+    ]);
+    expect(await shell.prompts()).toHaveLength(1);
+
+    await input.press("Enter");
+    await expect
+      .poll(async () =>
+        (await shell.prompts()).map(
+          ({ message }) =>
+            (message?.params?.input as { text?: string }[])?.[0]?.text,
+        ),
+      )
+      .toEqual([initial, first, next]);
+  } finally {
+    await release();
+  }
+});
+
+test("An uncertain native steer keeps the next Enter as a draft", async () => {
+  await shell.startManagedCodex({ steering: "uncertain" });
+  const workspace = await shell.create("Invented uncertain steer");
+  const chat = await shell.newChat(workspace, "codex");
+  const inspect = () =>
+    shell.cli<ConversationState>("conversation", "inspect", "--id", chat.id);
+  await shell.send(chat.id, "Invented initial turn [hold]");
+  await expect.poll(async () => (await inspect()).status).toBe("working");
+  const input = shell
+    .pane(chat.paneId)
+    .getByRole("textbox", { name: "Message", exact: true });
+  const first = "Invented follow-up without a receipt";
+  const next = "Invented next message to retain";
+  await input.fill(first);
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect
+    .poll(async () =>
+      (await shell.records()).filter(
+        ({ message }) => message?.method === "turn/steer",
+      ),
+    )
+    .toHaveLength(1);
+  await input.fill(next);
+  await input.press("Enter");
+  await shell.configureManagedCodex({ steering: "silent" });
+  await expect
+    .poll(async () =>
+      (await inspect()).queuedMessages?.map(({ text, status }) => ({
+        text,
+        status,
+      })),
+    )
+    .toEqual([{ text: first, status: "uncertain" }]);
+  await expect
+    .poll(async () => (await draft(workspace, chat.paneId))?.text)
+    .toBe(next);
+  await expect(input).toHaveValue(next);
+  expect(await shell.prompts()).toHaveLength(1);
+  expect((await inspect()).queuedMessages?.map(({ text }) => text)).toEqual([
+    first,
+  ]);
+});
+
+for (const scenario of [
+  "accepted",
+  "rejected then retried",
+  "rapid Enter",
+  "edited after Enter",
+  "unconfirmed",
+] as const) {
+  test(`Enter clears the existing chat composer before save and send admission replies (${scenario})`, async ({}, info) => {
+    const rejected = scenario === "rejected then retried";
+    const uncertain = scenario === "unconfirmed";
+    const sendsNext = scenario === "rapid Enter";
+    await shell.startManagedCodex();
+    const workspace = await shell.create("Invented immediate send");
+    const chat = await shell.newChat(workspace, "codex");
+    const pane = () => shell.pane(chat.paneId);
+    const input = () =>
+      pane().getByRole("textbox", { name: "Message", exact: true });
+    const submitted = "Submit this unchanged invented message";
+    const next = "Keep the separate next invented draft";
+    const nativeInputs = async () =>
+      (await shell.records())
+        .filter(({ message }) =>
+          ["turn/start", "turn/steer"].includes(message?.method ?? ""),
+        )
+        .map(
+          ({ message }) =>
+            (message?.params?.input as { text?: string }[])?.[0]?.text,
+        );
+    await shell.app!.evaluate(
+      ({ ipcMain }, { text, rejected, uncertain }) => {
+        const handlers = (ipcMain as any)._invokeHandlers;
+        const original = handlers.get("cod:invoke");
+        const barriers: Record<
+          string,
+          { waiting: boolean; release: () => void }
+        > = {};
+        const gates = new Map<string, Promise<void>>();
+        for (const op of ["conversation.composer", "conversation.send"]) {
+          gates.set(
+            op,
+            new Promise<void>((release) => {
+              barriers[op] = { waiting: false, release };
+            }),
+          );
+        }
+        Object.assign(globalThis, { immediateComposerBarriers: barriers });
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          const barrier = barriers[request.op];
+          if (request.text !== text || !barrier || barrier.waiting)
+            return original(event, request);
+          if (request.op === "conversation.composer") {
+            const result = await original(event, request);
+            barrier.waiting = true;
+            await gates.get(request.op);
+            return result;
+          }
+          barrier.waiting = true;
+          await gates.get(request.op);
+          if (uncertain) throw new Error("Invented lost admission reply");
+          return original(
+            event,
+            rejected
+              ? { ...request, draftVersion: "stale-invented-version" }
+              : request,
+          );
+        });
+      },
+      { text: submitted, rejected, uncertain },
+    );
+    const atGate = (op: string) =>
+      shell.app!.evaluate(
+        (_electron, op) =>
+          (globalThis as any).immediateComposerBarriers[op].waiting,
+        op,
+      );
+    const release = (op: string) =>
+      shell.app!.evaluate(
+        (_electron, op) =>
+          (globalThis as any).immediateComposerBarriers[op].release(),
+        op,
+      );
+    try {
+      await input().fill(submitted);
+      await expect.poll(() => atGate("conversation.composer")).toBe(true);
+      await input().press("Enter");
+      await expect(input()).toHaveValue("", { timeout: 1000 });
+      await expect(input()).toBeFocused();
+      const first = () =>
+        pane().locator(".chat-message.user").filter({ hasText: submitted });
+      await expect(first()).toHaveCount(1);
+      const originalTime = await first()
+        .locator("time")
+        .getAttribute("datetime");
+      expect(originalTime).toBeTruthy();
+      expect(await shell.prompts()).toHaveLength(0);
+      await shell.page.screenshot({
+        path: info.outputPath("composer-before-admission.png"),
+      });
+      await input().fill(next);
+      if (sendsNext || uncertain || scenario === "edited after Enter")
+        await input().press("Enter");
+      const nextDraft =
+        scenario === "edited after Enter" ? next + " edited" : next;
+      if (nextDraft !== next) await input().fill(nextDraft);
+      await release("conversation.composer");
+      await expect.poll(() => atGate("conversation.send")).toBe(true);
+      await expect(input()).toHaveValue(nextDraft);
+      expect(await shell.prompts()).toHaveLength(0);
+      if (scenario === "accepted") {
+        using db = openWorkspaceState(shell.data);
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          await release("conversation.send");
+          await expect
+            .poll(async () =>
+              (await shell.inspect(chat.id)).messages.some(
+                ({ role, text }) => role === "user" && text === submitted,
+              ),
+            )
+            .toBe(true);
+          const checkpoint = readWorkspaceState(shell.data).conversations.find(
+            ({ id }) => id === chat.id,
+          );
+          expect(
+            checkpoint?.messages.some(({ text }) => text === submitted),
+          ).toBe(false);
+          expect(await nativeInputs()).toEqual([]);
+          await expect(first().getByRole("status")).toHaveText("Sending…");
+          await expect(input()).toHaveValue(next);
+        } finally {
+          db.exec("ROLLBACK");
+        }
+      } else await release("conversation.send");
+      if (uncertain) {
+        const transcript = pane().getByRole("region", {
+          name: "Conversation transcript",
+        });
+        await expect(
+          transcript.getByText("Delivery unconfirmed", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          transcript.getByRole("button", { name: "Retry", exact: true }),
+        ).toHaveCount(0);
+        await expect(input()).toHaveValue(next);
+        expect(await shell.prompts()).toHaveLength(0);
+        expect((await draft(workspace, chat.paneId))?.text).toBe(submitted);
+        return;
+      }
+      if (rejected) {
+        await expect(
+          pane()
+            .getByRole("status")
+            .filter({ hasText: /^Not sent$/ }),
+        ).toBeVisible();
+        await expect(input()).toHaveValue(nextDraft);
+        expect(await shell.prompts()).toHaveLength(0);
+        await expect
+          .poll(async () => (await draft(workspace, chat.paneId))?.text)
+          .toBe(submitted);
+        const retry = pane().getByRole("button", {
+          name: "Retry",
+          exact: true,
+        });
+        await retry.focus();
+        await expect(retry).toBeFocused();
+        await shell.page.screenshot({
+          path: info.outputPath("composer-post-retry.png"),
+        });
+        await retry.press("Enter");
+      }
+      const expectedInputs = sendsNext ? [submitted, next] : [submitted];
+      await expect.poll(nativeInputs).toEqual(expectedInputs);
+      await expect(first()).toHaveCount(1);
+      await expect(first().locator("time")).toHaveAttribute(
+        "datetime",
+        originalTime!,
+      );
+      const savedNext = sendsNext ? "" : nextDraft;
+      await expect(input()).toHaveValue(savedNext);
+      await expect
+        .poll(async () => (await draft(workspace, chat.paneId))?.text)
+        .toBe(savedNext);
+      await shell.stop();
+      await shell.start();
+      await expect(input()).toHaveValue(savedNext);
+      await expect(first()).toHaveCount(1);
+      if (sendsNext)
+        await expect(
+          pane().locator(".chat-message.user").filter({ hasText: next }),
+        ).toHaveCount(1);
+      expect(await nativeInputs()).toEqual(expectedInputs);
+    } finally {
+      if (shell.app) {
+        await release("conversation.composer").catch(() => undefined);
+        await release("conversation.send").catch(() => undefined);
+      }
+    }
+  });
+}

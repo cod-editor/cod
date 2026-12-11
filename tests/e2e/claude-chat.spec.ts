@@ -1357,6 +1357,7 @@ for (const outcome of [
   "not saved",
   "newer draft",
   "saved without reply",
+  "text retry with newer draft",
 ] as const)
   test(`Claude clears the admitted draft while waiting for the native receipt (${outcome})`, async ({}, info) => {
     const app = new ChatApp();
@@ -1365,8 +1366,11 @@ for (const outcome of [
     await app.prepare();
     const profile = path.join(app.temporary, "delayed-composer");
     const control = path.join(profile, "composer-receipt");
-    const fails = outcome === "not saved" || outcome === "newer draft";
-    const hasNewerDraft = outcome === "saved" || outcome === "newer draft";
+    const textRetry = outcome === "text retry with newer draft";
+    const fails =
+      outcome === "not saved" || outcome === "newer draft" || textRetry;
+    const hasNewerDraft =
+      outcome === "saved" || outcome === "newer draft" || textRetry;
     try {
       await mkdir(profile);
       Object.assign(app.environment, {
@@ -1412,9 +1416,19 @@ for (const outcome of [
           .getByRole("button", { name: "Send message", exact: true })
           .click();
       };
-      await composer().fill("Invented separate unsent draft");
+      const initial = "Invented separate unsent draft";
+      await composer().fill(initial);
       await composer().press("Enter");
       await expect(composer()).toHaveValue("");
+      await expect
+        .poll(
+          async () =>
+            await readFile(
+              path.join(profile, "follow-ups.jsonl"),
+              "utf8",
+            ).catch(() => ""),
+        )
+        .toContain(initial);
       await expect
         .poll(async () => (await app.inspect(chat.id)).status)
         .toBe("ready");
@@ -1427,11 +1441,17 @@ for (const outcome of [
         chat.paneId,
         "--text",
         submitted,
-        "--images",
-        JSON.stringify([{ reference: 1, mimeType: "image/png", data: pixel }]),
+        ...(!textRetry
+          ? [
+              "--images",
+              JSON.stringify([
+                { reference: 1, mimeType: "image/png", data: pixel },
+              ]),
+            ]
+          : []),
       );
       await expect(composer()).toHaveValue(submitted);
-      await expect(images()).toHaveCount(1);
+      await expect(images()).toHaveCount(textRetry ? 0 : 1);
       await pane().evaluate((element, submitted) => {
         const rendered = new MutationObserver(() => {
           const post = [...element.querySelectorAll(".chat-message.user")].find(
@@ -1448,11 +1468,11 @@ for (const outcome of [
         });
         rendered.observe(element, { childList: true, subtree: true });
       }, submitted);
-      if (outcome === "saved") await composer().press("Enter");
+      if (textRetry || outcome === "saved") await composer().press("Enter");
       else await send();
       await expect
         .poll(async () => (await intake()).map(({ images }) => images))
-        .toEqual([1]);
+        .toEqual([textRetry ? 0 : 1]);
       await expect(bubble()).toHaveCount(1);
       await expect
         .poll(() =>
@@ -1470,6 +1490,38 @@ for (const outcome of [
       await expect(images()).toHaveCount(0);
       if (hasNewerDraft) {
         await composer().fill(newer);
+        if (textRetry) await expect(composer()).toHaveValue(newer);
+        else
+          await expect
+            .poll(
+              async () =>
+                (await app.cli<AppState>("state")).workspaces.find(
+                  ({ id }) => id === workspace,
+                )?.chatDrafts?.[chat.paneId]?.text,
+            )
+            .toBe(newer);
+      }
+      await writeFile(control, fails ? "fail" : outcome);
+      if (textRetry) {
+        const retry = pane().getByRole("button", {
+          name: "Retry",
+          exact: true,
+        });
+        await expect(retry).toBeVisible();
+        await expect(composer()).toHaveValue(newer);
+        await expect(bubble()).toHaveCount(1);
+        await expect
+          .poll(
+            async () =>
+              (await app.cli<AppState>("state")).workspaces.find(
+                ({ id }) => id === workspace,
+              )?.chatDrafts?.[chat.paneId]?.text,
+          )
+          .toBe(submitted);
+        await writeFile(control, "saved");
+        await retry.focus();
+        await retry.press("Enter");
+        await expect.poll(intake).toHaveLength(2);
         await expect
           .poll(
             async () =>
@@ -1478,8 +1530,18 @@ for (const outcome of [
               )?.chatDrafts?.[chat.paneId]?.text,
           )
           .toBe(newer);
+        await app.stop();
+        await app.start();
+        await expect(bubble()).toHaveCount(1);
+        await expect(composer()).toHaveValue(newer);
+        const attempts = await intake();
+        expect(attempts.map(({ id }) => id)).toEqual([
+          attempts[0].id,
+          attempts[0].id,
+        ]);
+        expect((await app.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+        return;
       }
-      await writeFile(control, fails ? "fail" : outcome);
       if (outcome === "saved without reply") {
         const history = path.join(
           profile,

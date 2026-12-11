@@ -11052,8 +11052,12 @@ test("Stopped Codex post actions stay below the bubble and retry one FIFO head",
     await composer().press("Enter");
     await expect(composer()).toHaveValue("");
   }
+  await expect
+    .poll(async () =>
+      (await snapshot()).queuedMessages?.map(({ text }) => text),
+    )
+    .toEqual(labels);
   const posts = (await snapshot()).queuedMessages!;
-  expect(posts.map(({ text }) => text)).toEqual(labels);
   const row = (index: number) =>
     transcript(chat).locator(`[data-message-id="${posts[index]!.id}"]`);
   const footer = (index: number) =>
@@ -11185,8 +11189,10 @@ test("Detached Codex clears Sending on the exact native receipt while the turn i
         transcript(chat).getByText(text, { exact: true }),
       ).toBeVisible();
     }
+    await expect
+      .poll(async () => (await read()).queuedMessages?.map(({ text }) => text))
+      .toEqual([head, later]);
     const queue = (await read()).queuedMessages!;
-    expect(queue.map(({ text }) => text)).toEqual([head, later]);
     const owned = (await read()).detachedOwner!;
     const headRow = () =>
       transcript(chat).locator(`[data-message-id="${queue[0]!.id}"]`);
@@ -12184,14 +12190,18 @@ for (const mode of [
       await expect
         .poll(async () => (await current()).queuedMessages?.[0]?.presentPost)
         .toBe(false);
-      await expect(bubble()).toHaveCount(0);
+      await expect(bubble()).toHaveCount(1);
+      await expect(bubble().getByRole("status")).toHaveText("Sending…");
       await expect(followups()).toHaveCount(0);
-      await expect(input()).toHaveValue(submitted);
+      await expect(input()).toHaveValue("");
       await shell.configureManagedCodex({ steering: "reject" });
       await expect(
         pane().getByRole("status", { name: "Conversation status" }),
       ).toContainText("Fixture turn no longer active");
-      await expect(input()).toHaveValue(submitted);
+      await expect(input()).toHaveValue("");
+      await expect(
+        pane().getByRole("button", { name: "Retry", exact: true }),
+      ).toBeVisible();
       expect((await current()).queuedMessages ?? []).toHaveLength(0);
     } else if (mode === "unsupported") {
       await expect(input()).toHaveValue("");
@@ -12271,8 +12281,12 @@ for (const mode of [
           .locator(".chat-message.user")
           .filter({ hasText: later });
       await expect(laterBubble()).toHaveCount(1);
+      await expect
+        .poll(async () =>
+          (await current()).queuedMessages?.map(({ text }) => text),
+        )
+        .toEqual([submitted, later]);
       const parked = (await current()).queuedMessages!;
-      expect(parked.map(({ text }) => text)).toEqual([submitted, later]);
       const laterPost = parked[1].post!;
       expect(parked[1]).toMatchObject({
         id: laterPost.id,

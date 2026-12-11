@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Check again** reloads Codex model and effort choices after a missing CLI is restored. ([#894](https://github.com/cod-editor/cod/issues/894))
+- In an existing local chat, pressing Enter moves the message into the conversation and clears the composer immediately so you can keep typing. ([#899](https://github.com/cod-editor/cod/issues/899))
 
 ## 0.1.17
 
