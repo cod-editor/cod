@@ -2421,7 +2421,7 @@ export function createConversationViews({
       if (!history.length) {
         if (time) {
           role.append(author);
-          if (!time.hidden) role.append(" ");
+          if (!time.hidden) role.append(" · ");
           role.append(time);
         }
         return time ? role : undefined;
