@@ -1646,7 +1646,9 @@ function receive(message, external = false) {
       };
       notify("item/started", { threadId: nativeId, turnId, item });
       const result = await messengerCall(nativeId, item.id, {
-        text: "Invented acknowledged conclusion for A",
+        text: configuration().detachedPriorFinalImage
+          ? "Invented acknowledged conclusion for A\n\n![Invented retained chart](earlier-final.png)"
+          : "Invented acknowledged conclusion for A",
         final: true,
       });
       const messageId = result.structuredContent.messageId;
