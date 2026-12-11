@@ -202,6 +202,117 @@ test("state transactions serialize and publish only durable commits", async () =
   }
 });
 
+test("browser checkpoints save navigation without consuming other pending writes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const directory = await mkdtemp(path.join(os.tmpdir(), "cod-browser-save-"));
+  const store = new ApplicationStateStore(directory);
+  try {
+    await store.load();
+    const workspace: WorkspaceState = {
+      id: "work",
+      name: "Invented workspace",
+      folders: [],
+      panes: [
+        { id: "draft", kind: "document" },
+        { id: "web", kind: "browser", browserId: "browser" },
+      ],
+      activePaneId: "draft",
+      groups: [
+        { id: "group", paneIds: ["draft", "web"], activePaneId: "draft" },
+      ],
+      groupLayout: { type: "leaf", paneId: "group" },
+      activeGroupId: "group",
+      chatDrafts: { draft: { text: "Retained draft" } },
+    };
+    const browser = {
+      id: "browser",
+      workspaceId: workspace.id,
+      paneId: "web",
+      url: "about:blank",
+      title: "Original",
+      loading: false,
+      visible: true,
+      canGoBack: false,
+      canGoForward: false,
+    };
+    const chat: ConversationState = {
+      id: "chat",
+      nativeId: "invented-session",
+      workspaceId: workspace.id,
+      paneId: "draft",
+      provider: "codex",
+      status: "ready",
+      messages: [],
+      tools: [],
+      pendingPermissions: [],
+      cwd: directory,
+    };
+    await store.change(() => {
+      store.data.workspaces.push(workspace);
+      store.data.activeWorkspaceId = workspace.id;
+      store.data.browsers.push(browser);
+      store.data.conversations.push(chat);
+    });
+
+    using database = openWorkspaceState(directory);
+    database.exec(`
+      CREATE TRIGGER browser_checkpoint_insert BEFORE INSERT ON records
+      WHEN NEW.kind NOT IN ('meta', 'workspace', 'browser')
+      BEGIN SELECT RAISE(FAIL, 'Browser checkpoint rewrote other records'); END;
+      CREATE TRIGGER browser_checkpoint_delete BEFORE DELETE ON records
+      WHEN OLD.kind NOT IN ('meta', 'workspace', 'browser')
+      BEGIN SELECT RAISE(FAIL, 'Browser checkpoint deleted other records'); END;
+    `);
+    const flush = async (ms: number) => {
+      t.mock.timers.tick(ms);
+      await store.serialize(() => undefined);
+    };
+    browser.url = "https://example.invalid/invented";
+    browser.title = "Updated title";
+    workspace.activePaneId = workspace.groups[0]!.activePaneId = "web";
+    chat.messages.push({
+      id: "new",
+      role: "assistant",
+      order: 0,
+      text: "New reply",
+    });
+    store.scheduleConversationCheckpoint(chat.id);
+    store.scheduleBrowserPersist();
+    await flush(100);
+
+    const saved = readWorkspaceState(directory);
+    assert.deepEqual(saved.browsers, [browser]);
+    assert.equal(saved.workspaces[0]!.activePaneId, "web");
+    assert.equal(
+      saved.workspaces[0]!.chatDrafts?.draft?.text,
+      "Retained draft",
+    );
+    assert.equal(saved.conversations[0]!.messages.length, 0);
+
+    database.exec(
+      "DROP TRIGGER browser_checkpoint_insert; DROP TRIGGER browser_checkpoint_delete;",
+    );
+    await flush(1900);
+    assert.deepEqual(
+      readWorkspaceState(directory).conversations[0]!.messages,
+      chat.messages,
+    );
+
+    store.data.drafts.invented = { content: "File draft", expectedContent: "" };
+    store.schedulePersist();
+    store.scheduleBrowserPersist();
+    await flush(100);
+    assert.equal(
+      readWorkspaceState(directory).drafts.invented?.content,
+      "File draft",
+    );
+  } finally {
+    store.beginShutdown();
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("desktop snapshots keep image bodies with their exact owner and record", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cod-state-"));
   const store = new ApplicationStateStore(directory);

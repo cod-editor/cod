@@ -13,7 +13,7 @@ export const createWorkspaceRecords = `
   ) STRICT, WITHOUT ROWID;
 `;
 
-export type WorkspaceSaveScope = "all" | "layout" | "tabs";
+export type WorkspaceSaveScope = "all" | "layout" | "tabs" | "browser";
 
 export type ArchivedWorkspace = NonNullable<
   AppState["closedWorkspaces"]
@@ -141,7 +141,7 @@ export function workspaceRows(
   });
   workspaces.forEach((workspace, position) => {
     add("workspace", workspace.id, workspaceLayout(workspace), position);
-    if (scope === "layout") return;
+    if (scope === "layout" || scope === "browser") return;
     for (const [pane, draft] of Object.entries(workspace.chatDrafts ?? {}))
       rows.push(
         ...chatDraftRows(workspacePaneRowId(workspace.id, pane), draft),
@@ -153,10 +153,13 @@ export function workspaceRows(
     });
   });
   if (scope === "layout") return rows;
+  browsers.forEach((browser, index) =>
+    add("browser", browser.id, browser, index),
+  );
+  if (scope === "browser") return rows;
   for (const [kind, items] of [
     ["conversation", conversations],
     ["terminal", terminals],
-    ["browser", browsers],
   ] as const) {
     if (kind === "conversation" && scope === "tabs") continue;
     items.forEach((item, index) => add(kind, item.id, item, index));

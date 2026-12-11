@@ -70,7 +70,10 @@ export class ApplicationStateStore {
       finishCoalescing(): void;
     }
   >();
-  private timer?: NodeJS.Timeout;
+  private scheduledPersist?: {
+    timer: NodeJS.Timeout;
+    scope: "all" | "browser";
+  };
   private conversationCheckpoint?: NodeJS.Timeout;
   private pendingConversations = new Set<string>();
   private notificationTimer?: NodeJS.Timeout;
@@ -838,18 +841,23 @@ export class ApplicationStateStore {
     }, 50);
     this.notificationTimer.unref();
   }
-  schedulePersist(immediate = false): void {
+  scheduleBrowserPersist(): void {
+    this.schedulePersist(false, "browser");
+  }
+  schedulePersist(immediate = false, scope: "all" | "browser" = "all"): void {
     if (this.closing) return;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(
+    if (this.scheduledPersist) clearTimeout(this.scheduledPersist.timer);
+    const pending = this.scheduledPersist?.scope === "all" ? "all" : scope;
+    const timer = setTimeout(
       () => {
-        this.timer = undefined;
-        void this.serialize(() => this.persist()).catch((error) =>
+        this.scheduledPersist = undefined;
+        void this.serialize(() => this.persist(pending)).catch((error) =>
           console.error(error),
         );
       },
       immediate ? 0 : 100,
     );
+    this.scheduledPersist = { timer, scope: pending };
   }
   scheduleConversationCheckpoint(id: string): void {
     this.pendingConversations.add(id);
@@ -874,14 +882,14 @@ export class ApplicationStateStore {
   beginShutdown(): void {
     this.closing = true;
     this.cancelConversationCheckpoint();
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = undefined;
+    if (this.scheduledPersist) clearTimeout(this.scheduledPersist.timer);
+    this.scheduledPersist = undefined;
   }
   async persist(
     scope: WorkspaceSaveScope | "conversation" = "all",
     messengerImages: WorkspaceRow[] = [],
   ): Promise<void> {
-    if (scope === "layout" || scope === "tabs")
+    if (scope === "layout" || scope === "tabs" || scope === "browser")
       return this.saveWorkspace(scope, messengerImages);
     const captured = this.pendingConversations;
     this.pendingConversations = new Set();
@@ -938,6 +946,7 @@ export class ApplicationStateStore {
     scope: WorkspaceSaveScope,
     messengerImages: WorkspaceRow[],
   ): Promise<void> {
+    const savesDrafts = scope === "all" || scope === "tabs";
     const pendingArchives =
       scope === "all"
         ? (this.data.closedWorkspaces?.filter(
@@ -945,9 +954,8 @@ export class ApplicationStateStore {
           ) ?? [])
         : [];
     const rows = workspaceRows(
-      scope === "layout"
-        ? this.data
-        : {
+      savesDrafts
+        ? {
             ...this.data,
             terminals: this.data.terminals.map((terminal) => ({
               ...terminal,
@@ -958,7 +966,8 @@ export class ApplicationStateStore {
               exitCode: undefined,
               error: undefined,
             })),
-          },
+          }
+        : this.data,
       scope,
     );
     for (const archive of pendingArchives)
@@ -970,7 +979,7 @@ export class ApplicationStateStore {
       });
     rows.push(...messengerImages);
     await this.database.request({ operation: "save", scope, rows });
-    if (scope === "layout") return;
+    if (!savesDrafts) return;
     for (const workspace of this.data.workspaces)
       for (const tab of workspace.closedTabs ?? []) delete tab.conversation;
     if (pendingArchives.length)

@@ -620,7 +620,7 @@ export class BrowserApplicationService {
             : permission.replaceAll("-", " ");
     browser.permissionDenied = `${label} permission is unavailable`;
     this.store.notify();
-    this.store.schedulePersist();
+    this.store.scheduleBrowserPersist();
   }
 
   attachBrowserHost(
@@ -1113,7 +1113,7 @@ export class BrowserApplicationService {
     if (workspace.activePaneId !== browser.paneId) {
       workspace.activePaneId = browser.paneId;
       this.store.notify();
-      this.store.schedulePersist();
+      this.store.scheduleBrowserPersist();
     }
   }
 
@@ -1629,7 +1629,7 @@ export class BrowserApplicationService {
     try {
       const snapshot = await initialization;
       Object.assign(record, snapshot);
-      this.store.schedulePersist();
+      this.store.scheduleBrowserPersist();
       this.store.notify();
     } finally {
       if (this.browserInitializations.get(record.id) === initialization)
@@ -1726,7 +1726,7 @@ export class BrowserApplicationService {
       if (!current())
         throw new Error("Browser navigation superseded or closed");
       Object.assign(this.browser(record.id), snapshot);
-      this.store.schedulePersist();
+      this.store.scheduleBrowserPersist();
       this.store.notify();
     } catch (error) {
       if (current()) {
@@ -1740,7 +1740,7 @@ export class BrowserApplicationService {
           service.httpsUnavailable(record.id, url)
         )
           target.httpFallback = { id: randomUUID(), url: httpFallbackUrl };
-        this.store.schedulePersist();
+        this.store.scheduleBrowserPersist();
         this.store.notify();
         if (target.httpFallback) return;
       }
@@ -1798,7 +1798,7 @@ export class BrowserApplicationService {
         (item, index) =>
           index < 200 || ["progressing", "paused"].includes(item.status),
       );
-      this.store.schedulePersist();
+      this.store.scheduleBrowserPersist();
       this.store.notify(true);
       return;
     }
@@ -1811,7 +1811,7 @@ export class BrowserApplicationService {
         record.visible = false;
         record.loading = false;
         record.nativeTabId = undefined;
-        this.store.schedulePersist();
+        this.store.scheduleBrowserPersist();
         if (!this.closingRemoteTabs.has(record.id))
           void this.remoteOperation?.({
             op: "pane.close",
@@ -1887,7 +1887,7 @@ export class BrowserApplicationService {
           this.libraryError = error;
         });
       }
-      this.store.schedulePersist();
+      this.store.scheduleBrowserPersist();
       // Native navigation emits several snapshots for URL, title, loading and
       // history changes. Publish the latest state once per existing UI batch.
       this.store.notify(true);
