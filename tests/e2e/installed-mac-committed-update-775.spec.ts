@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
@@ -124,9 +124,9 @@ test("installed Mac finishes the committed update when exit stalls after Stop", 
       (entry) => entry.message?.method === "turn/start",
     );
   const events: Array<Record<string, unknown>> = [];
-  let outgoing: Awaited<ReturnType<typeof electron.launch>> | undefined;
+  let outgoingProcess: ChildProcess | undefined;
   try {
-    outgoing = await electron.launch({
+    const outgoing = await electron.launch({
       executablePath: executable,
       env,
       chromiumSandbox: true,
@@ -135,16 +135,15 @@ test("installed Mac finishes the committed update when exit stalls after Stop", 
         `--ignore-certificate-errors-spki-list=${spki}`,
       ],
     });
-    const outgoingProcess = outgoing.process();
+    outgoingProcess = outgoing.process();
     const oldPid = outgoingProcess.pid!;
+    const child = outgoingProcess;
 
     const exited = new Promise<{
       exitCode: number | null;
       signal: NodeJS.Signals | null;
     }>((resolve) =>
-      outgoingProcess.once("exit", (exitCode, signal) =>
-        resolve({ exitCode, signal }),
-      ),
+      child.once("exit", (exitCode, signal) => resolve({ exitCode, signal })),
     );
     const page = await outgoing.firstWindow();
     await page.locator('body[data-ready="true"]').waitFor();
@@ -332,8 +331,8 @@ test("installed Mac finishes the committed update when exit stalls after Stop", 
     const evidence = info.outputPath("installed-update-phases.json");
     await mkdir(path.dirname(evidence), { recursive: true });
     await writeFile(evidence, JSON.stringify({ revision, events }, null, 2));
-    if (outgoing?.process().pid && alive(outgoing.process().pid!)) {
-      outgoing.process().kill("SIGKILL");
+    if (outgoingProcess?.pid && alive(outgoingProcess.pid)) {
+      outgoingProcess.kill("SIGKILL");
     }
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
