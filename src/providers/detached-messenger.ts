@@ -51,6 +51,9 @@ export interface DetachedPlainPost extends Omit<
   "state" | "media"
 > {
   workspaceId: string;
+  // A final already acknowledged for a previous input in the same native turn.
+  final?: true;
+  media?: DetachedMedia;
 }
 
 export interface DetachedPlainCheckpoint extends DetachedPlainPost {
@@ -207,6 +210,9 @@ export async function readDetachedPlainPosts(
       if (
         post?.conversationId === id &&
         post.generation === generation &&
+        (post.final === undefined || post.final === true) &&
+        (!post.media ||
+          (post.final && post.media.workspaceId === post.workspaceId)) &&
         [
           post.workspaceId,
           post.nativeId,
@@ -242,7 +248,10 @@ export class DetachedMessenger {
   private steers = new Set<string>();
   private acceptedSteer = false;
   private stopCancelled = false;
-  private stopInput?: DetachedInput & { nativeTurnId: string };
+  private stopInput?: DetachedInput & {
+    nativeTurnId: string;
+    reminded: boolean;
+  };
   private calls = new Map<string, string>();
   private plainPosts = new Map<string, DetachedPlainPost>();
   private receipt?: DetachedFinalReceipt;
@@ -294,6 +303,7 @@ export class DetachedMessenger {
     ) {
       this.input = { ...this.input, inputId: event.clientId };
       this.acceptedSteer = true;
+      this.publishPreviousFinal();
     } else if (
       event.type === "tool" &&
       event.phase === "started" &&
@@ -312,20 +322,50 @@ export class DetachedMessenger {
       this.confirmQuestion(event.details);
     } else if (event.type === "completed" || event.type === "error") {
       this.cancelQuestion();
+      const input = this.input;
+      try {
+        this.publishPreviousFinal();
+      } finally {
+        this.input = undefined;
+      }
       const receipt =
         event.type === "completed" &&
         event.outcome.status === "completed" &&
-        this.receipt?.inputId === this.input?.inputId &&
+        this.receipt?.inputId === input?.inputId &&
         !this.steers.size
           ? this.receipt
           : undefined;
-      this.input = undefined;
       if (!receipt) return undefined;
       const complete = { ...receipt, state: "completed" } as const;
       if (complete.media) checkpointDetachedMedia(this.profile, complete);
       this.save(complete);
       return complete;
     }
+  }
+
+  private publishPreviousFinal(): void {
+    const receipt = this.receipt;
+    if (
+      !receipt ||
+      !this.input ||
+      receipt.turnId !== this.input.turnId ||
+      receipt.inputId === this.input.inputId ||
+      this.plainPosts.has(receipt.callId)
+    )
+      return;
+    const { state: _state, ...final } = receipt;
+    const post: DetachedPlainPost = {
+      ...final,
+      workspaceId: this.workspaceId,
+      final: true,
+    };
+    this.publish({
+      type: "detached-plain-post",
+      provider: "codex",
+      nativeId: receipt.nativeId,
+      post,
+    });
+    this.plainPosts.set(post.callId, post);
   }
 
   cancelStop(): void {
@@ -353,9 +393,25 @@ export class DetachedMessenger {
       this.receipt.nativeTurnId === nativeTurnId
     )
       return {};
-    const repeated = this.stopInput?.inputId === input.inputId;
-    this.stopInput = { ...input, nativeTurnId };
-    if (source.stop_hook_active || repeated) return {};
+    const previous = this.stopInput;
+    const sameTurn = previous?.nativeTurnId === nativeTurnId;
+    const repeated = sameTurn && previous.inputId === input.inputId;
+    // The native flag stays set across steers. Only continue past it after
+    // Cod's own preceding reminder was fulfilled for a different input.
+    const progressed =
+      sameTurn &&
+      previous.reminded &&
+      !repeated &&
+      this.receipt?.nativeTurnId === nativeTurnId &&
+      this.receipt.inputId === previous.inputId &&
+      this.plainPosts.has(this.receipt.callId);
+    const remind = !repeated && (!source.stop_hook_active || progressed);
+    this.stopInput = {
+      ...input,
+      nativeTurnId,
+      reminded: remind || (repeated && previous.reminded),
+    };
+    if (!remind) return {};
     return {
       decision: "block",
       reason:
@@ -378,7 +434,9 @@ export class DetachedMessenger {
     )
       return undefined;
     const receipt: DetachedStopReceipt = {
-      ...stop,
+      turnId: stop.turnId,
+      inputId: stop.inputId,
+      nativeTurnId: stop.nativeTurnId,
       conversationId: this.conversationId,
       generation: this.generation,
       nativeId,
@@ -478,6 +536,7 @@ export class DetachedMessenger {
       this.plainPosts.set(callId, post);
       return { messageId: post.messageId };
     }
+    this.publishPreviousFinal();
     const previous = this.receipt;
     if (previous?.inputId === this.input.inputId) {
       if (previous.callId !== callId || previous.text !== input.text)

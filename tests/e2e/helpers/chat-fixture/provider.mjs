@@ -1634,6 +1634,48 @@ function receive(message, external = false) {
     });
     return;
   }
+  if (provider === "codex" && prompt === "[detached-final-before-steer]") {
+    const turnId = active.turnId;
+    const run = async () => {
+      const first = runExactDetachedStop(nativeId, turnId, false);
+      const item = {
+        id: "invented-first-input-final",
+        type: "mcpToolCall",
+        server: "cod_messenger",
+        tool: "send_message",
+      };
+      notify("item/started", { threadId: nativeId, turnId, item });
+      const result = await messengerCall(nativeId, item.id, {
+        text: configuration().detachedPriorFinalImage
+          ? "Invented acknowledged conclusion for A\n\n![Invented retained chart](earlier-final.png)"
+          : "Invented acknowledged conclusion for A",
+        final: true,
+      });
+      const messageId = result.structuredContent.messageId;
+      notify("item/completed", {
+        threadId: nativeId,
+        turnId,
+        item: { ...item, status: "completed", result },
+      });
+      record("detached-prior-final-admitted", { turnId, messageId, first });
+      while (
+        !configuration().completeDetachedAfterPriorFinal &&
+        active?.turnId === turnId
+      )
+        await new Promise((resolve) => later(resolve, 20));
+      if (active?.turnId !== turnId) return;
+      const next = runExactDetachedStop(nativeId, turnId, true);
+      const repeat = runExactDetachedStop(nativeId, turnId, true);
+      record("detached-prior-final-next-stop", { turnId, next, repeat });
+      text("Invented native narration is not a Messenger reply");
+      complete();
+    };
+    void run().catch((error) => {
+      record("detached-prior-final-error", { message: error.message });
+      complete();
+    });
+    return;
+  }
   if (provider === "codex" && prompt === "[detached-final-fixture]") {
     const turnId = active.turnId;
     const startCall = (id) =>

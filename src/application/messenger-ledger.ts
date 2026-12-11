@@ -261,7 +261,8 @@ export class MessengerLedger {
       (turn.acceptedInputId !== post.inputId && !nativeInputId)
     )
       return false;
-    const input = readMessengerInput({ text: post.text });
+    const input = readMessengerInput({ text: post.text, final: post.final });
+    const coveredInputId = post.final ? post.inputId : undefined;
     const messages = conversation.messengerMessages ?? [];
     const previous = messages.find(
       ({ nativeId, callId, turnId }) =>
@@ -272,10 +273,12 @@ export class MessengerLedger {
     if (previous)
       return (
         previous.id === post.messageId &&
-        !previous.final &&
+        previous.final === input.final &&
+        previous.coveredInputId === coveredInputId &&
         !previous.question &&
         !previous.questions &&
-        previous.text === input.text
+        previous.text === input.text &&
+        isDeepStrictEqual(previous.images, post.media?.images)
       );
     const laterTurns = new Set(turns.slice(turnIndex + 1).map(({ id }) => id));
     let before = Infinity;
@@ -315,6 +318,8 @@ export class MessengerLedger {
         nativeId: post.nativeId,
         callId: post.callId,
         turnId: turn.id,
+        ...(coveredInputId && { coveredInputId }),
+        ...(post.media && { images: post.media.images }),
         order,
         postedAt: post.postedAt,
       },

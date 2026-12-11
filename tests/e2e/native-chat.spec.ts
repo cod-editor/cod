@@ -1003,6 +1003,165 @@ test("Managed Codex Messenger requires a new final after a native steer", async 
   expect(interrupted?.messengerCompletion).toBeUndefined();
 });
 
+for (const media of [false, true]) {
+  test(`Detached Messenger retains the acknowledged final for an earlier input in the same native turn (${media ? "image" : "text"})`, async ({}, info) => {
+    await shell.startManagedCodex({ detachedPriorFinalImage: media });
+    const owner = new LocalProviderOwner(shell.data);
+    const event = async (name: string) =>
+      (await shell.records()).find(({ event }) => event === name);
+    try {
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create(
+        "Invented same-turn Messenger inputs",
+      );
+      const imagePath = path.join(shell.folders[0], "earlier-final.png");
+      if (media) {
+        await shell.cli(
+          "workspace",
+          "add-folder",
+          "--id",
+          workspace,
+          "--path",
+          shell.folders[0],
+        );
+        await writeFile(imagePath, messengerChart);
+      }
+      const chat = await shell.newChat(workspace, "codex");
+      const state = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          ({ id }) => id === chat.id,
+        )!;
+      await shell.send(chat.id, "[detached-final-before-steer]");
+      await expect
+        .poll(() => event("detached-prior-final-admitted"))
+        .toMatchObject({
+          first: { decision: "block" },
+          messageId: expect.any(String),
+          turnId: expect.any(String),
+        });
+      const admitted = (await event(
+        "detached-prior-final-admitted",
+      )) as unknown as {
+        messageId: string;
+        turnId: string;
+      };
+      const acceptedA = state().turns!.at(-1)!;
+      const inputA = acceptedA.acceptedInputId!;
+      expect(inputA).toBeTruthy();
+      const composer = shell.pane(chat.paneId).getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      if (media) {
+        using db = openWorkspaceState(shell.data);
+        db.exec(`CREATE TRIGGER reject_earlier_final_image BEFORE INSERT ON records
+        WHEN NEW.kind = 'messenger-image'
+        BEGIN SELECT RAISE(ABORT, 'Invented earlier final image save failure'); END;`);
+      }
+      await composer.fill("Invented follow-up B in the current turn");
+      await composer.press("Enter");
+      await expect
+        .poll(() => state().turns?.at(-1)?.acceptedInputId)
+        .not.toBe(inputA);
+      const inputB = state().turns!.at(-1)!.acceptedInputId!;
+      expect(inputB).toBeTruthy();
+      await expect
+        .poll(async () =>
+          (await shell.records()).filter(
+            ({ message }) => message?.method === "turn/steer",
+          ),
+        )
+        .toHaveLength(1);
+      await shell.quitWithChoice("Leave Running");
+      await shell.configureManagedCodex({
+        completeDetachedAfterPriorFinal: true,
+      });
+      await expect
+        .poll(() => event("detached-prior-final-next-stop"))
+        .toMatchObject({ turnId: admitted.turnId });
+      const stops = (await event(
+        "detached-prior-final-next-stop",
+      )) as unknown as {
+        next: { decision?: string };
+        repeat: { decision?: string };
+      };
+      if (media) {
+        using db = openWorkspaceState(shell.data);
+        db.exec("DROP TRIGGER reject_earlier_final_image");
+        await writeFile(
+          imagePath,
+          "Invented replacement after acknowledgement",
+        );
+      }
+      await shell.start();
+      await expect
+        .poll(() => state()?.turns?.at(-1)?.outcome)
+        .toBe("completed");
+      await expect.poll(() => state().messengerMessages?.length).toBe(1);
+      const finished = state();
+      expect(finished.turns?.at(-1)).toMatchObject({
+        id: acceptedA.id,
+        acceptedInputId: inputB,
+        messengerCompletion: { inputId: inputB, state: "missing" },
+      });
+      expect(stops.next.decision).toBe("block");
+      expect(stops.repeat.decision).toBeUndefined();
+      expect(finished.messengerMessages).toMatchObject([
+        {
+          id: admitted.messageId,
+          turnId: acceptedA.id,
+          coveredInputId: inputA,
+          final: true,
+        },
+      ]);
+      const followup = finished.messages.find(
+        ({ id, post }) => id === inputB || post?.id === inputB,
+      )!;
+      expect(finished.messengerMessages![0]!.order).toBeLessThan(
+        followup.order,
+      );
+      const reply = () =>
+        transcript(chat).getByText("Invented acknowledged conclusion for A", {
+          exact: true,
+        });
+      await expect(reply()).toHaveCount(1);
+      if (media)
+        await expect(
+          transcript(chat).getByRole("img", {
+            name: "Invented retained chart",
+          }),
+        ).toHaveJSProperty("naturalWidth", 120);
+      await expect(transcript(chat)).not.toContainText(
+        "Invented native narration is not a Messenger reply",
+      );
+      await shell.page.screenshot({
+        path: info.outputPath("earlier-final-after-reattach.png"),
+      });
+      await owner.stop();
+      await shell.stop();
+      await shell.start();
+      await expect(reply()).toHaveCount(1);
+      if (media)
+        await expect(
+          transcript(chat).getByRole("img", {
+            name: "Invented retained chart",
+          }),
+        ).toHaveJSProperty("naturalWidth", 120);
+      expect(state().messengerMessages?.map(({ id }) => id)).toEqual([
+        admitted.messageId,
+      ]);
+      expect(await shell.prompts()).toHaveLength(1);
+    } finally {
+      await owner.stop();
+    }
+  });
+}
+
 for (const replaceOwner of [false, true]) {
   test(`Detached Messenger imports one final for the late input after ${replaceOwner ? "owner replacement" : "desktop reopen"}`, async () => {
     await shell.startManagedCodex();
