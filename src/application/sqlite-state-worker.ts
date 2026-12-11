@@ -161,7 +161,9 @@ function handle(request: WorkspaceDatabaseRequest) {
       const kinds =
         request.scope === "layout"
           ? ["meta", "workspace"]
-          : workspaceRecordKinds;
+          : request.scope === "browser"
+            ? ["meta", "workspace", "browser"]
+            : workspaceRecordKinds;
       for (const kind of kinds) {
         if (kind === "archive" || kind === "closed-chat") continue;
         if (
