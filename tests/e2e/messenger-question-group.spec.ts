@@ -1,7 +1,10 @@
 import { expect, test, type Locator } from "@playwright/test";
-import type { ConversationState } from "../../src/types";
+import type { AppState, ConversationState } from "../../src/types";
 import { ChatApp } from "./helpers/chat-fixture/harness";
-import { messengerQuestionGroup } from "./helpers/chat-fixture/messenger-group";
+import {
+  messengerGroupAnswer,
+  messengerQuestionGroup,
+} from "./helpers/chat-fixture/messenger-group";
 
 test("Messenger question tabs retain choices and submit one complete answer", async ({}, info) => {
   const app = new ChatApp();
@@ -165,6 +168,123 @@ test("Messenger question tabs retain choices and submit one complete answer", as
     await app.cleanup();
   }
 });
+
+for (const moveFocus of [false, true])
+  test(`A delayed grouped answer receipt ${moveFocus ? "keeps deliberate composer focus" : "takes focus after keyboard submit"}`, async ({}, info) => {
+    const app = new ChatApp();
+    await app.prepare();
+    try {
+      await app.startManagedCodex({ messengerQuestionGroup });
+      const workspace = await app.create("Invented delayed receipt");
+      const chat = await app.newChat(workspace, "codex");
+      const pane = () => app.pane(chat.paneId);
+      const card = () =>
+        pane().getByRole("form", { name: "Questions from the agent" });
+      const input = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      const submit = card().getByRole("button", {
+        name: "Submit",
+        exact: true,
+      });
+      const receipt = async () =>
+        (
+          await app.cli<ConversationState>(
+            "conversation",
+            "inspect",
+            "--id",
+            chat.id,
+          )
+        ).messengerMessages?.find(({ questions }) => questions);
+      await app.send(chat.id, "[messenger-group]");
+      const draft = "Keep the invented composer draft separate.";
+      await input().fill(draft);
+      await card().getByRole("radio", { name: "Linux" }).check();
+      const next = () =>
+        card().getByRole("button", { name: "Next", exact: true });
+      await next().click();
+      await card().getByRole("checkbox", { name: "Unit tests" }).check();
+      await card().getByRole("checkbox", { name: "Browser tests" }).check();
+      await next().click();
+      await card()
+        .getByRole("textbox", { name: "Your answer" })
+        .fill("An invented grouped reply");
+      const original = (await receipt())!;
+      await app.app!.evaluate(
+        ({ BrowserWindow }, { id, messageId }) => {
+          const view = BrowserWindow.getAllWindows()[0].webContents;
+          const send = view.send.bind(view);
+          let delivered: AppState | undefined;
+          view.send = (channel, ...args) => {
+            if (channel === "cod:state") {
+              const state = args[0] as AppState;
+              const answer = state.conversations
+                .find((conversation) => conversation.id === id)
+                ?.messengerMessages?.find(
+                  (message) => message.id === messageId,
+                )?.answer;
+              if (answer) {
+                if (answer.delivery === "delivered") delivered = state;
+                return;
+              }
+            }
+            send(channel, ...args);
+          };
+          Object.assign(globalThis, {
+            releaseGroupReceipt: () => {
+              if (!delivered) throw new Error("No delivered receipt captured");
+              view.send = send;
+              send("cod:state", delivered);
+            },
+            hasGroupReceipt: () => !!delivered,
+          });
+        },
+        { id: chat.id, messageId: original.id },
+      );
+      await submit.focus();
+      await submit.press("Enter");
+      await expect
+        .poll(() =>
+          app.app!.evaluate(() => (globalThis as any).hasGroupReceipt()),
+        )
+        .toBe(true);
+      // The local Submit becomes enabled once the answer invoke settles.
+      await expect(submit).toBeEnabled();
+      await app.page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+      if (moveFocus) await input().focus();
+      await app.app!.evaluate(() => (globalThis as any).releaseGroupReceipt());
+      const status = () => card().getByRole("status");
+      await expect(status()).toHaveText("Answers submitted");
+      await expect(moveFocus ? input() : status()).toBeFocused();
+      await app.page.screenshot({
+        path: info.outputPath("delayed-group-receipt.png"),
+      });
+      expect((await receipt())?.answer).toMatchObject({
+        value: messengerGroupAnswer,
+        delivery: "delivered",
+      });
+      expect(await app.prompts()).toHaveLength(1);
+      await expect(input()).toHaveValue(draft);
+
+      await app.stop();
+      await app.start();
+      await app.cli("conversation", "show", "--id", chat.id);
+      await expect(status()).toHaveText("Answers submitted");
+      expect((await receipt())?.id).toBe(original.id);
+      expect((await receipt())?.answer).toMatchObject({
+        value: messengerGroupAnswer,
+        delivery: "delivered",
+      });
+      expect(await app.prompts()).toHaveLength(1);
+      await expect(input()).toHaveValue(draft);
+    } finally {
+      await app.cleanup();
+    }
+  });
 
 test("Equivalent standalone and grouped choices share fields and Submit", async ({}, info) => {
   const app = new ChatApp();

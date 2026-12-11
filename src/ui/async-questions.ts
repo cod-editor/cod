@@ -9,7 +9,7 @@ import type {
   MessengerQuestionItem,
 } from "../messenger";
 import { actionRow, icon, uiButton, textField } from "../ui-kit";
-import type { Invoke } from "./contracts";
+import type { Invoke, WhenRendered } from "./contracts";
 
 interface QuestionDraft {
   selected: Set<string>;
@@ -179,7 +179,11 @@ function appendAnswerFields(
   field.append(text);
 }
 
-export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
+export function createAsyncQuestions(
+  invoke: Invoke,
+  invalidate: () => void,
+  whenRendered: WhenRendered,
+) {
   const drafts = new Map<string, QuestionDraft>();
   type GroupDraft = {
     current: string;
@@ -347,8 +351,22 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       sendSaved = false,
     ) => {
       if (draft.sending) return;
-      const restore = current.contains(document.activeElement);
-      const pane = current.closest(".chat-body");
+      const origin = document.activeElement;
+      const focus = current.contains(origin)
+        ? new AbortController()
+        : undefined;
+      if (focus) {
+        const { signal } = focus;
+        document.addEventListener(
+          "focusin",
+          (event) => {
+            if (event.target !== origin && event.target !== document.body)
+              focus.abort();
+          },
+          { signal },
+        );
+        window.addEventListener("blur", () => focus.abort(), { signal });
+      }
       draft.sending = true;
       draft.error = undefined;
       void sendAnswer(answer, sendSaved)
@@ -358,19 +376,24 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
         .finally(() => {
           draft.sending = false;
           invalidate();
-          if (!restore) return;
-          requestAnimationFrame(() => {
-            if (!pane?.isConnected || document.activeElement !== document.body)
-              return;
-            const own = pane.querySelector(
-              `[data-focus-key="${CSS.escape(key)}"]`,
+          if (!focus) return;
+          // The operation may finish before the receipt snapshot renders.
+          void whenRendered(() => {
+            if (
+              !current.isConnected ||
+              (document.activeElement !== origin &&
+                document.activeElement !== document.body)
+            )
+              return false;
+            const target = current.querySelector<HTMLElement>(
+              draft.error
+                ? "button[type=submit]:enabled, [data-send-saved]:enabled"
+                : "[data-question-receipt]",
             );
-            own
-              ?.querySelector<HTMLElement>(
-                "[data-question-receipt], button[type=submit]:enabled, [data-send-saved]:enabled",
-              )
-              ?.focus({ preventScroll: true });
-          });
+            if (!target) return draft.error ? false : undefined;
+            target.focus({ preventScroll: true });
+            return true;
+          }, focus.signal).finally(() => focus.abort());
         });
       invalidate();
     };
@@ -412,6 +435,7 @@ export function createAsyncQuestions(invoke: Invoke, invalidate: () => void) {
       if (receipt.delivery === "sending" || receipt.delivery === "delivered")
         status.classList.add("chat-send-status");
       status.dataset.questionReceipt = "";
+      status.dataset.focusKey = `${key}:receipt`;
       status.tabIndex = -1;
       form.append(status, summary());
       if (receipt.delivery === "recorded") {

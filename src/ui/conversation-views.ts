@@ -1697,6 +1697,7 @@ export function createConversationViews({
   const { renderQuestion, renderMessengerQuestion } = createAsyncQuestions(
     invoke,
     invalidate,
+    whenRendered,
   );
   const historyCounts = new Map<string, number>();
   type HistoryRequest = { loading: true } | { error: string };
