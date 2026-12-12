@@ -1805,9 +1805,9 @@ test("Browser AC5 external pages have no Cod bridge or Node and denied permissio
     "/one",
     `navigator.geolocation.getCurrentPosition(()=>window.permissionResult='granted',error=>window.permissionResult=error.code,{timeout:10000});void 0`,
   );
-  const prompt = shell
-    .pane(record.paneId)
-    .getByRole("region", { name: "Site permission request" });
+  const prompt = shell.page.getByRole("dialog", {
+    name: "Site permission request",
+  });
   await expect(prompt).toContainText(origin);
   await prompt.getByRole("button", { name: "Block", exact: true }).click();
   await expect.poll(() => remote("/one", "window.permissionResult")).toBe(1);
@@ -3388,9 +3388,7 @@ test("Ordinary Copy has no clipboard prompt while unsolicited writes and reads s
   const otherOrigin = origin.replace("127.0.0.1", "localhost");
   const record = await open(workspace, currentRoute);
   const prompt = () =>
-    shell
-      .pane(record.paneId)
-      .getByRole("region", { name: "Site permission request" });
+    shell.page.getByRole("dialog", { name: "Site permission request" });
   const action = (label: string) =>
     prompt().getByRole("button", { name: label, exact: true });
   const status = () =>
@@ -3561,14 +3559,61 @@ test("Site media permissions require a page-bound decision and retain only remem
       "/media-fixture",
       `window.mediaResult='pending';navigator.mediaDevices.getUserMedia({audio:true,video:true}).then(stream=>{window.mediaResult=stream.getTracks().map(track=>track.kind).sort().join(',');stream.getTracks().forEach(track=>track.stop());},error=>window.mediaResult=error.name);void 0`,
     );
+  const route = "/media-fixture";
+  const viewport = shell
+    .pane(record.paneId)
+    .getByRole("region", { name: "Browser content" });
+  await expect.poll(async () => (await nativeView(route))?.visible).toBe(true);
+  await remote(
+    route,
+    'document.body.style.minHeight="2000px";window.scrollTo(0, 130);void 0',
+  );
+  await expect.poll(() => remote(route, "scrollY")).toBe(130);
+  const geometry = () =>
+    remote(route, "({width:innerWidth,height:innerHeight,scroll:scrollY})");
+  const original = await geometry();
+  const nativeBounds = (await nativeView(route))!.bounds;
+  const slot = await viewport.boundingBox();
+  await shell.page.screenshot({
+    path: info.outputPath("site-permission-normal.png"),
+  });
+  await shell.app!.evaluate(
+    ({ webContents }, url) =>
+      webContents
+        .getAllWebContents()
+        .find((contents) => contents.getURL() === url)!
+        .focus(),
+    origin + route,
+  );
   await request();
   const prompt = () =>
-    shell
-      .pane(record.paneId)
-      .getByRole("region", { name: "Site permission request" });
+    shell.page.getByRole("dialog", { name: "Site permission request" });
   await expect(prompt()).toContainText("camera");
   await expect(prompt()).toContainText("microphone");
+  await expect(prompt().getByRole("heading")).toBeFocused();
+  await expect.poll(async () => (await nativeView(route))?.visible).toBe(false);
+  expect((await nativeView(route))?.bounds).toEqual(nativeBounds);
+  expect(await viewport.boundingBox()).toEqual(slot);
+  expect(await geometry()).toEqual(original);
+  await shell.page.keyboard.press("Enter");
+  await expect(prompt()).toBeVisible();
+  await shell.page.keyboard.press("Tab");
+  await expect(
+    prompt().getByRole("button", { name: "Allow once" }),
+  ).toBeFocused();
   await shell.page.screenshot({ path: info.outputPath("site-permission.png") });
+  await shell.page.keyboard.press("Escape");
+  await expect(prompt()).toHaveCount(0);
+  await expect
+    .poll(() => remote(route, "window.mediaResult"))
+    .toBe("NotAllowedError");
+  expect(await shell.cli("browser", "permissions")).toEqual([]);
+  await expect
+    .poll(async () => await nativeView(route))
+    .toEqual({ bounds: nativeBounds, visible: true });
+  await expect.poll(() => remote(route, "document.hasFocus()")).toBe(true);
+  expect(await geometry()).toEqual(original);
+  await request();
   await prompt()
     .getByRole("button", { name: "Allow once", exact: true })
     .click();
@@ -3654,6 +3699,82 @@ test("Site media permissions require a page-bound decision and retain only remem
   expect(await remote("/other-page", "Notification.permission")).toBe(
     "granted",
   );
+});
+
+test("Background and embedded site permission requests wait in order for the selected tab", async ({}, info) => {
+  await shell.stop();
+  shell.launchArguments.push("--use-fake-device-for-media-stream");
+  await shell.start();
+  const workspace = await shell.create("Queued site permissions");
+  const route = "/permission-queue";
+  const top = await open(workspace, route);
+  const embedded = origin.replace("127.0.0.1", "localhost");
+  await remote(
+    route,
+    `const frame = document.createElement('iframe'); frame.allow = 'camera; microphone'; frame.src = '${embedded}/permission-frame'; document.body.append(frame);void 0`,
+  );
+  const frameRequest = async () =>
+    shell.app!.evaluate(
+      async ({ webContents }, { topUrl, frameUrl }) => {
+        const contents = webContents
+          .getAllWebContents()
+          .find((item) => item.getURL() === topUrl)!;
+        const frame = contents.mainFrame.frames.find(
+          (item) => item.url === frameUrl,
+        );
+        if (!frame) return false;
+        await frame.executeJavaScript(
+          "navigator.mediaDevices.getUserMedia({video:true}).catch(()=>undefined);void 0",
+        );
+        return true;
+      },
+      { topUrl: origin + route, frameUrl: embedded + "/permission-frame" },
+    );
+  const tab = (id: string) =>
+    shell.page.locator(`[role="tab"][data-tab-id="${id}"]`);
+  const other = await open(workspace, "/other-page");
+  await tab(other.paneId).focus();
+  await expect(tab(other.paneId)).toHaveAttribute("aria-selected", "true");
+  const pending = () =>
+    shell.cli<{ permissionRequests: Array<{ id: string }> }>(
+      "browser",
+      "inspect",
+      "--id",
+      top.id,
+    );
+  const prompt = shell.page.getByRole("dialog", {
+    name: "Site permission request",
+  });
+  await expect.poll(frameRequest).toBe(true);
+  await expect
+    .poll(async () => (await pending()).permissionRequests)
+    .toHaveLength(1);
+  await expect(prompt).toHaveCount(0);
+  await expect(tab(other.paneId)).toBeFocused();
+
+  await tab(top.paneId).click();
+  await expect(prompt).toContainText(
+    `${embedded} wants to use camera inside ${origin}`,
+  );
+  await prompt.getByRole("button", { name: "Allow once" }).focus();
+  await remote(route, "Notification.requestPermission();void 0");
+  await expect
+    .poll(async () => (await pending()).permissionRequests)
+    .toHaveLength(2);
+  await expect(
+    prompt.getByRole("button", { name: "Allow once" }),
+  ).toBeFocused();
+  await expect(prompt).toContainText("camera");
+  await shell.page.screenshot({
+    path: info.outputPath("site-permission-embedded.png"),
+  });
+  await shell.page.keyboard.press("Escape");
+  await expect(prompt).toContainText(`${origin} wants to use notifications`);
+  await expect(prompt.getByRole("heading")).toBeFocused();
+  await shell.page.keyboard.press("Escape");
+  await expect(prompt).toHaveCount(0);
+  await expect(tab(top.paneId)).toBeFocused();
+  expect(await shell.cli("browser", "permissions")).toEqual([]);
 });
 
 test("Site permission rejection restores the committed choice and ignores a superseded error", async ({}, info) => {

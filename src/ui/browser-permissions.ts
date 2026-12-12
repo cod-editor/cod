@@ -6,48 +6,56 @@ import {
 } from "../browser/permission-types";
 import type { Invoke } from "./contracts";
 import { actionButton, showActionError } from "./action-feedback";
-export function updateSiteRequests(
-  host: HTMLElement,
-  requests: SiteRequest[],
-  invoke: Invoke,
-) {
-  const key = JSON.stringify(requests);
-  if (host.dataset.requests === key) return;
-  host.dataset.requests = key;
-  host.replaceChildren();
-  host.hidden = !requests.length;
-  for (const request of requests) {
-    const row = document.createElement("section");
-    row.setAttribute("role", "region");
-    row.setAttribute("aria-label", "Site permission request");
-    const message = document.createElement("p");
-    const names = request.permissions
-      .map((key) => sitePermissionNames[key].toLowerCase())
-      .join(" and ");
-    const action = request.permissions.some(
-      (key) => key === "clipboard-read" || key === "clipboard-sanitized-write",
-    )
-      ? names
-      : `use ${names}`;
-    message.textContent = `${request.origin} wants to ${action}${request.topOrigin !== request.origin ? ` inside ${request.topOrigin}` : ""}.`;
-    const actions = document.createElement("div");
-    actions.className = "dialog-actions";
-    for (const [decision, label] of [
-      ["allow-once", "Allow once"],
-      ["allow", "Always allow"],
-      ["block", "Block"],
-    ])
-      actions.append(
-        actionButton(label, () =>
-          invoke("browser.permission-answer", {
-            requestId: request.id,
-            decision,
-          }),
-        ),
+export function sitePermissionRequest(request: SiteRequest, invoke: Invoke) {
+  const title = "Site permission request";
+  const dialog = dialogSurface(title);
+  dialog.classList.add("site-permission-request");
+  const { header, body, actions } = dialogRegions(dialog, title);
+  const heading = header.querySelector("h2")!;
+  heading.tabIndex = -1;
+  heading.autofocus = true;
+  const message = document.createElement("p");
+  message.id = `site-permission-${request.id}`;
+  dialog.setAttribute("aria-describedby", message.id);
+  const names = request.permissions
+    .map((key) => sitePermissionNames[key].toLowerCase())
+    .join(" and ");
+  const action = request.permissions.some(
+    (key) => key === "clipboard-read" || key === "clipboard-sanitized-write",
+  )
+    ? names
+    : `use ${names}`;
+  message.textContent = `${request.origin} wants to ${action}${request.topOrigin !== request.origin ? ` inside ${request.topOrigin}` : ""}.`;
+  body.append(message);
+  let answering = false;
+  const decide = async (decision: string) => {
+    if (answering) return;
+    answering = true;
+    dialog.setAttribute("aria-busy", "true");
+    body.querySelector(".action-error")?.remove();
+    try {
+      await invoke(
+        "browser.permission-answer",
+        { requestId: request.id, decision },
+        { reportError: false },
       );
-    row.append(message, actions);
-    host.append(row);
-  }
+    } catch (error) {
+      answering = false;
+      dialog.removeAttribute("aria-busy");
+      showActionError(error, dialog);
+    }
+  };
+  for (const [decision, label] of [
+    ["allow-once", "Allow once"],
+    ["allow", "Always allow"],
+    ["block", "Block"],
+  ])
+    actions.append(actionButton(label, () => decide(decision)));
+  dialog.oncancel = (event) => {
+    event.preventDefault();
+    void decide("dismiss");
+  };
+  return dialog;
 }
 export async function sitePermissions(invoke: Invoke, url?: string) {
   const policies = await invoke<SitePolicy[]>("browser.permissions", {});

@@ -18,7 +18,8 @@ import {
   downloadRows,
   type DownloadPopup,
 } from "../browser/download-presentation";
-import { updateSiteRequests, sitePermissions } from "./browser-permissions";
+import { sitePermissionRequest, sitePermissions } from "./browser-permissions";
+import type { createFocusManager } from "./focus";
 import { addressSuggestions } from "./browser-address";
 import type { AppState, BrowserState } from "../types";
 import type { AddressSuggestionPopup } from "../browser/address-suggestion-types";
@@ -44,6 +45,7 @@ export function createBrowserViews(
     label: string,
     action: () => Promise<unknown>,
   ) => HTMLButtonElement,
+  focus: ReturnType<typeof createFocusManager>,
 ) {
   const browserPanes = new Map<string, HTMLElement>();
   const zoomTimers = new WeakMap<
@@ -103,6 +105,68 @@ export function createBrowserViews(
   let captureSession: CaptureSession | null = null;
   const openShellModal = () =>
     document.querySelector<HTMLDialogElement>("dialog:modal");
+  let permissionPrompt:
+    | { browserId: string; requestId: string; dialog: HTMLDialogElement }
+    | undefined;
+  let permissionFocus:
+    { browserId: string; origin: ReturnType<typeof focus.capture> } | undefined;
+  function activeBrowser() {
+    const state = getState();
+    const workspace = state.workspaces.find(
+      ({ id }) => id === state.activeWorkspaceId,
+    );
+    return state.browsers.find(
+      (browser) =>
+        browser.workspaceId === workspace?.id &&
+        browser.paneId === workspace?.activePaneId,
+    );
+  }
+  function syncSitePermission(slots: Map<string, HTMLElement>) {
+    const browser = activeBrowser();
+    const requests =
+      browser && slots.has(browser.id) ? browser.permissionRequests : undefined;
+    if (permissionPrompt) {
+      if (
+        permissionPrompt.browserId !== browser?.id ||
+        !requests?.some(({ id }) => id === permissionPrompt?.requestId)
+      )
+        permissionPrompt.dialog.close();
+      return;
+    }
+    const request = requests?.[0];
+    if (!request || document.querySelector("dialog[open]")) return;
+    if (permissionFocus?.browserId !== request.browserId)
+      permissionFocus = {
+        browserId: request.browserId,
+        origin: document.hasFocus()
+          ? focus.capture()
+          : { browserId: request.browserId },
+      };
+    const dialog = sitePermissionRequest(request, invoke);
+    permissionPrompt = {
+      browserId: request.browserId,
+      requestId: request.id,
+      dialog,
+    };
+    dialog.onclose = () => {
+      permissionPrompt = undefined;
+      dialog.remove();
+      const current = activeBrowser();
+      const sameBrowser = current?.id === request.browserId;
+      if (
+        permissionFocus &&
+        (!sameBrowser || !current?.permissionRequests?.length)
+      ) {
+        const { origin } = permissionFocus;
+        permissionFocus = undefined;
+        if (sameBrowser && !document.querySelector("dialog[open]"))
+          focus.restore(origin);
+      }
+      scheduleBrowserLayout();
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  }
   const backdrops = new Map<
     string,
     { image: HTMLImageElement; pageUrl: string; objectUrl: string }
@@ -389,8 +453,9 @@ export function createBrowserViews(
     // Reserve the normal viewport rectangles for actual pane geometry. A
     // separate guarded handoff covers browser pixels only while a modal owns
     // input, even when the modal came from a new shell feature.
-    const modal = openShellModal();
     const slots = visibleSlots();
+    syncSitePermission(slots);
+    const modal = openShellModal();
     if (modal) {
       closeDownloads();
       for (const list of addressLists.values())
@@ -631,11 +696,6 @@ export function createBrowserViews(
       /* Never echo an unparsed address containing credentials or tokens. */
     }
     failure.querySelector("code")!.textContent = displayUrl;
-    updateSiteRequests(
-      container.querySelector<HTMLElement>(".browser-permission-requests")!,
-      record.permissionRequests ?? [],
-      invoke,
-    );
     const downloads = container.querySelector<HTMLButtonElement>(
       "[aria-label=Downloads]",
     );
@@ -956,15 +1016,12 @@ export function createBrowserViews(
       void invoke("browser.navigate", { id: record.id, url });
     });
     homes.set(record.id, home);
-    const permissionRequests = document.createElement("div");
-    permissionRequests.className = "browser-permission-requests";
-    permissionRequests.hidden = true;
     const viewport = document.createElement("div");
     viewport.className = "browser-viewport";
     const suggestions = addressLists.get(record.id);
     if (suggestions) viewport.append(suggestions.element);
     viewport.append(home.element, content, failure);
-    body.append(navigation, permissionRequests, viewport, message);
+    body.append(navigation, viewport, message);
     container.append(body);
     browserPanes.set(record.id, container);
     updateBrowserPane(container, record);
@@ -1060,6 +1117,10 @@ export function createBrowserViews(
     },
     dispose() {
       disposed = true;
+      if (permissionPrompt) {
+        permissionPrompt.dialog.onclose = null;
+        permissionPrompt.dialog.remove();
+      }
       closeDownloads();
       clearTimeout(downloadCueTimer);
       downloadEvents.abort();

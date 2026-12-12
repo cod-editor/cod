@@ -219,10 +219,16 @@ export class SitePermissions {
     this.notify();
   }
   async answer(id: string, decision: string) {
-    if (!["allow-once", "allow", "block"].includes(decision))
-      throw new Error("Permission decision must be allow-once, allow or block");
+    if (!["allow-once", "allow", "block", "dismiss"].includes(decision))
+      throw new Error(
+        "Permission decision must be allow-once, allow, block or dismiss",
+      );
     const item = this.pending.get(id);
     if (!item) throw new Error("Permission request is no longer active");
+    if (decision === "dismiss") {
+      this.finish(id, false);
+      return { answered: true };
+    }
     if (decision !== "allow-once")
       for (const permission of item.permissions)
         await this.options.save({

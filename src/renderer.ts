@@ -52,7 +52,13 @@ let state: AppState = {
   browsers: [],
   drafts: {},
 };
-const browsers = createBrowserViews(panes, () => state, invoke, paneButton);
+const browsers = createBrowserViews(
+  panes,
+  () => state,
+  invoke,
+  paneButton,
+  focus,
+);
 window.cod.onBrowserPointerDown(() => dismissPopoversOutside());
 const terminals = createTerminalViews(() => state, invoke);
 const quickTerminal = createQuickTerminal(
