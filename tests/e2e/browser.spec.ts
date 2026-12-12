@@ -3456,22 +3456,27 @@ test("Ordinary Copy has no clipboard prompt while unsolicited writes and reads s
     );
 
   await expect(prompt()).toHaveCount(0);
-  await shell
-    .pane(record.paneId)
-    .locator(".browser-permission-requests")
-    .evaluate((host) => {
-      const observer = new MutationObserver((records) => {
-        if (records.some((record) => record.addedNodes.length))
-          host.setAttribute("data-test-request-shown", "yes");
-      });
-      observer.observe(host, { childList: true });
+  const dialogHost = shell.page.locator("body");
+  await dialogHost.evaluate((host) => {
+    const observer = new MutationObserver((records) => {
+      const shown = records.some(({ addedNodes }) =>
+        [...addedNodes].some(
+          (node) =>
+            node instanceof HTMLDialogElement &&
+            node.classList.contains("site-permission-request"),
+        ),
+      );
+      if (shown) host.setAttribute("data-test-request-shown", "yes");
     });
+    observer.observe(host, { childList: true });
+  });
   await clickPage("copy");
   currentRoute += "#changed";
   await status();
-  await expect(
-    shell.pane(record.paneId).locator(".browser-permission-requests"),
-  ).not.toHaveAttribute("data-test-request-shown", "yes");
+  await expect(dialogHost).not.toHaveAttribute(
+    "data-test-request-shown",
+    "yes",
+  );
   await expect.poll(status).toBe("copied");
   expect(await readClipboard()).toBe("ordinary");
   expect(await policies()).toEqual([]);
@@ -3774,6 +3779,22 @@ test("Background and embedded site permission requests wait in order for the sel
   await shell.page.keyboard.press("Escape");
   await expect(prompt).toHaveCount(0);
   await expect(tab(top.paneId)).toBeFocused();
+  await shell.command("Site permissions");
+  const settings = shell.page.getByRole("dialog", { name: "Site permissions" });
+  await expect(settings).toBeVisible();
+  expect(await frameRequest()).toBe(true);
+  await expect
+    .poll(async () => (await pending()).permissionRequests)
+    .toHaveLength(1);
+  await expect(settings).toBeVisible();
+  await expect(prompt).toHaveCount(0);
+  await shell.page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect(prompt).toContainText(
+    `${embedded} wants to use camera inside ${origin}`,
+  );
+  await shell.page.keyboard.press("Escape");
+  await expect(prompt).toHaveCount(0);
   expect(await shell.cli("browser", "permissions")).toEqual([]);
 });
 
