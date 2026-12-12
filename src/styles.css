@@ -2417,15 +2417,12 @@ browser-action-list::part(action):focus-visible {
   .browser-history-actions {
   opacity: 1;
 }
-.browser-permission-requests {
-  flex: 0 0 auto;
-  padding: 8px 12px;
-  border-bottom: 1px solid #454b57;
-  max-height: 35vh;
-  overflow: auto;
+.site-permission-request .ui-dialog-header h2 {
+  width: fit-content;
 }
-.browser-permission-requests p {
-  margin: 4px 0 8px;
+.site-permission-request .ui-dialog-body p {
+  margin: 0;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .site-permissions h3 {

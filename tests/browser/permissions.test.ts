@@ -67,10 +67,21 @@ test("Permission policy distinguishes requesting/embedding origins and invalidat
     (allowed: boolean) => answers.push(allowed),
     details,
   );
+  const dismissed = pending[0].id;
+  await permissions.answer(dismissed, "dismiss");
+  assert.deepEqual(answers, [true, false]);
+  assert.equal(policies.length, 1);
+  assert.equal(pending.length, 0);
+  request(
+    contents,
+    "geolocation",
+    (allowed: boolean) => answers.push(allowed),
+    details,
+  );
   const id = pending[0].id;
   contents.emit("did-start-navigation");
   assert.equal(pending.length, 0);
-  assert.deepEqual(answers, [true, false]);
+  assert.deepEqual(answers, [true, false, false]);
   await assert.rejects(permissions.answer(id, "allow"));
   request(
     contents,
