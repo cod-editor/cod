@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On macOS, Cod now finishes quitting if the desktop process hangs after saving and closing the workspace. ([#603](https://github.com/cod-editor/cod/issues/603))
+
 - Resize the Review file list by dragging its divider or using the arrow keys. Deeply nested names keep space in the list, with the full filename on hover. ([#925](https://github.com/cod-editor/cod/issues/925))
 
 ## 0.1.19

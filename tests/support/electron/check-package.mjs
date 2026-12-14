@@ -194,25 +194,52 @@ if (verifyLaunch) {
   const { _electron } = await import("@playwright/test");
   const data = await mkdtemp(path.join(tmpdir(), "cod-installed-launch-"));
   try {
-    const app = await _electron.launch({
-      executablePath: executable,
-      args: [`--user-data-dir=${path.join(data, "chromium")}`],
-      env: { ...process.env, COD_DATA_DIR: data },
-      chromiumSandbox: true,
-      timeout: 30_000,
-    });
-    try {
-      const window = await app.firstWindow({ timeout: 30_000 });
-      await window
-        .locator("[data-pane-id]")
-        .first()
-        .waitFor({ timeout: 15_000 });
-      if (await app.evaluate(({ app }) => !app.isPackaged))
+    for (const stall of [true, false]) {
+      const app = await _electron.launch({
+        executablePath: executable,
+        args: [`--user-data-dir=${path.join(data, "chromium")}`],
+        env: { ...process.env, COD_DATA_DIR: data },
+        chromiumSandbox: true,
+        timeout: 30_000,
+      });
+      const desktop = app.process();
+      try {
+        const window = await app.firstWindow({ timeout: 30_000 });
+        await window
+          .locator("[data-pane-id]")
+          .first()
+          .waitFor({ timeout: 15_000 });
+        if (await app.evaluate(({ app }) => !app.isPackaged))
+          throw new Error(
+            "Verification launched an unpackaged Electron instance",
+          );
+        if (stall) {
+          // Block JS after the final quit notification, as native teardown would.
+          await app.evaluate(({ app }) => {
+            app.once("will-quit", () => {
+              app.once("quit", () => {
+                Atomics.wait(
+                  new Int32Array(new SharedArrayBuffer(4)),
+                  0,
+                  0,
+                  15_000,
+                );
+              });
+            });
+          });
+        }
+      } finally {
+        await app.close();
+      }
+      const marker = JSON.parse(
+        await readFile(path.join(data, "diagnostics/session.json"), "utf8"),
+      );
+      if (!marker.clean || marker.pid !== desktop.pid)
         throw new Error(
-          "Verification launched an unpackaged Electron instance",
+          "Packaged Cod did not commit shutdown for the original process",
         );
-    } finally {
-      await app.close();
+      if (stall ? desktop.signalCode !== "SIGKILL" : desktop.exitCode !== 0)
+        throw new Error("Unexpected packaged Cod exit after quit");
     }
   } finally {
     await rm(data, { recursive: true, force: true });
@@ -240,7 +267,10 @@ console.log(
         ? { releaseNotes: "PASS exact tagged changelog section" }
         : {}),
       ...(verifyLaunch
-        ? { macOSGui: "PASS installed package launch on hosted macOS" }
+        ? {
+            macOSGui:
+              "PASS installed package launch, stalled quit recovery and normal quit after restart on hosted macOS",
+          }
         : {}),
       notarization: "NOT_PERFORMED",
     },
