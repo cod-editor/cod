@@ -159,7 +159,7 @@ export class FileTree {
     row.dataset.path = path;
     group.dataset.entryPath = path;
     group.dataset.entryKind = "directory";
-    row.style.paddingLeft = `${8 + depth * 16}px`;
+    row.style.setProperty("--tree-indent", `${8 + depth * 16}px`);
     const folderIcon = icon("folder");
     folderIcon.classList.add("folder-state");
     const label = document.createElement("span");
@@ -369,7 +369,7 @@ export class FileTree {
     row.dataset.path = entry.path;
     row.dataset.entryPath = entry.path;
     row.dataset.entryKind = "file";
-    row.style.paddingLeft = `${8 + depth * 16}px`;
+    row.style.setProperty("--tree-indent", `${8 + depth * 16}px`);
     const label = document.createElement("span");
     label.className = "tree-label";
     label.textContent = entry.name;

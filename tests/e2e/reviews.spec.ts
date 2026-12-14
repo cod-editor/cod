@@ -2297,7 +2297,8 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   await shell.page.screenshot({
     path: info.outputPath("review-files-narrow.png"),
   });
-  expect(await width(label)).toBeGreaterThan(32);
+  const narrowLabel = await width(label);
+  expect(narrowLabel).toBeGreaterThan(32);
   await expect(row.locator(".file-status")).toBeInViewport();
   await expect(row.locator(".file-status")).toHaveText("M");
   await expect(separator).toBeVisible();
@@ -2309,7 +2310,7 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   ).toContainText("export const retries = 3;");
 
   await windowSize(1280);
-  await expect.poll(() => width(list)).toBeGreaterThan(205);
+  await expect.poll(() => width(workbench)).toBeGreaterThan(600);
   await separator.press("Home");
   const oldWidth = await width(list);
   await separator.press("ArrowRight");
@@ -2325,6 +2326,8 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   await expect(row).toHaveAttribute("aria-selected", "true");
   await expect(row).toHaveAttribute("title", file);
   expect(await width(label)).toBeGreaterThan(80);
+  const expandedWidth = await width(list);
+  const expandedLabel = await width(label);
   await separator.focus();
   await shell.page.screenshot({
     path: info.outputPath("review-files-expanded.png"),
@@ -2337,6 +2340,16 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   await expect(separator).toBeHidden();
   await toggle.click();
   await expect(separator).toBeVisible();
+  await expect.poll(() => width(list)).toBe(expandedWidth);
+  await windowSize(760);
+  await expect.poll(() => width(list)).toBeLessThan(expandedWidth);
+  expect(await width(diff)).toBeGreaterThan((await width(workbench)) * 0.44);
+  await windowSize(1280);
+  await expect.poll(() => width(list)).toBe(expandedWidth);
+  await writeFile(
+    info.outputPath("review-file-widths.json"),
+    JSON.stringify({ narrowLabel, expandedLabel, expandedWidth }),
+  );
   await expect(row).toBeVisible();
 });
 

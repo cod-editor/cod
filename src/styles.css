@@ -79,6 +79,10 @@ body {
   align-items: center;
   border-radius: 3px;
   padding: 0 7px;
+  padding-inline-start: min(
+    var(--tree-indent),
+    var(--tree-indent-limit, var(--tree-indent))
+  );
   white-space: nowrap;
   cursor: default;
 }
@@ -121,7 +125,10 @@ body {
 .file-children::before {
   content: "";
   position: absolute;
-  left: var(--guide-offset);
+  left: min(
+    var(--guide-offset),
+    calc(var(--tree-indent-limit, var(--guide-offset)) + 8px)
+  );
   top: 0;
   bottom: 0;
   width: 1px;
@@ -3074,10 +3081,9 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   display: flex;
   flex: none;
   flex-direction: column;
-  width: min(210px, 42%);
+  width: 210px;
   min-height: 0;
   background: var(--panel);
-  border-right: 1px solid var(--line);
 }
 .review-files-controls {
   padding: var(--space-1);
@@ -3087,6 +3093,7 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   width: 100%;
 }
 .review-files-list {
+  --tree-indent-limit: clamp(8px, calc(100% - 52px - 8ch), 40%);
   min-height: 0;
   overflow: auto;
   padding: var(--space-1);
