@@ -159,7 +159,7 @@ export class FileTree {
     row.dataset.path = path;
     group.dataset.entryPath = path;
     group.dataset.entryKind = "directory";
-    row.style.paddingLeft = `${8 + depth * 16}px`;
+    row.style.setProperty("--tree-depth", String(depth));
     const folderIcon = icon("folder");
     folderIcon.classList.add("folder-state");
     const label = document.createElement("span");
@@ -167,7 +167,7 @@ export class FileTree {
     label.textContent = name;
     row.append(folderIcon, label);
     children.className = "file-children";
-    children.style.setProperty("--guide-offset", `${16 + depth * 16}px`);
+    children.style.setProperty("--tree-depth", String(depth));
     children.hidden = true;
     children.setAttribute("role", "group");
     children.id = `file-group-${++fileGroupSequence}`;
@@ -369,10 +369,11 @@ export class FileTree {
     row.dataset.path = entry.path;
     row.dataset.entryPath = entry.path;
     row.dataset.entryKind = "file";
-    row.style.paddingLeft = `${8 + depth * 16}px`;
+    row.style.setProperty("--tree-depth", String(depth));
     const label = document.createElement("span");
     label.className = "tree-label";
     label.textContent = entry.name;
+    if (this.review) label.title = entry.name;
     row.append(icon("file"), label);
     this.decorate(row);
     const open = () => {

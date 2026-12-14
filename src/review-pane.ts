@@ -33,6 +33,7 @@ import type { Invoke } from "./ui/contracts";
 import type { ReviewService } from "./reviews/index";
 import type { ReviewedGitFile } from "./reviews/git-source";
 import { FileTree, type ReviewFilesSource } from "./ui/files";
+import { createNavigationHandle } from "./ui/navigation-widths";
 type Detail = Awaited<ReturnType<ReviewService["detail"]>>;
 type Range = import("./reviews/snapshots").Range;
 type Submission = NonNullable<Detail["rounds"][number]["submission"]>;
@@ -247,6 +248,27 @@ export function reviewPane(
   filesPanel.className = "review-files-panel";
   filesPanel.id = `review-files-${paneId}`;
   filesPanel.hidden = true;
+  workbench.append(filesPanel, sourceArea);
+  const reviewWidth = createNavigationHandle(
+    filesPanel,
+    "Resize review files",
+    () => {
+      const width = workbench.clientWidth;
+      // Preserve the usual list share in tight panes and leave room for the diff.
+      const maximum = Math.min(
+        Math.floor(width * 0.55),
+        Math.max(Math.floor(width * 0.42), width - 220),
+      );
+      return [Math.min(144, Math.floor(width * 0.32)), maximum];
+    },
+    () => (width) => reviewWidth.apply(width),
+  );
+  const resizeReview = new ResizeObserver(() => reviewWidth.apply());
+  resizeReview.observe(workbench);
+  function showReviewFiles(visible: boolean) {
+    filesPanel.hidden = !visible;
+    reviewWidth.apply();
+  }
   const filesMode = select("Review file filter");
   filesMode.append(
     new Option("Changed files", "changed"),
@@ -850,7 +872,7 @@ export function reviewPane(
   gitControls.className = "review-change-controls";
   const toggleReviewFiles = iconButton("folder", "Review files", () => {
     filesOpen = !filesOpen;
-    filesPanel.hidden = !filesOpen;
+    showReviewFiles(filesOpen);
     toggleReviewFiles.setAttribute("aria-expanded", String(filesOpen));
     updateReviewTree();
   });
@@ -882,7 +904,6 @@ export function reviewPane(
   gitControls.append(toggleReviewFiles, previousFile, position, nextFile);
   header.append(context, gitControls, controls, delivery);
   sourceArea.append(status, content, form, comments, feedback, changes);
-  workbench.append(filesPanel, sourceArea);
   host.append(header, workbench, reviewDetails);
   function chooseRound(roundId: string) {
     selectedRound = roundId;
@@ -931,7 +952,7 @@ export function reviewPane(
     save.textContent = gitControls.hidden ? "Save comment" : "Save";
     if (!gitControls.hidden && context.parentElement !== details.body)
       details.body.append(context);
-    filesPanel.hidden = gitControls.hidden || !filesOpen;
+    showReviewFiles(!gitControls.hidden && filesOpen);
     const gitHunks =
       detail.target.kind === "diff" ? diffHunks(snapshot.text) : [];
     if (detail.target.kind === "diff") {
@@ -1810,6 +1831,8 @@ export function reviewPane(
       documentView?.dispose();
       clearGitMarks();
       filesTree.dispose();
+      resizeReview.disconnect();
+      reviewWidth.dispose();
       document.removeEventListener("cod:keymap-changed", updateShortcutTitles);
       updates.delete(host);
     },

@@ -2213,6 +2213,177 @@ test("Diff review highlights Java source while preserving line text and comment 
   await expect(plainText.locator(".review-git-text span")).toHaveCount(0);
 });
 
+test("Git Review resizes around deeply nested filenames without crowding the diff", async ({}, info) => {
+  const workspace = await shell.create("Deep review paths");
+  const folder = shell.folders[0];
+  const nested = path.join(
+    folder,
+    "src",
+    "client",
+    "transport",
+    "handlers",
+    "scheduled",
+    "retry",
+    "policies",
+    "defaults",
+    "request",
+    "rules",
+    "common",
+    "shared",
+  );
+  const name = "retry-policy-for-ordinary-requests.ts";
+  const file = path.join(nested, name);
+  await mkdir(nested, { recursive: true });
+  await writeFile(file, "export const retries = 1;\n");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: folder,
+      stdio: "pipe",
+      env: {
+        ...process.env,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_AUTHOR_NAME: "Fixture",
+        GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+        GIT_COMMITTER_NAME: "Fixture",
+        GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+      },
+    });
+  git("init");
+  git("add", "--all");
+  git("commit", "-m", "Invented baseline");
+  await writeFile(file, "export const retries = 3;\n");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    folder,
+  );
+  const origin = await shell.newChat(workspace, "codex");
+  const review = await shell.cli<Opened>(
+    "review",
+    "open-diff",
+    "--workspace",
+    workspace,
+    "--repo-root",
+    folder,
+    "--conversation",
+    origin.id,
+  );
+  const host = pane(review);
+  const tree = host.getByRole("tree", { name: "Review files" });
+  const row = tree.getByRole("treeitem", { name, exact: true });
+  const label = row.locator(".tree-label");
+  const filter = host.getByRole("combobox", { name: "Review file filter" });
+  const separator = host.getByRole("separator", {
+    name: "Resize review files",
+  });
+  const workbench = host.locator(".review-workbench");
+  const list = host.locator(".review-files-panel");
+  const diff = host.locator(".review-source-area");
+  const width = (node: Locator) =>
+    node.evaluate((item) => item.getBoundingClientRect().width);
+  const dragSeparator = async (delta: number) => {
+    const bounds = (await separator.boundingBox())!;
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + 40;
+    await shell.page.mouse.move(x, y);
+    await shell.page.mouse.down();
+    await shell.page.mouse.move(x + delta, y);
+    await shell.page.mouse.up();
+  };
+  const windowSize = (w: number) =>
+    shell.app!.evaluate(({ BrowserWindow }, width) => {
+      BrowserWindow.getAllWindows()[0].setContentSize(width, 795);
+    }, w);
+
+  await windowSize(760);
+  await expect(row).toBeVisible();
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toHaveAttribute("title", file);
+  await shell.page.screenshot({
+    path: info.outputPath("review-files-narrow.png"),
+  });
+  const narrowLabel = await width(label);
+  expect(narrowLabel).toBeGreaterThan(32);
+  await expect(row.locator(".file-status")).toBeInViewport();
+  await expect(row.locator(".file-status")).toHaveText("M");
+  await expect(label).toHaveAttribute("title", name);
+  await expect(separator).toBeVisible();
+  const narrowWidth = await width(list);
+  await separator.press("Home");
+  await expect.poll(() => width(list)).toBeLessThan(narrowWidth);
+  await separator.press("End");
+  await expect.poll(() => width(list)).toBe(narrowWidth);
+  expect(await width(diff)).toBeGreaterThan((await width(workbench)) * 0.44);
+  await row.press("Enter");
+  await expect(
+    host.getByRole("region", { name: "Review content" }),
+  ).toContainText("export const retries = 3;");
+
+  await windowSize(1280);
+  await expect.poll(() => width(workbench)).toBeGreaterThan(600);
+  await separator.press("Home");
+  const oldWidth = await width(list);
+  await separator.press("ArrowRight");
+  await expect.poll(() => width(list)).toBe(oldWidth + 16);
+  await dragSeparator(160);
+  await expect.poll(() => width(list)).toBeGreaterThan(oldWidth + 100);
+  await filter.selectOption("all");
+  await expect(row).toBeVisible();
+  await expect(row).toHaveAttribute("aria-selected", "true");
+  await expect(row).toHaveAttribute("title", file);
+  expect(await width(label)).toBeGreaterThan(80);
+  const expandedWidth = await width(list);
+  const expandedLabel = await width(label);
+  await separator.focus();
+  await shell.page.screenshot({
+    path: info.outputPath("review-files-expanded.png"),
+  });
+  const toggle = host.getByRole("button", {
+    name: "Review files",
+    exact: true,
+  });
+  await toggle.click();
+  await expect(separator).toBeHidden();
+  await toggle.click();
+  await expect(separator).toBeVisible();
+  await expect.poll(() => width(list)).toBe(expandedWidth);
+  await windowSize(760);
+  await expect.poll(() => width(list)).toBeLessThan(expandedWidth);
+  expect(await width(diff)).toBeGreaterThan((await width(workbench)) * 0.44);
+  await windowSize(1280);
+  await expect.poll(() => width(list)).toBe(expandedWidth);
+  await row.focus();
+  await shell.page.getByRole("button", { name: "Toggle split view" }).click();
+  await expect.poll(() => width(workbench)).toBeGreaterThan(1150);
+  expect(
+    await label.evaluate((node) => node.scrollWidth > node.clientWidth),
+  ).toBe(true);
+  await dragSeparator(300);
+  expect(
+    await label.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  const fullWidth = await width(list);
+  const fullLabel = await width(label);
+  await shell.page.screenshot({
+    path: info.outputPath("review-files-full.png"),
+  });
+  await writeFile(
+    info.outputPath("review-file-widths.json"),
+    JSON.stringify({
+      narrowLabel,
+      expandedLabel,
+      expandedWidth,
+      fullLabel,
+      fullWidth,
+    }),
+  );
+  await expect(row).toBeVisible();
+});
+
 test("Git Review has a snapshot file tree independent from workspace files", async ({}, info) => {
   const workspace = await shell.create("Separate review and workspace trees");
   const folder = shell.folders[0];

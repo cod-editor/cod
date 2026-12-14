@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- Resize the Review file list by dragging its divider or using the arrow keys. Deeply nested names keep space in the list, with the full filename on hover. ([#925](https://github.com/cod-editor/cod/issues/925))
+
 ## 0.1.19
 
 Cod 0.1.19 keeps acknowledged Codex replies when you send a follow-up, and keeps browser pages and tabs in place when their titles or permissions change.
