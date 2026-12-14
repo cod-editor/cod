@@ -259,7 +259,7 @@ export function reviewPane(
         Math.floor(width * 0.55),
         Math.max(Math.floor(width * 0.42), width - 220),
       );
-      return [Math.min(160, maximum), maximum];
+      return [Math.min(144, Math.floor(width * 0.32)), maximum];
     },
     () => (width) => reviewWidth.apply(width),
   );

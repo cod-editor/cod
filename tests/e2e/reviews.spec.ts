@@ -2285,6 +2285,15 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   const diff = host.locator(".review-source-area");
   const width = (node: Locator) =>
     node.evaluate((item) => item.getBoundingClientRect().width);
+  const dragSeparator = async (delta: number) => {
+    const bounds = (await separator.boundingBox())!;
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + 40;
+    await shell.page.mouse.move(x, y);
+    await shell.page.mouse.down();
+    await shell.page.mouse.move(x + delta, y);
+    await shell.page.mouse.up();
+  };
   const windowSize = (w: number) =>
     shell.app!.evaluate(({ BrowserWindow }, width) => {
       BrowserWindow.getAllWindows()[0].setContentSize(width, 795);
@@ -2301,8 +2310,13 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   expect(narrowLabel).toBeGreaterThan(32);
   await expect(row.locator(".file-status")).toBeInViewport();
   await expect(row.locator(".file-status")).toHaveText("M");
+  await expect(label).toHaveAttribute("title", name);
   await expect(separator).toBeVisible();
+  const narrowWidth = await width(list);
+  await separator.press("Home");
+  await expect.poll(() => width(list)).toBeLessThan(narrowWidth);
   await separator.press("End");
+  await expect.poll(() => width(list)).toBe(narrowWidth);
   expect(await width(diff)).toBeGreaterThan((await width(workbench)) * 0.44);
   await row.press("Enter");
   await expect(
@@ -2315,11 +2329,7 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   const oldWidth = await width(list);
   await separator.press("ArrowRight");
   await expect.poll(() => width(list)).toBe(oldWidth + 16);
-  const bounds = (await separator.boundingBox())!;
-  await shell.page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 40);
-  await shell.page.mouse.down();
-  await shell.page.mouse.move(bounds.x + bounds.width / 2 + 160, bounds.y + 40);
-  await shell.page.mouse.up();
+  await dragSeparator(160);
   await expect.poll(() => width(list)).toBeGreaterThan(oldWidth + 100);
   await filter.selectOption("all");
   await expect(row).toBeVisible();
@@ -2346,9 +2356,30 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   expect(await width(diff)).toBeGreaterThan((await width(workbench)) * 0.44);
   await windowSize(1280);
   await expect.poll(() => width(list)).toBe(expandedWidth);
+  await row.focus();
+  await shell.page.getByRole("button", { name: "Toggle split view" }).click();
+  await expect.poll(() => width(workbench)).toBeGreaterThan(1150);
+  expect(
+    await label.evaluate((node) => node.scrollWidth > node.clientWidth),
+  ).toBe(true);
+  await dragSeparator(300);
+  expect(
+    await label.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  const fullWidth = await width(list);
+  const fullLabel = await width(label);
+  await shell.page.screenshot({
+    path: info.outputPath("review-files-full.png"),
+  });
   await writeFile(
     info.outputPath("review-file-widths.json"),
-    JSON.stringify({ narrowLabel, expandedLabel, expandedWidth }),
+    JSON.stringify({
+      narrowLabel,
+      expandedLabel,
+      expandedWidth,
+      fullLabel,
+      fullWidth,
+    }),
   );
   await expect(row).toBeVisible();
 });

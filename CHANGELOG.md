@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Resize the Review file list by dragging its divider or using the arrow keys. Deeply nested names keep space in the list, with the full path on hover. ([#925](https://github.com/cod-editor/cod/issues/925))
+- Resize the Review file list by dragging its divider or using the arrow keys. Deeply nested names keep space in the list, with the full filename on hover. ([#925](https://github.com/cod-editor/cod/issues/925))
 
 ## 0.1.19
 

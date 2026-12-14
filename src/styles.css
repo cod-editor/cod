@@ -71,6 +71,14 @@ body {
   border-right: 1px solid var(--line);
   padding: 5px 4px;
 }
+.file-row,
+.file-children {
+  --natural-indent: calc(8px + var(--tree-depth) * var(--tree-step, 16px));
+  --tree-indent: min(
+    var(--natural-indent),
+    var(--tree-indent-limit, var(--natural-indent))
+  );
+}
 .file-row {
   min-height: max(28px, calc(var(--ui-font-size) + 14px));
   height: max(28px, calc(var(--ui-font-size) + 14px));
@@ -79,10 +87,7 @@ body {
   align-items: center;
   border-radius: 3px;
   padding: 0 7px;
-  padding-inline-start: min(
-    var(--tree-indent),
-    var(--tree-indent-limit, var(--tree-indent))
-  );
+  padding-inline-start: var(--tree-indent);
   white-space: nowrap;
   cursor: default;
 }
@@ -125,10 +130,7 @@ body {
 .file-children::before {
   content: "";
   position: absolute;
-  left: min(
-    var(--guide-offset),
-    calc(var(--tree-indent-limit, var(--guide-offset)) + 8px)
-  );
+  left: calc(var(--tree-indent) + 8px);
   top: 0;
   bottom: 0;
   width: 1px;
@@ -3094,6 +3096,7 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 }
 .review-files-list {
   --tree-indent-limit: clamp(8px, calc(100% - 52px - 8ch), 40%);
+  --tree-step: min(16px, calc((var(--tree-indent-limit) - 8px) / 12));
   min-height: 0;
   overflow: auto;
   padding: var(--space-1);
