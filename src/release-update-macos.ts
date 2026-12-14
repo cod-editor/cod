@@ -188,6 +188,101 @@ export interface ReleaseRestart {
   commit(): Promise<void>;
 }
 
+// Authenticate the desktop while its IPC socket is still open. Native exit
+// can block after Electron has stopped the JS event loop.
+export function prepareMacQuit() {
+  const directory = path.dirname(process.execPath);
+  return prepareHelper(
+    path.join(directory, "cod-update-helper"),
+    ["watch-quit", path.resolve(directory, "../..")],
+    2_000,
+  );
+}
+
+async function prepareHelper(
+  helper: string,
+  args: string[],
+  timeoutMs: number,
+): Promise<ReleaseRestart> {
+  const child = spawn(helper, args, {
+    detached: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  child.stdin.on("error", () => undefined);
+  let diagnostic = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    if (diagnostic.length < 1024) diagnostic += chunk.slice(0, 1024);
+  });
+  // Once the decision is sent, the helper waits for Cod to exit independently.
+  const release = () => {
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.unref();
+  };
+  let response = "";
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timeout);
+        if (error) {
+          child.stdin.end();
+          reject(error);
+        } else resolve();
+      };
+      const timeout = setTimeout(
+        () => finish(new Error("Preparing the update timed out.")),
+        timeoutMs,
+      );
+      child.once("error", finish);
+      child.once("close", () =>
+        finish(new Error(diagnostic.trim() || "Could not start the updater.")),
+      );
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        response += chunk;
+        if (!response.includes("\n") && response.length < 64) return;
+        child.stdout.removeAllListeners("data");
+        finish(
+          response === "ready\n"
+            ? undefined
+            : new Error("Invalid updater response."),
+        );
+      });
+    });
+  } catch (error) {
+    // A helper that is still running would keep the desktop alive
+    // without a window. Closing its input lets it discard its staging
+    // directory and exit on its own, and dropping the handles releases
+    // the desktop immediately.
+    child.stdin.end();
+    release();
+    throw error;
+  }
+  return {
+    cancel() {
+      child.stdin.end();
+      release();
+    },
+    commit() {
+      return new Promise<void>((resolve, reject) => {
+        if (child.exitCode !== null || child.stdin.destroyed) {
+          reject(new Error("The updater stopped before Cod was ready."));
+          return;
+        }
+        child.stdin.once("error", reject);
+        child.stdin.end("commit\n", () => {
+          child.stdin.removeListener("error", reject);
+          // The helper waits for our exit. Do not retain its process or
+          // pipe handles after transferring the commit decision.
+          release();
+          resolve();
+        });
+      });
+    },
+  };
+}
+
 export async function macReleaseRestart(executable: string, home: string) {
   if (!(await installedApplication(executable, home))) return;
   const resolved = await realpath(executable);
@@ -202,89 +297,11 @@ export async function macReleaseRestart(executable: string, home: string) {
       version: string,
     ): Promise<ReleaseRestart> {
       const storage = path.dirname(path.dirname(image));
-      const child = spawn(
+      return prepareHelper(
         helper,
         ["install", storage, bundle, current, version, image],
-        {
-          detached: true,
-          stdio: ["pipe", "pipe", "pipe"],
-        },
+        180_000,
       );
-      child.stdin.on("error", () => undefined);
-      let diagnostic = "";
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", (chunk: string) => {
-        if (diagnostic.length < 1024) diagnostic += chunk.slice(0, 1024);
-      });
-      // Once the decision is sent, the helper waits for Cod to exit independently.
-      const release = () => {
-        child.stdout.destroy();
-        child.stderr.destroy();
-        child.unref();
-      };
-      let response = "";
-      try {
-        await new Promise<void>((resolve, reject) => {
-          const finish = (error?: Error) => {
-            clearTimeout(timeout);
-            if (error) {
-              child.stdin.end();
-              reject(error);
-            } else resolve();
-          };
-          const timeout = setTimeout(
-            () => finish(new Error("Preparing the update timed out.")),
-            180_000,
-          );
-          child.once("error", finish);
-          child.once("close", () =>
-            finish(
-              new Error(diagnostic.trim() || "Could not start the updater."),
-            ),
-          );
-          child.stdout.setEncoding("utf8");
-          child.stdout.on("data", (chunk: string) => {
-            response += chunk;
-            if (!response.includes("\n") && response.length < 64) return;
-            child.stdout.removeAllListeners("data");
-            finish(
-              response === "ready\n"
-                ? undefined
-                : new Error("Invalid updater response."),
-            );
-          });
-        });
-      } catch (error) {
-        // A helper that is still running would keep the desktop alive
-        // without a window. Closing its input lets it discard its staging
-        // directory and exit on its own, and dropping the handles releases
-        // the desktop immediately.
-        child.stdin.end();
-        release();
-        throw error;
-      }
-      return {
-        cancel() {
-          child.stdin.end();
-          release();
-        },
-        commit() {
-          return new Promise<void>((resolve, reject) => {
-            if (child.exitCode !== null || child.stdin.destroyed) {
-              reject(new Error("The updater stopped before Cod was ready."));
-              return;
-            }
-            child.stdin.once("error", reject);
-            child.stdin.end("commit\n", () => {
-              child.stdin.removeListener("error", reject);
-              // The helper waits for our exit. Do not retain its process or
-              // pipe handles after transferring the commit decision.
-              release();
-              resolve();
-            });
-          });
-        },
-      };
     },
     async complete(profile: string, version: string) {
       const storage = path.join(await realpath(profile), "release-updates");

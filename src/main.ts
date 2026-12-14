@@ -32,6 +32,7 @@ import {
   installedBundlePath,
   macReleaseDesktop,
   macReleaseRestart,
+  prepareMacQuit,
   type ReleaseRestart,
 } from "./release-update-macos";
 import { watchFile, unwatchFile } from "node:fs";
@@ -2260,7 +2261,13 @@ app.on("before-quit", (event) => {
       remoteWorkspace = undefined;
       shutdown = operations
         .shutdown(decision === "leave")
-        .then(() => restart?.commit())
+        .then(async () => {
+          if (restart) return restart.commit();
+          if (process.platform === "darwin" && app.isPackaged) {
+            const guard = await prepareMacQuit();
+            app.once("quit", () => void guard.commit().catch(console.error));
+          }
+        })
         .catch(async (error) => {
           restart?.cancel();
           if (restart) {

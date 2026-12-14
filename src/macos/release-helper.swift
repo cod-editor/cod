@@ -235,7 +235,7 @@ private func watchExit(of parent: pid_t) throws -> Int32 {
     return queue
 }
 
-private func updateParentToken(_ parent: pid_t, installed: URL) -> audit_token_t? {
+private func desktopParentToken(_ parent: pid_t, installed: URL) -> audit_token_t? {
     var token = audit_token_t()
     var size = socklen_t(MemoryLayout<audit_token_t>.size)
     // The stdin socket identifies its creator, including the PID generation.
@@ -258,6 +258,21 @@ private func didExit(_ queue: Int32, parent: pid_t, within seconds: Int) throws 
         throw UpdateError("Could not confirm Cod had quit.")
     }
     return true
+}
+
+private func finishQuit(_ queue: Int32, parent: pid_t, parentToken: audit_token_t?, grace: Int) throws {
+    #if COD_UPDATE_FIXTURE
+    let quitGrace = 1
+    #else
+    let quitGrace = grace
+    #endif
+    if try !didExit(queue, parent: parent, within: quitGrace) {
+        // Commit follows durable shutdown. Native teardown can still hang.
+        if var token = parentToken { _ = proc_signal_with_audittoken(&token, SIGKILL) }
+        guard try didExit(queue, parent: parent, within: 5) else {
+            throw UpdateError("Cod did not finish quitting.")
+        }
+    }
 }
 
 private func showMessage(_ title: String, _ detail: String, buttons: [String]) -> NSApplication.ModalResponse {
@@ -458,7 +473,7 @@ private func install(receipt: URL, installed: URL, version: String, image: URL) 
     guard parent > 1 else { throw UpdateError("The updater could not identify Cod.") }
     let queue = try watchExit(of: parent)
     defer { close(queue) }
-    let parentToken = updateParentToken(parent, installed: installed)
+    let parentToken = desktopParentToken(parent, installed: installed)
     let transaction = try stageApp(image: image, installed: installed, version: version)
     guard readCommit() else {
         try transaction.discardStaging(transaction.candidate)
@@ -466,18 +481,7 @@ private func install(receipt: URL, installed: URL, version: String, image: URL) 
     }
 
     do {
-        #if COD_UPDATE_FIXTURE
-        let quitGrace = 1
-        #else
-        let quitGrace = 30
-        #endif
-        if try !didExit(queue, parent: parent, within: quitGrace) {
-            // Commit follows durable shutdown. Native teardown can still hang.
-            if var token = parentToken { _ = proc_signal_with_audittoken(&token, SIGKILL) }
-            guard try didExit(queue, parent: parent, within: 5) else {
-                throw UpdateError("Cod did not finish quitting.")
-            }
-        }
+        try finishQuit(queue, parent: parent, parentToken: parentToken, grace: 30)
         guard runningApplications(at: installed, excluding: parent).isEmpty, !hasTranslocatedCod() else {
             throw UpdateError("Another Cod window is still running from this installation.")
         }
@@ -530,6 +534,14 @@ do {
         exit(0)
     }
     #endif
+    if args.count == 3, args[1] == "watch-quit" {
+        let parent = getppid()
+        let installed = URL(fileURLWithPath: args[2], isDirectory: true)
+        guard parent > 1, let token = desktopParentToken(parent, installed: installed) else { exit(0) }
+        let queue = try watchExit(of: parent)
+        if readCommit() { try finishQuit(queue, parent: parent, parentToken: token, grace: 5) }
+        exit(0)
+    }
     guard args.count >= 5 else { throw UpdateError("Missing update arguments.") }
     let receipt = try receiptURL(args[2])
     let installed = URL(fileURLWithPath: args[3], isDirectory: true)

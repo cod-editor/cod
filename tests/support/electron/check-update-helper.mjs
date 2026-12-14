@@ -329,6 +329,22 @@ int main(int argc, char **argv) {
   // socketpair proves its process identity even when it stalls after commit.
   await copyFile(process.execPath, binary(installed));
   await run("/usr/bin/codesign", ["--force", "--sign", "-", installed]);
+  const watchQuit = `
+    const { prepareMacQuit } = require("./src/release-update-macos.ts");
+    prepareMacQuit().then(guard => {
+      const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+      wait();
+      if (process.argv[1] === "cancel") return guard.cancel();
+      void guard.commit();
+      if (process.argv[1] === "stall") wait();
+    });
+  `;
+  await run(binary(installed), ["-e", watchQuit, "cancel"]);
+  await run(binary(installed), ["-e", watchQuit, "exit"]);
+  await assert.rejects(run(binary(installed), ["-e", watchQuit, "stall"]), {
+    signal: "SIGKILL",
+  });
+  console.log("PASS ordinary quit guards only committed, stalled desktop exit");
   await assert.rejects(handoff("stall-without-peer", binary(installed)), {
     code: 1,
     signal: null,
