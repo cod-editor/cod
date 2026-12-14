@@ -1,14 +1,21 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.19
 
-- Detached Codex keeps an acknowledged reply when another message joins the same turn and asks for a conclusion for the new message. ([#918](https://github.com/cod-editor/cod/issues/918))
-- Queuing a text message in a working local chat avoids rewriting other chats' attachments. ([#899](https://github.com/cod-editor/cod/issues/899))
-- macOS updates can finish when the old Cod process hangs after saving and closing the workspace. ([#775](https://github.com/cod-editor/cod/issues/775))
-- Keyboard submission moves focus to the grouped answer receipt when it appears. ([#907](https://github.com/cod-editor/cod/issues/907))
-- Pane tabs stay 200 px wide when titles change. Long titles remain available on hover. ([#911](https://github.com/cod-editor/cod/issues/911))
-- Assistant message headers use the same dot before the time, whether or not command history is available. ([#914](https://github.com/cod-editor/cod/issues/914))
-- Site permission dialogs leave the current page in place. Escape dismisses the request without saving a decision. ([#920](https://github.com/cod-editor/cod/issues/920))
+Cod 0.1.19 keeps acknowledged Codex replies when you send a follow-up, and keeps browser pages and tabs in place when their titles or permissions change.
+
+### Chat
+
+- An acknowledged Codex reply survives a follow-up in the same turn, including attachments. Codex checks for a conclusion to the follow-up separately. ([#919](https://github.com/cod-editor/cod/pull/919))
+- Queuing a text message in a working local chat avoids rewriting other chats' attachments. ([#913](https://github.com/cod-editor/cod/pull/913))
+- Keyboard submission moves focus to the grouped answer receipt when it appears. ([#910](https://github.com/cod-editor/cod/pull/910))
+- Assistant headers consistently show a dot before the time. ([#916](https://github.com/cod-editor/cod/pull/916))
+
+### Browser and desktop
+
+- Pane tabs stay 200 px wide when titles change. Long titles remain available on hover. ([#915](https://github.com/cod-editor/cod/pull/915))
+- Site permission requests open in a dialog without moving the page. Escape dismisses the request without saving a decision. ([#921](https://github.com/cod-editor/cod/pull/921))
+- Future macOS updates can finish when the old Cod process hangs after saving and closing the workspace. ([#909](https://github.com/cod-editor/cod/pull/909))
 
 ## 0.1.18
 
