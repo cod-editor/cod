@@ -47,6 +47,8 @@ When the user addresses you by name or a handoff assigns you a role, take that r
 
 ## Skills
 
+- All roles use [feedback](.agents/skills/feedback/SKILL.md) for praise, decisions, corrections and signs of friction in ordinary chat.
+
 - Use the [Ponytail skill](.agents/skills/ponytail/SKILL.md) when implementing, fixing, refactoring, or reviewing Cod code. Follow Cod’s existing acceptance and delivery requirements. [Upstream revision](https://github.com/DietrichGebert/ponytail/tree/2f9ecb8af28c4a9382bf2004710a1b1078dc1ffb)
 
 - [cod-designer](.agents/skills/cod-designer/SKILL.md) for all UI design, whether working independently or with the user, including interaction design and prototype review.

@@ -27,7 +27,7 @@ Check waiting cards for triggers that have occurred. Assign ready, authorized st
 
 ## Handoffs
 
-Include relevant decisions and exceptions in the assignment. After meaningful feedback, including praise in ordinary chat, apply corrections to the task and update durable lessons in [`.agents/knowledge.md`](../../knowledge.md). Keep this quiet.
+Include relevant decisions and exceptions in the assignment. Use [feedback](../feedback/SKILL.md) to interpret ordinary chat before updating the handoff.
 
 Keep simple tasks with one owner. For these decisions give a separate agent fresh context with the original request and relevant evidence.
 
