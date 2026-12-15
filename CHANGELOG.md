@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- After restarting Cod, scrolling back to an earlier Codex message loads its attached image without a reload.
 - Review now uses the same fixed folder indentation as Files. Scroll horizontally to read long names in narrow panels.
 - Inline Git Review now shows a text cursor like Markdown Review. Click inside a line or use the arrow keys to move it.
 - Reopening a Claude Code chat no longer shows background task notices as messages you sent.
