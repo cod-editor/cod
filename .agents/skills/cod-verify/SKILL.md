@@ -7,6 +7,8 @@ description: Verify a Cod change in isolated Electron or service tests, includin
 
 Use the issue's acceptance scenarios and record the exact revision, environment and results. Use invented fixtures. Test the relevant neighboring path and distinguish automated behavior from native live-account evidence.
 
+Record the result and delete spent evidence after the last required review of each run, including failed and superseded runs. Apply [worktree cleanup](../../../AGENTS.md#worktrees-and-cleanup) to each baseline and candidate.
+
 ## Run
 
 ```sh
