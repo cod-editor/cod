@@ -14,4 +14,4 @@ description: Implement and deliver a focused Cod repair or product change while 
 
 ## Delivery cleanup
 
-Keep useful cause and result evidence under ignored `artifacts/`. Check ownership and active callers before removing disposable worktrees, frozen inputs, generated builds or caches. Remove only owned completed inputs, preserving unreviewed changes and shared dependencies. Record material reclamation and exceptions privately.
+Follow [worktree cleanup](../../../AGENTS.md#worktrees-and-cleanup) throughout the task. Use the primary checkout’s `.agents/worktrees/` even for one-off checks. Include worktrees and external outputs still in use in the handoff so the merge owner can remove them immediately after delivery.

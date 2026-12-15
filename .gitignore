@@ -1,4 +1,5 @@
 # Private notes and artifacts
+/.agents/worktrees/
 docs/meetings/
 .agent-chat/
 reports/

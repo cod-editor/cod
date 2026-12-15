@@ -16,6 +16,13 @@
 - Check `npm run check`, `npm run build` and `npm run test:unit` before pushing. Verify changed and neighboring behavior in [isolated Electron](.agents/skills/cod-verify/SKILL.md). Never open test windows on the user's active desktop or disable Chromium's sandbox. Run long macOS jobs with `caffeinate -dimsu`.
 - For visual changes open the candidate screenshot in the reported state and inspect the whole row or column at readable size. Check baselines, icon centers, gaps and focus. Record the visual review separately from geometry assertions.
 - Keep local `master` clean. After a checked merge, fast-forward only a clean `master`. Use `npm run --silent delivery:status` to distinguish source, build and running app.
+
+## Worktrees and cleanup
+
+- Create every linked worktree under the primary checkout’s ignored `.agents/worktrees/<issue>-<purpose>/`, including agent, review, baseline and disposable probe checkouts. From any worktree, take the first `worktree` path in `git worktree list --porcelain` as the primary root. Always use an absolute destination there.
+- The owner deletes each run’s disposable files immediately after its last check, including failed attempts and superseded candidates. Remove private captures, logs, screenshots, traces, test profiles, fixture copies, downloads, local builds and per-worktree dependencies. Keep a short verification result. Never archive raw artifacts, even if a run cannot be repeated.
+- Remove spent worktrees immediately, including probes for open PRs. On interruption, pause, blockage or abandonment, clear disposable output and retire idle worktrees once the source is safe on a branch. Reconcile leftovers on resume. After merge, remove every remaining worktree for the delivered change before marking it Done.
+- Before removal verify ownership, HEAD, tracked, untracked and ignored contents, and active users of the files. Protect unmerged work, original user data, shared caches and live processes. From outside the target use `git worktree remove` without force. Verify that both the path and its Git registration are gone. Report any exception with its owner and next cleanup trigger.
 - After packaging, keep the newest working output for each platform and architecture plus any running package. Preserve the previous package on failure.
 
 ## Skills
