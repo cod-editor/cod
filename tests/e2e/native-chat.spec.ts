@@ -7661,6 +7661,42 @@ test("A sent caption stays readable while the attachment loads at the bottom of 
   });
 });
 
+test("An offscreen sent image loads when scrolled into view after Codex resumes", async ({}, info) => {
+  await shell.startManagedCodex();
+  const workspace = await shell.create("Image recovery");
+  const chat = await shell.newChat(workspace, "codex");
+  const composer = () =>
+    shell
+      .pane(chat.paneId)
+      .getByRole("textbox", { name: "Message", exact: true });
+  const image = () => transcript(chat).locator(".chat-image-gallery img");
+  await composer().fill("Check this picture.");
+  await pasteLargeFixtureImage(composer());
+  await expect(
+    shell.pane(chat.paneId).locator(".composer-images img"),
+  ).toHaveCount(1);
+  await composer().press("Enter");
+  await expect(image()).toHaveJSProperty("naturalWidth", 1600);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await composer().fill("More details about the picture. ".repeat(120));
+  await composer().press("Enter");
+  await expect.poll(async () => (await shell.prompts()).length).toBe(2);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+
+  await shell.stop();
+  await shell.start();
+  await expect(image()).not.toBeInViewport();
+  await image().scrollIntoViewIfNeeded();
+  await expect(image()).toHaveJSProperty("naturalWidth", 1600);
+  await shell.page.screenshot({ path: info.outputPath("recovered-image.png") });
+  expect(await shell.prompts()).toHaveLength(2);
+  await composer().fill("Continue with the original picture.");
+  await composer().press("Enter");
+  await expect.poll(async () => (await shell.prompts()).length).toBe(3);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  expect(await shell.prompts()).toHaveLength(3);
+});
+
 test("Sent image tiles and caption references open the same gallery in saved chat", async ({}, info) => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Invented image review");

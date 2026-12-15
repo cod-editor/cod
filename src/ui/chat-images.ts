@@ -269,7 +269,9 @@ export class ChatImageGallery {
           (image.reference === original.reference &&
             image.name === original.name &&
             image.mimeType === original.mimeType &&
+            // Resume can keep the image token but change its owning message.
             image.read?.token === original.read?.token &&
+            image.read?.message === original.read?.message &&
             image.data === original.data)
         );
       })
