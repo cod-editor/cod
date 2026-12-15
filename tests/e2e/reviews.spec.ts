@@ -2261,11 +2261,12 @@ test("Diff review highlights Java source while preserving line text and comment 
   await shell.page.keyboard.press("ArrowDown");
   await shell.page.keyboard.press("ArrowDown");
   expect(await column(removed)).toBe(4);
-  await shell.page.keyboard.press("ArrowDown");
-  expect(await column(added)).toBe(4);
   await shell.page.keyboard.press("Shift+ArrowDown");
+  expect(await column(added)).toBe(4);
   await expect(added).toHaveCSS("background-color", "rgb(48, 69, 99)");
-  await shell.page.keyboard.press("ArrowUp");
+  await added.locator(".hljs-keyword").click();
+  await expect(removed).toHaveAttribute("aria-pressed", "false");
+  await expect(added).toHaveAttribute("aria-pressed", "true");
   await expect(added).not.toHaveCSS("background-color", "rgb(48, 69, 99)");
   await keyword.dragTo(removed.locator(".hljs-keyword"));
   expect(await shell.page.evaluate(() => getSelection()?.toString())).toContain(

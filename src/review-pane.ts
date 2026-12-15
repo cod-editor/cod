@@ -599,7 +599,11 @@ export function reviewPane(
         )
       : -1;
   }
-  function focusGitCaret(line: HTMLButtonElement, source: HTMLElement) {
+  function focusGitCaret(
+    line: HTMLButtonElement,
+    source: HTMLElement,
+    selectLine: () => void,
+  ) {
     function place() {
       line.contentEditable = "true";
       const point = reviewTextPoint(source, gitColumn);
@@ -612,8 +616,10 @@ export function reviewPane(
     line.onblur = () => line.removeAttribute("contenteditable");
     line.onmousedown = (event) => {
       line.removeAttribute("contenteditable");
-      if (event.button === 0 && event.detail === 1 && !event.shiftKey)
+      if (event.button === 0 && event.detail === 1 && !event.shiftKey) {
+        if (selection !== end) selectLine();
         window.getSelection()?.removeAllRanges();
+      }
     };
     line.onclick = (event) => {
       if (!window.getSelection()?.isCollapsed) return;
@@ -1235,20 +1241,25 @@ export function reviewPane(
           gutter.contentEditable = "false";
           if (!text) source.append(document.createElement("br"));
         }
+        function selectLine() {
+          selection = end = index;
+          sourceRows.removeAttribute("data-line-range");
+          buttons.forEach((button, current) =>
+            button.setAttribute("aria-pressed", String(current === index)),
+          );
+        }
         line.addEventListener("focus", () => {
-          if (!splitView) focusGitCaret(line, source);
+          if (!splitView) focusGitCaret(line, source, selectLine);
           for (const item of buttons) item.tabIndex = item === line ? 0 : -1;
-          if (!line.dataset.rangeMove) {
-            selection = end = index;
-            sourceRows.removeAttribute("data-line-range");
-            buttons.forEach((button, current) =>
-              button.setAttribute("aria-pressed", String(current === index)),
-            );
-          }
+          if (!line.dataset.rangeMove) selectLine();
         });
         line.addEventListener("keydown", (event) => {
           if (event.isComposing) return;
-          if (splitView && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+          if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
+            if (!splitView) {
+              if (selection !== end) selectLine();
+              return;
+            }
             const side = event.key === "ArrowLeft" ? "old" : "new";
             if (side === range.side || event.shiftKey) return;
             event.preventDefault();
