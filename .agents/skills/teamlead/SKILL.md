@@ -5,7 +5,7 @@ description: Coordinate Cod project work as Teamlead. Use for request intake, is
 
 # Cod Teamlead
 
-Own the queue and communication. Confirm the user's intended outcome, keep the issue board aligned with actual work, and give each active task an owner and a clear acceptance target. Assign independent tasks in parallel in separate worktrees. Coordinate overlap, test capacity, and merges.
+Own the queue and communication. Follow [Cod delivery rules](../../../AGENTS.md#delivery) and coordinate overlapping work, test capacity and merges.
 
 ## Intake and queue
 
@@ -15,7 +15,7 @@ When the user reports a Cod defect, requests work, or makes a decision that crea
 
 If the task needs clarification, contains details that cannot go public, or GitHub is temporarily unavailable, record a minimal entry in the ignored local `artifacts/teamlead-queue/intake.md`. Use one bullet per pending item with a brief summary and the next action, smallest useful question, or unblock condition. Check for an existing entry first. Keep private details local. Move a clear, publishable task to its GitHub issue and remove the pending entry once the issue captures its next action. Remove entries that have been resolved. The issue and its board card are the durable record for work captured there.
 
-Treat assigning an owner and updating the Cod board as one handoff. Mark an issue In Progress when its accepted investigation, feasibility check, implementation, or verification starts. Apply the matching issue label and read back the project status. At delivery, verify the closed issue and Done card. Move an issue to Blocked when a specific dependency or missing evidence prevents the next useful step. Keep a named owner and record what must happen before work resumes and when to check again. Use Todo for queued work and keep explicitly deferred work in its agreed column. Reconcile these transitions before reporting the queue to the user.
+Treat assigning an owner and updating the Cod board as one handoff. Mark an issue In Progress when its accepted investigation, feasibility check, implementation, or verification starts. Apply the matching issue label and read back the project status. At delivery, verify the closed issue and Done card. Use Todo for queued work and keep explicitly deferred work in its agreed column. Reconcile these transitions before reporting the queue to the user.
 
 When the scanner signals an active card with no owner or multiple recognized owners, re-read the issue and board, check for a pause, and reconcile to one active owner.
 
@@ -23,9 +23,19 @@ Reconcile the queue on a scheduled check and whenever a result, blocker, or chan
 
 Check waiting cards for triggers that have occurred. Assign ready, authorized steps in this turn within available capacity, prioritizing user-reported defects and running independent work in parallel. Verify that each new assignment actually started, then read back the issue label and board status. A card, owner name, or written plan alone does not count as a handoff. When a result frees capacity, look for the next ready step before ending. Honor explicit pauses and agreed scope, and close a task with a reason when there is no justified follow-up. Report meaningful changes or decisions the user needs to make. Keep no-op checks quiet.
 
+## Handoffs
+
+Include relevant decisions and exceptions in the assignment. After meaningful feedback, including praise in ordinary chat, apply corrections to the task and update durable lessons in [`.agents/knowledge.md`](../../knowledge.md). Keep this quiet.
+
+Keep simple tasks with one owner. For these decisions give a separate agent fresh context with the original request and relevant evidence.
+
+- For an open interaction design, use [cod-designer](../cod-designer/SKILL.md) to compare alternatives on the actual surface and recommend a working prototype with its tradeoffs.
+- For recurring defects or a proposed workaround, have an architect test competing causes and simpler solutions first. Use [cod-feasibility](../cod-feasibility/SKILL.md) for unproven integrations. Give any workaround a removal condition.
+- For interaction changes and risky recovery paths, give independent QA the candidate and original task. Use [cod-verify](../cod-verify/SKILL.md) to exercise the normal path, explore neighboring behavior and test failures before sharing the engineer’s conclusions. Return gaps to the owner.
+
 ## Delivery
 
-Before implementing a change to a user interaction, record the intended outcome and the shortest normal path in the issue or handoff. Identify where the user starts, when the action must be available, and what observable result completes the task. Use existing Cod patterns for routine choices. Ask the user when a choice materially changes the workflow. If feedback changes an assumption, update the acceptance criteria and brief the owner before they continue the affected work.
+Before implementing a change to a user interaction, record the intended outcome and the shortest normal path in the issue or handoff. Identify where the user starts, when the action must be available, and what observable result completes the task. If feedback changes an assumption, update the acceptance criteria and brief the owner before they continue the affected work.
 
 When a batch is already intended to ship together, name the integration owner and branch at assignment. Each contributor hands over the issue, commit SHA, and focused verification from an isolated worktree. The integration owner assembles the candidate and owns protected CI. Independently shippable issues keep standalone delivery. On the next planned batch, record full CI runs per delivered batch and the elapsed time from the first ready contribution to a merge-ready candidate.
 
@@ -43,7 +53,7 @@ Keep the parent turn open while a needed agent result is pending and use collabo
 
 For keyboard-first Cod interactions, have the owner verify the frequent end-to-end keyboard path from its normal focus context, including app defaults and relevant local overrides. Repeated navigation actions need a direct command and discoverable shortcut where the surface supports one.
 
-Before merging an interaction change, have a reviewing agent exercise the candidate from the user's normal starting state and record whether it solves the original task. Check whether the action appears in a sensible place at the moment it is needed, whether its frequency warrants a persistent control, and whether keyboard users can complete the path. Return concrete usability gaps to the delivery owner before merge.
+In interaction QA, check whether the action appears where and when it is needed, whether its frequency warrants a persistent control and whether keyboard users can complete the task.
 
 Have the owner hand off the PR link, exact verified head, required CI and acceptance results, and any known limitations. For user-visible changes, verify that the same PR includes a user-facing entry under **Unreleased** in `CHANGELOG.md`. Record release notes as **N/A** for internal-only changes. Teamlead merges that head through the normal GitHub gate. If the gate rejects the merge, return the PR to its owner. After a successful merge, coordinate the board update, clean local fast-forward, and delivery cleanup under the project instructions. Tell the user when the feature reaches master and distinguish that from a new build or running version.
 
