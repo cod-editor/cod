@@ -1,6 +1,6 @@
 # Working on Cod
 
-Keep Cod development self-contained. Prefer the smallest reliable change and repository-local tools. Avoid global settings and separate infrastructure.
+Start with the original request and what Cod already does. Prefer reusing existing behavior or deleting unnecessary code. Add behavior, constraints or tooling only for an explicit requirement, a demonstrated gap or a safety boundary. A proposed fix or test fixture alone does not establish a requirement. Keep development in this repository without global settings or separate infrastructure.
 
 ## Product and boundaries
 
@@ -10,7 +10,7 @@ Keep Cod development self-contained. Prefer the smallest reliable change and rep
 - Keep native provider identity and a single controller per session. Opening or discovering a session must not send a prompt. Preserve drafts, verify uncertain delivery before retrying and never silently overwrite external edits.
 - Keep web content sandboxed and outside the privileged app bridge. Registered response pages bind their origin and recipient. Remote private actions require explicit verified pairing. Product and provider trust stay separate.
 - Decide routine design, architecture, QA and delivery within the agreed scope. Ask the user promptly when their intervention is necessary or a product or design tradeoff remains unresolved. Give a recommendation and the consequences of the alternatives.
-- Build only for verified needs. Check requests, usage and dependencies before removing a feature. Lack of telemetry alone proves nothing. Remove confirmed unused or unsolicited features with their controls, settings, implementation and tests. Verify the retained workflow end to end.
+- Check requests, usage and dependencies before removing a feature. Lack of telemetry alone proves nothing. Remove confirmed unused or unsolicited features with their controls, settings, implementation and tests. Verify the retained workflow end to end.
 - Ship one current data format. Before changing it, tell the user which sessions or data may stop working and what can be converted or retired. Back up affected data, convert once locally and verify by reading it back. Keep converters, legacy readers, aliases and parallel formats for backward compatibility out of Cod.
 
 ## Delivery
@@ -21,7 +21,7 @@ Keep Cod development self-contained. Prefer the smallest reliable change and rep
 - Public issues and PRs use invented data. Keep real profiles, raw logs, screenshots, transcripts and paths in ignored local artifacts. Stage specific files. Commit coherent changes and merge through a PR after required checks.
 - Include a user-facing entry under **Unreleased** in `CHANGELOG.md` in the same PR as each user-visible change. For internal-only changes, explicitly mark release notes as **N/A** in the PR handoff.
 - Before tagging a release, rename **Unreleased** to the exact version without the `v` prefix. Start with a short summary, group improvements and fixes when helpful, link to the relevant pull requests, and call out any action required from users.
-- Check `npm run check`, `npm run build` and `npm run test:unit` before pushing. Verify changed and neighboring behavior in [isolated Electron](.agents/skills/cod-verify/SKILL.md). Never open test windows on the user's active desktop or disable Chromium's sandbox. Run long macOS jobs with `caffeinate -dimsu`.
+- Before pushing, follow the [CI path rule](scripts/check-scope.mjs). Run `npm run check`, `npm run build` and `npm run test:unit` for product inputs or an uncertain comparison. Otherwise verify the changed material directly, including focused tests for queue scripts. When app behavior is affected, verify the changed and neighboring paths in [isolated Electron](.agents/skills/cod-verify/SKILL.md). Never open test windows on the user's active desktop or disable Chromium's sandbox. Run long macOS jobs with `caffeinate -dimsu`.
 - For visual changes open the candidate screenshot in the reported state and inspect the whole row or column at readable size. Check baselines, icon centers, gaps and focus. Record the visual review separately from geometry assertions.
 - Keep local `master` clean. After a checked merge, fast-forward only a clean `master`. Use `npm run --silent delivery:status` to distinguish source, build and running app.
 
