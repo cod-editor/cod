@@ -6,6 +6,7 @@
 - Inline Git Review now shows a text cursor like Markdown Review. Click inside a line or use the arrow keys to move it.
 - Reopening a Claude Code chat no longer shows background task notices as messages you sent.
 - While renaming a chat tab, background updates no longer move the cursor or clear the text you selected to copy.
+- Captions stay readable while a sent image loads, even when the image is tiny.
 
 ## 0.1.21
 

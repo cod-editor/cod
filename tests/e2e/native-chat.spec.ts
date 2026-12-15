@@ -7610,6 +7610,57 @@ test("Chat removal preserves unresolved review and interactive-page origins", as
   expect(await shell.prompts()).toHaveLength(0);
 });
 
+test("A sent caption stays readable while the attachment loads at the bottom of chat", async ({}, info) => {
+  await shell.startManagedCodex();
+  const workspace = await shell.create("Caption layout");
+  const chat = await shell.newChat(workspace, "codex");
+  await shell.page.setViewportSize({ width: 900, height: 480 });
+  const composer = shell
+    .pane(chat.paneId)
+    .getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill(
+    "Compare the latest output with our previous run and explain which tests need changes.",
+  );
+  await pasteLargeFixtureImage(composer);
+  await expect(
+    shell.pane(chat.paneId).locator(".composer-images img"),
+  ).toHaveCount(1);
+
+  const frames = await transcript(chat).evaluateHandle((element) => {
+    const widths = new Set<number>();
+    let frame: number;
+    function sample() {
+      const caption = element.querySelector<HTMLElement>(
+        ".chat-user-bubble .message-text",
+      );
+      if (caption) widths.add(caption.clientWidth);
+      frame = requestAnimationFrame(sample);
+    }
+    sample();
+    return () => {
+      cancelAnimationFrame(frame);
+      return [...widths];
+    };
+  });
+  await composer.press("Enter");
+  await expect(
+    transcript(chat).locator(".chat-image-gallery img"),
+  ).toHaveJSProperty("naturalWidth", 1600);
+  await expect.poll(() => status(chat.id)).toBe("ready");
+  await expect
+    .poll(() =>
+      transcript(chat).evaluate(
+        (element) =>
+          element.scrollHeight - element.clientHeight - element.scrollTop,
+      ),
+    )
+    .toBeLessThan(1);
+  expect(await frames.evaluate((finish) => finish())).toEqual([520]);
+  await shell.page.screenshot({
+    path: info.outputPath("sent-image-caption.png"),
+  });
+});
+
 test("Sent image tiles and caption references open the same gallery in saved chat", async ({}, info) => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Invented image review");
@@ -7925,6 +7976,11 @@ test("Pasted images have stable references at the caret across removal and resta
   await expect(
     transcript(chat).locator(".chat-image-gallery .chat-image-number"),
   ).toHaveText(["2"]);
+  const caption = transcript(chat).locator(".chat-user-bubble .message-text");
+  await expect(
+    transcript(chat).locator(".chat-image-gallery img"),
+  ).toHaveJSProperty("naturalWidth", 1);
+  expect((await caption.boundingBox())!.height).toBeLessThan(70);
 });
 
 test("Repeated Backspace saves the chat draft without echoing full state on every key", async () => {

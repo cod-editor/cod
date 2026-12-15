@@ -484,11 +484,6 @@ body {
 .chat-user-bubble:has(> .chat-image-gallery) > .message-text:not(:empty) {
   padding: 10px 14px;
 }
-.chat-user-bubble:has(> .chat-image-gallery[data-count="1"]) > .message-text {
-  box-sizing: border-box;
-  width: 0;
-  min-width: 100%;
-}
 .chat-image-gallery:not([data-count="1"]) {
   --tile-height: clamp(66px, 17.3cqw, 90px);
   display: grid;
@@ -539,7 +534,14 @@ button.chat-image-tile:not(:disabled):hover {
   height: 100%;
   object-fit: cover;
 }
+.chat-image-gallery[data-count="1"] button.chat-image-tile {
+  margin-inline: auto;
+  max-width: 100%;
+  min-width: 26px;
+  min-height: 26px;
+}
 .chat-image-gallery[data-count="1"] img {
+  margin-inline: auto;
   width: auto;
   height: auto;
   max-width: 100%;
