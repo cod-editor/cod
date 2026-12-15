@@ -2420,10 +2420,19 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   await windowSize(760);
   await expect(row).toBeVisible();
   await checkIndent(tree);
+  await expect(label).toBeInViewport();
   await expect(row).toHaveAttribute("title", file);
   await shell.page.screenshot({
     path: info.outputPath("review-files-narrow.png"),
   });
+  await row.press("Home");
+  await expect(tree.getByRole("treeitem").first()).toBeFocused();
+  await expect(
+    tree.getByRole("treeitem").first().locator(".tree-label"),
+  ).toBeInViewport();
+  await shell.page.keyboard.press("End");
+  await expect(row).toBeFocused();
+  await expect(label).toBeInViewport();
   await tree.evaluate((list) => (list.scrollLeft = list.scrollWidth));
   await expect(label).toBeInViewport();
   await shell.page.screenshot({

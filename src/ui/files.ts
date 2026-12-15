@@ -58,6 +58,7 @@ export class FileTree {
         '[role="treeitem"]',
       );
       if (!row) return;
+      if (this.review && row.matches(":focus-visible")) this.revealRow(row);
       host.tabIndex = -1;
       for (const item of host.querySelectorAll<HTMLElement>(
         '[role="treeitem"]',
@@ -441,6 +442,12 @@ export class FileTree {
       };
     return row;
   }
+  private revealRow(row: HTMLElement): void {
+    row.firstElementChild?.scrollIntoView({
+      block: "nearest",
+      inline: "center",
+    });
+  }
   private decorate(row: HTMLElement): void {
     const file = row.dataset.path ?? "";
     const status = this.review
@@ -457,7 +464,11 @@ export class FileTree {
     }
     if (this.review) {
       row.toggleAttribute("data-review-changed", Boolean(status));
-      row.setAttribute("aria-selected", String(this.review.selected === file));
+      const selected = this.review.selected === file;
+      if (selected && row.ariaSelected !== "true") {
+        queueMicrotask(() => this.revealRow(row));
+      }
+      row.ariaSelected = String(selected);
       const count = this.review.comments.get(file);
       const badge = document.createElement("span");
       badge.className = "review-file-count";
