@@ -1528,3 +1528,46 @@ test("Imported native history does not invent duration and final-only live repli
     await app.cleanup();
   }
 });
+
+test("Codex replies keep line-leading bullets after restart", async ({}, info) => {
+  const app = new ChatApp();
+  const draft = "[messenger-media-fixture] List the stations";
+  const labels = ["Birch", "Elm", "Fir", "Lime", "Oak", "Pine"];
+  const reply = [
+    "North • South\nline",
+    labels.map((label) => `• **${label}**`).join("\n"),
+    "- Local\n- Express",
+    "```\n• Alpha\n• Beta\n```",
+  ].join("\n\n");
+  const check = async () => {
+    const message = app.page
+      .locator(".markdown-message")
+      .filter({ hasText: "Birch" });
+    await expect(message).toBeVisible();
+    await app.page.screenshot({ path: info.outputPath("bullet-lines.png") });
+    const lines = await message.locator("p").allInnerTexts();
+    expect(lines).toEqual([
+      "North • South line",
+      labels.map((label) => `• ${label}`).join("\n"),
+    ]);
+    await expect(message.locator("li")).toHaveText(["Local", "Express"]);
+    expect(await message.locator("pre code").textContent()).toBe(
+      "• Alpha\n• Beta\n",
+    );
+  };
+  await app.prepare();
+  try {
+    await app.startManagedCodex({
+      messengerMedia: { [draft]: { text: reply, final: true } },
+    });
+    const composer = app.page.locator(".composer textarea");
+    await composer.fill(draft);
+    await composer.press(`${modifier}+Enter`);
+    await check();
+    await app.stop();
+    await app.start();
+    await check();
+  } finally {
+    await app.cleanup();
+  }
+});
