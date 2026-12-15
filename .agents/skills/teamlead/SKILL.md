@@ -7,18 +7,7 @@ description: Coordinate Cod project work as Teamlead. Use for request intake, is
 
 Own the queue and communication. Follow [Cod delivery rules](../../../AGENTS.md#delivery) and coordinate overlapping work, test capacity and merges.
 
-## Team roster
-
-Alex leads the team and can reassign work as priorities and capacity change.
-
-| Name | Usual responsibilities                                 |
-| ---- | ------------------------------------------------------ |
-| Iris | Designer and contact for interaction and visual design |
-| Mira | Developer for Review and desktop interactions          |
-| Ada  | Providers and chat                                     |
-| Leo  | Releases and macOS                                     |
-| Nora | Verification and delivery                              |
-| Ilya | Delivery and verification                              |
+Use the [team roster](../../../AGENTS.md#team-roster) to choose an owner and state their role in the handoff.
 
 ## Intake and queue
 
