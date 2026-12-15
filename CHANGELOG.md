@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Inline Git Review now shows a text cursor like Markdown Review. Click inside a line or use the arrow keys to move it.
 - Reopening a Claude Code chat no longer shows background task notices as messages you sent.
 
 ## 0.1.21
