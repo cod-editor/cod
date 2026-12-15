@@ -73,11 +73,7 @@ body {
 }
 .file-row,
 .file-children {
-  --natural-indent: calc(8px + var(--tree-depth) * var(--tree-step, 16px));
-  --tree-indent: min(
-    var(--natural-indent),
-    var(--tree-indent-limit, var(--natural-indent))
-  );
+  --tree-indent: calc(8px + var(--tree-depth) * 16px);
 }
 .file-row {
   min-height: max(28px, calc(var(--ui-font-size) + 14px));
@@ -3092,11 +3088,12 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   width: 100%;
 }
 .review-files-list {
-  --tree-indent-limit: clamp(8px, calc(100% - 52px - 8ch), 40%);
-  --tree-step: min(16px, calc((var(--tree-indent-limit) - 8px) / 12));
   min-height: 0;
   overflow: auto;
   padding: var(--space-1);
+}
+.review-files-list .file-row {
+  min-width: max-content;
 }
 .review-files-list [data-review-changed] > .tree-label {
   color: #e5c07b;
