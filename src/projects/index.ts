@@ -388,7 +388,18 @@ export class ProjectService {
     ) {
       throw new Error("Expected absolute repository folders");
     }
-    return this.discoverRepositories(await this.roots(), undefined, folders);
+    const roots = await this.roots();
+    // The top-level tree rows use the configured spelling (e.g. /tmp on macOS).
+    const scoped =
+      folders &&
+      (await Promise.all(
+        [...new Set<string>(folders)].map((folder) =>
+          this.configured.includes(folder) && !roots.includes(folder)
+            ? realpath(folder)
+            : folder,
+        ),
+      ));
+    return this.discoverRepositories(roots, undefined, scoped);
   }
   private async discoverRepositories(
     roots: string[],
@@ -398,7 +409,8 @@ export class ProjectService {
     const repos = new Map<string, Repository>();
     const discover = async (path: string) => {
       const top = await gitRoot(path);
-      if (!top || !inside(top, path) || repos.has(top)) return;
+      if (!top || repos.has(top)) return;
+      if (roots.includes(path) ? !inside(top, path) : top !== path) return;
       const head = await gitHead(top);
       let branch: string | null = null;
       try {

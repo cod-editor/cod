@@ -212,6 +212,28 @@ test("Expanded folder discovery and known Git targets respect workspace boundari
     );
   }));
 
+test("Scoped Git discovery canonicalizes configured roots and rejects redirected nested worktrees", async () =>
+  fixture(async (root) => {
+    const parent = join(root, "parent"),
+      project = join(parent, "project"),
+      alias = join(root, "alias");
+    await repo(project);
+    await symlink(parent, alias);
+    const configured = join(alias, "project");
+    const nested = join(project, "nested");
+    await repo(nested);
+    git(nested, "config", "core.worktree", parent);
+    const service = new ProjectService({ roots: [configured] });
+    for (const folders of [[configured, nested], undefined]) {
+      const result = await service.repositories(folders);
+      assert.deepEqual(
+        result.repositories.map((repo) => repo.root),
+        [project],
+      );
+    }
+    await assert.rejects(() => service.changes(parent));
+  }));
+
 test("AC3: porcelain status handles staged+unstaged, untracked, deleted and renamed paths", async () =>
   fixture(async (root) => {
     await repo(root);
