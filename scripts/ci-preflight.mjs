@@ -69,6 +69,9 @@ export function validateWorkflow(text) {
     !/fail-fast: false/.test(text) ||
     !/node-version: 24/.test(text) ||
     !text.includes("run: node scripts/check-scope.mjs") ||
+    !text.includes(
+      "run: node --test .agents/skills/teamlead/queue/*.test.cjs",
+    ) ||
     !text.includes("needs: [scope, checks, services, electron, macos]") ||
     !text.includes("uses: ./.github/workflows/macos-package.yml") ||
     !text.includes('test "$MACOS_RESULT" = success') ||
