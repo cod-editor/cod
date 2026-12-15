@@ -2394,6 +2394,15 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   const diff = host.locator(".review-source-area");
   const width = (node: Locator) =>
     node.evaluate((item) => item.getBoundingClientRect().width);
+  const checkIndent = async (tree: Locator) => {
+    await expect(
+      tree.getByRole("treeitem", { name: "src", exact: true }),
+    ).toHaveCSS("padding-left", "24px");
+    await expect(tree.getByRole("treeitem", { name, exact: true })).toHaveCSS(
+      "padding-left",
+      "216px",
+    );
+  };
   const dragSeparator = async (delta: number) => {
     const bounds = (await separator.boundingBox())!;
     const x = bounds.x + bounds.width / 2;
@@ -2410,13 +2419,16 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
 
   await windowSize(760);
   await expect(row).toBeVisible();
-  await row.scrollIntoViewIfNeeded();
+  await checkIndent(tree);
   await expect(row).toHaveAttribute("title", file);
   await shell.page.screenshot({
     path: info.outputPath("review-files-narrow.png"),
   });
-  const narrowLabel = await width(label);
-  expect(narrowLabel).toBeGreaterThan(32);
+  await tree.evaluate((list) => (list.scrollLeft = list.scrollWidth));
+  await expect(label).toBeInViewport();
+  await shell.page.screenshot({
+    path: info.outputPath("review-files-scrolled.png"),
+  });
   await expect(row.locator(".file-status")).toBeInViewport();
   await expect(row.locator(".file-status")).toHaveText("M");
   await expect(label).toHaveAttribute("title", name);
@@ -2440,13 +2452,12 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   await expect.poll(() => width(list)).toBe(oldWidth + 16);
   await dragSeparator(160);
   await expect.poll(() => width(list)).toBeGreaterThan(oldWidth + 100);
+  await checkIndent(tree);
   await filter.selectOption("all");
-  await expect(row).toBeVisible();
+  await checkIndent(tree);
   await expect(row).toHaveAttribute("aria-selected", "true");
   await expect(row).toHaveAttribute("title", file);
-  expect(await width(label)).toBeGreaterThan(80);
   const expandedWidth = await width(list);
-  const expandedLabel = await width(label);
   await separator.focus();
   await shell.page.screenshot({
     path: info.outputPath("review-files-expanded.png"),
@@ -2468,29 +2479,28 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   await row.focus();
   await shell.page.getByRole("button", { name: "Toggle split view" }).click();
   await expect.poll(() => width(workbench)).toBeGreaterThan(1150);
-  expect(
-    await label.evaluate((node) => node.scrollWidth > node.clientWidth),
-  ).toBe(true);
   await dragSeparator(300);
-  expect(
-    await label.evaluate((node) => node.scrollWidth <= node.clientWidth),
-  ).toBe(true);
-  const fullWidth = await width(list);
-  const fullLabel = await width(label);
+  await checkIndent(tree);
+  await expect(label).toBeInViewport({ ratio: 1 });
   await shell.page.screenshot({
     path: info.outputPath("review-files-full.png"),
   });
-  await writeFile(
-    info.outputPath("review-file-widths.json"),
-    JSON.stringify({
-      narrowLabel,
-      expandedLabel,
-      expandedWidth,
-      fullLabel,
-      fullWidth,
-    }),
-  );
-  await expect(row).toBeVisible();
+
+  await shell.page
+    .getByRole("button", { name: "Toggle files", exact: true })
+    .click();
+  const files = shell.page.getByRole("tree", { name: "File tree" });
+  for (const directory of path.relative(folder, nested).split(path.sep)) {
+    await files.getByRole("treeitem", { name: directory, exact: true }).click();
+  }
+  await checkIndent(files);
+  await shell.page
+    .getByRole("separator", { name: "Resize files", exact: true })
+    .press("End");
+  await checkIndent(files);
+  await shell.page.screenshot({
+    path: info.outputPath("files-comparison.png"),
+  });
 });
 
 test("Git Review has a snapshot file tree independent from workspace files", async ({}, info) => {
