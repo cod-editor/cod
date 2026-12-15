@@ -53,6 +53,26 @@ export function reviewTextPoint(line: HTMLElement, offset: number) {
   return { node: line as Node, offset: line.childNodes.length };
 }
 
+export function guardReviewText(editor: HTMLElement) {
+  // Use Chromium's caret without allowing edits to the immutable snapshot.
+  editor.spellcheck = false;
+  for (const type of ["beforeinput", "paste", "cut", "drop"])
+    editor.addEventListener(type, (event) => {
+      if (event.target === editor) event.preventDefault();
+    });
+}
+
+export function reviewTextColumn(
+  text: HTMLElement,
+  node: Node,
+  offset: number,
+) {
+  const prefix = document.createRange();
+  prefix.selectNodeContents(text);
+  prefix.setEnd(node, offset);
+  return prefix.toString().length;
+}
+
 export function createReviewSource(
   source: string,
   path: string,
@@ -67,14 +87,8 @@ export function createReviewSource(
   editor.setAttribute("aria-label", "Review source");
   editor.setAttribute("aria-multiline", "true");
   editor.setAttribute("aria-readonly", "true");
-  // A native editing host permits keyboard selection across source lines.
-  // Prevent mutations because the review's snapshot is immutable.
   editor.contentEditable = "true";
-  editor.spellcheck = false;
-  for (const type of ["beforeinput", "paste", "cut", "drop"])
-    editor.addEventListener(type, (event) => {
-      if (event.target === editor) event.preventDefault();
-    });
+  guardReviewText(editor);
 
   let start = 0;
   const lines = source.split("\n").map((raw, index) => {
@@ -172,10 +186,7 @@ export function createReviewSource(
     const text = lines[line - 1].text;
     if (node === row) return { line, column: end ? undefined : 0 };
     if (!text.contains(node)) return;
-    const prefix = document.createRange();
-    prefix.selectNodeContents(text);
-    prefix.setEnd(node, offset);
-    return { line, column: prefix.toString().length };
+    return { line, column: reviewTextColumn(text, node, offset) };
   }
 
   let caretRow: HTMLElement | undefined;

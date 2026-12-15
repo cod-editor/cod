@@ -32,7 +32,7 @@ export function keyboardSurface(
   if (
     element?.closest(".review-body[data-git-review]") &&
     !element.closest(
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+      'input, textarea, select, [contenteditable]:not([contenteditable="false"], .review-line)',
     )
   )
     return "git-review";
