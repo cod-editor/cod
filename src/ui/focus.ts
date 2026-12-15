@@ -120,13 +120,12 @@ export function createFocusManager(
         "*",
       );
     if (
-      target instanceof HTMLTextAreaElement ||
-      (target instanceof HTMLInputElement && target.selectionStart !== null)
+      location.selectionStart !== undefined &&
+      location.selectionEnd !== undefined &&
+      (target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLInputElement && target.selectionStart !== null))
     ) {
-      target.setSelectionRange(
-        location.selectionStart ?? 0,
-        location.selectionEnd ?? 0,
-      );
+      target.setSelectionRange(location.selectionStart, location.selectionEnd);
       target.scrollTop = location.scrollTop ?? 0;
       target.scrollLeft = location.scrollLeft ?? 0;
     }
