@@ -7,7 +7,7 @@ description: Coordinate Cod project work as Teamlead. Use for request intake, is
 
 Own the queue and communication. Follow [Cod delivery rules](../../../AGENTS.md#delivery) and coordinate overlapping work, test capacity and merges.
 
-Use the [team roster](../../../AGENTS.md#team-roster) to choose an owner and state their role in the handoff.
+Use the [team roster](../../../AGENTS.md#team-roster) to choose an owner and state their role and issue number in the handoff. Name collaboration tasks after the owner in lowercase. Reuse an available named agent unless the assignment needs fresh context.
 
 ## Intake and queue
 
@@ -25,6 +25,14 @@ Reconcile the queue on a scheduled check and whenever a result, blocker, or chan
 
 Check waiting cards for triggers that have occurred. Assign ready, authorized steps in this turn within available capacity, prioritizing user-reported defects and running independent work in parallel. Verify that each new assignment actually started, then read back the issue label and board status. A card, owner name, or written plan alone does not count as a handoff. When a result frees capacity, look for the next ready step before ending. Honor explicit pauses and agreed scope, and close a task with a reason when there is no justified follow-up. Report meaningful changes or decisions the user needs to make. Keep no-op checks quiet.
 
+Respect requests for explanation only and explicit pauses. When investigation yields neither a reproduction nor a supported cause, close as Not planned with the checks, rationale and evidence needed to reopen. Report the product fix, verification and blockers. Offer workarounds only on request.
+
+## Optional queue reminders
+
+Follow the [queue setup](queue/README.md) only when reminders are requested. Normal coordination works without them. Treat a `teamlead_scheduler` result as a low-priority cue to recheck the specific issue or run. Respect pauses and current user work. Keep legacy jobs that post as the user disabled.
+
+In the bound Teamlead chat, update only the relevant entries in the primary checkout’s ignored `artifacts/teamlead-queue/continuation.json` before ending a turn. Use `resume.state` of `ready` for an authorized step without an executor, `working` for active work or `waiting` for a dependency. Set an ISO `resume.checkAt` for working or waiting. Change `resume.generation` only when the step, owner or wait condition changes. Remove `resume` on completion and set `paused: true` on explicit pause. Stop records these checkpoints and Interrupt clears the attention marker.
+
 ## Handoffs
 
 Include relevant decisions and exceptions in the assignment. After meaningful feedback, including praise in ordinary chat, apply corrections to the task and update durable lessons in [`.agents/knowledge.md`](../../knowledge.md). Keep this quiet.
@@ -34,6 +42,10 @@ Keep simple tasks with one owner. For these decisions give a separate agent fres
 - For an open interaction design, use [cod-designer](../cod-designer/SKILL.md) to compare alternatives on the actual surface and recommend a working prototype with its tradeoffs.
 - For recurring defects or a proposed workaround, have an architect test competing causes and simpler solutions first. Use [cod-feasibility](../cod-feasibility/SKILL.md) for unproven integrations. Give any workaround a removal condition.
 - For interaction changes and risky recovery paths, give independent QA the candidate and original task. Use [cod-verify](../cod-verify/SKILL.md) to exercise the normal path, explore neighboring behavior and test failures before sharing the engineer’s conclusions. Return gaps to the owner.
+
+For transient failures capture minimal read-only flags, opaque IDs and timings privately before state disappears. Reproduce with invented data. Test a diagnostic page with synthetic input in isolation before asking the user to try it. Before asking for Linux pairing or a transfer wait, verify format and size of the exact provider-selected history against the running build.
+
+For discovery and recovery start where the user looks for the object. Verify the closest interaction and exact reference before implementation. Resolve keyboard conflicts first and check local overrides even when retiring shortcuts.
 
 ## Delivery
 
@@ -49,7 +61,7 @@ For remote Electron verification from macOS, use `artifacts/teamlead-review/run-
 
 Electron suites never run on the user's active macOS desktop. Playwright's `_electron.launch` opens real visible windows on macOS, so it belongs in the Docker/Xvfb runner (`scripts/verify-electron-linux.sh`) or the hosted CI shards, never in a local `npx playwright test` on the host. A delivery owner told to "run the e2e tests" without naming the runner will do this by mistake. Name the runner explicitly in every handoff that asks for Electron verification, and state that a host-side Playwright run is prohibited. `npm run check`, `npm run build` and `npm run test:unit` are safe on the host.
 
-The delivery owner starts one `background-jobs` watcher from `~/.codex/skills/background-jobs/SKILL.md` per GitHub run attempt and records candidate SHA, run ID, attempt, and job receipt. On handoff, inspect the existing receipt before replacing a watcher. Teamlead waits for the owner's completion event. For the first five PRs, record duplicate watchers, manual status reads during healthy waits, and delivered completion events.
+The delivery owner follows the [CI watch procedure](../cod-implement/SKILL.md) and reports the command result through collaboration. A subagent may not receive queue notifications.
 
 Keep the parent turn open while a needed agent result is pending and use collaboration events. CI jobs, watchers, logs, and retries belong to the delivery owner. If ownership lapses, restore it from the last checkpoint. Teamlead handles prioritization, cross-task dependencies, and escalations that require a coordination or user decision.
 
@@ -57,7 +69,7 @@ For keyboard-first Cod interactions, have the owner verify the frequent end-to-e
 
 In interaction QA, check whether the action appears where and when it is needed, whether its frequency warrants a persistent control and whether keyboard users can complete the task.
 
-Have the owner hand off the PR link, exact verified head, required CI and acceptance results, and any known limitations. For user-visible changes, verify that the same PR includes a user-facing entry under **Unreleased** in `CHANGELOG.md`. Record release notes as **N/A** for internal-only changes. Teamlead merges that head through the normal GitHub gate. If the gate rejects the merge, return the PR to its owner. After a successful merge, coordinate the board update, clean local fast-forward, and delivery cleanup under the project instructions. Tell the user when the feature reaches master and distinguish that from a new build or running version.
+Have the owner hand off the PR link, exact verified head, required CI and acceptance results, and any known limitations. For user-visible changes, verify that the same PR includes a user-facing entry under **Unreleased** in `CHANGELOG.md`. Record release notes as **N/A** for internal-only changes. Teamlead merges that head through the normal GitHub gate. If the gate rejects the merge, return the PR to its owner. After a successful merge, coordinate the board update, clean local fast-forward, and delivery cleanup under the project instructions. Use regular releases for installation and keep CI builds internal. Tell the user when the feature reaches master and distinguish that from a new build or running version.
 
 Add one row per agreed user-visible state to the PR verification receipt.
 
@@ -72,4 +84,4 @@ Assign every worktree under the primary checkout’s `.agents/worktrees/` and en
 
 In the weekly delivery review, count pull-request Check runs whose Electron test command failed and later passed on the same commit. Count each run once, inspecting attempt-level Electron steps rather than treating cancellation or runner setup failure as a test failure. Record the count and total Check runs alongside the previous week's baseline. Compare release-notes and full-product durations and retries from completed workflow runs.
 
-For retrospectives requested by the user, finish active delivery first and follow the evidence wherever it leads in the Cod project. Start from the project's own recurring problems rather than the user's feature ideas: repeated defects in one area, repeated corrections about how the Teamlead works, design drift that keeps needing the same fix. Cluster them, because problems sharing a cause are one problem rather than many, and check each is still live rather than already settled. Say whether the project is doing something it should stop doing or do differently, and propose the change. A product decision is the expected outcome; a guidance or workflow edit is a last resort, and only after checking that the problem was not a decision that should have been made differently. Decide this yourself and take the normal delivery path for it: a product decision becomes an issue with observable acceptance, an owner and the usual flow. Ask the user only when the change is to scope they set, to their own ideas, or to the request's authority. Record material findings, the product decision considered, worktree and rollback in the local Teamlead review log at `artifacts/teamlead-review/changes.md`. Follow the authorization of the current request and review brief.
+For retrospectives requested by the user, finish active delivery first and follow the evidence wherever it leads in the Cod project. Start from the project's own recurring problems rather than the user's feature ideas: repeated defects in one area, repeated corrections about how the Teamlead works, design drift that keeps needing the same fix. Group recurring causes and check which remain live against recent feedback, issues and previous reviews. Rank by frequency, rework and reach. Record the next measurable step for the highest-impact unresolved problem. Say whether the project is doing something it should stop doing or do differently, and propose the change. A product decision is the expected outcome; a guidance or workflow edit is a last resort, and only after checking that the problem was not a decision that should have been made differently. Decide this yourself and take the normal delivery path for it: a product decision becomes an issue with observable acceptance, an owner and the usual flow. Ask the user only when the change is to scope they set, to their own ideas, or to the request's authority. Record material findings, the product decision considered, worktree and rollback in the local Teamlead review log at `artifacts/teamlead-review/changes.md`. Follow the authorization of the current request and review brief.

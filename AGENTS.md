@@ -1,5 +1,7 @@
 # Working on Cod
 
+Keep Cod development self-contained. Prefer the smallest reliable change and repository-local tools. Avoid global settings and separate infrastructure.
+
 ## Product and boundaries
 
 - Cod is a keyboard-first desktop workspace for directing coding agents and reviewing their work. Use compact shared controls from `src/ui-kit/` and existing interaction helpers in `src/ui/`.
@@ -30,6 +32,8 @@
 - Remove spent worktrees immediately, including probes for open PRs. On interruption, pause, blockage or abandonment, clear disposable output and retire idle worktrees once the source is safe on a branch. Reconcile leftovers on resume. Every closed task, including abandoned work, must have zero worktrees and no historical artifacts. If required work is missing, keep the issue open or reopen it immediately, restore ownership and finish delivery.
 - Before removal verify ownership, HEAD, tracked, untracked and ignored contents, and active users of the files. Protect required changes, unrelated edits, original data, shared caches and live processes. Discard spent agent edits including uncommitted instrumentation and untracked probes. Never stash or archive them as patches. From outside the target use `git worktree remove` without force. Verify that both the path and its Git registration are gone. Report any exception with its owner and next cleanup trigger.
 - After packaging, keep the newest working output for each platform and architecture plus any running package. Preserve the previous package on failure.
+
+In the Cod repair coordination chat, follow [teamlead](.agents/skills/teamlead/SKILL.md). Delegate investigation, implementation and independent acceptance. Own communication and follow each assignment through delivery.
 
 ## Team roster
 
