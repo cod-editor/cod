@@ -3674,9 +3674,12 @@ for (const outcome of [
       expect(after.nativeId).toBe(original.nativeId);
       expect(after.turns).toHaveLength(3);
       expect(
-        after.messages.filter(
-          ({ role, text }) => role === "user" && text === draft,
-        ),
+        after.messages
+          .filter(({ role }) => role === "user")
+          .map(({ text }) => text),
+      ).toEqual([trigger, draft]);
+      expect(
+        model.turns.filter(({ text }) => text.includes(draft)),
       ).toHaveLength(1);
     } finally {
       child.resolve();

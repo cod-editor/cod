@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  getSessionMessages,
+  InMemorySessionStore,
+} from "@anthropic-ai/claude-agent-sdk";
+import {
   commitHistory,
   emptyHistory,
   stageClaudeHistory,
@@ -175,4 +179,57 @@ test("Claude replay restores native slash commands without changing quoted tags"
       ["assistant", command, 5],
     ],
   );
+});
+
+test("Claude replay keeps a quoted timeout but hides direct and queued task notices", async () => {
+  const sessionId = "c18a585d-5f87-4fd8-b084-31242bcb669d";
+  const sessionStore = new InMemorySessionStore();
+  const content =
+    "<task-notification>Background command timed out</task-notification>";
+  const message = { role: "user", content };
+  const origin = { kind: "task-notification" };
+  let parentUuid: string | null = null;
+  await sessionStore.append(
+    { projectKey: "-sample", sessionId },
+    [
+      { type: "user", message },
+      {
+        type: "user",
+        origin: { ...origin, subkind: "scheduled-trigger" },
+        message: { role: "user", content: "Scheduled check" },
+      },
+      { type: "user", origin, message },
+      {
+        type: "attachment",
+        attachment: { type: "queued_command", origin, prompt: content },
+      },
+      { type: "assistant", message: { role: "assistant", content: "Stopped" } },
+    ].map((row) => {
+      const uuid = crypto.randomUUID();
+      const entry = {
+        ...row,
+        sessionId,
+        uuid,
+        parentUuid,
+        timestamp: new Date().toISOString(),
+      };
+      parentUuid = uuid;
+      return entry;
+    }),
+  );
+  const rows = await getSessionMessages(sessionId, {
+    dir: "/sample",
+    sessionStore,
+  });
+  const staged = emptyHistory();
+  stageClaudeHistory(staged, rows, sessionId);
+  assert.deepEqual(
+    staged.messages.map(({ text }) => text),
+    [content, "Scheduled check", "Stopped"],
+  );
+  assert.equal(
+    staged.messages[0]?.id,
+    `claude/live/${sessionId}/${rows[0]!.uuid}`,
+  );
+  assert.notEqual(staged.messages[1]?.turnId, staged.messages[2]?.turnId);
 });
