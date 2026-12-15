@@ -3,13 +3,19 @@
 ## Product and boundaries
 
 - Cod is a keyboard-first desktop workspace for directing coding agents and reviewing their work. Use compact shared controls from `src/ui-kit/` and existing interaction helpers in `src/ui/`.
+- Search [project knowledge](.agents/knowledge.md) with `rg` for relevant decisions and exceptions before changing a workflow.
 - Reuse existing mechanisms and keep one application model. UI and CLI share operations. Inspect adjacent behavior and tests before changing persistence, input, focus or recovery.
 - Keep native provider identity and a single controller per session. Opening or discovering a session must not send a prompt. Preserve drafts, verify uncertain delivery before retrying and never silently overwrite external edits.
 - Keep web content sandboxed and outside the privileged app bridge. Registered response pages bind their origin and recipient. Remote private actions require explicit verified pairing. Product and provider trust stay separate.
+- Decide routine design, architecture, QA and delivery within the agreed scope. Ask the user promptly when their intervention is necessary or a product or design tradeoff remains unresolved. Give a recommendation and the consequences of the alternatives.
+- Build only for verified needs. Check requests, usage and dependencies before removing a feature. Lack of telemetry alone proves nothing. Remove confirmed unused or unsolicited features with their controls, settings, implementation and tests. Verify the retained workflow end to end.
+- Ship one current data format. Before changing it, tell the user which sessions or data may stop working and what can be converted or retired. Back up affected data, convert once locally and verify by reading it back. Keep converters, legacy readers, aliases and parallel formats for backward compatibility out of Cod.
 
 ## Delivery
 
 - Use [GitHub Issues](https://github.com/cod-editor/cod/issues) for the queue. Search for an existing issue, write observable acceptance, and apply `in-progress` before implementation. Prioritize new defects at the next safe checkpoint. Use separate worktrees for independent work. Link the PR and close only after delivery.
+- Give every task an owner, observable outcome, next action and plan through delivery. Start ready Todo work in parallel as capacity permits. Honor explicit pauses. Close work with no useful outcome as Not planned and explain why.
+- When blocked, mark Blocked immediately and try to remove the blocker. Comment on the issue with the cause, owner, action taken, resume condition and next check or trigger. Update the comment when the cause changes and resume promptly when clear.
 - Public issues and PRs use invented data. Keep real profiles, raw logs, screenshots, transcripts and paths in ignored local artifacts. Stage specific files. Commit coherent changes and merge through a PR after required checks.
 - Include a user-facing entry under **Unreleased** in `CHANGELOG.md` in the same PR as each user-visible change. For internal-only changes, explicitly mark release notes as **N/A** in the PR handoff.
 - Before tagging a release, rename **Unreleased** to the exact version without the `v` prefix. Start with a short summary, group improvements and fixes when helpful, link to the relevant pull requests, and call out any action required from users.
@@ -21,8 +27,8 @@
 
 - Create every linked worktree under the primary checkout’s ignored `.agents/worktrees/<issue>-<purpose>/`, including agent, review, baseline and disposable probe checkouts. From any worktree, take the first `worktree` path in `git worktree list --porcelain` as the primary root. Always use an absolute destination there.
 - The owner deletes each run’s disposable files immediately after its last check, including failed attempts and superseded candidates. Remove private captures, logs, screenshots, traces, test profiles, fixture copies, downloads, local builds and per-worktree dependencies. Keep a short verification result. Never archive raw artifacts, even if a run cannot be repeated.
-- Remove spent worktrees immediately, including probes for open PRs. On interruption, pause, blockage or abandonment, clear disposable output and retire idle worktrees once the source is safe on a branch. Reconcile leftovers on resume. After merge, remove every remaining worktree for the delivered change before marking it Done.
-- Before removal verify ownership, HEAD, tracked, untracked and ignored contents, and active users of the files. Protect unmerged work, original user data, shared caches and live processes. From outside the target use `git worktree remove` without force. Verify that both the path and its Git registration are gone. Report any exception with its owner and next cleanup trigger.
+- Remove spent worktrees immediately, including probes for open PRs. On interruption, pause, blockage or abandonment, clear disposable output and retire idle worktrees once the source is safe on a branch. Reconcile leftovers on resume. Every closed task, including abandoned work, must have zero worktrees and no historical artifacts. If required work is missing, keep the issue open or reopen it immediately, restore ownership and finish delivery.
+- Before removal verify ownership, HEAD, tracked, untracked and ignored contents, and active users of the files. Protect required changes, unrelated edits, original data, shared caches and live processes. Discard spent agent edits including uncommitted instrumentation and untracked probes. Never stash or archive them as patches. From outside the target use `git worktree remove` without force. Verify that both the path and its Git registration are gone. Report any exception with its owner and next cleanup trigger.
 - After packaging, keep the newest working output for each platform and architecture plus any running package. Preserve the previous package on failure.
 
 ## Skills
