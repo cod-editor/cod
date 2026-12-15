@@ -140,6 +140,69 @@ test.afterEach(async () => {
   await app?.cleanup();
 });
 
+test("Hidden Files stops disk polling and reopening refreshes visible Git badges", async () => {
+  const panel = app.page.locator("#project-panel");
+  const toggle = app.page.getByRole("button", {
+    name: "Toggle files",
+    exact: true,
+  });
+  const folder = app.folders[0];
+  const nested = path.join(folder, "nested");
+  await toggle.click();
+  await expect(panel).toBeHidden();
+  await app.app!.evaluate(({ ipcMain }) => {
+    const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+    const calls: string[] = ((globalThis as any).filePolls = []);
+    ipcMain.removeHandler("cod:invoke");
+    ipcMain.handle("cod:invoke", (event, request) => {
+      if (request.op === "project.list") calls.push(request.path);
+      if (request.op === "git.repositories")
+        calls.push(JSON.stringify(request.folders) ?? "unbounded");
+      if (request.op === "git.changes") calls.push(request.repoRoot);
+      return original(event, request);
+    });
+  });
+  const polls = () =>
+    app.app!.evaluate(
+      () => (globalThis as any).filePolls.splice(0) as string[],
+    );
+  await mkdir(nested);
+  await writeFile(path.join(folder, "same.ts"), "updated");
+  // Observe a full interval with the tree closed.
+  await app.page.waitForTimeout(3300);
+  expect(await polls()).toEqual([]);
+  await toggle.click();
+  const root = panel.getByRole("treeitem", {
+    name: path.basename(folder),
+    exact: true,
+  });
+  await expect(
+    root
+      .locator("..")
+      .getByRole("treeitem", { name: "same.ts" })
+      .locator(".file-status"),
+  ).toHaveText("M");
+  const row = panel.getByRole("treeitem", { name: "nested", exact: true });
+  await row.click();
+  git(nested, "init", "-b", "main");
+  await writeFile(path.join(nested, "new.txt"), "new");
+  await expect(
+    panel.getByRole("treeitem", { name: "new.txt" }).locator(".file-status"),
+  ).toHaveText("?", { timeout: 8000 });
+  expect(await polls()).not.toContain("unbounded");
+  await root.click();
+  await expect(row).toBeHidden();
+  await polls();
+  await app.page.waitForTimeout(3300);
+  const calls = await polls();
+  expect(calls).toContain(app.folders[1]);
+  expect(calls).not.toContain(nested);
+  expect(calls).not.toContain(folder);
+  const desktop = app.app!.process();
+  await app.stop();
+  await expect.poll(() => desktop.exitCode).toBe(0);
+});
+
 test("S3 keyboard tree, highlighted editing, save and reopening preserve the intended repository", async ({}, info) => {
   const tree = app.page.getByRole("tree", { name: "File tree", exact: true });
   const root = tree.getByRole("treeitem", {

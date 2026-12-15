@@ -178,6 +178,46 @@ export interface ReviewTreeEntry {
   kind: "file" | "directory";
 }
 
+async function gitRoot(directory: string): Promise<string | undefined> {
+  try {
+    return await realpath(
+      (await git(directory, ["rev-parse", "--show-toplevel"])).replace(
+        /\n$/,
+        "",
+      ),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+async function gitHead(root: string) {
+  try {
+    return (await git(root, ["rev-parse", "--verify", "HEAD"])).trim();
+  } catch {
+    return null; // Unborn branch.
+  }
+}
+
+// Match the recursive walk's boundaries without scanning unrelated directories.
+async function nestedRepository(roots: string[], directory: string) {
+  if (
+    !roots.some((root) => {
+      if (directory === root || !inside(root, directory)) return false;
+      const parts = relative(root, directory).split(sep);
+      return parts.length <= 128 && !parts.some((part) => SKIP.has(part));
+    })
+  )
+    return false;
+  try {
+    if ((await realpath(directory)) !== directory) return false;
+    await stat(join(directory, ".git"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class ProjectService {
   private readonly configured: string[];
   constructor(options: { roots: string[] }) {
@@ -337,34 +377,30 @@ export class ProjectService {
     }
     return truncated;
   }
-  async repositories() {
-    return this.discoverRepositories(await this.roots());
+  async repositories(folders?: unknown) {
+    if (
+      folders !== undefined &&
+      (!Array.isArray(folders) ||
+        folders.length > MAX_ENTRIES ||
+        folders.some(
+          (folder) => typeof folder !== "string" || !isAbsolute(folder),
+        ))
+    ) {
+      throw new Error("Expected absolute repository folders");
+    }
+    return this.discoverRepositories(await this.roots(), undefined, folders);
   }
   private async discoverRepositories(
     roots: string[],
     onUnavailable?: (path: string) => void,
+    folders?: string[],
   ): Promise<{ repositories: Repository[]; truncated: boolean }> {
     const repos = new Map<string, Repository>();
     const discover = async (path: string) => {
-      let top: string;
-      try {
-        top = await realpath(
-          (await git(path, ["rev-parse", "--show-toplevel"])).replace(
-            /\n$/,
-            "",
-          ),
-        );
-      } catch {
-        return;
-      }
-      if (repos.has(top)) return;
-      let head: string | null = null,
-        branch: string | null = null;
-      try {
-        head = (await git(top, ["rev-parse", "--verify", "HEAD"])).trim();
-      } catch {
-        /* unborn */
-      }
+      const top = await gitRoot(path);
+      if (!top || !inside(top, path) || repos.has(top)) return;
+      const head = await gitHead(top);
+      let branch: string | null = null;
       try {
         branch = (
           await git(top, ["symbolic-ref", "--quiet", "--short", "HEAD"])
@@ -374,20 +410,32 @@ export class ProjectService {
       }
       repos.set(top, { root: top, branch, head });
     };
-    for (const root of roots) await discover(root);
-    const truncated = await this.walk(
-      roots,
-      async (path, _root, isDir) => {
-        if (!isDir) return;
-        try {
-          await stat(join(path, ".git"));
-          await discover(path);
-        } catch {
-          /* ordinary folder */
-        }
-      },
-      onUnavailable,
-    );
+    let truncated = false;
+    if (folders) {
+      // Only expanded folders can contribute a visible file badge.
+      for (const root of roots)
+        if (folders.some((folder) => inside(root, folder)))
+          await discover(root);
+      for (const folder of new Set(folders)) {
+        if (!roots.includes(folder) && (await nestedRepository(roots, folder)))
+          await discover(folder);
+      }
+    } else {
+      for (const root of roots) await discover(root);
+      truncated = await this.walk(
+        roots,
+        async (path, _root, isDir) => {
+          if (!isDir || roots.includes(path)) return;
+          try {
+            await stat(join(path, ".git"));
+            await discover(path);
+          } catch {
+            /* ordinary folder */
+          }
+        },
+        onUnavailable,
+      );
+    }
     return {
       repositories: [...repos.values()].sort((a, b) =>
         a.root.localeCompare(b.root),
@@ -513,20 +561,22 @@ export class ProjectService {
       ...(partial ? { partial: true as const } : {}),
     };
   }
-  private async repository(repoRoot: string): Promise<Repository> {
+  private async repository(repoRoot: string) {
     if (!isAbsolute(repoRoot))
       throw new Error("Repository path must be absolute");
     const path = await realpath(repoRoot);
-    const found = (await this.repositories()).repositories.find(
-      (repo) => repo.root === path,
-    );
-    if (!found) throw new Error("Repository is not part of configured roots");
-    return found;
+    const roots = await this.roots();
+    // A configured subdirectory also authorizes its own containing repository.
+    for (const root of roots)
+      if (inside(path, root) && (await gitRoot(root)) === path) return path;
+    if ((await nestedRepository(roots, path)) && (await gitRoot(path)) === path)
+      return path;
+    throw new Error("Repository is not part of configured roots");
   }
   async changes(repoRoot: string) {
-    const repo = await this.repository(repoRoot);
+    const root = await this.repository(repoRoot);
     const parts = (
-      await git(repo.root, [
+      await git(root, [
         "status",
         "--porcelain=v1",
         "-z",
@@ -551,17 +601,17 @@ export class ProjectService {
         indexStatus === "C" ||
         worktreeStatus === "R" ||
         worktreeStatus === "C"
-          ? join(repo.root, parts[++i])
+          ? join(root, parts[++i])
           : undefined;
       files.push({
-        path: join(repo.root, relativePath),
+        path: join(root, relativePath),
         relativePath,
         indexStatus,
         worktreeStatus,
         ...(oldPath ? { oldPath } : {}),
       });
     }
-    return { repoRoot: repo.root, files };
+    return { repoRoot: root, files };
   }
   async diff(
     options: {
@@ -571,7 +621,7 @@ export class ProjectService {
     },
     forReview = false,
   ) {
-    const repo = await this.repository(options.repoRoot);
+    const root = await this.repository(options.repoRoot);
     if ((options.base === undefined) !== (options.head === undefined))
       throw new Error("Both base and head are required");
     const resolve = async (ref: string) => {
@@ -583,7 +633,7 @@ export class ProjectService {
       )
         throw new Error("Invalid Git revision");
       return (
-        await git(repo.root, [
+        await git(root, [
           "rev-parse",
           "--verify",
           "--end-of-options",
@@ -595,10 +645,11 @@ export class ProjectService {
       options.base === undefined ? null : await resolve(options.base);
     const head =
       options.head === undefined ? null : await resolve(options.head);
+    const currentHead = await gitHead(root);
     const workingBase =
-      repo.head ??
-      (await git(repo.root, ["hash-object", "-t", "tree", "/dev/null"])).trim();
-    const output = await git(repo.root, [
+      currentHead ??
+      (await git(root, ["hash-object", "-t", "tree", "/dev/null"])).trim();
+    const output = await git(root, [
       "diff",
       ...(forReview ? ["--raw", "-z", "--patch", "--find-renames"] : []),
       "--no-ext-diff",
@@ -613,12 +664,12 @@ export class ProjectService {
       ? reviewDiffOutput(output)
       : { patch: output, paths: undefined };
     return {
-      repoRoot: repo.root,
+      repoRoot: root,
       base,
       head,
       patch,
       truncated: false,
-      ...(forReview ? { workingBase: repo.head, paths } : {}),
+      ...(forReview ? { workingBase: currentHead, paths } : {}),
     };
   }
 

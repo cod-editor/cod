@@ -682,7 +682,7 @@ export class FileApplicationService {
         });
 
       case "git.repositories":
-        return this.projects(request).repositories();
+        return this.projects(request).repositories(request.folders);
 
       case "git.changes":
         return this.projects(request).changes(

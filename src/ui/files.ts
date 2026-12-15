@@ -42,6 +42,7 @@ export class FileTree {
   private refreshing = false;
   private directories = new Set<{
     element: HTMLElement;
+    children: HTMLElement;
     path: string;
     reveal: () => void;
     refresh: () => Promise<void>;
@@ -86,14 +87,19 @@ export class FileTree {
           },
         ]);
       };
-      this.timer = setInterval(() => {
-        void this.refreshChanges();
-        for (const directory of this.directories) {
-          if (directory.element.isConnected) void directory.refresh();
-          else this.directories.delete(directory);
-        }
-      }, 3000);
     }
+  }
+  private refresh(): void {
+    if (this.host.hidden || document.hidden) return;
+    const folders = [];
+    for (const directory of this.directories) {
+      if (!directory.element.isConnected) this.directories.delete(directory);
+      else if (!directory.children.closest("[hidden]")) {
+        folders.push(directory.path);
+        void directory.refresh();
+      }
+    }
+    if (folders.length) void this.refreshChanges(folders);
   }
   dispose(): void {
     clearInterval(this.timer);
@@ -112,6 +118,17 @@ export class FileTree {
       workspace?.folders,
       review?.key,
     ]);
+    if (this.project) {
+      if (this.host.hidden) {
+        clearInterval(this.timer);
+        this.timer = undefined;
+        return;
+      }
+      if (!this.timer) {
+        this.timer = setInterval(() => this.refresh(), 3000);
+        if (key === this.key) this.refresh();
+      }
+    }
     if (key === this.key) {
       if (review?.selected && review.selected !== previousReview?.selected) {
         for (const directory of this.directories)
@@ -133,13 +150,14 @@ export class FileTree {
     this.directories.clear();
     this.host.replaceChildren();
     this.host.tabIndex = 0;
-    void this.refreshChanges();
+    this.changes.clear();
     this.host.setAttribute("role", "tree");
     this.host.setAttribute("aria-label", review ? "Review files" : "File tree");
     for (const root of review ? [review.root] : (workspace?.folders ?? []))
       this.host.append(
         this.directory(root, root.split("/").pop() || root, 0, true),
       );
+    if (this.project) this.refresh();
   }
   private directory(
     path: string,
@@ -200,7 +218,12 @@ export class FileTree {
               { workspace: workspaceId, path },
               { reportError: false },
             );
-        if (generation !== this.generation || !group.isConnected) return;
+        if (
+          generation !== this.generation ||
+          !group.isConnected ||
+          (this.project && children.closest("[hidden]"))
+        )
+          return;
         const nextSignature = JSON.stringify(entries);
         if (nextSignature === signature) return;
         if (!signature) children.replaceChildren();
@@ -271,6 +294,7 @@ export class FileTree {
     };
     this.directories.add({
       element: group,
+      children,
       refresh,
       path,
       reveal: () => {
@@ -453,7 +477,7 @@ export class FileTree {
       row.append(badge);
     } else row.removeAttribute("aria-selected");
   }
-  private async refreshChanges(): Promise<void> {
+  private async refreshChanges(folders: string[]): Promise<void> {
     const workspace = this.workspace;
     if (!workspace?.folders.length || this.refreshing || this.review) return;
     this.refreshing = true;
@@ -462,11 +486,12 @@ export class FileTree {
         repositories: Array<{ root: string }>;
       }>(
         "git.repositories",
-        { workspace: workspace.id },
+        { workspace: workspace.id, folders },
         { reportError: false },
       );
       const changes = new Map<string, string>();
       for (const repo of result.repositories) {
+        if (this.host.hidden || this.workspace?.id !== workspace.id) return;
         const result = await this.invoke<{
           files: Array<{
             path: string;

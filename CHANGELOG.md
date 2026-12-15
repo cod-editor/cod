@@ -1,5 +1,10 @@
 # Cod changelog
 
+## Unreleased
+
+- Hidden Files panels stop polling the disk. When Files is open, Git badges refresh for expanded folders without repeatedly scanning the entire workspace. ([#603](https://github.com/cod-editor/cod/issues/603))
+- Review checks for changes on disk one request at a time and avoids scanning unrelated folders. ([#930](https://github.com/cod-editor/cod/issues/930))
+
 ## 0.1.20
 
 Cod 0.1.20 fixes a hang when quitting on macOS and lets you resize the file list in Review.
