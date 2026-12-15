@@ -266,7 +266,13 @@ export function stageClaudeHistory(
     const interrupted =
       /^\[Request interrupted by user(?: for tool use)?\]$/.test(prose);
     if ((prose || images.length) && !(role === "user" && interrupted)) {
-      if (role === "user") turnId = `claude/${nativeId}/${uuid}`;
+      if (role === "user") {
+        turnId = `claude/${nativeId}/${uuid}`;
+        // Background notices start a response without a human prompt.
+        const origin = object(row.origin);
+        if (origin.kind === "task-notification" && origin.subkind === undefined)
+          continue;
+      }
       const id = role === "assistant" ? (text(message.id) ?? uuid) : uuid;
       const messageId = `claude/live/${nativeId}/${id}`;
       const existing = messages.get(messageId);
