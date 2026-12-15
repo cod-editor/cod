@@ -30,6 +30,22 @@ export function chatAttachmentImage(
     pendingImages.set(image, () => {
       return (loading ??= read(attachment).then(
         (data) => {
+          // A single tile grows after the transcript has restored its scroll.
+          const transcript = image
+            .closest('.chat-image-gallery[data-count="1"]')
+            ?.closest<HTMLElement>(".transcript");
+          if (transcript) {
+            const top = transcript.scrollTop;
+            if (transcript.scrollHeight - transcript.clientHeight - top < 1)
+              image.addEventListener(
+                "load",
+                () => {
+                  if (image.isConnected && transcript.scrollTop >= top)
+                    transcript.scrollTop = transcript.scrollHeight;
+                },
+                { once: true },
+              );
+          }
           assign(data);
           pendingImages.delete(image);
         },

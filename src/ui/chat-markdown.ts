@@ -9,11 +9,17 @@ export function chatMarkdown(
 ) {
   const visualizations: Array<{ path: string; title?: string; raw: string }> =
     [];
-  const renderer = image && new Renderer();
-  if (renderer && image) renderer.image = image;
+  const renderer = new Renderer();
+  if (image) renderer.image = image;
+  if (assistant && source.includes("•")) {
+    // Marked treats Unicode bullet lines as a single paragraph with soft breaks.
+    const text = renderer.text.bind(renderer);
+    renderer.text = (token) =>
+      text(token).replace(/\n(?=[ \t]*•[ \t])/g, "<br>");
+  }
   if (!assistant || !source.includes(visualizationStart))
     return {
-      html: marked.parse(source, { async: false, renderer: renderer || null }),
+      html: marked.parse(source, { async: false, renderer }),
       visualizations,
     };
 
@@ -62,7 +68,7 @@ export function chatMarkdown(
     ],
   });
   return {
-    html: parser.parse(source, { async: false, renderer: renderer || null }),
+    html: parser.parse(source, { async: false, renderer }),
     visualizations,
   };
 }
