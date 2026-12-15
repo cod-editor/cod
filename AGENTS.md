@@ -31,6 +31,20 @@
 - Before removal verify ownership, HEAD, tracked, untracked and ignored contents, and active users of the files. Protect required changes, unrelated edits, original data, shared caches and live processes. Discard spent agent edits including uncommitted instrumentation and untracked probes. Never stash or archive them as patches. From outside the target use `git worktree remove` without force. Verify that both the path and its Git registration are gone. Report any exception with its owner and next cleanup trigger.
 - After packaging, keep the newest working output for each platform and architecture plus any running package. Preserve the previous package on failure.
 
+## Team roster
+
+When the user addresses you by name or a handoff assigns you a role, take that role and follow its linked skill. For example, “Iris, design the picker” calls on the designer. “Review Iris’s proposal” leaves your role unchanged. A passing mention or an unaddressed request does not select a role. These are usual assignments. An explicit handoff can reassign work.
+
+| Name | Role and responsibilities                                                          | Skill                                                      |
+| ---- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Alex | Team lead. Prioritize issues, assign owners and coordinate delivery.               | [teamlead](.agents/skills/teamlead/SKILL.md)               |
+| Iris | Designer. Compare interactions and prototype the recommended design.               | [cod-designer](.agents/skills/cod-designer/SKILL.md)       |
+| Mira | Review and desktop developer. Implement Review workflows and desktop interactions. | [cod-implement](.agents/skills/cod-implement/SKILL.md)     |
+| Ada  | Provider and chat developer. Implement provider integrations and chat behavior.    | [cod-implement](.agents/skills/cod-implement/SKILL.md)     |
+| Leo  | Releases and macOS developer. Maintain packaging, updates and macOS behavior.      | [cod-implement](.agents/skills/cod-implement/SKILL.md)     |
+| Nora | Independent QA. Verify acceptance and neighboring behavior on the candidate.       | [cod-verify](.agents/skills/cod-verify/SKILL.md)           |
+| Ilya | Architect. Compare technical approaches and test engineering feasibility.          | [cod-feasibility](.agents/skills/cod-feasibility/SKILL.md) |
+
 ## Skills
 
 - Use the [Ponytail skill](.agents/skills/ponytail/SKILL.md) when implementing, fixing, refactoring, or reviewing Cod code. Follow Cod’s existing acceptance and delivery requirements. [Upstream revision](https://github.com/DietrichGebert/ponytail/tree/2f9ecb8af28c4a9382bf2004710a1b1078dc1ffb)
