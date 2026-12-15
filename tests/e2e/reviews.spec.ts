@@ -2231,7 +2231,54 @@ test("Diff review highlights Java source while preserving line text and comment 
     exact: true,
   });
   await expect(added).toBeVisible();
-  await shell.page.screenshot({ path: info.outputPath("java-diff.png") });
+  const column = (line: Locator) =>
+    line.locator(".review-git-text").evaluate((text) => {
+      const sel = window.getSelection()!;
+      if (!sel.isCollapsed || !text.contains(sel.focusNode)) return -1;
+      const prefix = document.createRange();
+      prefix.selectNodeContents(text);
+      prefix.setEnd(sel.focusNode!, sel.focusOffset);
+      return prefix.toString().length;
+    });
+  const keyword = context.locator(".hljs-keyword").first();
+  await keyword.click();
+  await expect(context).toBeFocused();
+  expect(await column(context)).toBe(3);
+  await shell.page.keyboard.press("ArrowRight");
+  expect(await column(context)).toBe(4);
+  await shell.page.keyboard.press("Shift+ArrowLeft");
+  expect(await shell.page.evaluate(() => getSelection()?.toString())).toBe("l");
+  await shell.page.keyboard.press("ArrowRight");
+  await shell.page.keyboard.press("X");
+  await expect(keyword).toHaveText("public");
+  await expect(context).toHaveCSS("outline-style", "none");
+  await expect(context).not.toHaveCSS("background-color", "rgb(48, 69, 99)");
+  await shell.page.mouse.move(0, 0);
+  await shell.page.screenshot({
+    path: info.outputPath("java-diff.png"),
+    caret: "initial",
+  });
+  await shell.page.keyboard.press("ArrowDown");
+  await shell.page.keyboard.press("ArrowDown");
+  expect(await column(removed)).toBe(4);
+  await shell.page.keyboard.press("Shift+ArrowDown");
+  expect(await column(added)).toBe(4);
+  await expect(added).toHaveCSS("background-color", "rgb(48, 69, 99)");
+  await added.locator(".hljs-keyword").click();
+  await expect(removed).toHaveAttribute("aria-pressed", "false");
+  await expect(added).toHaveAttribute("aria-pressed", "true");
+  await expect(added).not.toHaveCSS("background-color", "rgb(48, 69, 99)");
+  await keyword.dragTo(removed.locator(".hljs-keyword"));
+  expect(await shell.page.evaluate(() => getSelection()?.toString())).toContain(
+    "message()",
+  );
+  await keyword.click();
+  expect(await column(context)).toBe(3);
+  await shell.page.keyboard.press("ArrowRight");
+  await shell.page.keyboard.press("ArrowRight");
+  for (let i = 0; i < 4; i++) await shell.page.keyboard.press("ArrowDown");
+  await shell.page.keyboard.press("ArrowUp");
+  expect(await column(added)).toBe(5);
   await expect(added).toHaveAttribute("data-diff-kind", "added");
   await expect(removed).toHaveAttribute("data-diff-kind", "removed");
   await expect(context).toHaveAttribute("data-diff-kind", "context");

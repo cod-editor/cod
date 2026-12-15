@@ -14,7 +14,11 @@ import {
   textField,
 } from "./ui-kit";
 import { reviewDocument } from "./ui/review-document";
-import { reviewTextPoint } from "./ui/review-source";
+import {
+  guardReviewText,
+  reviewTextColumn,
+  reviewTextPoint,
+} from "./ui/review-source";
 import { formatBinding } from "./keyboard";
 import {
   isReviewCommentSave,
@@ -158,6 +162,7 @@ export function reviewPane(
   let diskTimer: ReturnType<typeof setTimeout> | undefined;
   let checkingDisk = false;
   let diffAnchors: Array<{ old?: Range; new?: Range }> = [];
+  let gitColumn = 0;
   let gitPath: string | undefined,
     gitRequest = "",
     gitFile: ReviewedGitFile | undefined,
@@ -178,6 +183,7 @@ export function reviewPane(
     focus?: ChangeFocus,
   ) {
     gitPath = file;
+    gitColumn = 0;
     writePreference(`review-file.${id}`, { round: selectedRound, path: file });
     selection = end = 0;
     jump = point && { ...point, focus };
@@ -593,6 +599,49 @@ export function reviewPane(
         )
       : -1;
   }
+  function focusGitCaret(
+    line: HTMLButtonElement,
+    source: HTMLElement,
+    selectLine: () => void,
+  ) {
+    function place() {
+      line.contentEditable = "true";
+      const point = reviewTextPoint(source, gitColumn);
+      window.getSelection()?.collapse(point.node, point.offset);
+    }
+    if (!line.matches(":active")) place();
+    if (line.onclick) return;
+    guardReviewText(line);
+    // An editing host during a drag would trap selection on one row.
+    line.onblur = () => line.removeAttribute("contenteditable");
+    line.onmousedown = (event) => {
+      line.removeAttribute("contenteditable");
+      if (event.button === 0 && event.detail === 1 && !event.shiftKey) {
+        if (selection !== end) selectLine();
+        window.getSelection()?.removeAllRanges();
+      }
+    };
+    line.onclick = (event) => {
+      if (!window.getSelection()?.isCollapsed) return;
+      const point = document.caretPositionFromPoint(
+        event.clientX,
+        event.clientY,
+      );
+      gitColumn =
+        point && source.contains(point.offsetNode)
+          ? reviewTextColumn(source, point.offsetNode, point.offset)
+          : event.clientX < source.getBoundingClientRect().left
+            ? 0
+            : source.textContent.length;
+      place();
+    };
+    line.onkeyup = (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const sel = window.getSelection();
+      if (sel?.focusNode && source.contains(sel.focusNode))
+        gitColumn = reviewTextColumn(source, sel.focusNode, sel.focusOffset);
+    };
+  }
   function captureGitSelection(): Range | undefined {
     const selection = window.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
@@ -605,10 +654,7 @@ export function reviewPane(
       const index = buttons.indexOf(text.parentElement as HTMLButtonElement);
       const anchor = ranges[index];
       if (!anchor?.side) return undefined;
-      const prefix = document.createRange();
-      prefix.selectNodeContents(text);
-      prefix.setEnd(node, offset);
-      return { anchor, column: prefix.toString().length };
+      return { anchor, column: reviewTextColumn(text, node, offset) };
     };
     const first = point(selected.startContainer, selected.startOffset);
     const last = point(selected.endContainer, selected.endOffset);
@@ -1191,19 +1237,29 @@ export function reviewPane(
         line.setAttribute("aria-pressed", String(selectedLine(index, range)));
         ranges.push(range);
         buttons.push(line);
+        if (!splitView) {
+          gutter.contentEditable = "false";
+          if (!text) source.append(document.createElement("br"));
+        }
+        function selectLine() {
+          selection = end = index;
+          sourceRows.removeAttribute("data-line-range");
+          buttons.forEach((button, current) =>
+            button.setAttribute("aria-pressed", String(current === index)),
+          );
+        }
         line.addEventListener("focus", () => {
+          if (!splitView) focusGitCaret(line, source, selectLine);
           for (const item of buttons) item.tabIndex = item === line ? 0 : -1;
-          if (!line.dataset.rangeMove) {
-            selection = end = index;
-            if (splitView)
-              buttons.forEach((button, current) =>
-                button.setAttribute("aria-pressed", String(current === index)),
-              );
-          }
+          if (!line.dataset.rangeMove) selectLine();
         });
         line.addEventListener("keydown", (event) => {
           if (event.isComposing) return;
-          if (splitView && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+          if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
+            if (!splitView) {
+              if (selection !== end) selectLine();
+              return;
+            }
             const side = event.key === "ArrowLeft" ? "old" : "new";
             if (side === range.side || event.shiftKey) return;
             event.preventDefault();
@@ -1238,6 +1294,7 @@ export function reviewPane(
             }
             if (event.shiftKey) end = next;
             else selection = end = next;
+            sourceRows.toggleAttribute("data-line-range", selection !== end);
             buttons[next].dataset.rangeMove = "true";
             buttons[next].focus();
             delete buttons[next].dataset.rangeMove;
@@ -1338,6 +1395,7 @@ export function reviewPane(
             rows.reduce((size, row) => size + row.text.length, 0) <= 200_000;
           sourceRows = document.createElement("div");
           sourceRows.className = "review-git-source";
+          sourceRows.toggleAttribute("data-line-range", selection !== end);
           content.append(sourceRows);
           function addGitLine(
             row: DiffRow,
