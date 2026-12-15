@@ -96,6 +96,31 @@ test("Rename from a chat tab edits its title inline without changing the selecte
     path: info.outputPath("chat-tab-inline-rename.png"),
   });
 
+  const refresh = async (name: string) => {
+    await shell.cli(
+      "conversation",
+      "rename",
+      "--id",
+      foreground.id,
+      "--name",
+      name,
+    );
+    await expect(primary).toHaveAccessibleName(name);
+    await expect(input).toBeFocused();
+  };
+  await input.evaluate((field: HTMLInputElement) =>
+    field.setSelectionRange(4, 13, "backward"),
+  );
+  await refresh("Updated release notes");
+  await input.press(`${modifier}+c`);
+  expect(
+    await shell.app!.evaluate(({ clipboard }) => clipboard.readText()),
+  ).toBe("transport");
+  await input.press("ArrowRight");
+  await refresh("Atlas release notes");
+  await input.pressSequentially("ation");
+  await expect(input).toHaveValue("The transportation update");
+
   await input.fill("Cancelled inline name");
   await input.press("Escape");
   await expect(input).toHaveCount(0);

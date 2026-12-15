@@ -1,5 +1,10 @@
 # Cod changelog
 
+## Unreleased
+
+- Reopening a Claude Code chat no longer shows background task notices as messages you sent.
+- While renaming a chat tab, background updates no longer move the cursor or clear the text you selected to copy.
+
 ## 0.1.21
 
 Cod 0.1.21 reduces background disk activity in Files and Review. ([#931](https://github.com/cod-editor/cod/pull/931))
