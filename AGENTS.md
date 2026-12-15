@@ -1,5 +1,7 @@
 # Working on Cod
 
+Keep Cod development self-contained. Prefer the smallest reliable change and repository-local tools. Avoid global settings and separate infrastructure.
+
 ## Product and boundaries
 
 - Cod is a keyboard-first desktop workspace for directing coding agents and reviewing their work. Use compact shared controls from `src/ui-kit/` and existing interaction helpers in `src/ui/`.
@@ -31,6 +33,8 @@
 - Before removal verify ownership, HEAD, tracked, untracked and ignored contents, and active users of the files. Protect required changes, unrelated edits, original data, shared caches and live processes. Discard spent agent edits including uncommitted instrumentation and untracked probes. Never stash or archive them as patches. From outside the target use `git worktree remove` without force. Verify that both the path and its Git registration are gone. Report any exception with its owner and next cleanup trigger.
 - After packaging, keep the newest working output for each platform and architecture plus any running package. Preserve the previous package on failure.
 
+In the Cod repair coordination chat, follow [teamlead](.agents/skills/teamlead/SKILL.md). Delegate investigation, implementation and independent acceptance. Own communication and follow each assignment through delivery.
+
 ## Team roster
 
 When the user addresses you by name or a handoff assigns you a role, take that role and follow its linked skill. For example, “Iris, design the picker” calls on the designer. “Review Iris’s proposal” leaves your role unchanged. A passing mention or an unaddressed request does not select a role. These are usual assignments. An explicit handoff can reassign work.
@@ -46,6 +50,8 @@ When the user addresses you by name or a handoff assigns you a role, take that r
 | Ilya | Architect. Compare technical approaches and test engineering feasibility.          | [cod-feasibility](.agents/skills/cod-feasibility/SKILL.md) |
 
 ## Skills
+
+- All roles use [feedback](.agents/skills/feedback/SKILL.md) for praise, decisions, corrections and signs of friction in ordinary chat.
 
 - Use the [Ponytail skill](.agents/skills/ponytail/SKILL.md) when implementing, fixing, refactoring, or reviewing Cod code. Follow Cod’s existing acceptance and delivery requirements. [Upstream revision](https://github.com/DietrichGebert/ponytail/tree/2f9ecb8af28c4a9382bf2004710a1b1078dc1ffb)
 
