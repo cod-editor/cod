@@ -1257,6 +1257,68 @@ test("Overview cancels only queued feedback from a closed Git Review and preserv
   ).toHaveCount(0);
 });
 
+test("Review keeps one disk poll during state updates and stops on detach", async () => {
+  const workspace = await shell.create("Polling");
+  const review = await open(workspace);
+  await expect(source(review)).toBeVisible();
+  await shell.app!.evaluate(({ ipcMain }) => {
+    const invoke = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const probe = { calls: 0, release };
+    Object.assign(globalThis, { reviewProbe: probe });
+    ipcMain.removeHandler("cod:invoke");
+    ipcMain.handle("cod:invoke", async (event, request) => {
+      if (request.op === "review.changed") {
+        probe.calls++;
+        await gate;
+      }
+      return invoke(event, request);
+    });
+  });
+  const calls = () =>
+    shell.app!.evaluate(() => (globalThis as any).reviewProbe.calls as number);
+  await expect.poll(calls).toBe(1);
+  for (const name of ["Polling A", "Polling B"]) {
+    await shell.cli("workspace", "rename", "--id", workspace, "--name", name);
+    await expect(
+      shell.page.getByRole("button", { name: "Overview", exact: true }),
+    ).toHaveText(name);
+  }
+  // Wait beyond the two-second poll interval while the first check is pending.
+  await shell.page.waitForTimeout(2500);
+  expect(await calls()).toBe(1);
+  await writeFile(shell.file, "changed externally\n");
+  await shell.app!.evaluate(() => (globalThis as any).reviewProbe.release());
+  await expect(pane(review).getByRole("status")).toContainText(
+    "Changed on disk",
+  );
+  await expect(source(review)).toContainText("first line");
+  await expect.poll(calls).toBe(2);
+
+  await shell.create("Other workspace");
+  await expect(pane(review)).toHaveCount(0);
+  const detached = await calls();
+  await shell.page.waitForTimeout(2500);
+  expect(await calls()).toBe(detached);
+  await shell.cli("workspace", "focus", "--id", workspace);
+  await expect.poll(calls).toBe(detached + 1);
+  await shell.cli(
+    "pane",
+    "close",
+    "--workspace",
+    workspace,
+    "--id",
+    review.paneId,
+  );
+  await expect(pane(review)).toHaveCount(0);
+  const closed = await calls();
+  await shell.page.waitForTimeout(2500);
+  expect(await calls()).toBe(closed);
+});
+
 test("Review keyboard ranges and comment edits keep immutable quotes and show disk changes", async ({}, testInfo) => {
   const workspace = await shell.create("Keyboard review ranges");
   const review = await open(workspace);

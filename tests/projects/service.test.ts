@@ -166,6 +166,74 @@ test("AC2: multiple repos, nested repo and linked worktree retain independent ab
     }
   }));
 
+test("Expanded folder discovery and known Git targets respect workspace boundaries without walking unrelated trees", async () =>
+  fixture(async (root) => {
+    const project = join(root, "project"),
+      nested = join(project, "docs", "nested"),
+      other = join(project, "other"),
+      skipped = join(project, "node_modules", "package"),
+      outside = join(root, "outside");
+    for (const dir of [project, nested, other, skipped, outside]) {
+      await repo(dir);
+      await put(dir, "file.txt");
+      commit(dir);
+    }
+    const alias = join(project, "linked");
+    await symlink(outside, alias);
+    const service = new ProjectService({ roots: [project] });
+    const visible = [
+      project,
+      join(project, "docs"),
+      nested,
+      alias,
+      skipped,
+      outside,
+    ];
+    assert.deepEqual(
+      (await service.repositories(visible)).repositories.map(
+        (repo) => repo.root,
+      ),
+      [project, nested],
+    );
+    assert.deepEqual(
+      (await service.repositories()).repositories.map((repo) => repo.root),
+      [project, nested, other],
+    );
+    await assert.rejects(() => service.repositories(["relative"]));
+    for (const repoRoot of [skipped, outside, alias, join(project, "docs")]) {
+      await assert.rejects(() => service.changes(repoRoot));
+      await assert.rejects(() => service.diff({ repoRoot }, true));
+    }
+    await put(nested, "file.txt", "new content");
+    assert.equal((await service.changes(nested)).files[0].worktreeStatus, "M");
+    assert.match(
+      (await service.diff({ repoRoot: nested }, true)).patch,
+      /new content/,
+    );
+  }));
+
+test("Scoped Git discovery canonicalizes configured roots and rejects redirected nested worktrees", async () =>
+  fixture(async (root) => {
+    const parent = join(root, "parent"),
+      project = join(parent, "project"),
+      alias = join(root, "alias");
+    await repo(project);
+    await symlink(parent, alias);
+    const configured = join(alias, "project");
+    const nested = join(project, "nested");
+    await repo(nested);
+    git(nested, "config", "core.worktree", parent);
+    const service = new ProjectService({ roots: [configured] });
+    for (const folders of [[configured, nested], undefined]) {
+      const result = await service.repositories(folders);
+      assert.deepEqual(
+        result.repositories.map((repo) => repo.root),
+        [project],
+      );
+    }
+    await assert.rejects(() => service.changes(parent));
+  }));
+
 test("AC3: porcelain status handles staged+unstaged, untracked, deleted and renamed paths", async () =>
   fixture(async (root) => {
     await repo(root);

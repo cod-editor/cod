@@ -91,7 +91,7 @@ export const commands = {
   "workspace.close": ["id", "force?"],
   "project.list": ["workspace", "path?"],
   "project.search": ["workspace", "query", "max-results?"],
-  "git.repositories": ["workspace"],
+  "git.repositories": ["workspace", "folders?"],
   "git.changes": ["workspace", "repo-root"],
   "git.diff": ["workspace", "repo-root", "base?", "head?"],
   "diff.open": ["workspace", "repo-root", "base?", "head?"],

@@ -3865,6 +3865,11 @@ for (const paired of [false, true]) {
         await desktop.page
           .getByRole("button", { name: "Toggle files", exact: true })
           .click();
+      await expect(
+        tree
+          .getByRole("treeitem", { name: "spec.md", exact: true })
+          .locator(".file-status"),
+      ).toHaveText("M");
       await tree
         .getByRole("treeitem", { name: "alpha repo", exact: true })
         .click({ button: "right" });

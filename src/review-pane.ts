@@ -156,6 +156,7 @@ export function reviewPane(
   let splitView = readPreference<boolean>(`review-split.${id}`, false);
   let shownError = false;
   let diskTimer: ReturnType<typeof setTimeout> | undefined;
+  let checkingDisk = false;
   let diffAnchors: Array<{ old?: Range; new?: Range }> = [];
   let gitPath: string | undefined,
     gitRequest = "",
@@ -1733,35 +1734,35 @@ export function reviewPane(
     shownError = false;
     version = next.version;
     draw();
-    void invoke<{ changed: boolean; unavailable: boolean }>("review.changed", {
-      id,
-    })
-      .then((value) => {
-        if (generation === loading && !shownError)
-          status.textContent = value.changed
-            ? `Changed on disk${value.unavailable ? " (unavailable)" : ""}; saved revision retained`
-            : "";
-      })
-      .catch(() => {});
+    pollDisk(true);
   }
-  function pollDisk() {
+  function pollDisk(reportError = false) {
+    clearTimeout(diskTimer);
     diskTimer = undefined;
-    if (!host.isConnected) return;
+    if (checkingDisk || !host.isConnected || remoteConnected === false) return;
+    checkingDisk = true;
     const generation = loading;
     void invoke<{ changed: boolean; unavailable: boolean }>(
       "review.changed",
       { id },
-      { reportError: false },
+      { reportError },
     )
       .then((value) => {
-        if (generation === loading && host.isConnected && !shownError)
+        if (
+          generation === loading &&
+          host.isConnected &&
+          remoteConnected !== false &&
+          !shownError
+        )
           status.textContent = value.changed
             ? `Changed on disk${value.unavailable ? " (unavailable)" : ""}; saved revision retained`
             : "";
       })
       .catch(() => {})
       .finally(() => {
-        if (host.isConnected) diskTimer = setTimeout(pollDisk, 2000);
+        checkingDisk = false;
+        if (host.isConnected && remoteConnected !== false)
+          diskTimer = setTimeout(pollDisk, 2000);
       });
   }
   function update(next: AppState) {
@@ -1790,7 +1791,7 @@ export function reviewPane(
       ? `Feedback to ${conversationLabel(origin, state)}`
       : "";
     originLabel.title = originLabel.textContent ?? "";
-    if (!diskTimer) diskTimer = setTimeout(pollDisk, 2000);
+    if (!diskTimer && !checkingDisk) diskTimer = setTimeout(pollDisk, 2000);
     const summary: ReviewSummary | undefined = state.reviews?.find(
       (r) => r.id === id,
     );
