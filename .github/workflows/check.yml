@@ -8,7 +8,6 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
-  actions: read
 jobs:
   scope:
     name: Classify verification scope
@@ -26,10 +25,12 @@ jobs:
           node-version: 24
       - id: scope
         env:
-          GH_TOKEN: ${{ github.token }}
           CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           COD_FORCE_FULL_CHECKS: ${{ vars.COD_FORCE_FULL_CHECKS }}
         run: node scripts/check-scope.mjs
+      - name: Test Teamlead queue
+        if: ${{ steps.scope.outputs.scope == 'queue' }}
+        run: node --test .agents/skills/teamlead/queue/*.test.cjs
 
   checks:
     name: Fast checks
@@ -125,7 +126,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require full product checks or an equivalent changelog-only tree
+      - name: Require the checks selected for this revision
         env:
           CLASSIFIER_RESULT: ${{ needs.scope.result }}
           SCOPE: ${{ needs.scope.outputs.mode }}
@@ -142,7 +143,7 @@ jobs:
               test "$ELECTRON_RESULT" = success
               test "$MACOS_RESULT" = success
               ;;
-            notes)
+            light|queue)
               test "$FAST_RESULT" = skipped
               test "$SERVICE_RESULT" = skipped
               test "$ELECTRON_RESULT" = skipped
