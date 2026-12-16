@@ -50,10 +50,11 @@ function readIssues(run) {
   if (!Array.isArray(pages) || !pages.length) throw new Error("missing pages");
   return pages.flatMap(({ data, errors }, i) => {
     const issues = data?.repository?.issues;
+    const more = i + 1 < pages.length;
     if (
       errors?.length ||
       data?.organization?.projectV2?.number !== 1 ||
-      issues?.pageInfo?.hasNextPage !== i + 1 < pages.length
+      issues?.pageInfo?.hasNextPage !== more
     )
       throw new Error("incomplete board");
     return issues.nodes.map(({ number, updatedAt, labels, projectItems }) => {
@@ -115,11 +116,18 @@ function readPulls(run) {
 }
 
 function timestamp(value) {
-  return typeof value === "string" &&
-    /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(
       value,
     )
-    ? Date.parse(value)
+  )
+    return NaN;
+  // Date.parse rolls some nonexistent calendar days into the following month.
+  const day = value.slice(0, 10);
+  const stamp = Date.parse(value);
+  return Number.isFinite(stamp) && new Date(day).toISOString().startsWith(day)
+    ? stamp
     : NaN;
 }
 

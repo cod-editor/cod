@@ -89,10 +89,11 @@ test("a trusted checkout without the binding, unrelated threads, agents and repe
     null,
   ])
     assert.deepEqual(hook(event, dir, run), {});
-  for (const content of [JSON.stringify({ paused: true, checkpoints: [] })]) {
-    writeFileSync(path.join(dir, "continuation.json"), content);
-    assert.deepEqual(hook(stop, dir, run), {});
-  }
+  writeFileSync(
+    path.join(dir, "continuation.json"),
+    JSON.stringify({ ...local, paused: true }),
+  );
+  assert.deepEqual(hook(stop, dir, run), {});
   assert.deepEqual(hook(submit, path.join(dir, "unbound"), run), {});
   assert.equal(calls, 0);
 });
@@ -171,9 +172,14 @@ test("active owner conflicts, missing work, ready steps, invalid and due dates a
       undefined,
       {},
       { state: "ready", checkAt: after },
-      ...["yesterday", "2026", before, new Date(now).toISOString()].map(
-        (checkAt) => ({ state: "waiting", checkAt }),
-      ),
+      ...[
+        "yesterday",
+        "2026",
+        "2099-02-31T12:00:00Z",
+        "2099-11-31T12:00:00Z",
+        before,
+        new Date(now).toISOString(),
+      ].map((checkAt) => ({ state: "waiting", checkAt })),
     ])
       assert.ok(check(issue, { ...waiting, resume }).length);
   }
