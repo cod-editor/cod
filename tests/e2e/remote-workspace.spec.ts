@@ -3171,8 +3171,17 @@ for (const paired of [false, true]) {
             const gate = new Promise<void>((resolve) =>
               ipcMain.once("release-displaced", () => resolve()),
             );
+            const save = new Promise<void>((resolve) =>
+              ipcMain.once("release-after-cancel", () => resolve()),
+            );
             ipcMain.removeHandler("cod:invoke");
             ipcMain.handle("cod:invoke", async (event, request) => {
+              if (
+                phase === "accepted" &&
+                request.op === "conversation.composer" &&
+                request.text === original
+              )
+                await save;
               if (
                 request.op ===
                   (phase === "before write"
@@ -3198,6 +3207,13 @@ for (const paired of [false, true]) {
         await input.press("Enter");
         await expect(input).toHaveValue("");
         await input.press("b");
+        if (phase === "accepted") {
+          if (paired) await unlink(dropReply + ".hold-state");
+          await expect(queued).toHaveCount(0);
+          await desktop.app!.evaluate(({ ipcMain }) =>
+            ipcMain.emit("release-after-cancel"),
+          );
+        }
         if (phase !== "before write")
           await expect
             .poll(draft)
@@ -3256,6 +3272,9 @@ for (const paired of [false, true]) {
           await expect(input).toHaveValue("bx");
           break;
         }
+        // The cancellation snapshot can arrive during the next idle save.
+        if (paired && phase === "before write")
+          await writeFile(dropReply + ".hold-state", "");
         if (phase === "before write")
           await queued
             .getByRole("button", { name: "Cancel queued message" })
