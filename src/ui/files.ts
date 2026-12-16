@@ -47,6 +47,13 @@ interface ProjectTreeActions {
   addFolder: (workspace: string) => void;
   focus: Pick<ReturnType<typeof createFocusManager>, "capture" | "restore">;
 }
+const changeNames: Record<string, string> = {
+  A: "Added",
+  D: "Removed",
+  M: "Modified",
+  R: "Renamed",
+  "?": "Untracked",
+};
 let fileGroupSequence = 0;
 const fileExpansion = readPreference<Record<string, boolean>>(
   "file-expansion",
@@ -60,6 +67,7 @@ export class FileTree {
   private key = "";
   private generation = 0;
   private changes = new Map<string, string>();
+  private changedFolders = new Map<string, string>();
   private refreshing = false;
   private directories = new Set<{
     element: HTMLElement;
@@ -73,6 +81,7 @@ export class FileTree {
     private invoke: Invoke,
     private project?: ProjectTreeActions,
   ) {
+    host.classList.add("file-tree");
     host.tabIndex = 0;
     host.addEventListener("focusin", (event) => {
       const row = (event.target as HTMLElement).closest<HTMLElement>(
@@ -173,6 +182,7 @@ export class FileTree {
     this.host.replaceChildren();
     this.host.tabIndex = 0;
     this.changes.clear();
+    this.changedFolders.clear();
     this.host.setAttribute("role", "tree");
     this.host.setAttribute("aria-label", review ? "Review files" : "File tree");
     for (const root of review ? [review.root] : (workspace?.folders ?? []))
@@ -181,6 +191,23 @@ export class FileTree {
       );
     if (this.project) this.refresh();
   }
+  private row(path: string, name: string, depth: number, kind: Entry["kind"]) {
+    const row = document.createElement("div");
+    row.className = "file-row";
+    row.tabIndex = -1;
+    row.setAttribute("role", "treeitem");
+    row.setAttribute("aria-label", name);
+    row.title = row.dataset.path = path;
+    row.style.setProperty("--tree-depth", String(depth));
+    const label = document.createElement("span");
+    label.className = "tree-label";
+    label.textContent = name;
+    label.title = path;
+    const glyph = icon(kind === "directory" ? "folder" : "file");
+    if (kind === "directory") glyph.classList.add("folder-state");
+    row.append(glyph, label);
+    return row;
+  }
   private directory(
     path: string,
     name: string,
@@ -188,24 +215,11 @@ export class FileTree {
     root = false,
   ): HTMLElement {
     const group = document.createElement("div"),
-      row = document.createElement("div"),
+      row = this.row(path, name, depth, "directory"),
       children = document.createElement("div");
-    row.className = "file-row";
-    row.tabIndex = -1;
-    row.setAttribute("role", "treeitem");
-    row.setAttribute("aria-label", name);
     row.setAttribute("aria-expanded", "false");
-    row.title = path;
-    row.dataset.path = path;
     group.dataset.entryPath = path;
     group.dataset.entryKind = "directory";
-    row.style.setProperty("--tree-depth", String(depth));
-    const folderIcon = icon("folder");
-    folderIcon.classList.add("folder-state");
-    const label = document.createElement("span");
-    label.className = "tree-label";
-    label.textContent = name;
-    row.append(folderIcon, label);
     children.className = "file-children";
     children.style.setProperty("--tree-depth", String(depth));
     children.hidden = true;
@@ -222,11 +236,7 @@ export class FileTree {
         : `${workspaceId}:${path}`,
       review = this.review,
       generation = this.generation;
-    if (review?.changedFolders.has(path)) {
-      row.dataset.change = review.changedFolders.get(path);
-      row.setAttribute("data-review-changed", "");
-      row.setAttribute("aria-description", "Contains changed files");
-    }
+    this.decorateFolder(row);
     const refresh = async () => {
       if (children.hidden || refreshing) return;
       refreshing = true;
@@ -415,21 +425,9 @@ export class FileTree {
     return group;
   }
   private file(entry: Entry, depth: number): HTMLElement {
-    const row = document.createElement("div");
-    row.className = "file-row";
-    row.tabIndex = -1;
-    row.setAttribute("role", "treeitem");
-    row.setAttribute("aria-label", entry.name);
-    row.title = entry.path;
-    row.dataset.path = entry.path;
+    const row = this.row(entry.path, entry.name, depth, "file");
     row.dataset.entryPath = entry.path;
     row.dataset.entryKind = "file";
-    row.style.setProperty("--tree-depth", String(depth));
-    const label = document.createElement("span");
-    label.className = "tree-label";
-    label.textContent = entry.name;
-    label.title = entry.path;
-    row.append(icon("file"), label);
     this.decorate(row);
     const open = () => {
       if (this.review) this.review.select(entry.path);
@@ -478,6 +476,18 @@ export class FileTree {
       inline: "nearest",
     });
   }
+  private decorateFolder(row: HTMLElement): void {
+    const status = (this.review?.changedFolders ?? this.changedFolders).get(
+      row.dataset.path!,
+    );
+    if (status) {
+      row.dataset.change = status;
+      row.setAttribute("aria-description", "Contains changed files");
+    } else {
+      delete row.dataset.change;
+      row.removeAttribute("aria-description");
+    }
+  }
   private decorate(row: HTMLElement): void {
     const file = row.dataset.path ?? "";
     const status = this.review
@@ -487,38 +497,35 @@ export class FileTree {
     else delete row.dataset.change;
     row.querySelector(".file-status")?.remove();
     row.querySelector(".review-file-count")?.remove();
-    if (status || this.review) {
+    if (status) {
       const badge = document.createElement("span");
       badge.className = "file-status";
-      badge.textContent = status ?? "";
-      if (!status) badge.setAttribute("aria-hidden", "true");
+      badge.textContent = status;
       row.append(badge);
     }
     if (this.review) {
-      row.toggleAttribute("data-review-changed", Boolean(status));
       const selected = this.review.selected === file;
-      if (selected && row.ariaSelected !== "true") {
+      if (selected && row.ariaSelected !== "true")
         queueMicrotask(() => this.revealRow(row));
-      }
       row.ariaSelected = String(selected);
-      const count = this.review.comments.get(file);
+    }
+    const count = this.review?.comments.get(file);
+    if (count) {
       const badge = document.createElement("span");
       badge.className = "review-file-count";
-      badge.textContent = count ? String(count) : "";
+      badge.textContent = String(count);
       badge.setAttribute("aria-hidden", "true");
-      const changed = { A: "Added", D: "Removed", M: "Modified", R: "Renamed" }[
-        status as "A" | "D" | "M" | "R"
-      ];
-      const description = [
-        changed,
-        count ? `${count} ${count === 1 ? "comment" : "comments"}` : undefined,
-      ]
-        .filter(Boolean)
-        .join(", ");
-      if (description) row.setAttribute("aria-description", description);
-      else row.removeAttribute("aria-description");
       row.append(badge);
-    } else row.removeAttribute("aria-selected");
+    }
+    const change = status && changeNames[status];
+    const description = [
+      change,
+      count ? `${count} ${count === 1 ? "comment" : "comments"}` : undefined,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    if (description) row.setAttribute("aria-description", description);
+    else row.removeAttribute("aria-description");
   }
   private async refreshChanges(folders: string[]): Promise<void> {
     const workspace = this.workspace;
@@ -554,13 +561,12 @@ export class FileTree {
       }
       if (this.workspace?.id !== workspace.id || this.review) return;
       this.changes = changes;
-      const folderStatuses = changedFolderStatuses(changes);
+      this.changedFolders = changedFolderStatuses(changes);
       for (const row of this.host.querySelectorAll<HTMLElement>(
         "[data-path]",
       )) {
-        this.decorate(row);
-        const folder = folderStatuses.get(row.dataset.path!);
-        if (folder) row.dataset.change = folder;
+        if (row.dataset.entryKind === "file") this.decorate(row);
+        else this.decorateFolder(row);
       }
     } catch {
     } finally {

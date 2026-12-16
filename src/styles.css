@@ -61,22 +61,18 @@ body {
   min-height: 0;
   display: flex;
 }
-.project-panel {
-  width: 210px;
-  min-width: 160px;
-  max-width: 40vw;
-  flex: none;
+.file-tree {
+  min-height: 0;
   overflow: hidden auto;
-  background: var(--surface-raised);
-  border-right: 1px solid var(--border-subtle);
-  padding: 5px 4px;
+  padding: 5px var(--space-1);
 }
 .file-row,
 .file-children {
   --tree-indent: calc(8px + var(--tree-depth) * 16px);
 }
 .file-row {
-  min-height: max(28px, calc(var(--ui-font-size) + 14px));
+  position: relative;
+  overflow: hidden;
   height: max(28px, calc(var(--ui-font-size) + 14px));
   display: flex;
   gap: 6px;
@@ -90,7 +86,8 @@ body {
 .file-row:hover {
   background: var(--element-hover);
 }
-.file-row:focus {
+.file-row:focus,
+.file-row[aria-selected="true"] {
   background: var(--element-selected);
   color: var(--text-primary);
 }
@@ -98,6 +95,26 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   flex: 1;
+}
+.file-status,
+.review-file-count {
+  flex: none;
+}
+.review-file-count {
+  color: var(--text-accent);
+  font-variant-numeric: tabular-nums;
+}
+.file-row[data-change] {
+  --change-color: var(--text-warning);
+}
+.file-row:is([data-change="A"], [data-change="?"]) {
+  --change-color: var(--text-success);
+}
+.file-row[data-change="D"] {
+  --change-color: var(--text-error);
+}
+.file-row[data-change] > :is(.tree-label, .file-status, .folder-state) {
+  color: var(--change-color);
 }
 :is(.overview-row, .tab-select):is(
     [data-status="background"],
@@ -132,11 +149,6 @@ body {
   width: 1px;
   background: var(--border-subtle);
   pointer-events: none;
-}
-.file-row {
-  position: relative;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .workspace {
   min-width: 0;
@@ -1408,11 +1420,6 @@ a {
   padding-left: 14px;
   color: var(--text-muted);
 }
-.file-status {
-  margin-left: auto;
-  color: var(--text-warning);
-  padding-left: 5px;
-}
 .review-origin,
 .review-completion-label {
   color: var(--text-placeholder);
@@ -1793,7 +1800,8 @@ button[aria-busy="true"] {
   background: #8b99af;
 }
 .resizable-navigation {
-  border-right: 0;
+  background: var(--surface-raised);
+  flex: none;
 }
 .navigation-handle {
   flex: none;
@@ -3096,23 +3104,6 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   cursor: pointer;
 }
 
-.file-row[aria-selected="true"] {
-  background: var(--element-selected);
-}
-[aria-label="Review files"] .file-status,
-.review-file-count {
-  flex: none;
-  text-align: right;
-}
-[aria-label="Review files"] .file-status {
-  width: 1.5ch;
-  padding-left: 0;
-}
-.review-file-count {
-  width: 3ch;
-  color: var(--text-accent);
-  font-variant-numeric: tabular-nums;
-}
 .review-change-controls {
   display: flex;
   align-items: center;
@@ -3150,11 +3141,8 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 }
 .review-files-panel {
   display: flex;
-  flex: none;
   flex-direction: column;
-  width: 210px;
   min-height: 0;
-  background: var(--surface-raised);
 }
 .review-files-controls {
   padding: var(--space-1);
@@ -3162,23 +3150,6 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 }
 .review-files-controls .ui-segments {
   width: 100%;
-}
-.review-files-list {
-  min-height: 0;
-  overflow: hidden auto;
-  padding: 5px 4px;
-}
-.file-row[data-change] {
-  --change-color: var(--text-warning);
-}
-.file-row:is([data-change="A"], [data-change="?"]) {
-  --change-color: var(--text-success);
-}
-.file-row[data-change="D"] {
-  --change-color: var(--text-error);
-}
-.file-row[data-change] > :is(.tree-label, .file-status, .folder-state) {
-  color: var(--change-color);
 }
 .review-body[data-git-review] .review-diff-comparison {
   margin-inline: var(--space-3);

@@ -1,18 +1,21 @@
 import type { WorkspaceState } from "../types";
 import type { Invoke } from "./contracts";
 
+const defaultWidth = 210;
+const minimum = 160;
+
 /** Viewport clamping never changes the preferred width. */
 export function createNavigationHandle(
   host: HTMLElement,
   label: string,
-  range: () => readonly [minimum: number, maximum: number],
+  available: () => number,
   beginResize: () => ((width: number) => void) | undefined,
 ) {
-  let preferred = 210;
+  let preferred = defaultWidth;
   let dragging = false;
   const handle = document.createElement("div");
   function paint(width: number) {
-    const [minimum, maximum] = range();
+    const maximum = Math.max(minimum, available());
     const actual = Math.max(minimum, Math.min(maximum, width));
     host.style.width = `${actual}px`;
     handle.setAttribute("aria-valuenow", String(actual));
@@ -64,13 +67,12 @@ export function createNavigationHandle(
     const commit = beginResize();
     if (!commit) return;
     event.preventDefault();
-    const [minimum, maximum] = range();
     const current = host.getBoundingClientRect().width;
     const width =
       event.key === "Home"
         ? minimum
         : event.key === "End"
-          ? maximum
+          ? available()
           : current + (event.key === "ArrowLeft" ? -16 : 16);
     commit(paint(width));
   };
@@ -84,7 +86,7 @@ export function createNavigationWidths(invoke: Invoke) {
   const resize = createNavigationHandle(
     host,
     "Resize files",
-    () => [160, Math.max(160, Math.min(800, Math.floor(innerWidth * 0.4)))],
+    () => Math.min(800, Math.floor(innerWidth * 0.4)),
     () => {
       const id = workspace?.id;
       if (id) return (width) => void save(width, id);
@@ -92,7 +94,7 @@ export function createNavigationWidths(invoke: Invoke) {
   );
   function apply(next: WorkspaceState | undefined) {
     workspace = next;
-    resize.apply(next?.settings?.filesWidth ?? 210);
+    resize.apply(next?.settings?.filesWidth ?? defaultWidth);
   }
   async function save(width: number, workspaceId: string) {
     resize.handle.setAttribute("aria-busy", "true");

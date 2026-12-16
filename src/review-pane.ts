@@ -285,11 +285,10 @@ export function reviewPane(
     () => {
       const width = workbench.clientWidth;
       // Preserve the usual list share in tight panes and leave room for the diff.
-      const maximum = Math.min(
+      return Math.min(
         Math.floor(width * 0.55),
         Math.max(Math.floor(width * 0.42), width - 220),
       );
-      return [160, Math.max(160, maximum)];
     },
     () => (width) => reviewWidth.apply(width),
   );
@@ -308,7 +307,6 @@ export function reviewPane(
     "changed",
   );
   const filesList = document.createElement("div");
-  filesList.className = "review-files-list";
   const filesTree = new FileTree(filesList, invoke);
   let reviewFiles: ReviewFilesSource | undefined;
   let filesOpen = true;
