@@ -4735,11 +4735,12 @@ for (const paired of [false, true]) {
           .poll(geometry)
           .toMatchObject({ width: 520, centered: true, overflow: false });
         expect(await selected()).toBe(heading);
-        expect(
-          await main
-            .locator("pre")
-            .evaluate((node) => node.scrollWidth > node.clientWidth),
-        ).toBe(true);
+        for (const selector of ["pre", ".markdown-block:has(> table)"])
+          expect(
+            await main
+              .locator(selector)
+              .evaluate((node) => node.scrollWidth > node.clientWidth),
+          ).toBe(true);
         await desktop.page.keyboard.press(`${modifier}+,`);
         const dialog = desktop.page.getByRole("dialog", { name: "Settings" });
         const search = dialog.getByRole("searchbox", {
