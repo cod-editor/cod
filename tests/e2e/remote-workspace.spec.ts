@@ -2297,7 +2297,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         ratio: 0.6,
       });
       expect((await desktop.raw(...resize("1"))).stderr).toContain(
-        "Ratio must be",
+        "Invalid ratio",
       );
       expect((await target.workspace(workspaceId)).groupLayout).toMatchObject({
         type: "split",
