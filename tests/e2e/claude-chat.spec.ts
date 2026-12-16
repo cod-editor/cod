@@ -3260,6 +3260,12 @@ test("Claude uses the host login shell after upgrade and restart without exposin
     await mkdir(app.data, { recursive: true });
     const old = path.join(app.data, "claude-api.enc");
     await writeFile(old, "invented-unreadable-ciphertext");
+    const project = await realpath(app.folders[0]);
+    await mkdir(path.join(project, ".claude"));
+    await writeFile(
+      path.join(project, ".claude", "settings.json"),
+      JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } }),
+    );
     await app.start();
     expect(
       await app.page.evaluate(() => "claudeApiSettings" in window.cod),
@@ -3293,6 +3299,17 @@ test("Claude uses the host login shell after upgrade and restart without exposin
     );
     const calls = model.requests;
     await app.stop();
+    await writeFile(
+      path.join(project, ".claude", "settings.json"),
+      JSON.stringify({ permissions: { allow: [] } }),
+    );
+    await writeFile(
+      path.join(app.environment.CLAUDE_CONFIG_DIR, ".claude.json"),
+      JSON.stringify({
+        projects: { [project]: { hasTrustDialogAccepted: true } },
+      }),
+      { mode: 0o600 },
+    );
     await app.start();
     await app.cli("conversation", "show", "--id", chat.id);
     expect(model.requests).toBe(calls);

@@ -911,6 +911,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
   const linux = new ChatApp();
   await desktop.prepare();
   await linux.prepare();
+  const recovery = "Continue with the repaired host login";
   const marker = "invented-approval-marker";
   const stoppedMarker = "invented-stopped-marker";
   const first = "Write the approved fixture marker";
@@ -937,6 +938,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
         "Send the conclusion for the latest user message with send_message(final=true).",
         { text: imageReply, final: true },
       ],
+      [recovery, { text: "The host recovered.", final: true }],
       [followUp, { text: followUpReply, final: true }],
     ]),
   );
@@ -1209,6 +1211,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     await expect(hostStatus()).toContainText(
       /invented-linux.*authentication failed/i,
     );
+    const count = model.requests;
     await desktop.stop();
     await stop();
     await configureClaudeShell(linux, model.endpoint, "invented-rotated-token");
@@ -1219,23 +1222,20 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     await desktop.command("Reconnect to Linux workspace");
     await waitForClaudeHost();
     await expect(composer()).toBeVisible();
-    const count = model.requests;
+    expect(model.requests).toBe(count);
     expect(
       JSON.stringify(
         await desktop.page.evaluate(() => window.cod.invoke({ op: "state" })),
       ),
     ).not.toContain("invented-rotated-token");
-    await send(followUp);
-    await expect
-      .poll(() => model.turns.filter(({ text }) => text === followUp).length)
-      .toBe(2);
+    await send(recovery);
+    await expect(transcript()).toContainText("The host recovered.");
     await expect.poll(async () => (await current()).status).toBe("ready");
     expect((await current()).nativeId).toBe(chat.nativeId);
     expect(
-      model.turns
-        .slice(count)
-        .some(({ text }) => text.includes("Invented authentication rejection")),
-    ).toBe(false);
+      model.turns.slice(count).filter(({ text }) => text.includes(recovery)),
+    ).toHaveLength(1);
+    expect(model.turns[count]?.text).toContain(recovery);
   } finally {
     await desktop.cleanup();
     await stop();

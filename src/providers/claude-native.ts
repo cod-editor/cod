@@ -19,7 +19,6 @@ import {
 import { claudeLoginRoute } from "../provider-environment.ts";
 import {
   claudeExecutableOutsideProject,
-  claudeProjectGatewayOverrides,
   claudeProjectModelDefaultsOnly,
   claudeProjectTrusted,
 } from "./claude-project-trust.ts";
@@ -258,11 +257,25 @@ async function configuredClaudeModel(
   }
 }
 
+const authenticationVariables = new Set([
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "ANTHROPIC_UNIX_SOCKET",
+  "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+  "CLAUDE_CODE_HOST_AUTH_ENV_VAR",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_GATEWAY_TOKEN",
+  "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+  "CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR",
+  "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+]);
+
 function nativeAuthentication(env: NodeJS.ProcessEnv) {
-  return Object.keys(env).some((key) =>
-    /^(?:ANTHROPIC_(?:BASE_URL|API_KEY|AUTH_TOKEN|CUSTOM_HEADERS|UNIX_SOCKET)|CLAUDE_CODE_(?:USE_.*|PROVIDER_MANAGED_BY_HOST|HOST_AUTH_ENV_VAR|OAUTH_TOKEN|GATEWAY_TOKEN|(?:API_KEY|GATEWAY_TOKEN|OAUTH_TOKEN)_FILE_DESCRIPTOR))$/.test(
-      key,
-    ),
+  return Object.keys(env).some(
+    (key) =>
+      authenticationVariables.has(key) || key.startsWith("CLAUDE_CODE_USE_"),
   );
 }
 
@@ -274,11 +287,7 @@ export async function claudeLaunchEnvironment(
 ) {
   if (nativeAuthentication(env)) return env;
   try {
-    if (
-      !(await claudeExecutableOutsideProject(cwd, executable)) ||
-      (trusted && (await claudeProjectGatewayOverrides(cwd)))
-    )
-      return env;
+    if (!(await claudeExecutableOutsideProject(cwd, executable))) return env;
     const { resolveSettings } = await sdk();
     const { sources } = await resolveSettings({
       cwd,

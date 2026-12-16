@@ -10,14 +10,11 @@ import type { ProviderOptions } from "../../src/providers/types";
 import { ChatApp } from "./helpers/chat-fixture/harness";
 import { modifier } from "./helpers/workspace-app";
 
-const modelA = "claude-sonnet-5-3";
 const modelB = "claude-fable-5-2";
 const draft = "Keep and send this invented gateway draft.";
 const final = "Invented gateway verified.";
 const resumedDraft = "Please send the next invented message after reopen.";
 const resumedFinal = "Invented resumed gateway verified.";
-const rotatedDraft = "Keep this invented reply after credential rotation.";
-const rotatedFinal = "Invented rotated gateway verified.";
 const recovery =
   "Choose an available Claude Code gateway model before sending this draft.";
 
@@ -28,17 +25,12 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
     route: string;
     model: string;
     effort?: string;
-    input: "draft" | "tool-result" | "resumed" | "rotated" | "other";
+    input: "draft" | "tool-result" | "resumed" | "other";
   }> = [];
   const server = createServer(async (request, response) => {
     const route = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
     const token = request.headers.authorization;
-    const account =
-      token === "Bearer invented-route-a"
-        ? "A"
-        : token === "Bearer invented-route-b"
-          ? "B"
-          : "unknown";
+    const account = token === "Bearer invented-route-b" ? "B" : "unknown";
     const json = (body: object, code = 200) =>
       response
         .writeHead(code, { "content-type": "application/json" })
@@ -49,13 +41,13 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
     if (route === "/gateway/v1/models" && request.method === "GET") {
       catalogs.push(account);
       await delay(discoveryDelay);
-      const id = account === "A" ? modelA : model;
+      const id = model;
       return json({
         data: [
           {
             id,
             type: "model",
-            display_name: account === "A" ? "Sonnet 5.3" : "Fable 5.2",
+            display_name: "Fable 5.2",
             created_at: "2026-01-01T00:00:00Z",
           },
         ],
@@ -81,14 +73,9 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
     const resumed = input.some(
       ({ type, text }) => type === "text" && text?.includes(resumedDraft),
     );
-    const rotated = input.some(
-      ({ type, text }) => type === "text" && text?.includes(rotatedDraft),
-    );
-    const toolId = rotated
-      ? "toolu_invented_rotated_final"
-      : resumed
-        ? "toolu_invented_resumed_final"
-        : "toolu_invented_gateway_final";
+    const toolId = resumed
+      ? "toolu_invented_resumed_final"
+      : "toolu_invented_gateway_final";
     const toolResult = input.some(
       ({ type, tool_use_id }) =>
         type === "tool_result" && tool_use_id === toolId,
@@ -97,10 +84,7 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
       !toolResult &&
       input.some(
         ({ type, text }) =>
-          type === "text" &&
-          text?.includes(
-            rotated ? rotatedDraft : resumed ? resumedDraft : draft,
-          ),
+          type === "text" && text?.includes(resumed ? resumedDraft : draft),
       );
     turns.push({
       account,
@@ -110,11 +94,9 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
       input: toolResult
         ? "tool-result"
         : sendFinal
-          ? rotated
-            ? "rotated"
-            : resumed
-              ? "resumed"
-              : "draft"
+          ? resumed
+            ? "resumed"
+            : "draft"
           : "other",
     });
     if (turns.length > 6) return json({}, 400);
@@ -152,7 +134,7 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
         ? {
             type: "input_json_delta",
             partial_json: JSON.stringify({
-              text: rotated ? rotatedFinal : resumed ? resumedFinal : final,
+              text: resumed ? resumedFinal : final,
               final: true,
             }),
           }
