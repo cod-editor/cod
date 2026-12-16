@@ -1,3 +1,4 @@
+import { messengerGuidance } from "../../plugins/cod/messenger.ts";
 import { LocalProviderOwner } from "../../src/providers/local-owner-client";
 import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
 import { accentIcon } from "./helpers/accent-icon";
@@ -51,7 +52,6 @@ import type {
   ConversationState,
   ReviewSummary,
 } from "../../src/types";
-import { messengerGuidance } from "../../src/messenger";
 import { questionAnswers } from "../../src/codex-questions";
 import { invokeCommand } from "../../src/command-client";
 import { signWorkspaceReview } from "../../src/remote-workspace/review-signature";
@@ -10695,9 +10695,10 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       });
       await expect(pane()).toContainText("Tool result received.");
       expect((await inspect()).turns?.at(-1)?.messengerOutput).toBeUndefined();
-      expect(JSON.stringify(await owner.records())).not.toContain(
-        "cod_messenger",
-      );
+      const records = JSON.stringify(await owner.records());
+      expect(records).not.toContain("cod_messenger");
+      expect(records).not.toContain("cod-messenger");
+      expect(records).not.toContain(messengerGuidance);
     } finally {
       await desktop.stop();
       await detached?.stop();

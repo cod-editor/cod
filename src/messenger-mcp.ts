@@ -1,7 +1,7 @@
+import { messengerGuidance } from "../plugins/cod/messenger.ts";
 import { createInterface } from "node:readline";
 import { invokeCommand } from "./command-client";
 import {
-  messengerGuidance,
   messengerServerName,
   messengerTokenVariable,
   messengerToolName,

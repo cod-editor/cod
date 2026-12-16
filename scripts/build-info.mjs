@@ -14,6 +14,7 @@ export const agentIntegrationAssets = [
 export const agentIntegrationSources = [
   ...agentIntegrationAssets,
   "plugins/cod/attention.ts",
+  "plugins/cod/messenger.ts",
 ];
 export const buildOutputs = [
   "main.cjs",

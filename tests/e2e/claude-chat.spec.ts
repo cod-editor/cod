@@ -4614,6 +4614,7 @@ test("Explicit native Claude shows replies without Cod messaging on fresh and re
     });
     const cwd = await realpath(app.folders[0]);
     const hook = path.join(app.temporary, "custom-stop");
+    const reason = "Custom native follow-through";
     await writeFile(
       path.join(profile, ".claude.json"),
       JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } } }),
@@ -4623,7 +4624,14 @@ test("Explicit native Claude shows replies without Cod messaging on fresh and re
       JSON.stringify({
         hooks: {
           Stop: [
-            { hooks: [{ type: "command", command: `printf x >> "${hook}"` }] },
+            {
+              hooks: [
+                {
+                  type: "command",
+                  command: `if [ ! -f "${hook}" ]; then printf '%s' '{"decision":"block","reason":"${reason}"}'; fi; printf x >> "${hook}"`,
+                },
+              ],
+            },
           ],
         },
       }),
@@ -4661,11 +4669,12 @@ test("Explicit native Claude shows replies without Cod messaging on fresh and re
     await expect(pane()).toContainText(imageReply);
     await send(followUp, followUpReply);
     expect((await app.inspect(chat.id)).nativeId).toBe(initial.nativeId);
-    expect(model.receivedMessengerGuidance).toBe(false);
+    expect(model.messengerInstructions).toEqual([false, false, false]);
+    expect(model.turns[1].text).toContain(reason);
     expect(model.toolOffers.flat()).not.toContain(
       "mcp__cod_messenger__send_message",
     );
-    await expect.poll(() => readFile(hook, "utf8")).toBe("xx");
+    await expect.poll(() => readFile(hook, "utf8")).toBe("xxx");
     await app.stop();
     await rm(path.join(directory, "claude-native"));
     await app.start();

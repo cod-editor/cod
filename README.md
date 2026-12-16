@@ -42,8 +42,8 @@ Bitwarden setup is optional. Linux needs Electron's system libraries and a graph
 
 Open **Commands → Manage agent integration...** from a Codex or Claude Code chat. Check the machine, provider and profile before you preview changes. For a Linux chat, pair the desktop with the host that runs the session. A change to that profile applies to all its chats on that machine.
 
-- **Cod workflow** uses the bundled hooks and Messenger. Review the installation and any trust prompts in the provider. Dismissing a setup offer with **Not now** leaves this choice unchanged.
-- **Provider only** uses native replies. You can use your provider’s own approved hooks and plugins or run without them. Preview the Cod registrations that will be removed, then confirm **Use provider only**. Cod keeps unrelated hooks, settings, trust entries and native history.
+- **Cod workflow** uses the bundled hooks and Messenger. The [bundled plugin](plugins/cod/messenger.ts) supplies reply guidance and can request one reminder when the latest input has no final reply. Review the installation and any trust prompts in the provider. Dismissing a setup offer with **Not now** leaves this choice unchanged.
+- **Provider only** uses native replies. You can use your provider’s own approved hooks and plugins or run without them. Your Stop hook can ask the agent to continue without a competing reminder from Cod. Preview the Cod registrations that will be removed, then confirm **Use provider only**. Cod keeps unrelated hooks, settings, trust entries and native history.
 
 Finish active work and resolve pending deliveries before switching. If Claude settings are linked, review the destination first. Cod backs up files it changes and rejects a stale preview. If a change was interrupted, reopen the dialog and review the current profile before applying it again.
 

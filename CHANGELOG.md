@@ -17,7 +17,7 @@
 - Find now highlights matching text in Markdown Preview. Use Enter and Shift+Enter to move between matches and Escape to return to the preview.
 - Feedback submitted during a busy chat now goes to that chat when its turn finishes normally. Stopping the turn leaves the feedback queued.
 - Review feedback sent while an idle Claude Code chat is reopening now arrives once the chat is ready, without a second click.
-- Cod now asks agents to briefly explain their approach before starting substantial work, raise concerns early and answer quick questions directly.
+- The bundled Cod workflow asks agents to explain their approach before substantial work, raise concerns early and answer quick questions directly. Choose **Provider only** to use your own instructions and Stop hooks without Cod’s reply reminders.
 - Expand Review feedback in chat to read comments in order, with file names, line numbers, quoted text and outdated markers.
 - Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.
 - Press Enter in an open local or paired Linux chat to see a pending text message and start the next draft immediately. If another writer changes the draft before sending, look for the unsent message in the paused queue.

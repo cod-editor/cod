@@ -1,9 +1,7 @@
+import { messengerGuidance } from "../../../../plugins/cod/messenger.ts";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import {
-  messengerGuidance,
-  type MessengerQuestionItem,
-} from "../../../../src/messenger";
+import { type MessengerQuestionItem } from "../../../../src/messenger";
 
 export const firstPrompt = "Name the invented image";
 export const imageReply = "The invented pixel is green.";
@@ -61,6 +59,7 @@ export async function loopbackModel(
   let requests = 0;
   let rejectedRequests = 0;
   let receivedMessengerGuidance = false;
+  const messengerInstructions: boolean[] = [];
   const turns: Array<{ text: string; model: string; effort?: string }> = [];
   const offeredTools = new Set<string>();
   const toolOffers: string[][] = [];
@@ -99,8 +98,12 @@ export async function loopbackModel(
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const instructed = JSON.stringify(body.system ?? "").includes(
+      messengerGuidance,
+    );
+    messengerInstructions.push(instructed);
     receivedMessengerGuidance ||=
-      JSON.stringify(body.system ?? "").includes(messengerGuidance) &&
+      instructed &&
       (body.tools ?? []).some(
         (tool: { name: string; description?: string }) =>
           tool.name === "mcp__cod_messenger__send_message" &&
@@ -293,6 +296,7 @@ export async function loopbackModel(
     endpoint: `http://127.0.0.1:${address.port}`,
     turns,
     toolOffers,
+    messengerInstructions,
     messengerAnswers,
     get requests() {
       return requests;

@@ -1,3 +1,4 @@
+import { messengerGuidance } from "../../plugins/cod/messenger.ts";
 import { accentIcon } from "./helpers/accent-icon";
 import { checkAgentReviewClose } from "./helpers/review-close";
 import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
@@ -51,7 +52,6 @@ import { kimiChatPaused } from "../../src/providers/types";
 import { questionAnswers } from "../../src/codex-questions";
 import {
   messengerAnswerPrompt,
-  messengerGuidance,
   messengerSavedAnswerPrompt,
 } from "../../src/messenger";
 import {

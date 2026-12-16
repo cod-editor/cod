@@ -1,5 +1,6 @@
+import { messengerGuidance } from "../../plugins/cod/messenger.ts";
 import { codexQuestions, questionAnswers } from "../codex-questions.ts";
-import { messengerGuidance, messengerServerName } from "../messenger.ts";
+import { messengerServerName } from "../messenger.ts";
 import { codexHistoryTurns } from "../conversation-history.ts";
 import {
   codexHistoryPage,
