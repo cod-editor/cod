@@ -14,6 +14,8 @@ If Cod offers **Open installer**, quit Cod and drag the verified update to Appli
 
 ## Run from source
 
+See the [design guide and interactive gallery](docs/design/README.md) for UI changes.
+
 Use Node.js 24+ and npm. Install and authenticate in your chosen provider’s own CLI.
 
 ```sh
