@@ -11105,6 +11105,9 @@ test("Ordinary Codex sends steer without a backlog and wait behind pending posts
   await composer.press("Enter");
   await expect(transcript(chat)).toContainText("Wait behind the earlier post");
   await expect(composer).toHaveValue("");
+  await expect
+    .poll(async () => (await inspectQueuedChat(chat.id)).queuedMessages?.length)
+    .toBe(2);
   const waiting = await inspectQueuedChat(chat.id);
   expect(waiting.queuedMessages?.map((item) => item.text)).toEqual([
     "Keep waiting",
@@ -11217,6 +11220,9 @@ test("Stopped Codex post actions stay below the bubble and retry one FIFO head",
     await composer().press("Enter");
     await expect(composer()).toHaveValue("");
   }
+  await expect
+    .poll(async () => (await snapshot()).queuedMessages?.length)
+    .toBe(labels.length);
   const posts = (await snapshot()).queuedMessages!;
   expect(posts.map(({ text }) => text)).toEqual(labels);
   const row = (index: number) =>
@@ -11794,6 +11800,13 @@ test("Codex does not read back a pending post bound to a different saved native 
   await composer().fill("Keep the existing saved follow-up");
   await composer().press("Enter");
   await expect(composer()).toHaveValue("");
+  await expect
+    .poll(
+      async () =>
+        (await inspectQueuedChat(chat.id)).queuedMessages?.[0]?.steering
+          ?.receiptOwner,
+    )
+    .toBeDefined();
   await shell.stop();
   const saved = readWorkspaceState(shell.data);
   const pending = saved.conversations.find(({ id }) => id === chat.id)
@@ -11847,6 +11860,12 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   await composer.fill("Keep this follow-up");
   await composer.press("Enter");
   await expect(composer).toHaveValue("");
+  await expect
+    .poll(
+      async () =>
+        (await inspectQueuedChat(chat.id)).queuedMessages?.[0]?.steering,
+    )
+    .toBeDefined();
   await shell.cli("conversation", "interrupt", "--id", chat.id);
   await expect(
     pane.getByRole("button", { name: "Resume sending" }),
@@ -12362,10 +12381,11 @@ for (const mode of [
       await expect
         .poll(async () => (await current()).queuedMessages?.[0]?.presentPost)
         .toBe(false);
-      await expect(bubble()).toHaveCount(0);
+      await expect(bubble().getByRole("status")).toHaveText("Sending…");
       await expect(followups()).toHaveCount(0);
-      await expect(input()).toHaveValue(submitted);
+      await expect(input()).toHaveValue("");
       await shell.configureManagedCodex({ steering: "reject" });
+      await expect(bubble()).toHaveCount(0);
       await expect(
         pane().getByRole("status", { name: "Conversation status" }),
       ).toContainText("Fixture turn no longer active");
@@ -12449,6 +12469,7 @@ for (const mode of [
           .locator(".chat-message.user")
           .filter({ hasText: later });
       await expect(laterBubble()).toHaveCount(1);
+      await expect(laterBubble().locator("time")).toHaveCount(1);
       const parked = (await current()).queuedMessages!;
       expect(parked.map(({ text }) => text)).toEqual([submitted, later]);
       const laterPost = parked[1].post!;
