@@ -2799,6 +2799,135 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
 });
 
 for (const paired of [false, true]) {
+  test(`Workflow selection stays on the trusted owner (${paired ? "paired Linux" : "local"})`, async () => {
+    test.skip(
+      paired && process.platform !== "linux",
+      "The workspace host requires Linux",
+    );
+    const desktop = new ChatApp(),
+      owner = paired ? new ChatApp() : desktop;
+    await desktop.prepare();
+    const dropReply = path.join(desktop.temporary, "drop-composer-reply");
+    let host: ChildProcess | undefined;
+    try {
+      if (paired) {
+        await owner.prepare();
+        owner.socket = path.join(owner.data, "cod.sock");
+        owner.environment.COD_SOCKET_PATH = owner.socket;
+        await prepareHostedCodex(owner, { options: true });
+        host = spawn(
+          process.execPath,
+          ["dist/workspace-host.cjs", owner.data],
+          { env: owner.environment, stdio: "ignore" },
+        );
+        await expect
+          .poll(async () => (await owner.raw("capabilities")).code)
+          .toBe(0);
+        await installHostedCodex(owner);
+      } else await desktop.startManagedCodex({ options: true });
+      if (paired) {
+        const key = path.join(desktop.temporary, "invented-composer-key");
+        execFileSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-N",
+          "",
+          "-t",
+          "ed25519",
+          "-f",
+          key,
+        ]);
+        await writeFile(
+          path.join(owner.data, "desktop-signers"),
+          'cod-desktop namespaces="cod-review" ' +
+            (await readFile(key + ".pub", "utf8")),
+          { mode: 0o600 },
+        );
+        await desktop.start();
+        await installWorkspaceRelay(desktop, dropReply);
+        await connectWorkspace(desktop, owner.socket);
+        await expect(
+          desktop.page.evaluate(() =>
+            window.cod.invoke({
+              op: "agent-integration.workflow",
+              location: "linux",
+              provider: "codex",
+              workflow: "native",
+            }),
+          ),
+        ).rejects.toThrow(/pair/i);
+        await connectWorkspace(desktop, owner.socket, key + ".pub");
+      }
+      const request = {
+        op: "agent-integration.workflow",
+        location: paired ? "linux" : "local",
+        provider: "codex",
+        workflow: "native",
+      };
+      const select = (workflow: string, expectedPreviewHash?: string) =>
+        desktop.page.evaluate(
+          async (request) =>
+            (await window.cod.invoke(request)) as {
+              previewHash: string;
+              workflow: string;
+              installed: boolean;
+              hooks: { remove: Record<string, unknown[]> };
+            },
+          { ...request, workflow, expectedPreviewHash },
+        );
+      const preview = await select("native");
+      expect(preview.workflow).toBe("bundled");
+      expect(Object.keys(preview.hooks.remove)).toHaveLength(5);
+      const forged = {
+        ...request,
+        expectedPreviewHash: preview.previewHash,
+        trustedUi: true,
+      };
+      await expect(invokeCommand(owner.socket, forged)).rejects.toThrow(
+        /owning machine/,
+      );
+      if (paired)
+        await expect(invokeCommand(desktop.socket, forged)).rejects.toThrow(
+          /in Cod/,
+        );
+      await expect(
+        desktop.page.evaluate(
+          (request) =>
+            window.cod.invoke({ ...request, profilePath: "/invented/foreign" }),
+          forged,
+        ),
+      ).rejects.toThrow(/owner's profile/);
+      const profile = owner.environment.CODEX_HOME!;
+      const marker = path.join(profile, "cod-integration", "codex-native");
+      const config = path.join(profile, "hooks.json");
+      const original = JSON.parse(await readFile(config, "utf8"));
+      await expect(access(marker)).rejects.toThrow();
+      expect(await select("native", preview.previewHash)).toMatchObject({
+        installed: true,
+        workflow: "native",
+      });
+      expect(await readFile(marker, "utf8")).toBe("native\n");
+      expect(JSON.parse(await readFile(config, "utf8")).hooks.Stop).toEqual([]);
+      const restore = await select("bundled");
+      expect(await select("bundled", restore.previewHash)).toMatchObject({
+        installed: true,
+        workflow: "bundled",
+      });
+      expect(JSON.parse(await readFile(config, "utf8"))).toEqual(original);
+      await expect(access(marker)).rejects.toThrow();
+      expect(await owner.prompts()).toHaveLength(0);
+    } finally {
+      await desktop.cleanup();
+      if (host && host.exitCode === null) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+      }
+      if (paired) await owner.cleanup();
+    }
+  });
+}
+
+for (const paired of [false, true]) {
   test(`One Enter recovers failed draft saves beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
     test.skip(
       paired && process.platform !== "linux",

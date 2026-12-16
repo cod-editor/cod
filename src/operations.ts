@@ -12,6 +12,7 @@ import path from "node:path";
 import { readWorkspaceArtifact } from "./artifact-assets";
 import { defaultSearchEngine } from "./browser/address";
 import { suspendPageResponses } from "./agent-pages/submissions";
+import { conversationHandoffReason } from "./conversation-actions";
 import { SettingsService } from "./application/settings-service";
 import { IntegrationApplicationService } from "./application/integration-service";
 import {
@@ -56,7 +57,22 @@ import type {
 export class ApplicationOperations {
   readonly settings: SettingsService;
   readonly transfers: ConversationTransferService;
-  private readonly integration = new IntegrationApplicationService();
+  private readonly integration = new IntegrationApplicationService(
+    (provider) => {
+      if (
+        this.store.data.conversations.some(
+          (chat) =>
+            chat.provider === provider &&
+            (this.conversations.isActive(chat.id) ||
+              chat.claudeSubmission ||
+              conversationHandoffReason(this.store.data, chat)),
+        )
+      )
+        throw new Error(
+          "Finish active work and resolve pending deliveries for this provider before changing its workflow.",
+        );
+    },
+  );
   private readonly files: FileApplicationService;
   private readonly browserHost?: BrowserApplicationService;
   private readonly conversations: ConversationApplicationService;
@@ -548,6 +564,13 @@ export class ApplicationOperations {
       throw new Error("An operation object with an op string is required");
     }
     const location = this.browserHost ? "local" : "linux";
+    if (
+      request.op === "agent-integration.workflow" &&
+      request.location !== location
+    )
+      throw new Error(
+        "Reconnect to the selected workflow owner before changing agent setup",
+      );
     if (request.op === "conversation.accept-transfer") {
       if (!trustedUi || this.browserHost)
         throw new Error("Pair the desktop to move a conversation to Linux");

@@ -24,6 +24,9 @@ import {
   hasUnstableMacApplicationPath,
   unstableMacApplicationRecovery,
   type Manifest,
+  type AgentWorkflow,
+  readAgentWorkflow,
+  nativeMarker,
 } from "./agent-plugin-receipt.ts";
 
 export type IntegrationProvider = "codex" | "claude" | "kimi";
@@ -34,6 +37,7 @@ export interface IntegrationOptions {
   nodePath?: string;
   platform?: NodeJS.Platform;
   expectedLinkedTargetHash?: string;
+  workflow?: AgentWorkflow;
 }
 type ManagedHook = {
   hooks: [{ type: "command"; command: string; timeout: 5 }];
@@ -61,6 +65,8 @@ export interface IntegrationPreview {
   trustInstructions: string;
   previewHash: string;
   installed: boolean;
+  workflow?: AgentWorkflow;
+  hooks?: HookChanges;
   linkedSettings?: LinkedSettings;
 }
 type LinkedSnapshot = {
@@ -211,11 +217,8 @@ function editLinkedHooks(
 ): string {
   let result = original;
   const hooks = { ...config.hooks };
-  const edit = (key: (string | number)[], value: unknown, insert = false) => {
-    result = applyEdits(
-      result,
-      modify(result, key, value, { isArrayInsertion: insert }),
-    );
+  const edit = (key: string[], value: unknown) => {
+    result = applyEdits(result, modify(result, key, value, {}));
   };
   if (config.hooks == null) {
     edit(["hooks"], review.add);
@@ -234,10 +237,11 @@ function editLinkedHooks(
       }
       const keeps = (entry: unknown) =>
         !remove.some((owned) => isDeepStrictEqual(entry, owned));
-      for (let index = entries.length - 1; index >= 0; index--)
-        if (!keeps(entries[index])) edit([...key, index], undefined);
-      for (const entry of add) edit([...key, -1], entry, true);
-      hooks[event] = [...entries.filter(keeps), ...add];
+      const remaining = entries.filter(keeps);
+      // jsonc-parser can leave the closing brace of the last item in a
+      // compact array when removing by index. Replace only this event list.
+      hooks[event] = [...remaining, ...add];
+      edit(key, hooks[event]);
     }
   }
   let matches = false;
@@ -373,16 +377,11 @@ function parseHookConfig(
   return { config, hooks };
 }
 
-// Internal preview only. A missing receipt is never evidence of a workflow choice.
-export async function inspectIntegrationRemoval(options: IntegrationOptions) {
-  if (options.provider === "kimi") throw new Error("Unsupported provider");
-  const { configPath, link, regularClaude, directory, expectedLink } =
-    await integrationProfile(options);
-  if (link && !expectedLink) return { linkedSettings: link };
-  const { previous, previousText } = await integrationReceipt(
-    directory,
-    options.provider,
-  );
+async function verifyReceipt(
+  options: IntegrationOptions,
+  directory: string,
+  previous: Manifest,
+) {
   const runnerPath = path.join(directory, "status-hook.mjs");
   // The executable may have moved since setup. Verify the old command against
   // this profile's runner without trusting or executing a manifest command.
@@ -405,39 +404,62 @@ export async function inspectIntegrationRemoval(options: IntegrationOptions) {
     if (contents === null || previous.hashes?.[name] !== hash(contents))
       throw new Error("Managed integration file missing or edited: " + name);
   }
-  const { before } = await readProfileConfig(configPath, link);
-  const { hooks } = parseHookConfig(before, regularClaude, link);
+}
+
+// The configuration is replaced atomically. A complete group or no group can
+// also be seen after a crash between the config and preference writes.
+function workflowHooks(
+  hooks: Record<string, unknown[]>,
+  previous: Manifest | undefined,
+  command: string,
+  stopCommand: string | undefined,
+  target: AgentWorkflow,
+): HookChanges {
   const changes: HookChanges = { add: {}, remove: {} };
+  const known = new Set(
+    [
+      command,
+      stopCommand,
+      previous?.command,
+      previous?.stopCommand,
+      ...(previous?.linkedCommands ?? []),
+    ].filter(Boolean),
+  );
+  let found = 0;
   for (const event of events) {
-    const owned = managedHook(
-      event === "Stop"
-        ? (previous.stopCommand ?? previous.command)
-        : previous.command,
-    );
-    const entries: unknown[] = hooks[event] ?? [];
+    const entries = hooks[event] ?? [];
     if (!Array.isArray(entries)) throw new Error("Invalid hook list: " + event);
     const candidates = entries.filter((entry) => {
       const list = (entry as { hooks?: unknown } | null)?.hooks;
       return (
-        Array.isArray(list) &&
-        list.some(
-          (hook) =>
-            hook?.command === previous.command ||
-            hook?.command === managedStopCommand(previous.command),
-        )
+        Array.isArray(list) && list.some((hook) => known.has(hook?.command))
       );
     });
-    if (candidates.length !== 1 || !isDeepStrictEqual(candidates[0], owned))
+    const owned =
+      previous &&
+      managedHook(
+        event === "Stop"
+          ? (previous.stopCommand ?? previous.command)
+          : previous.command,
+      );
+    if (
+      candidates.length > 1 ||
+      (candidates.length && !isDeepStrictEqual(candidates[0], owned))
+    )
       throw new Error("Missing, edited or ambiguous managed hook: " + event);
-    changes.remove[event] = [owned];
+    const desired =
+      target === "bundled"
+        ? managedHook(event === "Stop" ? (stopCommand ?? command) : command)
+        : undefined;
+    if (candidates.length) found++;
+    if (owned && candidates.length && !isDeepStrictEqual(owned, desired))
+      changes.remove[event] = [owned];
+    if (desired && !isDeepStrictEqual(candidates[0], desired))
+      changes.add[event] = [desired];
   }
-  return {
-    linkedSettings: link,
-    changes,
-    previewHash: hash(
-      JSON.stringify([configPath, link?.identity, previousText, before]),
-    ),
-  };
+  if (found && found !== events.length)
+    throw new Error("Incomplete managed hook group. Review agent setup.");
+  return changes;
 }
 
 async function planIntegration(
@@ -452,10 +474,23 @@ async function planIntegration(
     directory,
     expectedLink,
   } = await integrationProfile(options);
+  const target = options.workflow;
+  if (target && options.provider === "kimi")
+    throw new Error("Unsupported provider");
+  const current =
+    options.provider === "kimi"
+      ? "bundled"
+      : await readAgentWorkflow(options.provider, profilePath);
+  if (!target && current === "native")
+    throw new Error(
+      "Review the native workflow before restoring the bundled integration",
+    );
   const trustInstructions =
-    options.provider === "codex"
-      ? "Open Codex with this CODEX_HOME, run /hooks, and review and trust the Cod hooks. Cod never grants hook trust itself. Restart the Cod conversation after approval."
-      : "Restart the provider session to load these hooks. Review them in the provider's hook settings. Hooks report only sessions launched by Cod; native live compatibility is not established by installation.";
+    target === "native"
+      ? "Use the provider's own hooks on the next idle start. Existing chat history is retained."
+      : options.provider === "codex"
+        ? "Open Codex with this CODEX_HOME, run /hooks, and review and trust the Cod hooks. Cod never grants hook trust itself. Restart the Cod conversation after approval."
+        : "Restart the provider session to load these hooks. Review them in the provider's hook settings. Hooks report only sessions launched by Cod; native live compatibility is not established by installation.";
   if (link && expectedLink === undefined)
     return {
       preview: {
@@ -474,6 +509,7 @@ async function planIntegration(
     directory,
     options.provider,
   );
+  if (target && previous) await verifyReceipt(options, directory, previous);
   const runnerPath = path.join(directory, "status-hook.mjs");
   const command = runnerCommand(
     options.provider,
@@ -483,13 +519,19 @@ async function planIntegration(
   // Codex reviews the new Stop declaration separately from the status hooks.
   const stopCommand =
     options.provider === "codex" ? managedStopCommand(command) : undefined;
-  const [runner, skill] = await Promise.all([
-    readIntegrationAsset(
-      "plugins/cod/hooks/status-hook.mjs",
-      options.bundleRoot,
-    ),
-    readIntegrationAsset("plugins/cod/skills/cod/SKILL.md", options.bundleRoot),
-  ]);
+  const [runner, skill] =
+    target === "native"
+      ? ["", ""]
+      : await Promise.all([
+          readIntegrationAsset(
+            "plugins/cod/hooks/status-hook.mjs",
+            options.bundleRoot,
+          ),
+          readIntegrationAsset(
+            "plugins/cod/skills/cod/SKILL.md",
+            options.bundleRoot,
+          ),
+        ]);
   const payloads: Record<string, string> = {
     "status-hook.mjs": runner,
     "SKILL.md": skill,
@@ -507,14 +549,35 @@ async function planIntegration(
       throw new Error(
         `Integration file was edited or is not owned by Cod: ${file}`,
       );
-    if (before !== after) writes.push({ path: file, before, after });
+    if (target !== "native" && before !== after)
+      writes.push({ path: file, before, after });
   }
   const { before, linkedContents } = await readProfileConfig(configPath, link);
   let linkedWrite: LinkedWrite | undefined;
+  let workflowChanges: HookChanges | undefined;
   let claudeSettingsChange: ClaudeSettingsChange | undefined;
   let after = "",
     block: string | undefined;
-  if (options.provider === "kimi") {
+  if (target) {
+    const { config, hooks } = parseHookConfig(before, regularClaude, link);
+    workflowChanges = workflowHooks(
+      hooks,
+      previous,
+      command,
+      stopCommand,
+      target,
+    );
+    if (link) link.review = workflowChanges;
+    if (
+      Object.keys(workflowChanges.remove).length ||
+      Object.keys(workflowChanges.add).length
+    ) {
+      after = editLinkedHooks(before ?? "{}", config, workflowChanges);
+      if (snapshot)
+        linkedWrite = { target: snapshot, before: linkedContents!, after };
+      else writes.push({ path: configPath, before, after });
+    }
+  } else if (options.provider === "kimi") {
     let remainder = before ?? "";
     if (previous?.block) {
       if (!remainder.includes(previous.block))
@@ -620,7 +683,7 @@ async function planIntegration(
         };
     }
   }
-  if (!link && before !== after)
+  if (!target && !link && before !== after)
     writes.push({ path: configPath, before, after });
   const manifest: Manifest = {
     hashes: Object.fromEntries(
@@ -631,7 +694,7 @@ async function planIntegration(
     ...(block ? { block } : {}),
   };
   const manifestText = JSON.stringify(manifest, null, 2) + "\n";
-  if (previousText !== manifestText)
+  if (target !== "native" && previousText !== manifestText)
     writes.push({
       path: manifestPath,
       before: previousText,
@@ -641,23 +704,28 @@ async function planIntegration(
     preview: {
       provider: options.provider,
       profilePath,
-      changes: writes.map((write) =>
-        claudeSettingsChange?.path === write.path
-          ? claudeSettingsChange
-          : write,
-      ),
+      ...(target && { workflow: current, hooks: workflowChanges }),
+      changes: target
+        ? []
+        : writes.map((write) =>
+            claudeSettingsChange?.path === write.path
+              ? claudeSettingsChange
+              : write,
+          ),
       previewHash: hash(
         JSON.stringify({
           provider: options.provider,
           profilePath,
           changes: writes,
+          ...(target && { target, current, before, previousText }),
           ...(link ? { link, linkedContent: hash(linkedContents!) } : {}),
           ...(linkedWrite
             ? { linkedReplacement: hash(linkedWrite.after) }
             : {}),
         }),
       ),
-      installed: writes.length === 0 && !linkedWrite,
+      installed:
+        (!target || target === current) && writes.length === 0 && !linkedWrite,
       trustInstructions,
       ...(link ? { linkedSettings: link } : {}),
     },
@@ -666,7 +734,10 @@ async function planIntegration(
   };
 }
 export async function installIntegration(
-  options: IntegrationOptions & { expectedPreviewHash: string },
+  options: IntegrationOptions & {
+    expectedPreviewHash: string;
+    checkIdle?: () => void;
+  },
 ) {
   const key = path.resolve(options.profilePath);
   if (activeInstalls.has(key))
@@ -682,7 +753,10 @@ export async function installIntegration(
 }
 
 async function applyIntegration(
-  options: IntegrationOptions & { expectedPreviewHash: string },
+  options: IntegrationOptions & {
+    expectedPreviewHash: string;
+    checkIdle?: () => void;
+  },
 ) {
   const { preview, writes, linkedWrite } = await planIntegration(options);
   if (
@@ -692,6 +766,7 @@ async function applyIntegration(
     throw new Error(
       "Integration preview changed; review the updated files before installing",
     );
+  options.checkIdle?.();
   const backups: string[] = [];
   const written: FileWrite[] = [];
   let linkedBackup: string | undefined;
@@ -708,7 +783,14 @@ async function applyIntegration(
       }
       const temporary = `${change.path}.cod-new-${randomUUID()}`;
       await writeFile(temporary, change.after, { flag: "wx", mode: 0o600 });
-      await rename(temporary, change.path);
+      try {
+        if ((await read(change.path)) !== change.before)
+          throw new Error("Configuration changed during installation");
+        options.checkIdle?.();
+        await rename(temporary, change.path);
+      } finally {
+        await rm(temporary, { force: true });
+      }
       written.push(change);
     }
     if (linkedWrite) {
@@ -745,6 +827,7 @@ async function applyIntegration(
           throw new Error(
             "Linked Claude settings changed. Review the target again.",
           );
+        options.checkIdle?.();
         await rename(temporary, link.target);
         linkedBackup = backup;
       } finally {
@@ -759,20 +842,32 @@ async function applyIntegration(
         )
       )
         throw new Error("Could not verify the applied settings");
-      const result = await inspectIntegration({
-        ...options,
-        expectedLinkedTargetHash: updated.link.identity,
-      });
-      if (!result.installed)
-        throw new Error("Could not verify the installed integration");
-      return { ...result, backups };
+      options = { ...options, expectedLinkedTargetHash: updated.link.identity };
     }
-    if (preview.linkedSettings) {
-      const result = await inspectIntegration(options);
-      if (!result.installed)
-        throw new Error("Could not verify the installed integration");
-      return { ...result, backups };
+    if (options.workflow && options.provider !== "kimi") {
+      const marker = nativeMarker(options.provider, options.profilePath);
+      const ready = await planIntegration(options);
+      if (
+        ready.writes.length ||
+        ready.linkedWrite ||
+        ready.preview.workflow !== preview.workflow
+      )
+        throw new Error(
+          "Agent setup changed during apply. Review the current files again.",
+        );
+      if (options.workflow !== preview.workflow) {
+        await safeAncestors(marker);
+        options.checkIdle?.();
+        if (options.workflow === "native") {
+          await mkdir(path.dirname(marker), { recursive: true, mode: 0o700 });
+          await writeFile(marker, "native\n", { flag: "wx", mode: 0o600 });
+        } else await rm(marker);
+      }
     }
+    const result = await inspectIntegration(options);
+    if (!result.installed)
+      throw new Error("Could not verify the installed integration");
+    return { ...result, backups };
   } catch (error) {
     if (linkedBackup)
       throw new Error(
@@ -786,7 +881,6 @@ async function applyIntegration(
     }
     throw error;
   }
-  return { ...(await inspectIntegration(options)), backups };
 }
 
 export async function discoverIntegrationProfiles(
@@ -813,6 +907,17 @@ export async function discoverIntegrationProfiles(
       let exists = false;
       try {
         exists = (await lstat(profilePath)).isDirectory();
+        if (
+          provider !== "kimi" &&
+          (await readAgentWorkflow(provider, profilePath)) === "native"
+        )
+          return {
+            provider,
+            profilePath,
+            exists,
+            installed: false,
+            workflow: "native" as const,
+          };
         const preview = await inspectIntegration({
           provider,
           profilePath,
