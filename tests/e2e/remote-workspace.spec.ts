@@ -6936,6 +6936,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     await composer().fill(prompt);
     await composer().press(`${modifier}+Enter`);
     await expect(question()).toBeVisible();
+    expect(model.receivedMessengerGuidance).toBe(true);
     expect(model.toolOffers[0]).toEqual(
       expect.arrayContaining(["Bash", "mcp__cod_messenger__send_message"]),
     );
