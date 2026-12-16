@@ -105,7 +105,10 @@ import {
   workspaceHostUpdate,
   type HostLink,
 } from "./remote-workspace/client";
-import { WorkspaceHostError } from "./remote-workspace/recovery-error";
+import {
+  retryWorkspaceConnection,
+  WorkspaceHostError,
+} from "./remote-workspace/recovery-error";
 import {
   readWorkspaceHostTarget,
   rememberConnectedHost,
@@ -1043,9 +1046,12 @@ async function submitRemoteReview(link: HostLink, request: OperationRequest) {
       quitting
     )
       throw error;
-    const recovered = await connectRemoteWorkspace(link.selection, {
-      select: false,
-    }).catch(() => undefined);
+    const recovered = await retryWorkspaceConnection(
+      () => connectRemoteWorkspace(link.selection, { select: false }),
+      () =>
+        remoteWorkspace === link && link.reviewAccess && !shutdown && !quitting,
+      (problem) => problem instanceof WorkspaceHostError && problem.retryable,
+    ).catch(() => undefined);
     if (!recovered?.reviewAccess || recovered !== remoteWorkspace) throw error;
     const saved = (await recovered.invoke({
       op: "review.inspect",

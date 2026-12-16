@@ -1,4 +1,5 @@
 import { actionButton, showActionError } from "./action-feedback";
+import { retryWorkspaceConnection } from "../remote-workspace/recovery-error";
 import type { Invoke } from "./contracts";
 import { formField } from "./form-field";
 import type { WorkspaceHostSelection } from "../remote-workspace/protocol";
@@ -131,19 +132,14 @@ export async function reconnectWhilePending(
   pending: () => boolean,
   retry: (error: unknown) => boolean = () => true,
 ) {
-  let delay = 500;
-  while (pending()) {
-    try {
-      await invoke(
+  await retryWorkspaceConnection(
+    () =>
+      invoke(
         "remote.reconnect-current",
         { workspace, alias },
         { reportError: false },
-      );
-      return;
-    } catch (error) {
-      if (!retry(error)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      delay = Math.min(delay * 2, 5000);
-    }
-  }
+      ),
+    pending,
+    retry,
+  );
 }

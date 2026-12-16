@@ -17,6 +17,25 @@ export class WorkspaceHostError extends Error {
   }
 }
 
+// Only connection attempts are repeated. The caller owns cancellation,
+// destination checks and any readback needed before a write.
+export async function retryWorkspaceConnection<T>(
+  connect: () => Promise<T>,
+  pending: () => boolean,
+  retry: (error: unknown) => boolean,
+): Promise<T | undefined> {
+  let delay = 500;
+  while (pending()) {
+    try {
+      return await connect();
+    } catch (error) {
+      if (!retry(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 5000);
+    }
+  }
+}
+
 type SshStage = "discovery" | "tunnel" | "update-check" | "update-restart";
 type SshFailure = {
   code?: unknown;

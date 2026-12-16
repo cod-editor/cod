@@ -9943,8 +9943,24 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     ).toBeUndefined();
     expect(await linux.prompts()).toHaveLength(2);
     // The explicit retry reaches the host but its receipt is lost.
+    await writeFile(dropReply + ".offline", "");
     await writeFile(dropReply, "review.submit");
     await sendFeedback.press("Enter");
+    await expect(overview).toContainText("disconnected");
+    await expect
+      .poll(() =>
+        readFile(dropReply + ".failures", "utf8").then(
+          (data) => data.length,
+          () => 0,
+        ),
+      )
+      .toBeGreaterThanOrEqual(4);
+    expect(
+      (
+        await linux.cli<ReviewSummary>("review", "inspect", "--id", review.id)
+      ).rounds.at(-1)?.submission?.id,
+    ).toBeTruthy();
+    await unlink(dropReply + ".offline");
     await expect(
       reviewPane.getByLabel("Sent comment", { exact: true }),
     ).toContainText(message);
