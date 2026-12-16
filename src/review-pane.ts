@@ -3,7 +3,6 @@ import { prepareGitSource } from "./ui/review-git-source";
 import { isMarkdownDocument } from "./markdown-document";
 import type { MarkdownImage } from "./markdown-view";
 import {
-  actionTooltip,
   uiButton,
   actionRow,
   selectField,
@@ -32,7 +31,13 @@ import type { AppState, ReviewSummary } from "./types";
 import type { Invoke } from "./ui/contracts";
 import type { ReviewService } from "./reviews/index";
 import type { ReviewedGitFile } from "./reviews/git-source";
-import { FileTree, type ReviewFilesSource } from "./ui/files";
+import { reviewFileNavigation } from "./ui/review-file-navigation";
+import {
+  changedFolderStatuses,
+  openEditorFile,
+  FileTree,
+  type ReviewFilesSource,
+} from "./ui/files";
 import { createNavigationHandle } from "./ui/navigation-widths";
 type Detail = Awaited<ReturnType<ReviewService["detail"]>>;
 type Range = import("./reviews/snapshots").Range;
@@ -250,7 +255,33 @@ export function reviewPane(
   filesPanel.className = "review-files-panel";
   filesPanel.id = `review-files-${paneId}`;
   filesPanel.hidden = true;
-  workbench.append(filesPanel, sourceArea);
+  function openWorkingFile() {
+    if (!detail || !gitFile?.newPath) return;
+    const active = ranges[end];
+    let line = active?.endLine ?? 1;
+    if (active?.side === "old") {
+      const rows = gitFile.rows;
+      const at = rows.findIndex((row) => row.oldLine === line);
+      line =
+        rows.slice(Math.max(at, 0)).find((row) => row.newLine)?.newLine ??
+        [...rows].reverse().find((row) => row.newLine)?.newLine ??
+        1;
+    }
+    const workspace = detail.workspaceId;
+    void openEditorFile(invoke, workspace, gitFile.newPath, line, paneId).catch(
+      showError,
+    );
+  }
+  const fileNavigation = reviewFileNavigation(
+    sourceArea,
+    content,
+    openWorkingFile,
+    stepFile,
+  );
+  host.addEventListener("cod:open-review-file", () =>
+    fileNavigation.openButton.click(),
+  );
+  workbench.append(filesPanel, fileNavigation.panel);
   const reviewWidth = createNavigationHandle(
     filesPanel,
     "Resize review files",
@@ -261,7 +292,7 @@ export function reviewPane(
         Math.floor(width * 0.55),
         Math.max(Math.floor(width * 0.42), width - 220),
       );
-      return [Math.min(144, Math.floor(width * 0.32)), maximum];
+      return [160, Math.max(160, maximum)];
     },
     () => (width) => reviewWidth.apply(width),
   );
@@ -271,10 +302,13 @@ export function reviewPane(
     filesPanel.hidden = !visible;
     reviewWidth.apply();
   }
-  const filesMode = select("Review file filter");
-  filesMode.append(
-    new Option("Changed files", "changed"),
-    new Option("All files", "all"),
+  const filesMode = segmentedControl(
+    "Review file filter",
+    [
+      ["changed", "Changed"],
+      ["all", "All files"],
+    ],
+    "changed",
   );
   const filesList = document.createElement("div");
   filesList.className = "review-files-list";
@@ -284,10 +318,13 @@ export function reviewPane(
   function updateReviewTree() {
     const source = reviewFiles;
     if (!source || !filesOpen) return;
-    const changedOnly = filesMode.value === "changed";
+    const changedOnly =
+      filesMode.querySelector<HTMLInputElement>("input:checked")?.value ===
+      "changed";
     filesTree.update(undefined, {
       ...source,
-      key: JSON.stringify([source.key, filesMode.value]),
+      changedOnly,
+      key: JSON.stringify([source.key, changedOnly]),
       list: async (path) => {
         const entries = await source.list(path);
         return changedOnly
@@ -301,7 +338,7 @@ export function reviewPane(
     });
   }
   filesMode.onchange = updateReviewTree;
-  const treeControls = toolbar(selectField(filesMode));
+  const treeControls = toolbar(filesMode);
   treeControls.classList.add("review-files-controls");
   filesPanel.append(treeControls, filesList);
   const sourceViewport = () =>
@@ -846,29 +883,19 @@ export function reviewPane(
     filesOpen = !filesOpen;
     showReviewFiles(filesOpen);
     toggleReviewFiles.setAttribute("aria-expanded", String(filesOpen));
+    toggleReviewFiles.ariaPressed = String(filesOpen);
     updateReviewTree();
   });
   toggleReviewFiles.setAttribute("aria-controls", filesPanel.id);
   toggleReviewFiles.setAttribute("aria-expanded", String(filesOpen));
-  const previousFile = iconButton("chevron", "Previous changed file", () =>
-    stepFile(-1),
-  );
-  actionTooltip(previousFile, "Previous changed file");
-  previousFile.classList.add("review-previous-file");
+  toggleReviewFiles.ariaPressed = String(filesOpen);
   host.addEventListener("cod:previous-change", (event) =>
     stepChange(-1, (event as CustomEvent<AbortSignal>).detail),
   );
-  const nextFile = iconButton("chevron", "Next changed file", () =>
-    stepFile(1),
-  );
-  actionTooltip(nextFile, "Next changed file");
-  nextFile.classList.add("review-next-file");
   host.addEventListener("cod:next-change", (event) =>
     stepChange(1, (event as CustomEvent<AbortSignal>).detail),
   );
-  const position = document.createElement("span");
-  position.setAttribute("role", "status");
-  gitControls.append(toggleReviewFiles, previousFile, position, nextFile);
+  gitControls.append(toggleReviewFiles);
   context.append(gitControls, selectField(roundSelect), layout, previewButton);
   header.append(context, originLabel, controls, delivery);
   const bar = document.createElement("div");
@@ -1006,7 +1033,6 @@ export function reviewPane(
         gitFile = undefined;
       }
       const changes = new Map<string, string>();
-      const changedFolders = new Set<string>();
       for (const { oldPath, newPath } of snapshot.files) {
         const path = newPath ?? oldPath;
         if (!path) continue;
@@ -1014,12 +1040,6 @@ export function reviewPane(
           path,
           !oldPath ? "A" : !newPath ? "D" : oldPath === newPath ? "M" : "R",
         );
-        let parent = path.slice(0, path.lastIndexOf("/")) || "/";
-        while (parent.length >= root.length && !changedFolders.has(parent)) {
-          changedFolders.add(parent);
-          if (parent === root) break;
-          parent = parent.slice(0, parent.lastIndexOf("/")) || "/";
-        }
       }
       const commentsByFile = new Map<string, number>();
       for (const comment of round.comments) {
@@ -1033,7 +1053,7 @@ export function reviewPane(
         root,
         selected: gitPath,
         changes,
-        changedFolders,
+        changedFolders: changedFolderStatuses(changes),
         comments: commentsByFile,
         list: (path) =>
           invoke(
@@ -1044,16 +1064,6 @@ export function reviewPane(
         select: (path) => showGitFile(path),
       };
       updateReviewTree();
-      const currentFile = gitPath ? changedPaths.indexOf(gitPath) : -1;
-      position.textContent = `${currentFile >= 0 ? currentFile + 1 : "—"}/${changedPaths.length}`;
-      position.setAttribute(
-        "aria-label",
-        currentFile < 0
-          ? `${changedPaths.length} changed files`
-          : `Changed file ${currentFile + 1} of ${changedPaths.length}`,
-      );
-      previousFile.disabled = !adjacentFile(-1);
-      nextFile.disabled = !adjacentFile(1);
     }
 
     if (pending && !restored) {
@@ -1120,11 +1130,8 @@ export function reviewPane(
           );
           comparison.title = `${base.full} → ${head.full}`;
           comparison.setAttribute("aria-description", comparison.title);
-        } else {
-          comparison.textContent =
-            "Local tracked changes (saved working-tree diff)";
+          content.append(comparison);
         }
-        content.append(comparison);
       }
       ranges = [];
       diffAnchors = [];
@@ -1288,18 +1295,6 @@ export function reviewPane(
         documentView = undefined;
         if (gitFile && gitPath) {
           const { oldPath, newPath } = gitFile;
-          const heading = document.createElement("h3");
-          heading.className = "review-diff-file";
-          const paths = [...new Set([oldPath, newPath])].filter(
-            (path) => path !== null,
-          );
-          paths.forEach((path, index) => {
-            if (index) heading.append(" → ");
-            heading.append(diffPathLabel(path.slice(sourcePath.length + 1)));
-          });
-          heading.title = paths.join(" → ");
-          heading.setAttribute("aria-description", heading.title);
-          content.append(heading);
           if (!gitFile.complete)
             content.append(
               labelPart(
@@ -1684,6 +1679,16 @@ export function reviewPane(
         target.focus({ preventScroll: true });
       else if (focusedSource) documentView?.focus(textRange);
     }
+    if (detail.target.kind === "diff")
+      fileNavigation.update(
+        gitFile,
+        gitPath,
+        changedPaths,
+        buttons,
+        end,
+        !!adjacentFile(-1),
+        !!adjacentFile(1),
+      );
     sourceViewport().scrollTop = scrollTop;
     sourceViewport().scrollLeft = scrollLeft;
   }
@@ -1829,6 +1834,7 @@ export function reviewPane(
       documentView?.clearAnnotations();
       documentView?.dispose();
       clearGitMarks();
+      fileNavigation.dispose();
       filesTree.dispose();
       resizeReview.disconnect();
       reviewWidth.dispose();

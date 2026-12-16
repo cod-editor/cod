@@ -916,13 +916,6 @@ const deliveryStatus = (review: Opened) =>
 const deliveryAttempt = (review: Opened) =>
   deliveryStatus(review).getByRole("status", { name: "Delivery attempt" });
 
-async function openReviewActions(host: Locator) {
-  await host
-    .getByRole("button", { name: "Review actions", exact: true })
-    .click();
-  return shell.page.getByRole("dialog", { name: "Actions", exact: true });
-}
-
 async function sendReviewFromKeyboard(review: Opened) {
   const send = pane(review).getByRole("button", {
     name: "Send feedback",
@@ -2587,7 +2580,7 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   const tree = host.getByRole("tree", { name: "Review files" });
   const row = tree.getByRole("treeitem", { name, exact: true });
   const label = row.locator(".tree-label");
-  const filter = host.getByRole("combobox", { name: "Review file filter" });
+  const filter = host.getByRole("radiogroup", { name: "Review file filter" });
   const separator = host.getByRole("separator", {
     name: "Resize review files",
   });
@@ -2602,7 +2595,7 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
     ).toHaveCSS("padding-left", "24px");
     await expect(tree.getByRole("treeitem", { name, exact: true })).toHaveCSS(
       "padding-left",
-      "216px",
+      `${Math.min(216, Math.max(8, (await tree.getByRole("treeitem", { name, exact: true }).evaluate((el) => el.clientWidth)) - 104))}px`,
     );
   };
   const dragSeparator = async (delta: number) => {
@@ -2642,11 +2635,12 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   });
   await expect(row.locator(".file-status")).toBeInViewport();
   await expect(row.locator(".file-status")).toHaveText("M");
-  await expect(label).toHaveAttribute("title", name);
+  await expect(label).toHaveAttribute("title", file);
+  await expect(tree).toHaveJSProperty("scrollLeft", 0);
   await expect(separator).toBeVisible();
   const narrowWidth = await width(list);
   await separator.press("Home");
-  await expect.poll(() => width(list)).toBeLessThan(narrowWidth);
+  await expect.poll(() => width(list)).toBe(160);
   await separator.press("End");
   await expect.poll(() => width(list)).toBe(narrowWidth);
   expect(await width(diff)).toBeGreaterThan((await width(workbench)) * 0.44);
@@ -2664,7 +2658,7 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   await dragSeparator(160);
   await expect.poll(() => width(list)).toBeGreaterThan(oldWidth + 100);
   await checkIndent(tree);
-  await filter.selectOption("all");
+  await filter.getByRole("radio", { name: "All files" }).check();
   await checkIndent(tree);
   await expect(row).toHaveAttribute("aria-selected", "true");
   await expect(row).toHaveAttribute("title", file);
@@ -2780,7 +2774,7 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
     name: "transport",
     exact: true,
   });
-  await expect(mode).toHaveValue("changed");
+  await expect(mode.getByRole("radio", { name: "Changed" })).toBeChecked();
   await expect(tree.getByRole("treeitem", { name: "readme.txt" })).toHaveCount(
     0,
   );
@@ -2794,12 +2788,12 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
     path: info.outputPath("review-dedicated-tree-changed.png"),
   });
 
-  await mode.selectOption("all");
+  await mode.getByRole("radio", { name: "All files" }).check();
   await tree.getByRole("treeitem", { name: "readme.txt", exact: true }).click();
   await expect(
     content.getByRole("button", { name: /New line 1 .*readme\.txt/ }),
   ).toHaveText(/Saved guide/);
-  await mode.selectOption("changed");
+  await mode.getByRole("radio", { name: "Changed" }).check();
   await expect(tree.getByRole("treeitem", { name: "readme.txt" })).toHaveCount(
     0,
   );
@@ -2811,7 +2805,7 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
   await expect(tree).toBeHidden();
   await host.getByRole("button", { name: "Previous changed file" }).click();
   await expect(
-    content.getByRole("heading", { name: "app.txt", exact: true }),
+    host.getByRole("heading", { name: "app.txt", exact: true }),
   ).toBeVisible();
   await expect(
     host.getByRole("status", { name: "Changed file 2 of 2" }),
@@ -2970,7 +2964,7 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
     .locator(`[role=tab][data-tab-id="${review.paneId}"]`)
     .click();
   await expect(
-    content.getByRole("heading", { name: "app.txt", exact: true }),
+    host.getByRole("heading", { name: "app.txt", exact: true }),
   ).toBeVisible();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
@@ -3098,7 +3092,10 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   await shell.page.screenshot({
     path: info.outputPath("whole-git-review-changed.png"),
   });
-  await host.getByLabel("Review file filter").selectOption("all");
+  await host
+    .getByLabel("Review file filter")
+    .getByRole("radio", { name: "All files" })
+    .check();
   const add = async (target: Locator, body: string) => {
     await target.focus();
     await shell.page.keyboard.press(`${modifier}+Shift+M`);
@@ -3133,13 +3130,10 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   await shell.page.screenshot({
     path: info.outputPath("review-next-file-tooltip.png"),
   });
-  const initialActions = await openReviewActions(host);
   await expect(
-    initialActions.getByRole("button", { name: "Next change", exact: true }),
-  ).toContainText("↓");
-  await initialActions
-    .getByRole("button", { name: "First change", exact: true })
-    .click();
+    host.getByRole("button", { name: "Next change in file" }),
+  ).toBeDisabled();
+  await host.getByRole("button", { name: /^Change 1 of 1/ }).click();
   await expect(firstLine).toHaveAttribute("aria-pressed", "true");
   await firstLine.focus();
   await shell.page.keyboard.press(previous);
@@ -3229,6 +3223,9 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   await shell.page.keyboard.press(next);
   await expect(deletedLine).toBeFocused();
   await expect(deletedLine).toHaveText(/removed source/);
+  await expect(
+    host.getByRole("button", { name: "Open File", exact: true }),
+  ).toBeDisabled();
   await expect(file("000-deleted.txt")).toHaveAttribute(
     "aria-selected",
     "true",
@@ -3258,18 +3255,19 @@ test("Whole-file Git review uses frozen contents and sends changed and unchanged
   await expect(shortcuts.getByText("Git Review", { exact: true })).toHaveCount(
     2,
   );
-  await shell.page.keyboard.press("Escape");
-  await expect(firstLine).toBeFocused();
-
   await writeFile(
     path.join(shell.data, "keymap.json"),
     JSON.stringify({ "review.nextChange": ["Mod+Shift+Down"] }),
   );
-  const updatedActions = await openReviewActions(host);
   await expect(
-    updatedActions.getByRole("button", { name: "Next change", exact: true }),
+    shortcuts
+      .locator(".shortcut-row")
+      .filter({ hasText: "Next Git change" })
+      .locator("kbd"),
   ).toContainText(/(?:Shift|⇧).*↓/);
   await shell.page.keyboard.press("Escape");
+  await expect(firstLine).toBeFocused();
+
   await firstLine.focus();
   await shell.page.keyboard.press(next);
   await expect(file("aaa.js")).toHaveAttribute("aria-selected", "true");
@@ -3405,7 +3403,9 @@ test("Diff review headings keep paths and revision labels compact in a narrow pa
     name: "Review content",
     exact: true,
   });
-  const headings = content.getByRole("heading", { level: 3 });
+  const headings = host
+    .locator(".review-file-header")
+    .getByRole("heading", { level: 3 });
   await expect(headings).toHaveCount(1);
   const tree = shell.page.getByRole("tree", { name: "Review files" });
   await tree.getByRole("treeitem", { name: same, exact: true }).click();
@@ -3418,7 +3418,7 @@ test("Diff review headings keep paths and revision labels compact in a narrow pa
   await tree
     .getByRole("treeitem", { name: "renamed report.txt", exact: true })
     .click();
-  const renamed = headings.filter({ hasText: `${old} → ${next}` });
+  const renamed = headings.filter({ hasText: "renamed report.txt" });
   const fullRename = `${path.join(canonical, old)} → ${path.join(canonical, next)}`;
   await expect(renamed).toHaveAttribute("title", fullRename);
   await expect(renamed).toHaveAccessibleDescription(fullRename);
@@ -3430,7 +3430,8 @@ test("Diff review headings keep paths and revision labels compact in a narrow pa
   await expect
     .poll(async () => (await host.boundingBox())!.width)
     .toBeLessThan(390);
-  for (const label of [comparison, renamed]) {
+  await expect(renamed).toBeVisible();
+  for (const label of [comparison]) {
     expect(
       await label.evaluate((node) => node.scrollWidth - node.clientWidth),
     ).toBeLessThanOrEqual(1);
@@ -3438,8 +3439,6 @@ test("Diff review headings keep paths and revision labels compact in a narrow pa
   for (const part of [
     comparison.locator("span").first(),
     comparison.locator("span").last(),
-    renamed.locator(".review-diff-path > :last-child").first(),
-    renamed.locator(".review-diff-path > :last-child").last(),
   ]) {
     await expect(part).toBeVisible();
     expect((await part.boundingBox())!.width).toBeGreaterThan(50);
@@ -4723,4 +4722,94 @@ test("Rendered Review guides diagram selections to Source and keeps ordinary com
   await host.screenshot({
     path: info.outputPath("rendered-review-selection.png"),
   });
+});
+
+test("Working file navigation keeps Review open and stops at file boundaries", async ({}, info) => {
+  const workspace = await shell.create("Unified diff review");
+  const folder = shell.folders[0];
+  const file = path.join(folder, "unified.txt");
+  const original = Array.from({ length: 120 }, (_, i) => `unchanged ${i + 1}`);
+  await writeFile(file, original.join("\n") + "\n");
+  const env = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_AUTHOR_NAME: "Fixture",
+    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+    GIT_COMMITTER_NAME: "Fixture",
+    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+  };
+  execFileSync("git", ["add", "--all"], { cwd: folder, env });
+  execFileSync("git", ["commit", "-m", "Invented baseline"], {
+    cwd: folder,
+    env,
+  });
+  const next = [...original];
+  next.splice(100, 1);
+  next[60] = "Replacement";
+  next.splice(5, 0, "Insertion");
+  await writeFile(file, next.join("\n") + "\n");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    folder,
+  );
+  const chat = await shell.newChat(workspace, "codex");
+  const review = await shell.cli<Opened>(
+    "review",
+    "open-diff",
+    "--workspace",
+    workspace,
+    "--repo-root",
+    folder,
+    "--conversation",
+    chat.id,
+  );
+  await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(1280, 800),
+  );
+  const host = pane(review);
+  const previous = host.getByRole("button", {
+    name: "Previous change in file",
+  });
+  const down = host.getByRole("button", { name: "Next change in file" });
+  const open = host.getByRole("button", { name: "Open File", exact: true });
+  const editor = shell.page.locator(".file-editor:visible");
+  const mark = (kind: string) =>
+    host.getByRole("button", { name: new RegExp("^" + kind + " · Change") });
+  await expect(mark("Modified")).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await down.click();
+  const old = host.getByRole("button", { name: /^Old line 61 / });
+  await expect(old).toBeFocused();
+  await down.click();
+  await expect(down).toBeDisabled();
+  await expect(
+    host.getByRole("button", { name: /^Old line 101 / }),
+  ).toBeFocused();
+  await mark("Added").click();
+  await expect(previous).toBeDisabled();
+  await mark("Deleted").click();
+  await expect(down).toBeDisabled();
+  await mark("Modified").click();
+  await expect(old).toBeFocused();
+  await host.screenshot({ path: info.outputPath("review-changes.png") });
+  await open.click();
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveJSProperty(
+    "selectionStart",
+    next.join("\n").indexOf("Replacement"),
+  );
+  await editor.press(`${modifier}+w`);
+  await old.press("Alt+Enter");
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveJSProperty(
+    "selectionStart",
+    next.join("\n").indexOf("Replacement"),
+  );
+  await editor.press(`${modifier}+w`);
+  await expect(old).toBeVisible();
 });

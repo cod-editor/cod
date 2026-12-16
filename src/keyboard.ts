@@ -293,6 +293,9 @@ export const commands = [
   entry("review.addComment", "Add review comment", "Review", [
     key("KeyM", { mod: true, shift: true }, ["review", "git-review"]),
   ]),
+  entry("review.openFile", "Open working file", "Review", [
+    key("Enter", { alt: true }, ["git-review"]),
+  ]),
   entry("review.nextChange", "Next Git change", "Review", [
     key("ArrowDown", { mod: true, alt: true }, ["git-review"]),
   ]),
@@ -701,7 +704,7 @@ export function configureKeymap(
     // remain within Cod instead of acquiring access to native surfaces.
     const scope =
       command.overrideSurfaces ?? (surfaces.length ? surfaces : cod);
-    const bindings = (shortcuts ?? []).map((shortcut: string) => {
+    const bindings: KeyBinding[] = (shortcuts ?? []).map((shortcut: string) => {
       const parsed = parseShortcut(
         shortcut,
         platform,
@@ -721,6 +724,21 @@ export function configureKeymap(
         repeat: inherited.some((binding) => binding.repeat),
       };
     });
+    // Keep an existing Alt+Enter override (for example Toggle split view)
+    // usable when the Git Review default is introduced.
+    if (
+      !("review.openFile" in value) &&
+      bindings.some(
+        (binding) =>
+          binding.code === "Enter" &&
+          binding.alt &&
+          !binding.ctrl &&
+          !binding.mod &&
+          !binding.shift &&
+          binding.surfaces.includes("git-review"),
+      )
+    )
+      effective.set("review.openFile", []);
     effective.set(command.id, bindings);
     overrides[command.id] = shortcuts;
   }

@@ -8738,6 +8738,16 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
 
     const review = await openReview();
     const reviewPane = desktop.pane(review.paneId);
+    const oldLine = reviewPane.getByRole("button", {
+      name: `Old line 2 ${source}`,
+      exact: true,
+    });
+    await oldLine.press("Alt+Enter");
+    const editor = desktop.page.locator(".file-editor:visible");
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveJSProperty("selectionStart", "header\n".length);
+    await editor.press(`${modifier}+w`);
+    await expect(oldLine).toBeVisible();
     const addComment = async () => {
       await reviewPane
         .getByRole("button", { name: `Old line 2 ${source}`, exact: true })

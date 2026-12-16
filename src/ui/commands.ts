@@ -1286,7 +1286,9 @@ export function createCommands(
     )
       return "Select a review first";
     if (
-      (id === "review.nextChange" || id === "review.previousChange") &&
+      (id === "review.openFile" ||
+        id === "review.nextChange" ||
+        id === "review.previousChange") &&
       !reviewHost(pane)?.hasAttribute("data-git-review")
     )
       return "Select a Git review first";
@@ -1698,11 +1700,13 @@ export function createCommands(
           break;
         case "review.addComment":
         case "review.submit":
+        case "review.openFile":
         case "review.nextChange":
         case "review.previousChange": {
           const reviewEvents = {
             "review.addComment": "cod:add-comment",
             "review.submit": "cod:submit-review",
+            "review.openFile": "cod:open-review-file",
             "review.nextChange": "cod:next-change",
             "review.previousChange": "cod:previous-change",
           };
