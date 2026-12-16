@@ -2885,8 +2885,19 @@ for (const paired of [false, true]) {
         const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
         const failed = new Set<string>();
         let newDraftWrites = 0;
+        const acknowledgement = new Promise<void>((resolve) =>
+          ipcMain.once("release-composer-save", () => resolve()),
+        );
         ipcMain.removeHandler("cod:invoke");
         ipcMain.handle("cod:invoke", async (event, request) => {
+          if (
+            request.op === "conversation.composer" &&
+            request.text === "Delayed save"
+          ) {
+            const result = await original(event, request);
+            await acknowledgement;
+            return result;
+          }
           if (
             request.op === "conversation.composer" &&
             (request.text === "Cancel this send" ||
@@ -2958,6 +2969,18 @@ for (const paired of [false, true]) {
       await cancel.press("Enter");
       await expect(input).toBeFocused();
       await expect(input).toHaveValue("Cancel this send");
+      // A late successful save must never submit the subsequent edit.
+      await input.fill("Delayed save");
+      await expect.poll(saved).toBe("Delayed save");
+      await input.press("Enter");
+      await input.fill("Unsubmitted later text");
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-composer-save"),
+      );
+      await expect.poll(saved).toBe("Unsubmitted later text");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue("Unsubmitted later text");
+      expect(await owner.prompts()).toHaveLength(0);
       for (const [sent, text] of ["New draft", "Existing draft"].entries()) {
         await input.fill(text);
         await expect.poll(saved).toBe(text);
