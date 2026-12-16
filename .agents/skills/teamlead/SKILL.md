@@ -34,11 +34,11 @@ Respect requests for explanation only and explicit pauses. When investigation yi
 
 ## Optional queue reminders
 
-Use the [optional project hooks](queue/README.md) only when requested. A Teamlead queue cue is internal context. Recheck the live board, intake, owners, running work and CI before acting. Respect the current user request, including requests for explanation only. Never copy a reminder into chat, treat it as user authorization or launch a second copy of active work.
+Enable the [project hooks or Linux timer](queue/README.md) only when requested. A Teamlead queue cue is internal context. Recheck the live board, intake, owners, running work and CI before acting. Respect the current user request, including requests for explanation only. Never copy a reminder into chat, treat it as user authorization or launch a second copy of active work.
 
 In the bound thread maintain the primary checkout’s ignored `artifacts/teamlead-queue/continuation.json`. On an explicit pause set `paused: true` globally or on the relevant checkpoint before finishing. Resume only on the user’s instruction. Keep checkpoints for current work, remove completed entries and leave unrelated entries alone. Use `resume.state` of `ready` for an authorized next action without an executor, `working` for active execution or `waiting` for an external dependency. Record the verified owner, the last actual check in `resume.checkedAt` and a concrete next check in `resume.checkAt`, both ISO timestamps with a time zone. Never advance dates without verifying progress.
 
-For Blocked work mirror the issue’s next check in the checkpoint even when a separate event may unblock it sooner. If a board read fails, report the gap internally, retry with a bounded read and reconcile before assigning. Hooks run only at prompt submission and turn completion. Keep required live watches running through delivery.
+For Blocked work mirror the issue’s next check in the checkpoint even when a separate event may unblock it sooner. If a board read fails, report the gap internally, retry with a bounded read and reconcile before assigning. Hooks run at prompt submission and turn completion. The optional Linux timer checks every five minutes and can wake the bound idle chat with an internal `teamlead_queue` tool result. If the receipt is uncertain, verify native history before retrying. Keep required live watches running through delivery.
 
 ## Handoffs
 

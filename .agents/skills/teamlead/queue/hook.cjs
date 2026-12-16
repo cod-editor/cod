@@ -91,7 +91,7 @@ function readPulls(run) {
     "--limit",
     "1000",
     "--json",
-    "number,isDraft,statusCheckRollup,closingIssuesReferences",
+    "number,isDraft,headRefOid,statusCheckRollup,closingIssuesReferences",
   ]);
   if (!Array.isArray(pulls) || pulls.length >= 1000)
     throw new Error("incomplete pulls");
@@ -111,7 +111,12 @@ function readPulls(run) {
         ref.repository.owner?.login !== "cod-editor"
       )
         continue;
-      linked.set(ref.number, { number: pull.number, gate, running });
+      linked.set(ref.number, {
+        number: pull.number,
+        head: pull.headRefOid,
+        gate,
+        running,
+      });
     }
   }
   return linked;
@@ -238,16 +243,21 @@ function hook(input, dir, run = gh) {
     );
   if (issues) notes.push(...cues(issues, pulls, local, Date.now()));
   if (!notes.length) return {};
-  const reason =
-    "Internal Cod Teamlead queue context. " +
-    notes.slice(0, 100).join(". ") +
-    (notes.length > 100 ? ". Check remaining board items." : ".") +
-    " Recheck live work, checkpoints and CI. Respect user pauses and existing assignments. Follow the Teamlead skill.";
+  const reason = context(notes);
   return event === "Stop"
     ? { decision: "block", reason }
     : {
         hookSpecificOutput: { hookEventName: event, additionalContext: reason },
       };
+}
+
+function context(notes) {
+  return (
+    "Internal Cod Teamlead queue context. " +
+    notes.slice(0, 100).join(". ") +
+    (notes.length > 100 ? ". Check remaining board items." : ".") +
+    " Recheck live work, checkpoints and CI. Respect user pauses and existing assignments. Follow the Teamlead skill."
+  );
 }
 
 if (require.main === module) {
@@ -260,4 +270,15 @@ if (require.main === module) {
   } catch {}
   process.stdout.write(JSON.stringify(reply));
 }
-module.exports = { hook, cues, readIssues };
+module.exports = {
+  hook,
+  cues,
+  readIssues,
+  readPulls,
+  gh,
+  active,
+  uuid,
+  localState,
+  context,
+  timestamp,
+};
