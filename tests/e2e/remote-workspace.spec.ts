@@ -2908,14 +2908,60 @@ for (const paired of [false, true]) {
       });
       expect(await readFile(marker, "utf8")).toBe("native\n");
       expect(JSON.parse(await readFile(config, "utf8")).hooks.Stop).toEqual([]);
+      const { id: workspace } = await owner.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Workflow check",
+        "--focus",
+        "true",
+      );
+      await owner.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        owner.folders[0],
+      );
+      const chat = await owner.newChat(workspace, "codex");
+      expect(await owner.prompts()).toHaveLength(0);
+      await owner.send(chat.id, "Synthetic approval [approve]");
+      await expect
+        .poll(
+          async () => (await owner.inspect(chat.id)).pendingPermissions.length,
+        )
+        .toBe(1);
       const restore = await select("bundled");
+      await expect(select("bundled", restore.previewHash)).rejects.toThrow(
+        /Finish active work/,
+      );
+      expect(await readFile(marker, "utf8")).toBe("native\n");
+      await desktop
+        .pane(chat.paneId)
+        .getByRole("button", { name: "Deny", exact: true })
+        .click();
+      await expect
+        .poll(async () => (await owner.inspect(chat.id)).status)
+        .toBe("ready");
+      await expect(desktop.pane(chat.paneId)).toContainText(
+        "DENIED Synthetic approval",
+      );
       expect(await select("bundled", restore.previewHash)).toMatchObject({
         installed: true,
         workflow: "bundled",
       });
       expect(JSON.parse(await readFile(config, "utf8"))).toEqual(original);
       await expect(access(marker)).rejects.toThrow();
-      expect(await owner.prompts()).toHaveLength(0);
+      expect(await owner.prompts()).toHaveLength(1);
+      if (paired) {
+        const next = await select("native");
+        await rm(path.join(owner.data, "desktop-signers"));
+        await expect(select("native", next.previewHash)).rejects.toThrow(
+          /revoked|pair|reconnect/i,
+        );
+        await expect(access(marker)).rejects.toThrow();
+      }
     } finally {
       await desktop.cleanup();
       if (host && host.exitCode === null) {
