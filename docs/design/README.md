@@ -6,7 +6,7 @@
 
 From the repository root with Node.js 24+ and npm, install dependencies once with `npm ci --ignore-scripts`. Run `node scripts/build-ui-preview.mjs gallery` and open `artifacts/ui-preview/gallery.html` in a browser. Rebuild and reload after edits. The [gallery source](../../tests/support/ui-preview/gallery.ts) imports production controls. The [pilot](pilot.md) explains the choice of tools.
 
-Start at **Choosing a control**. In **Segmented control**, try Tab, arrows and a click at 160 px with larger text. Check that you can tell which option is selected after Tab moves away. In **Warnings and errors**, change a file, fail a save or lose a connection. Recover and see where typing goes and what survived.
+Start at **Choosing a control**. In **Segmented control**, try Tab, arrows and a click at 160 px with larger text. Check that you can tell which option is selected after Tab moves away. In **Warnings and errors**, open the changed file, retry a failed save and reconnect a workspace. Check where typing goes and what survived.
 
 ## Find the closest task
 
@@ -41,7 +41,7 @@ Use the [theme](../../src/ui-kit/theme.css) by role. Two roles with the same col
 
 Use `notice(text, tone, ...actions)` at the affected work. Update its status message in place. Say what happened, what is safe and what the user can do. Use info for progress, warning for a decision or risk, and error for a failed action. Keep retry and persistence decisions in the feature.
 
-- **“File changed on disk.”** Offer to review the latest version. Preserve comments and check the revision again before approval.
+- **“Files changed since this round began.”** Explain that approval covers the displayed revision. Open File shows the working copy. Preserve the review comments and newer edits on disk.
 - **“Couldn’t save draft.”** Keep the text available and offer Retry. If delivery is uncertain, check the receipt before sending again.
 - **“Workspace disconnected.”** Keep the workspace identifiable and preserve drafts. Reconnect in place without moving focus out of another task.
 
