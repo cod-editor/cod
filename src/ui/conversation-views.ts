@@ -22,7 +22,9 @@ import {
   isRunningActivity,
 } from "./background-activity";
 import {
-  canCheckFollowup,
+  hasOnlyCodexPosts,
+  isCodexPost,
+  queuedDelivery,
   canStopResponse,
   maximumMessageLength,
 } from "../conversation-actions";
@@ -3110,22 +3112,17 @@ export function createConversationViews({
       presentsPendingPost(message) &&
       (managedHistory ||
         (conversation.provider === "codex" && !message.steering));
-    const ordinaryCodexPost = (message: QueuedMessage) =>
-      conversation.provider === "codex" &&
-      message.post?.id === message.id &&
-      message.presentPost !== undefined &&
-      !message.pageId;
     const waiting = queueMessages.filter(
       (m) =>
         !(m.presentPost === false && m.status === "sending") &&
-        (ordinaryCodexPost(m) ||
+        (isCodexPost(conversation, m) ||
           !presentsPendingPost(m) ||
           (m.presentPost !== undefined &&
             (m.status === "uncertain" ||
               conversation.queuePaused ||
               (inlineRecovery(m) && m.editing)))) &&
         (claudeQueue ||
-          ordinaryCodexPost(m) ||
+          isCodexPost(conversation, m) ||
           m.status !== "sending" ||
           m.steering),
     );
@@ -3159,7 +3156,7 @@ export function createConversationViews({
         legacyWaiting.length === waiting.length ? waiting : queueMessages;
       if (
         conversation.queuePaused &&
-        !queueMessages.every(ordinaryCodexPost) &&
+        !hasOnlyCodexPosts(conversation) &&
         resumeCandidates.every((m) => m.status === "queued")
       ) {
         const resumeSending = () =>
@@ -3191,25 +3188,22 @@ export function createConversationViews({
           target.append(row);
           continue;
         }
-        const ordinaryPost = ordinaryCodexPost(message) && !message.editing;
-        const paused =
-          message.status === "queued" &&
-          conversation.queuePaused &&
-          !message.codexSubmission;
-        const absent =
-          message.status === "uncertain" &&
-          message.codexSubmission?.absent === true &&
-          (message.autoRetried || conversation.queuePaused);
-        if (ordinaryPost && post && !message.steering && (paused || absent)) {
+        const delivery = queuedDelivery(
+          conversation,
+          message,
+          !!privateActions,
+        );
+        const { action } = delivery;
+        const operation = { id: conversation.id, messageId: message.id };
+        if (delivery.recoverPost && post) {
           const status = document.createElement("span");
           status.setAttribute("role", "status");
-          status.textContent = paused ? "Paused" : "Not sent";
-          const operation = { id: conversation.id, messageId: message.id };
+          status.textContent = delivery.paused ? "Paused" : "Not sent";
           const actions = actionRow();
-          if (message === queueMessages[0])
+          if (action)
             actions.append(
               postRecoveryButton("Retry", `retry-post:${message.id}`, () =>
-                invoke("conversation.retry-post", operation),
+                invoke(action, operation),
               ),
             );
           const cancel = postRecoveryButton(
@@ -3224,18 +3218,12 @@ export function createConversationViews({
           post.parentElement!.after(row);
           continue;
         }
-        if (
-          ordinaryPost &&
-          !(message.status === "queued" && conversation.queueStopped) &&
-          (message.status !== "uncertain" ||
-            !message.codexSubmission?.absent ||
-            (!message.autoRetried && !conversation.queuePaused))
-        ) {
+        if (delivery.showPostStatus) {
           const status = document.createElement("div");
           status.setAttribute("role", "status");
           status.textContent =
             message.status === "uncertain"
-              ? message.codexSubmission?.absent
+              ? delivery.absent
                 ? "Waiting to send"
                 : "Delivery unconfirmed"
               : message.status === "sending"
@@ -3278,27 +3266,18 @@ export function createConversationViews({
             continue;
           }
           row.append(status);
-          if (privateActions && canCheckFollowup(conversation, message)) {
-            const checkDelivery = () =>
-              invoke("conversation.check-steer", {
-                id: conversation.id,
-                messageId: message.id,
-              });
+          if (action) {
             const check = postRecoveryButton(
               "Check delivery",
               `check-post:${message.id}`,
-              checkDelivery,
+              () => invoke(action, operation),
             );
             row.append(actionRow(check));
           }
           target.append(row);
           continue;
         }
-        if (
-          conversation.provider === "codex" &&
-          message.status === "uncertain" &&
-          message.codexSubmission
-        ) {
+        if (delivery.submitted) {
           if (!presentsPendingPost(message)) {
             const preview = document.createElement("div");
             preview.className = "queued-message-text";
@@ -3306,30 +3285,21 @@ export function createConversationViews({
             row.append(preview);
             appendStoredImages(row, `queue:${message.id}`, message.images);
           }
-          const absent = message.codexSubmission?.absent === true;
           const status = document.createElement("div");
           status.setAttribute("role", "status");
-          status.textContent = absent
+          status.textContent = delivery.absent
             ? "Not sent"
             : "Delivery hasn’t been confirmed";
-          const action = postRecoveryButton(
-            absent ? "Retry" : "Check again",
-            `check-post:${message.id}`,
-            () => {
-              const operation = { id: conversation.id, messageId: message.id };
-              const pending = getState()
-                .conversations.find(({ id }) => id === conversation.id)
-                ?.queuedMessages?.find(({ id }) => id === message.id);
-              return invoke(
-                pending?.codexSubmission?.absent
-                  ? "conversation.retry-post"
-                  : "conversation.check-delivery",
-                operation,
-              );
-            },
-          );
-          const actions = actionRow(action);
-          if (absent) {
+          const actions = actionRow();
+          if (action)
+            actions.append(
+              postRecoveryButton(
+                delivery.absent ? "Retry" : "Check again",
+                `check-post:${message.id}`,
+                () => invoke(action, operation),
+              ),
+            );
+          if (delivery.absent) {
             const discard = postRecoveryButton(
               "Discard",
               `discard-post:${message.id}`,
@@ -3342,7 +3312,8 @@ export function createConversationViews({
             discard.classList.add("quiet");
             actions.append(discard);
           }
-          row.append(status, actions);
+          row.append(status);
+          if (actions.childElementCount) row.append(actions);
           target.append(row);
           continue;
         }
@@ -3434,7 +3405,7 @@ export function createConversationViews({
             row.append(preview);
             appendStoredImages(row, `queue:${message.id}`, message.images);
           }
-          if (ordinaryCodexPost(message) && conversation.queueStopped) {
+          if (isCodexPost(conversation, message) && conversation.queueStopped) {
             const status = document.createElement("div");
             status.setAttribute("role", "status");
             status.textContent = "Paused";
