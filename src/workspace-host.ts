@@ -248,7 +248,7 @@ async function main(): Promise<void> {
           ? new URL(request.url)
           : undefined;
       if (fileUrl && (fileUrl.host || fileUrl.search || fileUrl.hash))
-        throw new Error("Choose a host-local HTML artifact");
+        throw new Error("Choose an HTML or PDF file in the workspace");
       const url =
         tabCommand || bound || fileUrl
           ? undefined
@@ -295,7 +295,11 @@ async function main(): Promise<void> {
           ? fileURLToPath(fileUrl)
           : undefined;
       const artifact = artifactPath
-        ? await resolveWorkspaceArtifact(workspace.folders, artifactPath)
+        ? await resolveWorkspaceArtifact(
+            workspace.folders,
+            artifactPath,
+            bound ? "page" : "preview",
+          )
         : undefined;
       if (browserRequests.size >= 16)
         throw new Error(

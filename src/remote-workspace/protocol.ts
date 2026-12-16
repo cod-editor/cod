@@ -116,7 +116,7 @@ export function isWorkspaceArtifactPath(value: unknown): value is string {
     typeof value === "string" &&
     value.startsWith("/") &&
     value.length <= 16_384 &&
-    /\.html?$/i.test(value) &&
+    /\.(?:html?|pdf)$/i.test(value) &&
     !value.includes("\0")
   );
 }

@@ -1,3 +1,4 @@
+import { fixturePdf, rendered, openPdfFromTree } from "./helpers/fixture-pdf";
 import {
   openWorkspaceState,
   readWorkspaceState,
@@ -250,6 +251,123 @@ async function beforeNextWorkspaceSnapshot(
   }
 }
 
+async function checkWorkspacePreviews(
+  desktop: ChatApp,
+  owner: ChatApp,
+  workspace: string,
+  origin: { id: string; paneId: string },
+) {
+  const visual = path.join(owner.folders[0], "interactive card.html");
+  const report = path.join(owner.folders[0], "linked report.htm");
+  const pdf = path.join(owner.folders[0], "printed report.pdf");
+  for (const file of [visual, report])
+    await writeFile(
+      file,
+      '<button onclick="this.textContent=&quot;Updated&quot;">Update</button>',
+    );
+  await writeFile(pdf, fixturePdf());
+  const prompt = "[messenger-media-fixture] Open previews";
+  await owner.configureManagedCodex({
+    messengerMedia: {
+      [prompt]: {
+        text: `Open\n\nvisualize${JSON.stringify({ path: visual })}\n\n[HTML example](<${report}>)\n\n[PDF example](<${pdf}>)`,
+        final: true,
+      },
+    },
+  });
+  await owner.send(origin.id, prompt);
+  await desktop.page.evaluate(
+    (id) => window.cod.invoke({ op: "conversation.show", id }),
+    origin.id,
+  );
+  const message = desktop
+    .pane(origin.paneId)
+    .locator(".chat-message.assistant")
+    .last();
+  for (const [action, file] of [
+    [
+      message.getByRole("button", { name: "Open visualization", exact: true }),
+      visual,
+    ],
+    [message.getByRole("link", { name: "HTML example" }), report],
+  ] as const) {
+    await action.focus();
+    await desktop.page.keyboard.press("Enter");
+    const content = () =>
+      desktop
+        .app!.context()
+        .pages()
+        .find((page) =>
+          page.url().endsWith("/" + encodeURIComponent(path.basename(file))),
+        );
+    await expect.poll(() => !!content()).toBe(true);
+    await content()!.getByRole("button", { name: "Update" }).click();
+    await expect(
+      content()!.getByRole("button", { name: "Updated" }),
+    ).toBeVisible();
+    await expect(desktop.pane(origin.paneId)).toBeVisible();
+  }
+  await message.getByRole("link", { name: "PDF example" }).click();
+  const address = desktop.page.locator('input[aria-label="Address"]:visible');
+  await expect(address).toHaveValue(/printed%20report\.pdf$/);
+  await expect(desktop.pane(origin.paneId)).toBeVisible();
+  const pdfTab = desktop.page.getByRole("tab", {
+    name: "printed report.pdf",
+    exact: true,
+  });
+  const state = async () =>
+    (await desktop.page.evaluate(() =>
+      window.cod.invoke({ op: "state" }),
+    )) as AppState;
+  const checkAndClose = async () => {
+    await expect(pdfTab).toHaveAttribute("aria-selected", "true");
+    const tab = (await state()).browsers.find((b) =>
+      b.url.endsWith("/printed%20report.pdf"),
+    )!;
+    await rendered(desktop, tab.id);
+    await desktop.page
+      .getByRole("button", { name: "Close printed report.pdf", exact: true })
+      .click();
+    await expect(pdfTab).toHaveCount(0);
+  };
+  await checkAndClose();
+  await openPdfFromTree(desktop, pdf);
+  await checkAndClose();
+  const opened = await owner.cli<{ paneId: string }>(
+    "file",
+    "open",
+    "--workspace",
+    workspace,
+    "--path",
+    pdf,
+  );
+  await pdfTab.click();
+  await expect(desktop.pane(opened.paneId)).toBeVisible();
+  const tab = (await state()).browsers.find((b) => b.paneId === opened.paneId)!;
+  await rendered(desktop, tab.id);
+}
+
+test("Local workspace opens interactive chat previews and PDF files", async () => {
+  const desktop = new ChatApp();
+  try {
+    await desktop.prepare();
+    await desktop.startManagedCodex();
+    const workspace = await desktop.create("Local previews");
+    await desktop.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      desktop.folders[0],
+    );
+    const origin = await desktop.newChat(workspace, "codex");
+    await checkWorkspacePreviews(desktop, desktop, workspace, origin);
+  } finally {
+    await desktop.cleanup();
+  }
+});
+
 test("Paired installed host opens an ordinary confined HTML artifact", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   const desktop = new ChatApp();
@@ -316,6 +434,8 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
       "--folders",
       JSON.stringify(linux.folders),
     );
+    await prepareHostedCodex(linux);
+    await installHostedCodex(linux);
     const origin = await linux.newChat(workspace, "codex");
     await desktop.start();
     const local = await desktop.create("Invented local workspace");
@@ -352,7 +472,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
           }),
         { workspace, report, reference },
       );
-    const openForm = () =>
+    const openForm = (file = report) =>
       linux.raw(
         "page",
         "open",
@@ -361,7 +481,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
         "--conversation",
         origin.id,
         "--path",
-        report,
+        file,
       );
     await connectWorkspace(desktop, linux.socket);
     expect(await resolve("assets/theme.css")).toEqual({
@@ -418,6 +538,14 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
           ).remoteWorkspace?.reviewAccess,
       )
       .toBe(true);
+    const pdf = path.join(linux.folders[0], "ordinary.pdf");
+    await writeFile(pdf, fixturePdf());
+    expect((await openForm(pdf)).stderr).toContain("HTML artifact");
+    const outsidePdf = path.join(linux.temporary, "outside.pdf");
+    await writeFile(outsidePdf, fixturePdf());
+    expect((await browserOpen(outsidePdf)).stderr).toContain(
+      "inside the workspace folders",
+    );
     expect((await browserOpen(outside)).stderr).toContain(
       "inside the workspace folders",
     );
@@ -521,6 +649,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
       path: info.outputPath("host-artifact-content.png"),
     });
     expect(await linux.prompts()).toHaveLength(0);
+    await checkWorkspacePreviews(desktop, linux, workspace, origin);
   } finally {
     await desktop.cleanup();
     const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));

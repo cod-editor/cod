@@ -482,7 +482,8 @@ export async function attachWorkspaceHost(
                   !isWorkspaceArtifactPath(frame.artifact) ||
                   frame.url !== undefined ||
                   (frame.conversation !== undefined &&
-                    (typeof frame.conversation !== "string" ||
+                    (!/\.html?$/i.test(frame.artifact) ||
+                      typeof frame.conversation !== "string" ||
                       !frame.conversation ||
                       frame.conversation.length > 256)) ||
                   (frame.refresh !== undefined &&

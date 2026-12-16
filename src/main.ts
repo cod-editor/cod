@@ -1075,6 +1075,18 @@ async function displayCommand(
       (request.url === "about:blank" || /^https?:\/\//i.test(request.url))
     )
       return openRemoteBrowser(link, request);
+    if (
+      trustedUi &&
+      request.op === "browser.open" &&
+      typeof request.url === "string" &&
+      /^file:/i.test(request.url)
+    ) {
+      if (!link.reviewAccess)
+        throw new Error(
+          "Pair this Linux workspace with a Cod desktop to open the page",
+        );
+      return link.invoke(request);
+    }
     // The local command socket does not inherit the renderer's paired proof.
     if (!trustedUi && canUsePairedDesktop(request))
       throw new Error("Use the chat or review in Cod for this Linux action");

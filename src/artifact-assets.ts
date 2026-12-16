@@ -45,27 +45,30 @@ export function validArtifactReference(reference: string): boolean {
 export async function resolveWorkspaceArtifact(
   folders: string[],
   entry: string,
+  kind: "page" | "preview",
 ) {
+  const pdf = kind === "preview" && /\.pdf$/i.test(entry);
+  const extension = pdf ? /\.pdf$/i : /\.html?$/i;
+  const description = pdf ? "a PDF" : "an HTML artifact";
   if (
     entry.length > 16_384 ||
     !path.isAbsolute(entry) ||
-    !/\.html?$/i.test(entry)
+    !extension.test(entry)
   )
-    throw new Error("Choose an HTML artifact inside the workspace folders");
+    throw new Error(`Choose ${description} inside the workspace folders`);
   const file = await realpath(entry);
   const roots = await Promise.all(
     folders.map((folder) => realpath(folder).catch(() => undefined)),
   );
   const metadata = await stat(file);
   if (
-    !/\.html?$/i.test(file) ||
+    !extension.test(file) ||
     !roots.some((root) => root && artifactPathInside(root, file)) ||
-    !metadata.isFile() ||
-    metadata.size > maximumArtifactBytes
+    !metadata.isFile()
   )
-    throw new Error(
-      "Choose a bounded HTML artifact inside the workspace folders",
-    );
+    throw new Error(`Choose ${description} inside the workspace folders`);
+  if (metadata.size > maximumArtifactBytes)
+    throw new Error("Choose a workspace preview up to 8 MiB");
   return file;
 }
 
@@ -76,14 +79,19 @@ export async function readWorkspaceArtifact(
 ) {
   if (!validArtifactReference(reference))
     throw new Error("Artifact asset is unavailable");
-  const file = await resolveWorkspaceArtifact(folders, entry);
+  const file = await resolveWorkspaceArtifact(folders, entry, "preview");
   if (file !== entry) throw new Error("Artifact entry has changed");
   const directory = path.dirname(file);
   const requested = path.join(directory, reference);
   const target = await realpath(requested);
+  const pdf = /\.pdf$/i.test(file);
+  const contentType = pdf
+    ? "application/pdf"
+    : artifactTypes[path.extname(target).toLowerCase()];
   if (
     !artifactPathInside(directory, target) ||
-    !artifactTypes[path.extname(target).toLowerCase()]
+    !contentType ||
+    (pdf && target !== file)
   )
     throw new Error("Artifact asset is unavailable");
   const handle = await open(
@@ -114,7 +122,7 @@ export async function readWorkspaceArtifact(
       throw new Error("Artifact asset changed while reading");
     return {
       data: buffer.subarray(0, used).toString("base64"),
-      contentType: artifactTypes[path.extname(target).toLowerCase()],
+      contentType,
     };
   } finally {
     await handle.close();

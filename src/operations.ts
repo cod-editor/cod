@@ -129,7 +129,9 @@ export class ApplicationOperations {
     this.settings = new SettingsService(dataDirectory);
     this.store = new ApplicationStateStore(dataDirectory);
     this.files = new FileApplicationService(this.store, (request) =>
-      this.browsers.openBrowser(request),
+      this.openDesktopBrowser
+        ? (this.openDesktopBrowser(request) as Promise<{ paneId: string }>)
+        : this.browsers.openBrowser(request),
     );
     this.browserHost = createBrowserHost?.(this.store, {
       enqueuePageResponse: async (response) => {

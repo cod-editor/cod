@@ -438,11 +438,6 @@ export function createWorkspaceView(
     kind?: "visualization",
     documentPath?: string,
   ): Promise<void> {
-    if (
-      kind === "visualization" &&
-      getState().remoteWorkspace?.ids.includes(workspace)
-    )
-      throw new Error("Visualizations need a local workspace.");
     const chat = conversation
       ? views.chatOpen(workspace, conversation)
       : undefined;
@@ -477,11 +472,7 @@ export function createWorkspaceView(
       return;
     }
     const open = (path: string, target = chat) => {
-      if (
-        /\.html?$/i.test(path) &&
-        !result.line &&
-        !getState().remoteWorkspace?.ids.includes(workspace)
-      ) {
+      if (/\.html?$/i.test(path) && !result.line) {
         const url = localFileAddress(path);
         return target
           ? target.open("browser.open", { url })

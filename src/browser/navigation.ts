@@ -1,3 +1,11 @@
+// Chromium loads its PDF viewer in a component extension subframe.
+export function isPdfViewerFrame(event: { isMainFrame: boolean; url: string }) {
+  return (
+    !event.isMainFrame &&
+    event.url.startsWith("chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/")
+  );
+}
+
 /** A small URL history, deliberately excluding Chromium pageState/form payloads. */
 export interface BrowserNavigation {
   entries: Array<{ url: string; title: string }>;
