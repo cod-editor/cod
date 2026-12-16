@@ -1,6 +1,38 @@
+import { textSearch } from "./text-find";
 import { renderMarkdown, type MarkdownImage } from "./markdown-view";
 import { settingsSchema } from "./settings";
 let revision = 0;
+const main = document.querySelector("main")!;
+let find: { query: string; request: number; index: number } | undefined;
+
+function showMatch(forward = true, next = false) {
+  CSS.highlights.delete("cod-find-match");
+  if (!find) return;
+  const search = textSearch(find.query);
+  search.collectContent(main);
+  find.index = search.index(find.index, forward, next);
+  const match = search.matches[find.index];
+  if (match?.node) {
+    const range = document.createRange();
+    range.setStart(match.node, match.start);
+    range.setEnd(match.node, match.end);
+    CSS.highlights.set("cod-find-match", new Highlight(range));
+    match.node.parentElement?.scrollIntoView({
+      block: "center",
+      inline: "nearest",
+    });
+  }
+  parent.postMessage(
+    {
+      type: "cod-preview-find-result",
+      request: find.request,
+      current: find.index + 1,
+      total: search.matches.length,
+    },
+    "*",
+  );
+}
+
 let imageRequest:
   | {
       generation: number;
@@ -23,6 +55,12 @@ document.addEventListener("focusout", (event) => {
 });
 window.addEventListener("message", (event) => {
   if (event.source !== parent) return;
+  if (event.data?.type === "cod-preview-find") {
+    const { query, request, forward, next } = event.data;
+    find = query ? { query, request, index: find?.index ?? 0 } : undefined;
+    showMatch(forward, next);
+    return;
+  }
   if (event.data?.type === "cod-preview-image-result") {
     if (imageRequest && event.data.generation === imageRequest.generation) {
       const { resolve } = imageRequest;
@@ -71,7 +109,6 @@ window.addEventListener("message", (event) => {
   imageRequest = undefined;
   const generation = ++revision;
   const requestGeneration = event.data.generation;
-  const main = document.querySelector("main")!;
   void renderMarkdown(
     main,
     event.data.content,
@@ -88,9 +125,13 @@ window.addEventListener("message", (event) => {
           "*",
         );
       }),
-  ).catch((error) => {
-    if (generation === revision) main.textContent = String(error);
-  });
+  )
+    .catch((error) => {
+      if (generation === revision) main.textContent = String(error);
+    })
+    .then(() => {
+      if (generation === revision && find) showMatch();
+    });
 });
 document.addEventListener("click", (event) => {
   const link = (event.target as Element).closest("a");
@@ -115,6 +156,37 @@ document.addEventListener("contextmenu", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  // The host resolves the user's current Find binding. Ordinary typing stays here.
+  const {
+    key,
+    code,
+    ctrlKey,
+    metaKey,
+    altKey,
+    shiftKey,
+    repeat,
+    isComposing,
+    keyCode,
+  } = event;
+  if (
+    !isComposing &&
+    keyCode !== 229 &&
+    !event.getModifierState("AltGraph") &&
+    (ctrlKey ||
+      metaKey ||
+      altKey ||
+      (shiftKey && key === "Escape") ||
+      /^F\d+$/.test(key))
+  ) {
+    parent.postMessage(
+      {
+        type: "cod-preview-shortcut",
+        input: { key, code, ctrlKey, metaKey, altKey, shiftKey, repeat },
+      },
+      "*",
+    );
+  }
+
   if (!(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)))
     return;
   const link = document.activeElement?.closest("a");

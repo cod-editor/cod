@@ -1,3 +1,4 @@
+import { textSearch } from "../text-find";
 import { revealEditorOffset } from "../editor-highlight";
 import { isPlainEscape } from "../keyboard";
 import { reviewTextPoint } from "./review-source";
@@ -26,6 +27,7 @@ export function createContentFind(
         query: string;
         index: number;
         nativeRequest?: number;
+        preview?: HTMLIFrameElement;
       }
     | undefined;
   let revision = 0;
@@ -83,6 +85,11 @@ export function createContentFind(
     }
     if (previous.pane.kind === "terminal")
       terminalFind(previous.pane.terminalId, "");
+    previous.preview?.removeEventListener("load", refreshPreviewFind);
+    previous.preview?.contentWindow?.postMessage(
+      { type: "cod-preview-find", query: "" },
+      "*",
+    );
     previous.bar.remove();
     layout();
     if (restore) focus.restore(previous.origin);
@@ -95,6 +102,20 @@ export function createContentFind(
     clearHighlight();
     const changed = query !== view.query;
     view.query = query;
+    if (view.preview) {
+      view.status.textContent = query ? "Searching..." : "";
+      view.preview.contentWindow?.postMessage(
+        {
+          type: "cod-preview-find",
+          query,
+          request,
+          forward,
+          next: next && !changed,
+        },
+        "*",
+      );
+      return;
+    }
     if (!query) {
       cancelNativeWaiters();
       view.status.textContent = "";
@@ -162,25 +183,7 @@ export function createContentFind(
     const reviewSource = host.querySelector<HTMLElement>(
       ".review-source-layout:not([hidden]) .review-source-editor",
     );
-    const needle = query.toLocaleLowerCase();
-    const matches: {
-      start: number;
-      end: number;
-      node?: Text;
-      line?: HTMLElement;
-    }[] = [];
-    const collect = (
-      source: string,
-      target?: { node: Text } | { line: HTMLElement },
-    ) => {
-      const text = source.toLocaleLowerCase();
-      for (
-        let at = text.indexOf(needle);
-        at >= 0;
-        at = text.indexOf(needle, at + Math.max(1, needle.length))
-      )
-        matches.push({ start: at, end: at + query.length, ...target });
-    };
+    const { matches, collect, collectContent, index } = textSearch(query);
     if (editor) {
       collect(editor.value);
     } else if (reviewSource) {
@@ -191,38 +194,12 @@ export function createContentFind(
     } else {
       const content =
         host.querySelector<HTMLElement>(
-          ".transcript,.markdown-preview,.repository-diff,.review-body",
+          ".transcript,.repository-diff,.review-body",
         ) ?? host;
-      const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
-        acceptNode(node) {
-          const parent = node.parentElement;
-          return parent?.closest(
-            "textarea,input,script,style,.composer,.review-header,.review-form,[data-history-navigation]",
-          ) || !parent?.getClientRects().length
-            ? NodeFilter.FILTER_REJECT
-            : NodeFilter.FILTER_ACCEPT;
-        },
-      });
-      const patch = content.querySelector<HTMLElement>(
-        ".repository-diff > pre",
-      );
-      let searchedPatch = false;
-      let node: Node | null;
-      while ((node = walker.nextNode())) {
-        if (patch?.contains(node)) {
-          if (!searchedPatch) collect(patch.textContent!, { line: patch });
-          searchedPatch = true;
-        } else collect(node.textContent ?? "", { node: node as Text });
-      }
+      collectContent(content);
     }
     if (request !== revision || opened !== view) return;
-    view.index = matches.length
-      ? next && !changed
-        ? (view.index + (forward ? 1 : -1) + matches.length) % matches.length
-        : forward
-          ? 0
-          : matches.length - 1
-      : -1;
+    view.index = index(view.index, forward, next && !changed);
     showCount(view.index + 1, matches.length);
     const match = matches[view.index];
     if (!match) return;
@@ -293,7 +270,11 @@ export function createContentFind(
     const done = iconButton("close", "Close find", () => close());
     bar.append(input, status, previous, next, done);
     group.querySelector(".tab-bar")?.after(bar);
-    opened = { pane, bar, input, status, origin, query: "", index: 0 };
+    const preview =
+      host.querySelector<HTMLIFrameElement>(".markdown-preview iframe") ??
+      undefined;
+    preview?.addEventListener("load", refreshPreviewFind);
+    opened = { pane, bar, input, status, origin, query: "", index: 0, preview };
     if (pane.kind === "browser")
       window.cod.browserFindVisibility(pane.browserId, true);
     bar.onsubmit = (event) => {
@@ -315,6 +296,23 @@ export function createContentFind(
     input.focus();
     layout();
   }
+  function refreshPreviewFind() {
+    if (opened?.query) void search();
+  }
+  function previewMessage(event: MessageEvent) {
+    const result = event.data;
+    if (
+      !opened?.preview ||
+      event.source !== opened.preview.contentWindow ||
+      result?.type !== "cod-preview-find-result" ||
+      result.request !== revision ||
+      !Number.isSafeInteger(result.current) ||
+      !Number.isSafeInteger(result.total)
+    )
+      return;
+    showCount(result.current, result.total);
+  }
+  window.addEventListener("message", previewMessage);
   window.cod.onBrowserFindDismiss((id) => {
     if (opened?.pane.kind === "browser" && opened.pane.browserId === id)
       close();
@@ -370,6 +368,9 @@ export function createContentFind(
       )
         close(false);
     },
-    dispose: () => close(false),
+    dispose() {
+      close(false);
+      window.removeEventListener("message", previewMessage);
+    },
   };
 }

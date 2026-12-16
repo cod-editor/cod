@@ -51,3 +51,7 @@ a {
 .hljs-type {
   color: #61afef;
 }
+::highlight(cod-find-match) {
+  background-color: #85b7ff55;
+  color: inherit;
+}
