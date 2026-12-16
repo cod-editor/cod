@@ -367,10 +367,13 @@ for (const paired of [false, true]) {
       const release = () =>
         desktop.app!.evaluate(({ ipcMain }) => ipcMain.emit("release-save"));
       const save = () => editor.press(`${modifier}+s`);
+      const tab = desktop.page.locator(`[data-tab-id="${paneId}"]`);
       await editor.fill("Interrupted");
       await save();
       await expect.poll(disk).toBe("Interrupted");
       await expect.poll(saves).toEqual(["Interrupted", "Interrupted"]);
+      // The rename can finish before the desktop receives its acknowledgment.
+      await expect(tab).toHaveAttribute("data-modified", "false");
       await editor.fill("Lost reply");
       await save();
       await expect.poll(disk).toBe("Lost reply");
@@ -395,6 +398,7 @@ for (const paired of [false, true]) {
       await desktop.page.keyboard.press("y");
       await save();
       await expect.poll(disk).toBe("Lost replyxy");
+      await expect(tab).toHaveAttribute("data-modified", "false");
       await editor.fill("Independent");
       await save();
       await expect.poll(saves).toHaveLength(7);
