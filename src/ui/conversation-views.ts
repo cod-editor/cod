@@ -347,7 +347,11 @@ export function createConversationViews({
     }
     invalidate();
   }
-  const integration = createIntegrationSetup(invoke, invalidate);
+  const integration = createIntegrationSetup(
+    invoke,
+    invalidate,
+    () => getState().remoteWorkspace,
+  );
   function providerLabel(provider: string): string {
     return isProviderId(provider)
       ? providerLabels[provider]
@@ -4380,7 +4384,11 @@ export function createConversationViews({
       });
       return view;
     },
-    integration: integration.open,
+    integration: (provider?: string, paneId?: string, linux?: boolean) =>
+      integration.open(
+        provider ?? (paneId && draftProviders.get(paneId)),
+        linux,
+      ),
     send: sendMessage,
     async waitForDraftSave(id: string) {
       await saves.get(id)?.promise;
@@ -4391,6 +4399,7 @@ export function createConversationViews({
     dismissBackground: dismissBackgroundActivity,
     dispose: () => activityEvents.abort(),
     reconcile() {
+      integration.reconcile();
       reconcile();
       if (
         expandedActivity &&

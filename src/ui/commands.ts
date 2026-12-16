@@ -106,7 +106,7 @@ interface CommandFeatures {
     waitForDraftSave: (id: string) => Promise<void>;
     stop: (id: string) => Promise<void>;
     dismissBackground: (target: Element) => boolean;
-    integration: () => void;
+    integration: (provider?: string, paneId?: string, linux?: boolean) => void;
   };
   navigation: ReturnType<typeof createWorkspaceNavigation>;
   saveFile: (workspace: string, pane: string) => Promise<void>;
@@ -1646,7 +1646,11 @@ export function createCommands(
           resumeConversationDialog();
           break;
         case "integration.install":
-          chats.integration();
+          chats.integration(
+            conversation?.provider,
+            pane?.id,
+            !!w && getState().remoteWorkspace?.ids.includes(w.id),
+          );
           break;
         case "files.open":
           projects.quickOpen();

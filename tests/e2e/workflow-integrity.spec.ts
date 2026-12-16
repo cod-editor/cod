@@ -1306,8 +1306,9 @@ test("Navigation disclosures and installation forms share compact geometry witho
     });
     await app.page.keyboard.press("Escape");
     await app.page.keyboard.press("Escape");
-    await app.command("Install agent integration...");
+    await app.command("Manage agent integration...");
     const dialog = app.page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Other profile…" }).click();
     const directory = dialog.getByRole("textbox", {
       name: "Agent profile directory",
       exact: true,

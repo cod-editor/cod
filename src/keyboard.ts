@@ -330,7 +330,7 @@ export const commands = [
   entry("conversation.info", "Session info...", "Conversation"),
   entry("session.resume", "Open existing native session", "Conversation"),
   entry("chat.width", "Chat maximum width", "Appearance"),
-  entry("integration.install", "Install agent integration...", "Conversation"),
+  entry("integration.install", "Manage agent integration...", "Conversation"),
   entry("browser.bookmark", "Bookmark current page", "Browser"),
   entry("browser.bookmarks", "Bookmarks", "Browser"),
   entry("browser.downloads", "Downloads", "Browser"),
