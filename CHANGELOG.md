@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cod now asks agents to briefly explain their approach before starting substantial work, raise concerns early and answer quick questions directly.
 - Expand Review feedback in chat to read comments in order, with file names, line numbers, quoted text and outdated markers.
 - Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.
 - When a chat draft can’t be saved, retry beside the message without sending it. If two versions conflict, choose which to keep there. The workspace selector stays visible.

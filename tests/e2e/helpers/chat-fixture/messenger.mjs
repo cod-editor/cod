@@ -104,8 +104,9 @@ export async function messengerCall(
     if (
       description !== initialization.result.instructions ||
       !description.includes("asynchronous work chat with a person") ||
-      !description.includes("Work independently as long as practical") ||
-      !description.includes("Before sending") ||
+      !description.includes("send_message before implementation") ||
+      !description.includes("without waiting for routine confirmation") ||
+      !description.includes("send just the answer") ||
       !description.includes("Skip routine progress") ||
       !description.includes("final=true") ||
       !description.includes("A message with a question must omit final")

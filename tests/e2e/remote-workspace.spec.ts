@@ -49,6 +49,7 @@ import type {
   ConversationState,
   ReviewSummary,
 } from "../../src/types";
+import { messengerGuidance } from "../../src/messenger";
 import { questionAnswers } from "../../src/codex-questions";
 import { invokeCommand } from "../../src/command-client";
 import { signWorkspaceReview } from "../../src/remote-workspace/review-signature";
@@ -7760,7 +7761,11 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
         ({ event }) => event === "messenger-stop-decision",
       ),
     ).toMatchObject([{ decision: "block" }, { decision: "allow" }]);
-    expect(await linux.prompts()).toHaveLength(1);
+    const prompts = await linux.prompts();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].message?.params?.additionalContext).toMatchObject({
+      "cod-messenger": { kind: "application", value: messengerGuidance },
+    });
     expect(await desktop.prompts()).toHaveLength(0);
   } finally {
     await desktop.cleanup();

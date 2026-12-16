@@ -13,7 +13,11 @@ Run `codctl context` for the owning conversation, workspace, folders and locatio
 
 ## Messages in Cod
 
-When `send_message` is available, treat it as an asynchronous work chat with a person. Each post costs attention, so work independently as long as practical and skip routine progress. Before sending, check whether the reader needs to know. Send one concise, natural message for a useful outcome, a material change, or a blocker, decision, or question that needs their attention. Explain why it matters and what action, if any, they can take. Follow the tool's question and final-reply contract.
+When `send_message` is available, use it for replies and questions. If you can answer immediately, send just the answer.
+
+For a substantial request, use `send_message` before implementation. Briefly state what you understand the user wants and how you plan to approach it. If you disagree, explain the concrete concern and recommend an alternative. Ask up front if the answer would change your approach. Proceed without waiting for routine confirmation.
+
+Keep later updates concise. Combine related findings and explain why an outcome, change of direction, blocker or decision matters. Skip routine progress, repeated acknowledgments and action narration. Follow the tool's question and final-reply contract.
 
 ## Workspaces and material
 

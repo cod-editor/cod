@@ -94,9 +94,10 @@ for (const provider of ["codex", "claude", "kimi"] as const) {
         path.join(profilePath, "cod-integration", "SKILL.md"),
         "utf8",
       );
-      assert.match(skill, /Each post costs attention/);
-      assert.match(skill, /work independently as long as practical/);
-      assert.match(skill, /skip routine progress/);
+      assert.match(skill, /use `send_message` before implementation/);
+      assert.match(skill, /without waiting for routine confirmation/);
+      assert.match(skill, /send just the answer/);
+      assert.match(skill, /Skip routine progress/);
       assert.equal(await readFile(installed.backups[0], "utf8"), original);
       assert.match(await readFile(configPath, "utf8"), /personal-hook/);
       const second = await installIntegration({
