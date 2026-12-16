@@ -1,41 +1,62 @@
-# Optional Teamlead reminders
+# Optional Teamlead queue hooks
 
-Use this only for a local Cod-managed Codex conversation. Nothing starts on checkout. The scheduler reads the Cod board and sends a `teamlead_scheduler` tool result to the bound conversation only when action is due. Keep any older job that posts as the user disabled.
+These [Codex project hooks](https://developers.openai.com/codex/hooks/) check the live Cod board in one selected Codex thread. They work in the checkout running Codex, either locally or on the paired Linux host. Nothing runs on checkout. There is no timer, app control socket, desktop message or background wake-up. A thread that is already idle receives its next check on the next prompt. Keep active CI watches and agreed follow-ups running separately.
 
-## First-time setup
+## Setup
 
-Use the primary checkout with Node 24, development dependencies installed by `npm ci`, a running Cod desktop, `codctl`, and `gh` authenticated for the repository and project. The native Codex daemon must expose its control socket under `~/.codex/app-server-control/app-server-control.sock`. Run `node --test .agents/skills/teamlead/queue/*.test.cjs` for synthetic checks without dispatch.
+Use the primary checkout on the machine running Codex. The hook needs Node and an authenticated `gh` on its PATH with repository and project read access. Verify `gh auth status` in the same environment. Disable any previous queue timer and remove its obsolete Stop and Interrupt entries before enabling this pair. Preserve unrelated hooks and checkpoints.
 
-From the intended Teamlead conversation run `codctl context` privately. Verify `location` is `local` and `conversation.provider` is `codex`. Use the two UUIDs from that same response. Keep them off GitHub.
-
-From the primary root set `queue="$PWD/.agents/skills/teamlead/queue"` and `state="$PWD/artifacts/teamlead-queue"`. Create the private directory with `mkdir -p -m 700 "$state"`. Create **only missing files** there, with owner-only permissions.
-
-| File                  | Initial contents                    |
-| --------------------- | ----------------------------------- |
-| `target-conversation` | Plain `conversation.id`             |
-| `target-thread`       | Plain `conversation.nativeId`       |
-| `continuation.json`   | `{"paused":false,"checkpoints":[]}` |
-
-If any binding differs, stop and resolve it before enabling reminders. Keep existing checkpoints. See [checkpoint updates](../SKILL.md#optional-queue-reminders). For **new state only**, run `node "$queue/run-silent.cjs" --seed-only "$state"` once. Expect `quiet`. Seeding takes a board snapshot without sending and clears pending board events. Never reseed a running job.
-
-## Enable locally
-
-In the ignored project `.codex/hooks.json`, append the following entry once to each of the `hooks.Stop` and `hooks.Interrupt` arrays. Create missing keys, preserve existing entries and substitute the absolute paths from `command -v node`, `$queue` and `$state`.
+1. In the intended Teamlead chat inspect `codctl context` privately. Verify the workspace and Codex provider. Put only its native thread UUID (`conversation.nativeId`) in `artifacts/teamlead-queue/target-thread`. Use a private directory with mode 700 and files with mode 600. Leave existing bindings intact unless intentionally switching threads.
+2. For new state, create `artifacts/teamlead-queue/continuation.json` with `{"paused":false,"checkpoints":[]}`. See [checkpoint guidance](../SKILL.md#optional-queue-reminders). Set the top-level pause to true to stop checks globally, or set it on an individual checkpoint to defer only that issue.
+3. Merge the following entries into the ignored project file `.codex/hooks.json`. Replace the quoted examples with absolute paths on the executing machine. Both events use the same script. Review the project and hook commands in Codex before enabling them. Do not register them globally or grant trust automatically.
 
 ```json
 {
-  "hooks": [
-    {
-      "type": "command",
-      "command": "'/absolute/node' '/absolute/queue/stop-attention.cjs' '/absolute/state'",
-      "timeout": 3
-    }
-  ]
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/absolute/node' '/absolute/checkout/.agents/skills/teamlead/queue/hook.cjs'",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/absolute/node' '/absolute/checkout/.agents/skills/teamlead/queue/hook.cjs'",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
 }
 ```
 
-Review both commands in Codex's `/hooks` before enabling them. Without a state argument the hook uses the checkout containing the script, under `artifacts/teamlead-queue`. Stop records ready and future work for the bound native thread. Interrupt clears its marker.
+## Behavior
 
-Use a single local timer, for example a user LaunchAgent with `StartInterval` 900. Set its argument list to the absolute Node executable, the absolute `$queue/run-silent.cjs` path, `--run`, and the absolute state directory. Expand paths before registration. Give the job a PATH containing `gh` and `codctl`. Child commands inherit Node's executable directory first.
+`UserPromptSubmit` adds developer context. The first `Stop` can request one native continuation marked as internal queue context. A repeated Stop with `stop_hook_active` set does nothing. Neither event calls a message API. Only fixed cues and numeric issue or PR IDs reach the model. There is no output for unrelated threads, global pauses or a clear queue. A missing target disables the integration. A missing or unreadable checkpoint file on a bound thread raises a reminder to verify pauses and restore local state.
 
-Each tick checks due checkpoints. Full board scans occur every four hours. The job defers dispatch while the target is busy, mismatched or recently active. Inspect `silent-scan-state.json` locally. An `unconfirmed` delivery requires verification before any retry. Set top-level `paused` to `true` to pause. To disable, unload the timer and remove only these two hook entries.
+Each check reads paginated open issues, including Cod project status and owner labels, and reads open PRs for active work. A call to `gh` has an eight-second timeout. An incomplete or unavailable scan reports a bounded cue and retries on the next eligible event. Todo remains visible alongside busy work. Ideas and closed issues are excluded. In Progress and Blocked require a single matching owner and a current checkpoint. A linked PR alone cannot establish that someone is handling it. A completed Check aggregate is surfaced separately. Changes on the issue after the last check trigger an early follow-up.
+
+For example, after a real verification, a waiting checkpoint could look like this.
+
+```json
+{
+  "issue": 42,
+  "owner": "Mira",
+  "resume": {
+    "state": "waiting",
+    "checkedAt": "2026-03-01T14:00:00Z",
+    "checkAt": "2026-03-01T15:00:00Z"
+  }
+}
+```
+
+Run `node --test .agents/skills/teamlead/queue/*.test.cjs` for synthetic checks. For an isolated probe the script accepts a private state directory as its only argument. Disable the integration by removing only these two command handlers.

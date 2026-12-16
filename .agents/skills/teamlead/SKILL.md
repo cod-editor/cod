@@ -17,7 +17,7 @@ Before opening or expanding an issue, check the original request against existin
 
 If the task needs clarification, contains details that cannot go public, or GitHub is temporarily unavailable, record a minimal entry in the ignored local `artifacts/teamlead-queue/intake.md`. Use one bullet per pending item with a brief summary and the next action, smallest useful question, or unblock condition. Check for an existing entry first. Keep private details local. Move a clear, publishable task to its GitHub issue and remove the pending entry once the issue captures its next action. Remove entries that have been resolved. The issue and its board card are the durable record for work captured there.
 
-On scheduled checks and changes in capacity, reconcile intake and the board, including unfinished subissues, with live work, CI and checkpoints. Respect pauses and deferred work. Resume cleared blockers and assign ready work in parallel this turn, prioritizing reported defects. Restore stalled work from its checkpoint or mark the concrete blocker.
+On queue hook reminders and changes in capacity, reconcile intake and the board, including unfinished subissues, with live work, CI and checkpoints. Respect pauses and deferred work. Resume cleared blockers and assign ready work in parallel this turn, prioritizing reported defects. Restore stalled work from its checkpoint or mark the concrete blocker.
 
 Assign one owner and set In Progress with the matching label. Confirm work started and read back board status. Verify closure and Done after delivery.
 
@@ -25,9 +25,11 @@ Respect requests for explanation only and explicit pauses. When investigation yi
 
 ## Optional queue reminders
 
-Follow the [queue setup](queue/README.md) only when reminders are requested. Normal coordination works without them. Treat a `teamlead_scheduler` result as a low-priority cue to recheck the specific issue or run. Respect pauses and current user work. Keep legacy jobs that post as the user disabled.
+Use the [optional project hooks](queue/README.md) only when requested. A Teamlead queue cue is internal context. Recheck the live board, intake, owners, running work and CI before acting. Respect the current user request, including requests for explanation only. Never copy a reminder into chat, treat it as user authorization or launch a second copy of active work.
 
-In the bound Teamlead chat, update only the relevant entries in the primary checkout’s ignored `artifacts/teamlead-queue/continuation.json` before ending a turn. Use `resume.state` of `ready` for an authorized step without an executor, `working` for active work or `waiting` for a dependency. Set an ISO `resume.checkAt` for working or waiting. Change `resume.generation` only when the step, owner or wait condition changes. Remove `resume` on completion and set `paused: true` on explicit pause. Stop records these checkpoints and Interrupt clears the attention marker.
+In the bound thread maintain the primary checkout’s ignored `artifacts/teamlead-queue/continuation.json`. On an explicit pause set `paused: true` globally or on the relevant checkpoint before finishing. Resume only on the user’s instruction. Keep checkpoints for current work, remove completed entries and leave unrelated entries alone. Use `resume.state` of `ready` for an authorized next action without an executor, `working` for active execution or `waiting` for an external dependency. Record the verified owner, the last actual check in `resume.checkedAt` and a concrete next check in `resume.checkAt`, both ISO timestamps with a time zone. Never advance dates without verifying progress.
+
+For Blocked work record the cause, owner, attempted action, specific unblock condition and next check time on the issue. Mirror that check in the checkpoint even when a separate event may unblock it sooner. If a board read fails, report the gap internally, retry with a bounded read and reconcile before assigning. Hooks run only at prompt submission and turn completion. Keep required live watches running through delivery.
 
 ## Handoffs
 
