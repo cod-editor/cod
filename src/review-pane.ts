@@ -1,5 +1,5 @@
 import { diffHunks, splitDiffRows, type DiffRow } from "./diff-hunks";
-import { highlight, languageFor } from "./editor-highlight";
+import { prepareGitSource } from "./ui/review-git-source";
 import { isMarkdownDocument } from "./markdown-document";
 import type { MarkdownImage } from "./markdown-view";
 import {
@@ -17,6 +17,7 @@ import {
   guardReviewText,
   reviewTextColumn,
   reviewTextPoint,
+  selectionAt,
 } from "./ui/review-source";
 import { formatBinding } from "./keyboard";
 import { isReviewCommentSave, keyboardPlatform } from "./ui/keyboard-ui";
@@ -370,7 +371,7 @@ export function reviewPane(
   input.setAttribute("aria-label", "Comment");
   form.hidden = true;
   let savingComment = false;
-  const save = button("Save comment", async () => {
+  const save = button("Save", async () => {
     if (!detail || staleEditor || savingComment) return;
     savingComment = true;
     const edited = editing;
@@ -408,7 +409,7 @@ export function reviewPane(
       savingComment = false;
     }
   });
-  const cancel = button("Cancel comment", () => {
+  const cancel = button("Cancel", () => {
     const edited = editing;
     forget();
     editing = undefined;
@@ -467,7 +468,7 @@ export function reviewPane(
         editing = undefined;
         staleEditor = false;
         save.disabled = false;
-        remember(documentView ? textRange : selectedRange());
+        remember(documentView ? textRange : (anchor ?? selectedRange()));
         draw();
         status.textContent = "";
         input.focus();
@@ -647,19 +648,32 @@ export function reviewPane(
       const index = buttons.indexOf(text.parentElement as HTMLButtonElement);
       const anchor = ranges[index];
       if (!anchor?.side) return undefined;
-      return { anchor, column: reviewTextColumn(text, node, offset) };
+      return { index, column: reviewTextColumn(text, node, offset) };
     };
     const first = point(selected.startContainer, selected.startOffset);
     const last = point(selected.endContainer, selected.endOffset);
     if (!first || !last) return;
+    const selectedRows = diffAnchors.slice(first.index, last.index + 1);
+    // Shared context lines belong to either side. An inline deletion and
+    // adjacent unchanged text therefore anchor to the old revision.
+    const side = splitView
+      ? ranges[first.index].side
+      : selectedRows.some((row) => !row.new)
+        ? "old"
+        : "new";
+    const start = side && diffAnchors[first.index][side];
+    const end = side && diffAnchors[last.index][side];
     if (
-      first.anchor.side !== last.anchor.side ||
-      first.anchor.path !== last.anchor.path
+      !side ||
+      !start ||
+      !end ||
+      start.path !== end.path ||
+      (!splitView && selectedRows.some((row) => !row[side]))
     )
       throw new Error("Select a text fragment on the same file and side");
     return {
-      ...first.anchor,
-      endLine: last.anchor.endLine,
+      ...start,
+      endLine: end.endLine,
       columns: { start: first.column, end: last.column },
     };
   }
@@ -716,6 +730,12 @@ export function reviewPane(
     gitDraftQuote.textContent = fragments
       .map((fragment) => fragment.toString())
       .join("\n");
+    gitDraftQuote.hidden =
+      !!anchor &&
+      anchor.startLine === anchor.endLine &&
+      gitDraftQuote.textContent ===
+        buttons[gitAnchorIndex(anchor)]?.querySelector(".review-git-text")
+          ?.textContent;
     formHeading.after(gitDraftQuote);
     markGitAnchor(fragments);
   }
@@ -906,8 +926,6 @@ export function reviewPane(
     const snapshot = detail.snapshots[round.snapshotId];
     gitControls.hidden = detail.target.kind !== "diff";
     host.toggleAttribute("data-git-review", !gitControls.hidden);
-    cancel.textContent = "Cancel";
-    save.textContent = "Save";
     layout.hidden = gitControls.hidden;
     showReviewFiles(!gitControls.hidden && filesOpen);
     const gitHunks =
@@ -1117,7 +1135,6 @@ export function reviewPane(
         text: string,
         name: string,
         range: Range,
-        highlightSource: boolean,
         parent = sourceRows,
       ) {
         const index = buttons.length;
@@ -1132,23 +1149,12 @@ export function reviewPane(
         source.className = "review-git-text";
         source.textContent = text;
         line.append(gutter, source);
-        if (highlightSource && range.path && text.length <= 4_000) {
-          const language = languageFor(range.path);
-          if (language !== "plaintext") {
-            // The shared highlighter escapes source text. Keep the original
-            // row if the HTML parser normalizes any source characters.
-            source.innerHTML = highlight(text, language);
-            if (source.textContent !== text) source.textContent = text;
-          }
-        }
         line.setAttribute("aria-label", name);
         line.setAttribute("aria-pressed", String(selectedLine(index, range)));
         ranges.push(range);
         buttons.push(line);
-        if (!splitView) {
-          gutter.contentEditable = "false";
-          if (!text) source.append(document.createElement("br"));
-        }
+        gutter.contentEditable = "false";
+        if (!text) source.append(document.createElement("br"));
         function selectLine() {
           selection = end = index;
           sourceRows.removeAttribute("data-line-range");
@@ -1157,7 +1163,8 @@ export function reviewPane(
           );
         }
         line.addEventListener("focus", () => {
-          if (!splitView) focusGitCaret(line, source, selectLine);
+          if (splitView) sourceRows.dataset.selectSide = range.side;
+          focusGitCaret(line, source, selectLine);
           for (const item of buttons) item.tabIndex = item === line ? 0 : -1;
           if (!line.dataset.rangeMove) selectLine();
         });
@@ -1215,7 +1222,11 @@ export function reviewPane(
           event.preventDefault();
           let selectedFragment: Range | undefined;
           try {
-            selectedFragment = captureGitSelection();
+            if (
+              (!splitView || sourceRows.dataset.selectSide === range.side) &&
+              selectionAt(event, sourceRows)
+            )
+              selectedFragment = captureGitSelection();
           } catch (error) {
             showError(error);
             return;
@@ -1228,7 +1239,7 @@ export function reviewPane(
               surface: "review",
               disabled:
                 round.status !== "draft" || round.id !== detail!.currentRoundId,
-              run: () => openComment(undefined, "", selectedFragment),
+              run: () => openComment(undefined, "", selectedFragment ?? range),
             },
           ]);
         };
@@ -1298,9 +1309,6 @@ export function reviewPane(
               ),
             );
           const rows = gitFile.rows;
-          const syntax =
-            rows.length <= 2_000 &&
-            rows.reduce((size, row) => size + row.text.length, 0) <= 200_000;
           sourceRows = document.createElement("div");
           sourceRows.className = "review-git-source";
           sourceRows.toggleAttribute("data-line-range", selection !== end);
@@ -1340,7 +1348,6 @@ export function reviewPane(
               row.text,
               `${anchor.side === "old" ? "Old" : "New"} line ${anchor.startLine} ${anchor.path}`,
               anchor,
-              syntax,
               parent,
             );
             line.dataset.diffKind = row.kind;
@@ -1357,10 +1364,6 @@ export function reviewPane(
           }
           if (splitView) {
             sourceRows.classList.add("review-split-source");
-            const labels = document.createElement("div");
-            labels.className = "review-split-row review-split-labels";
-            labels.append(labelPart("Before"), labelPart("After"));
-            sourceRows.append(labels);
             for (const pair of splitDiffRows(rows)) {
               const aligned = document.createElement("div");
               aligned.className = "review-split-row";
@@ -1381,6 +1384,18 @@ export function reviewPane(
             buttons.forEach((line, index) =>
               line.setAttribute("aria-pressed", String(selectedLine(index))),
             );
+          prepareGitSource(
+            sourceRows,
+            gitFile,
+            buttons,
+            ranges,
+            round.status === "draft" && round.id === detail.currentRoundId
+              ? (index) => {
+                  selection = end = index;
+                  openComment(undefined, "", ranges[index]);
+                }
+              : undefined,
+          );
           const requested = jump;
           const target = requested
             ? diffAnchors.findIndex(

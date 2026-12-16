@@ -2,7 +2,12 @@ import { documentFragment, type TextFragment } from "../markdown-document";
 import { renderMarkdown, type LoadMarkdownImage } from "../markdown-view";
 import type { Range as CommentRange } from "../reviews/snapshots";
 import { menu } from "./controls";
-import { createReviewSource, reviewTextPoint } from "./review-source";
+import { iconButton } from "../ui-kit";
+import {
+  createReviewSource,
+  reviewTextPoint,
+  selectionAt,
+} from "./review-source";
 
 const draftHighlight = "cod-review-draft";
 const noSelection = { message: "Select a text fragment first" };
@@ -110,11 +115,21 @@ export function reviewDocument(
       event.target.click();
     }
   });
-  element.append(sourceView.element, rendered);
+  const action = iconButton("review", "Comment on selection", () => {
+    const range = captureInteraction();
+    if (range && commenting) comment(range);
+    action.hidden = true;
+  });
+  action.classList.add("compact", "review-selection-action");
+  action.hidden = true;
+  action.onpointerdown = (event) => event.preventDefault();
+  element.append(sourceView.element, rendered, action);
   const anchored = new Map<HTMLElement, CommentRange>();
   // The immutable snapshot lets us retain a pending form's exact anchor quote.
   const contextAnchors = new WeakMap<HTMLElement, string>();
-  let draft: { context: HTMLElement; fragment?: TextFragment } | undefined;
+  let draft:
+    | { context: HTMLElement; fragment?: TextFragment; wholeLine: boolean }
+    | undefined;
   let marked: Range[] = [];
   function clearMark() {
     const registry = CSS.highlights;
@@ -130,7 +145,7 @@ export function reviewDocument(
     clearMark();
     if (!draft) return;
     const { context, fragment } = draft;
-    context.hidden = false;
+    context.hidden = !preview && draft.wholeLine;
     if (!preview || fragment?.view !== "markdown" || !CSS.highlights) return;
     const quote = context.lastElementChild!.textContent;
     marked = renderedRanges(rendered, fragment, quote);
@@ -180,7 +195,6 @@ export function reviewDocument(
   }
 
   let selected = initial;
-  let diagramWasSelected = false;
   let renderedOnce = false;
   function remember(fragment: TextFragment) {
     const range = documentFragment(source, fragment);
@@ -203,12 +217,11 @@ export function reviewDocument(
       selection?.rangeCount && !selection.isCollapsed
         ? selection.getRangeAt(0)
         : undefined;
-    if (!range || !rendered.contains(range.commonAncestorContainer)) {
-      // Opening Review actions can move focus out of the preview and clear the
-      // browser selection. Keep the rejection just as we keep a valid anchor.
-      if (diagramWasSelected) return diagramSelection;
-      return selected ? { range: selected } : noSelection;
-    }
+    if (!range || !rendered.contains(range.commonAncestorContainer))
+      return noSelection;
+    return captureRendered(range);
+  }
+  function captureRendered(range: Range): CapturedSelection {
     const blockFor = (node: Node) =>
       (node instanceof Element
         ? node
@@ -231,7 +244,6 @@ export function reviewDocument(
     };
     const start = endpoint(range.startContainer, range.startOffset, false);
     const end = endpoint(range.endContainer, range.endOffset, true);
-    diagramWasSelected = false;
     if (!start || !end) return noSelection;
     const first = start.block,
       last = end.block;
@@ -240,7 +252,6 @@ export function reviewDocument(
       last.querySelector("[data-diagram]") ||
       range.cloneContents().querySelector("[data-diagram]")
     ) {
-      diagramWasSelected = true;
       return diagramSelection;
     }
     const offset = (block: HTMLElement, node: Node, count: number) => {
@@ -249,35 +260,74 @@ export function reviewDocument(
       prefix.setEnd(node, count);
       return Number(block.dataset.textStart) + prefix.toString().length;
     };
-    return {
-      range: remember({
-        view: "markdown",
-        start: offset(first, start.node, start.count),
-        end: offset(last, end.node, end.count),
-      }),
-    };
+    const from = offset(first, start.node, start.count);
+    const to = offset(last, end.node, end.count);
+    if (from >= to) return noSelection;
+    return { range: remember({ view: "markdown", start: from, end: to }) };
   }
-  function captureInteraction(clearCollapsed = false) {
-    if (clearCollapsed && preview && window.getSelection()?.isCollapsed)
-      diagramWasSelected = false;
+  function captureInteraction() {
     const selection = capture();
     if (selection === diagramSelection) report(diagramSelection.message);
     return selection.range;
   }
+  function showSelectionAction() {
+    action.hidden = true;
+    const selection = window.getSelection();
+    if (
+      !preview ||
+      !commenting ||
+      !selection?.rangeCount ||
+      selection.isCollapsed
+    )
+      return;
+    const range = selection.getRangeAt(0);
+    if (
+      !rendered.contains(range.commonAncestorContainer) ||
+      !captureInteraction()
+    )
+      return;
+    const rect = range.getClientRects()[0];
+    if (!rect) return;
+    action.hidden = false;
+    action.style.top = `${rect.top - element.getBoundingClientRect().top + (rect.height - action.offsetHeight) / 2}px`;
+  }
+  rendered.addEventListener("pointerdown", () => {
+    action.hidden = true;
+  });
   for (const target of [sourceView.editor, rendered]) {
     const fromAnnotation = (event: Event) =>
       event.target instanceof Element &&
       !!event.target.closest("[data-review-annotation]");
     target.addEventListener("keyup", (event) => {
-      if (!fromAnnotation(event)) captureInteraction(true);
+      if (fromAnnotation(event)) return;
+      if (preview) showSelectionAction();
+      else captureInteraction();
     });
     target.addEventListener("mouseup", (event) => {
-      if (!fromAnnotation(event)) captureInteraction(true);
+      if (fromAnnotation(event) || event.button !== 0) return;
+      if (preview) showSelectionAction();
+      else captureInteraction();
     });
     target.addEventListener("contextmenu", (event) => {
       if (fromAnnotation(event)) return;
       event.preventDefault();
-      const range = captureInteraction();
+      if (!(event.target instanceof Element)) return;
+      let range: CommentRange | undefined;
+      if (selectionAt(event, target)) range = captureInteraction();
+      else if (!preview) {
+        const row = event.target.closest<HTMLElement>("[data-source-line]");
+        if (row) range = sourceView.lineRange(Number(row.dataset.sourceLine));
+      } else {
+        const block = event.target.closest(
+          "td, th, p, h1, h2, h3, h4, h5, h6, li, pre, .markdown-block",
+        );
+        if (!block || !rendered.contains(block)) return;
+        const passage = document.createRange();
+        passage.selectNodeContents(block);
+        const selection = captureRendered(passage);
+        if (selection === diagramSelection) report(diagramSelection.message);
+        range = selection.range;
+      }
       if (range)
         menu({ x: event.clientX, y: event.clientY }, [
           {
@@ -291,6 +341,7 @@ export function reviewDocument(
     });
   }
   function show() {
+    action.hidden = true;
     sourceView.element.hidden = preview;
     rendered.hidden = !preview;
     if (preview && !renderedOnce) {
@@ -329,6 +380,7 @@ export function reviewDocument(
     focus,
     setCommenting(enabled: boolean) {
       commenting = enabled;
+      if (!enabled) action.hidden = true;
       sourceView.setCommenting(enabled);
     },
     clearDraftAnchor,
@@ -345,6 +397,7 @@ export function reviewDocument(
           ? `Line ${range.startLine}`
           : `Lines ${range.startLine}-${range.endLine}`;
       if (node.classList.contains("review-comment-editor")) {
+        action.hidden = true;
         let context = node.querySelector<HTMLElement>(".review-anchor-context");
         if (!context) {
           context = document.createElement("div");
@@ -368,7 +421,14 @@ export function reviewDocument(
                 .join("\n");
           contextAnchors.set(node, anchor);
         }
-        draft = { context, fragment: range.fragment };
+        draft = {
+          context,
+          fragment: range.fragment,
+          wholeLine:
+            range.startLine === range.endLine &&
+            context.lastElementChild!.textContent ===
+              source.split("\n")[range.startLine - 1]?.replace(/\r$/, ""),
+        };
         updateDraftMark();
       } else {
         const caption = node.querySelector(".review-comment-caption");
@@ -385,7 +445,6 @@ export function reviewDocument(
     toggle() {
       captureInteraction();
       preview = !preview;
-      if (!preview) diagramWasSelected = false;
       show();
       positionAnnotations();
       updateDraftMark();

@@ -1294,7 +1294,7 @@ a {
 .review-line {
   border-radius: 0;
   background: transparent;
-  padding: 2px 8px;
+  padding: 0 8px 0 28px;
   line-height: 1.6;
 }
 .review-source-area > [role="status"]:empty,
@@ -2227,16 +2227,13 @@ browser-action-list::part(action):focus-visible {
   width: max-content;
   min-width: 100%;
 }
+.review-source-editor,
+.review-markdown,
+.review-line {
+  caret-color: var(--text-primary);
+}
 .review-source-editor {
   outline: none;
-}
-.review-source-editor:focus-visible [data-review-caret] {
-  background-color: color-mix(in srgb, var(--focus) 13%, transparent);
-}
-.review-source-editor:focus-visible [data-review-caret]::before {
-  box-shadow: inset 2px 0 var(--focus);
-  background: color-mix(in srgb, var(--focus) 14%, var(--panel));
-  color: var(--text-primary);
 }
 .review-source-line {
   position: relative;
@@ -2311,8 +2308,19 @@ browser-action-list::part(action):focus-visible {
   max-height: 6lh;
   overflow: auto;
 }
+.review-document {
+  position: relative;
+}
+.review-document .review-selection-action {
+  position: absolute;
+  left: -8px;
+  z-index: 3;
+  background: var(--surface-control);
+  border-color: var(--border-default);
+  box-shadow: var(--popup-shadow);
+}
 .review-markdown::highlight(cod-review-draft) {
-  background-color: color-mix(in srgb, var(--focus) 42%, transparent);
+  text-decoration: underline var(--focus);
 }
 .review-markdown .review-anchor-label {
   display: none;
@@ -2760,10 +2768,12 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   overflow-x: auto;
 }
 .review-line[data-diff-kind="added"] {
-  background: #98c37912;
+  background: #67b79515;
+  box-shadow: inset 2px 0 #72af93;
 }
 .review-line[data-diff-kind="removed"] {
-  background: #e06c7512;
+  background: #d6828e12;
+  box-shadow: inset 2px 0 #c8818e;
 }
 .review-diff-note {
   padding: var(--space-1) var(--space-2);
@@ -3180,11 +3190,12 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   transform: rotate(90deg);
 }
 .review-git-source {
+  position: relative;
   flex: 1 0 auto;
   font-family: monospace;
   font-size: var(--editor-font-size);
-  --old-separator: calc(8px + 5.5ch);
-  --new-separator: calc(8px + 10.5ch);
+  --old-separator: calc(28px + 5.5ch);
+  --new-separator: calc(28px + 10.5ch);
   --review-gutters: linear-gradient(
     to right,
     transparent var(--old-separator),
@@ -3200,23 +3211,44 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 .review-git-source > .review-line {
   background-image: var(--review-gutters);
 }
-.review-git-source > .review-line:focus {
+.review-git-source .review-line-action {
+  position: absolute;
+  z-index: 2;
+  margin-top: calc(
+    (1.6 * var(--editor-font-size) - var(--compact-icon-button-size)) / 2
+  );
+}
+.review-git-gutter,
+.review-git-source[data-code-selection]
+  :is(.review-annotation, .review-annotation *, .review-diff-note),
+.review-split-source[data-select-side="old"]
+  [data-review-side="new"]
+  .review-git-text,
+.review-split-source[data-select-side="new"]
+  [data-review-side="old"]
+  .review-git-text {
+  user-select: none;
+}
+.review-git-source .review-line:focus {
   outline: none;
 }
-.review-git-source > .review-line .review-git-text {
+.review-git-source .review-line .review-git-text {
   cursor: text;
 }
-:is(.review-split-source, [data-line-range]) .review-line[aria-pressed="true"] {
+[data-line-range] .review-line[aria-pressed="true"] {
   background-color: #304563;
 }
-[data-editor-wrap] .review-git-source .review-line {
+[data-editor-wrap] .review-git-source .review-line,
+.review-split-column > .review-line {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   align-items: start;
-  white-space: var(--editor-white-space, pre);
   overflow-wrap: anywhere;
 }
-[data-editor-wrap] .review-git-gutter {
+[data-editor-wrap] .review-git-source:not(.review-split-source) .review-line {
+  white-space: var(--editor-white-space, pre);
+}
+.review-git-gutter {
   white-space: pre;
 }
 .review-git-source > .review-annotation,
@@ -3228,10 +3260,10 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 .review-split-source {
   --review-gutters: linear-gradient(
     to right,
-    transparent calc(8px + 5.5ch),
-    var(--line) calc(8px + 5.5ch),
-    var(--line) calc(9px + 5.5ch),
-    transparent calc(9px + 5.5ch)
+    transparent var(--old-separator),
+    var(--line) var(--old-separator),
+    var(--line) calc(1px + var(--old-separator)),
+    transparent calc(1px + var(--old-separator))
   );
   background-image:
     var(--review-gutters), var(--review-gutters),
@@ -3252,12 +3284,6 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 .review-split-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.review-split-labels > span {
-  border-bottom: 1px solid var(--line);
-  color: var(--text-muted);
-  font: var(--font-small) var(--ui-font-family);
-  padding: var(--space-1) var(--space-3);
 }
 .review-split-column > .review-line {
   background-image: var(--review-gutters);

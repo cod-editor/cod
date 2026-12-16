@@ -2505,7 +2505,7 @@ test("Diff review highlights Java source while preserving line text and comment 
       selection.removeAllRanges();
       return selected;
     }),
-  ).toBe("+        3  " + newLine);
+  ).toBe(newLine);
   await removed.focus();
   await shell.page.keyboard.press(`${modifier}+Shift+M`);
   const input = host.getByRole("textbox", { name: "Comment", exact: true });

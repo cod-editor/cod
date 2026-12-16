@@ -3,7 +3,11 @@ import { documentFragment, isMarkdownDocument } from "../markdown-document";
 import type { Range as CommentRange } from "../reviews/snapshots";
 import { iconButton } from "../ui-kit";
 
-function paintLines(text: string, path: string, lines: HTMLElement[]): void {
+export function paintLines(
+  text: string,
+  path: string,
+  lines: HTMLElement[],
+): void {
   if (text.length > 200_000) {
     text.split("\n").forEach((line, index) => {
       lines[index].textContent = line;
@@ -51,6 +55,24 @@ export function reviewTextPoint(line: HTMLElement, offset: number) {
     offset -= length;
   }
   return { node: line as Node, offset: line.childNodes.length };
+}
+
+export function selectionAt(event: MouseEvent, host: HTMLElement) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!host.contains(range.commonAncestorContainer)) return;
+  if (
+    (!event.clientX && !event.clientY) ||
+    [...range.getClientRects()].some(
+      (rect) =>
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom,
+    )
+  )
+    return range;
 }
 
 export function guardReviewText(editor: HTMLElement) {
@@ -298,6 +320,7 @@ export function createReviewSource(
       resize.disconnect();
     },
     readSelection,
+    lineRange,
     firstRange: () => lineRange(1),
     focus(range?: CommentRange) {
       editor.focus({ preventScroll: true });
