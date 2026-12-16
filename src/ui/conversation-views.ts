@@ -14,8 +14,6 @@ import { createAsyncQuestions } from "./async-questions";
 import {
   detachedMessengerQuestionEnded,
   messengerSavedAnswerPrompt,
-  messengerServerName,
-  messengerToolName,
 } from "../messenger";
 import {
   activityTrigger,
@@ -49,7 +47,7 @@ import {
   showChatImageViewer,
 } from "./chat-images";
 import { permissionContent } from "./permission-content";
-import { toolFailed } from "../providers/tool-activity";
+import { kimiToolRequestsAnswer, toolFailed } from "../providers/tool-activity";
 import {
   commandHistoryList,
   groupTurnActivity,
@@ -57,7 +55,6 @@ import {
   compactToolCaption,
   currentKimiCalls,
   currentWorkHistory,
-  toolRequestsAnswer,
   turnWorkHistory,
   turnWorkStatus,
 } from "./turn-activity";
@@ -325,29 +322,6 @@ export function createConversationViews({
     status.element.append(retry);
   }
   const expandedTools = new Set<string>();
-  const toolOutputRequests = new Map<string, "loading" | { error: string }>();
-  async function loadToolOutput(
-    id: string,
-    toolId: string,
-    expansionKey: string,
-  ) {
-    if (toolOutputRequests.get(expansionKey) === "loading") return;
-    toolOutputRequests.set(expansionKey, "loading");
-    invalidate();
-    try {
-      await invoke(
-        "conversation.history-output",
-        { id, toolId },
-        { reportError: false },
-      );
-      toolOutputRequests.delete(expansionKey);
-    } catch (error) {
-      toolOutputRequests.set(expansionKey, {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    invalidate();
-  }
   const integration = createIntegrationSetup(
     invoke,
     invalidate,
@@ -2088,47 +2062,9 @@ export function createConversationViews({
       (message) => message.role !== "user" || !answerPrompts.has(message.text),
     );
   }
-  function visibleToolsFor(conversation: ConversationState) {
-    const { tools, messengerMessages } = conversation;
-    const explicit = messengerOutputTurns(conversation);
-    if (!explicit.size || !messengerMessages?.length) return tools;
-    const messages = new Map(
-      messengerMessages
-        .filter(
-          ({ nativeId, turnId }) =>
-            nativeId === conversation.nativeId && turnId,
-        )
-        .map((message) => [message.callId, message]),
-    );
-    return tools.filter((tool) => {
-      const details = tool.details as Record<string, unknown> | null;
-      if (
-        !details ||
-        !tool.turnId ||
-        !explicit.has(tool.turnId) ||
-        toolFailed(details)
-      )
-        return true;
-      const callId =
-        conversation.provider === "codex" &&
-        details.type === "mcpToolCall" &&
-        details.server === messengerServerName &&
-        details.tool === messengerToolName
-          ? details.id
-          : conversation.provider === "claude" &&
-              details.kind ===
-                `mcp__${messengerServerName}__${messengerToolName}`
-            ? details.toolCallId
-            : undefined;
-      return (
-        typeof callId !== "string" ||
-        messages.get(callId)?.turnId !== tool.turnId
-      );
-    });
-  }
   function projectedTools(conversation: ConversationState) {
     if (conversation.provider !== "kimi") return { work: [], transcript: [] };
-    const tools = visibleToolsFor(conversation);
+    const { tools } = conversation;
     const work = canStopResponse(conversation)
       ? currentKimiCalls(conversation, tools)
       : [];
@@ -2998,8 +2934,7 @@ export function createConversationViews({
         if (failed && activeTurnId && entry.tool.turnId === activeTurnId)
           tool.dataset.liveToolFailure = "true";
         label.title = toolCaption(info);
-        const result = info?.type === "functionCallOutput";
-        const actionable = toolRequestsAnswer(info);
+        const actionable = kimiToolRequestsAnswer(info);
         if (actionable) {
           tool.dataset.actionRequired = "true";
         }
@@ -3008,15 +2943,9 @@ export function createConversationViews({
         tool.append(label);
         if (tool.open) {
           const details = document.createElement("pre");
-          const request = toolOutputRequests.get(expansionKey);
-          details.textContent = info?.outputDeferred
-            ? request && request !== "loading"
-              ? request.error
-              : "Loading output…"
-            : result && typeof info.output === "string"
-              ? info.output
-              : (JSON.stringify(entry.tool.details, null, 2) ??
-                String(entry.tool.details));
+          details.textContent =
+            JSON.stringify(entry.tool.details, null, 2) ??
+            String(entry.tool.details);
           tool.append(details);
         }
         tool.ontoggle = (event) => {
@@ -3025,8 +2954,6 @@ export function createConversationViews({
           if (current.open === expandedTools.has(expansionKey)) return;
           if (current.open) {
             expandedTools.add(expansionKey);
-            if (info?.outputDeferred)
-              void loadToolOutput(conversation.id, entry.tool.id, expansionKey);
           } else {
             expandedTools.delete(expansionKey);
           }
@@ -4468,9 +4395,6 @@ export function createConversationViews({
           historyCounts.delete(id.slice(id.indexOf(":") + 1));
           const conversationId = id.slice(id.indexOf(":") + 1);
           historyRequests.delete(conversationId);
-          for (const key of toolOutputRequests.keys())
-            if (key.startsWith(conversationId + ":"))
-              toolOutputRequests.delete(key);
         }
     },
   };

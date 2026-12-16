@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { foregroundCommand } from "../../src/providers/tool-activity.ts";
+import {
+  foregroundCommand,
+  kimiToolRequestsAnswer,
+} from "../../src/providers/tool-activity.ts";
 import {
   emptyHistory,
   stageClaudeHistory,
   stageCodexSnapshot,
+  stageKimiEvent,
 } from "../../src/conversation-history.ts";
 
 test("Codex command facts survive deferred output and preserve native status", () => {
@@ -77,4 +81,27 @@ test("Claude command history keeps failures with the right Bash call and exclude
   assert.equal(facts?.outcome, "failed");
   assert.equal(foregroundCommand("claude", second.details), undefined);
   assert.equal(foregroundCommand("codex", first.details), undefined);
+});
+
+test("Kimi question calls stay recognizable across an ACP history update", () => {
+  const history = emptyHistory();
+  const question = { toolCallId: "ask", toolName: "request_user_input" };
+  assert.equal(kimiToolRequestsAnswer(question), true);
+  for (const details of [question, { toolCallId: "ask", status: "pending" }]) {
+    stageKimiEvent(history, {
+      type: "tool",
+      provider: "kimi",
+      nativeId: "session",
+      phase: details === question ? "started" : "updated",
+      replay: true,
+      details,
+    });
+  }
+  assert.equal(history.tools.length, 1);
+  assert.equal(kimiToolRequestsAnswer(history.tools[0].details), true);
+  assert.equal(kimiToolRequestsAnswer({ name: "askUser" }), true);
+  assert.equal(
+    kimiToolRequestsAnswer({ name: "read", title: "Question" }),
+    false,
+  );
 });

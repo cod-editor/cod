@@ -1,4 +1,8 @@
-import { foregroundCommand, toolFailed } from "../providers/tool-activity";
+import {
+  foregroundCommand,
+  kimiToolRequestsAnswer,
+  toolFailed,
+} from "../providers/tool-activity";
 import { icon, uiButton } from "../ui-kit";
 import { canStopResponse } from "../conversation-actions";
 import {
@@ -11,15 +15,6 @@ type Conversation = import("../types").ConversationState;
 type ToolActivity = import("../types").ToolActivity;
 
 type ToolDetails = Record<string, unknown> | null;
-
-export function toolRequestsAnswer(info: ToolDetails): boolean {
-  return (
-    info?.type !== "functionCallOutput" &&
-    /request.?user.?input|ask.?user|question/i.test(
-      String(info?.name ?? info?.toolName ?? ""),
-    )
-  );
-}
 
 interface TurnSection {
   key: string;
@@ -129,7 +124,7 @@ export function currentKimiCalls(
       tool.turnId !== turn.id ||
       !info ||
       toolFailed(info) ||
-      toolRequestsAnswer(info)
+      kimiToolRequestsAnswer(info)
     )
       return [];
     const command = info.command;
@@ -407,8 +402,6 @@ export function turnWorkStatus(
 
 export function toolCaption(info: Record<string, unknown> | null): string {
   if (!info) return "Tool";
-  if (info.type === "functionCallOutput")
-    return `Tool result · ${[info.namespace, info.name].filter(Boolean).join(".")}`;
   for (const key of ["title", "command", "name", "toolName", "tool"]) {
     if (typeof info[key] === "string" && info[key]) return String(info[key]);
   }
@@ -454,22 +447,8 @@ export function updateLiveActivity(root: ParentNode = document): void {
 export function compactToolCaption(
   info: Record<string, unknown> | null,
 ): string {
-  if (info?.type === "functionCallOutput")
-    return toolCaption(info).slice(0, 100);
-  if (info?.type === "collabAgentToolCall" && typeof info.tool === "string")
-    return toolCaption(info).slice(0, 100);
   if (typeof info?.title === "string" && info.title.trim())
     return info.title.trim().slice(0, 100);
-  if (Array.isArray(info?.commandActions)) {
-    const action = info.commandActions[0] as
-      Record<string, unknown> | undefined;
-    if (action?.type === "read")
-      return `Read ${String(action.name ?? "file")
-        .split("/")
-        .pop()}`;
-    if (action?.type === "listFiles") return "List files";
-    if (action?.type === "search") return "Search files";
-  }
   if (typeof info?.command === "string") {
     // Identify the executable only; command arguments and output stay in details.
     const command = shellCommand(info.command);
