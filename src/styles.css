@@ -295,10 +295,19 @@ body {
   > .tab-label {
   color: var(--text-muted);
 }
-.tab-kind {
+.review-label:is(.tab-label, .overview-label) {
+  display: flex;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+.review-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.review-label > span:last-child {
   flex: none;
-  color: var(--text-muted);
-  font-size: var(--font-small);
+  max-width: calc(100% - 3ch);
 }
 .tab-modified {
   flex: none;

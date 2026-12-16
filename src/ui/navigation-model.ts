@@ -3,7 +3,7 @@ import {
   hasRunningBackground,
   isNativeClaudeApprovalReport,
 } from "../conversation-actions.ts";
-import type { AppState, ConversationState } from "../types";
+import type { AppState, ConversationState, ReviewSummary } from "../types";
 import { conversationLabel } from "../message-label.ts";
 import { browserLabel } from "./browser-label.ts";
 import { isBrowserHome } from "../browser/view-state.ts";
@@ -20,6 +20,7 @@ export interface NavigationItem {
   parent?: string;
   paneId?: string;
   label: string;
+  reviewOrigin?: string;
   search: string;
   status: string;
   context?: string;
@@ -28,6 +29,38 @@ export interface NavigationItem {
   pinned: boolean;
   closed?: boolean;
 }
+export function reviewLabel(state: AppState, review: ReviewSummary) {
+  const target =
+    review.target.kind === "document"
+      ? review.target.path.split("/").pop() || "Document"
+      : review.target.repoRoot.split("/").pop() || review.target.repoRoot;
+  const chat = state.conversations.find(
+    (c) => c.id === review.originConversationId,
+  );
+  const reviewOrigin = chat && conversationLabel(chat, state);
+  return {
+    label: reviewOrigin ? `${reviewOrigin}: ${target}` : target,
+    reviewOrigin,
+  };
+}
+
+export function renderReviewLabel(
+  element: HTMLElement,
+  label: string,
+  origin?: string,
+) {
+  if (!origin) {
+    element.textContent = label;
+    return;
+  }
+  element.classList.add("review-label");
+  const chat = document.createElement("span");
+  chat.textContent = origin;
+  const target = document.createElement("span");
+  target.textContent = label.slice(origin.length);
+  element.replaceChildren(chat, target);
+}
+
 export function describeNavigationStatus(
   status: string,
   context?: string,
@@ -203,23 +236,26 @@ export function projectNavigation(
         context,
       ),
     );
-    const reviewItem = (review: (typeof reviews)[number]) =>
-      item(
-        "review",
-        review.id,
-        review.target.kind === "document"
-          ? `Review: ${review.target.path.split("/").pop() || "Document"}`
-          : `Review: ${review.target.repoRoot.split("/").pop()} changes`,
-        root,
-        workspace.panes.find(
-          (p) => p.kind === "review" && p.reviewId === review.id,
-        )?.id,
-        review.status === "draft"
-          ? "review"
-          : review.status === "cancelled"
-            ? "cancelled"
-            : "",
-      );
+    const reviewItem = (review: (typeof reviews)[number]) => {
+      const { label, reviewOrigin } = reviewLabel(state, review);
+      return {
+        ...item(
+          "review",
+          review.id,
+          label,
+          root,
+          workspace.panes.find(
+            (p) => p.kind === "review" && p.reviewId === review.id,
+          )?.id,
+          review.status === "draft"
+            ? "review"
+            : review.status === "cancelled"
+              ? "cancelled"
+              : "",
+        ),
+        reviewOrigin,
+      };
+    };
     conversations.forEach((conversation, index) => {
       const row = item(
         "conversation",

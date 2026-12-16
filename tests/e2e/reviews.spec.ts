@@ -1105,7 +1105,7 @@ test("Review closed panes reopen from Overview and private drafts protect worksp
   expect(failed.code).not.toBe(0);
   expect(failed.stderr).toContain("review drafts");
   const row = (await shell.overview()).getByRole("gridcell", {
-    name: "Review: spec.md, Review requested",
+    name: "Codex: spec.md, Review requested",
     exact: true,
   });
   await row.click();
