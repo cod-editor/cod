@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.
+
 ## 0.1.22
 
 Cod 0.1.22 lets agents verify the page you see in a paired Linux workspace. It also brings folder selection and large PDF previews to Linux and keeps your place while you type in chat or review code.

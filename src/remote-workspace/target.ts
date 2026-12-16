@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { renameSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { WorkspaceHostSelection } from "./protocol";
@@ -65,4 +65,37 @@ export async function stageWorkspaceHostTarget(
     throw error;
   }
   return { commit: () => renameSync(temporary, file), discard };
+}
+
+// A saved destination alone says nothing about whether SSH was connected
+// at quit. Bind the one-shot restart marker to that exact destination.
+function resumeKey(target: WorkspaceHostSelection) {
+  return createHash("sha256").update(JSON.stringify(target)).digest("hex");
+}
+
+export function rememberConnectedHost(
+  profile: string,
+  target: WorkspaceHostSelection,
+) {
+  writeFileSync(
+    path.join(profile, "workspace-host.resume"),
+    resumeKey(target),
+    { mode: 0o600 },
+  );
+}
+
+export function takeConnectedHost(
+  profile: string,
+  target: WorkspaceHostSelection | null,
+) {
+  const marker = path.join(profile, "workspace-host.resume");
+  try {
+    const saved = readFileSync(marker, "utf8");
+    unlinkSync(marker);
+    return !!target && saved === resumeKey(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      console.error(error);
+    return false;
+  }
 }

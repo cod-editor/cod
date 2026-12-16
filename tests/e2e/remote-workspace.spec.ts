@@ -85,7 +85,25 @@ async function installWorkspaceRelay(
   },
 ) {
   const forwarder = path.resolve("tests/e2e/helpers/unix-socket-forward.mjs");
-  await desktop.app!.evaluate(
+  const options = {
+    fixture: forwarder,
+    dropReply,
+    discoverySocket,
+    hostUpdate,
+  };
+  // Install the same SSH relay before main starts on subsequent launches.
+  async function install(
+    relay: (_electron: unknown, params: typeof options) => void,
+  ) {
+    await desktop.app!.evaluate(relay, options);
+    if (hostUpdate) return;
+    desktop.mainEntry = path.join(desktop.temporary, "relay-main.cjs");
+    await writeFile(
+      desktop.mainEntry,
+      `(${relay.toString()})(null,${JSON.stringify(options)}); require(${JSON.stringify(path.resolve("dist/main.cjs"))});\n`,
+    );
+  }
+  await install(
     (_electron, { fixture, dropReply, discoverySocket, hostUpdate }) => {
       const childProcess = process.getBuiltinModule(
         "node:child_process",
@@ -204,9 +222,12 @@ async function installWorkspaceRelay(
         pid = relay.pid!;
         return relay;
       }) as typeof original;
-      process.on("cod-test-stop-forward", () => process.kill(pid, "SIGTERM"));
+      process.removeAllListeners("cod-test-stop-forward");
+      process.on(
+        "cod-test-stop-forward",
+        () => pid && process.kill(pid, "SIGTERM"),
+      );
     },
-    { fixture: forwarder, dropReply, discoverySocket, hostUpdate },
   );
 }
 
@@ -3887,7 +3908,9 @@ test("Default task host applies from either selected workspace and fails without
     await desktop.stop();
     await desktop.start();
     await expectHost("linux");
-    expect((await desktopState()).remoteWorkspace).toBeUndefined();
+    await expect
+      .poll(async () => (await desktopState()).remoteWorkspace?.connected)
+      .toBe(true);
     await expect(header()).toHaveText("Desktop intake");
     await installWorkspaceRelay(desktop);
 
@@ -6033,9 +6056,8 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     await stopHost();
     await startHost();
     await desktop.start();
-    await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket);
     await order(localA, remoteA, remoteB, localB);
+    await expect(await search()).toBeFocused();
     await action(remoteA, "Close workspace");
     await expect(row(remoteA)).toHaveCount(0);
     await switchTo(remoteA, true);
@@ -6043,6 +6065,48 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     await action(remoteA, "Unpin workspace");
     await order(localA, remoteA, remoteB, localB);
     await expect(row(remoteA)).not.toHaveAccessibleName(/Pinned/);
+
+    await desktop.stop();
+    await stopHost();
+    await desktop.start();
+    const input = await search();
+    await input.fill(remoteB.name);
+    const retry = desktop.page.getByRole("button", {
+      name: "Reconnect to invented-linux",
+    });
+    await expect(retry).toBeVisible({ timeout: 20000 });
+    await expect(input).toBeFocused();
+    await input.press("Tab");
+    await desktop.page.keyboard.press("Tab");
+    await expect(retry).toBeFocused();
+    await desktop.page.screenshot({
+      path: info.outputPath("overview-reconnect.png"),
+    });
+    await startHost();
+    await retry.press("Enter");
+    await expect(row(remoteB)).toBeVisible();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(remoteB.name);
+    await input.press("Enter");
+    await expect(
+      desktop.page.getByRole("button", { name: "Overview", exact: true }),
+    ).toHaveText(remoteB.name + " (invented-linux)");
+    await desktop.command("Disconnect Linux workspace");
+    await desktop.stop();
+    await desktop.start();
+    const dialog = await desktop.overview();
+    const connect = dialog.getByRole("button", {
+      name: "Connect to invented-linux",
+      exact: true,
+    });
+    await expect(connect).toBeVisible();
+    await expect(row(remoteB)).toHaveCount(0);
+    await desktop.page.screenshot({
+      path: info.outputPath("overview-connect.png"),
+    });
+    await connect.click();
+    await expect(row(remoteB)).toBeVisible();
+    await expect(dialog.getByRole("combobox")).toBeFocused();
   } finally {
     await desktop.cleanup();
     await stopHost();

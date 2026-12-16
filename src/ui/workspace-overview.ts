@@ -27,7 +27,7 @@ import {
   type CommandId,
 } from "../keyboard";
 import { keyboardPlatform } from "./keyboard-ui";
-import { showActionError } from "./action-feedback";
+import { actionButton, showActionError } from "./action-feedback";
 import { conversationRemovalReason } from "../conversation-actions";
 import { isReviewFeedbackPending } from "../reviews/delivery";
 
@@ -111,6 +111,13 @@ export function createWorkspaceOverview(
     const hostStatus = document.createElement("p");
     hostStatus.className = "picker-empty";
     hostStatus.hidden = true;
+    const hostLabel = document.createElement("span");
+    hostLabel.setAttribute("role", "status");
+    const reconnect = actionButton("Connect", async () => {
+      input.focus();
+      await invoke("remote.reconnect-current", {}, { reportError: false });
+    });
+    hostStatus.append(hostLabel, " ", reconnect);
     const list = document.createElement("div");
     list.className = "command-list overview-list";
     list.setAttribute("role", "grid");
@@ -484,12 +491,14 @@ export function createWorkspaceOverview(
       const previous = visible;
       const query = input.value;
       visible = visibleNavigation(items, query, retainedKey);
-      const remote = getState().remoteWorkspace;
+      const { remoteWorkspace: remote, workspaceHostRecovery: saved } =
+        getState();
       const nextSignature = JSON.stringify([
         visible,
         !!query.trim(),
         edit?.key,
         remote,
+        saved,
       ]);
       if (nextSignature === signature) {
         updateHints();
@@ -497,10 +506,23 @@ export function createWorkspaceOverview(
       }
       signature = nextSignature;
       const emptyHost = remote?.connected && !remote.ids.length;
-      hostStatus.hidden = !emptyHost;
-      hostStatus.textContent = emptyHost
-        ? `Connected to ${remote.alias}. No open Linux workspaces.`
-        : "";
+      const alias = remote?.alias ?? saved?.alias;
+      const connecting = saved?.status === "connecting";
+      const retry = !!remote || saved?.status === "offline";
+      hostStatus.hidden = !alias || (!!remote?.connected && !emptyHost);
+      hostLabel.textContent = emptyHost
+        ? `Connected to ${alias}. No open Linux workspaces.`
+        : connecting
+          ? `Connecting to ${alias}…`
+          : retry
+            ? `${alias} is disconnected.`
+            : `Linux workspace · ${alias}`;
+      reconnect.hidden = !!emptyHost || connecting;
+      reconnect.textContent = retry ? "Reconnect" : "Connect";
+      reconnect.setAttribute(
+        "aria-label",
+        `${reconnect.textContent} to ${alias}`,
+      );
       if (!visible.some((row) => row.key === selectedKey))
         selectedKey = fallbackSelection(previous, visible, selectedKey);
       const top = list.scrollTop;

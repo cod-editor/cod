@@ -57,6 +57,7 @@ export class WorkspaceApp {
   page!: Page;
   environment: Record<string, string> = {};
   launchArguments: string[] = [];
+  mainEntry?: string;
   private filterServer?: Server;
 
   async prepare() {
@@ -118,7 +119,9 @@ export class WorkspaceApp {
     this.app = await _electron.launch({
       executablePath: packaged?.executable,
       args: [
-        ...(packaged ? [] : [path.join(this.root, "dist/main.cjs")]),
+        ...(packaged
+          ? []
+          : [this.mainEntry ?? path.join(this.root, "dist/main.cjs")]),
         ...this.launchArguments,
         `--user-data-dir=${path.join(this.temporary, "chromium")}`,
       ],

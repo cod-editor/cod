@@ -112,6 +112,8 @@ import {
 import { WorkspaceHostError } from "./remote-workspace/recovery-error";
 import {
   readWorkspaceHostTarget,
+  rememberConnectedHost,
+  takeConnectedHost,
   stageWorkspaceHostTarget,
   workspaceHostSelection,
 } from "./remote-workspace/target";
@@ -374,6 +376,8 @@ function startReleaseChecks(): void {
 }
 let commandServer: Server | null = null;
 let remoteWorkspace: HostLink | undefined;
+let workspaceHostRecovery: AppState["workspaceHostRecovery"];
+let startupConnection: Promise<void> | undefined;
 let remoteView: string | undefined;
 let previousRemoteView: string | undefined;
 let attachingWorkspace: AbortController | undefined;
@@ -384,7 +388,8 @@ let pendingWorkspace:
 
 function displayState(local = operations.snapshot(true)): AppState {
   const link = remoteWorkspace;
-  if (!link) return local;
+  if (!link)
+    return workspaceHostRecovery ? { ...local, workspaceHostRecovery } : local;
   const host = workspaceHostIdentity(link);
   return combineWorkspaces(
     {
@@ -899,6 +904,7 @@ async function connectRemoteWorkspace(
     pendingWorkspace = undefined;
     previousRemoteView = undefined;
     remoteWorkspace = link;
+    workspaceHostRecovery = { alias: selection.alias, status: "saved" };
     operations.reconcileRemoteBrowserClosures(
       workspaceHostIdentity(link),
       link.state,
@@ -928,6 +934,7 @@ async function prepareDesktopWorkspace(request: OperationRequest) {
       throw new Error(
         "A desktop conversation cannot move to a Linux workspace",
       );
+    await startupConnection;
     let link = remoteWorkspace;
     if (!link?.connected) {
       const target =
@@ -994,6 +1001,7 @@ async function connectWorkspaceFromCommand(
   request: OperationRequest,
   allowReviewKey: boolean,
 ) {
+  await startupConnection;
   let selection: WorkspaceHostSelection;
   if (request.op === "workspace.reconnect") {
     const previous =
@@ -1141,9 +1149,10 @@ async function displayCommand(
     return result;
   }
   if (request.op === "remote.reconnect-current") {
-    if (!link || !remoteView)
-      throw new Error("Select a Linux workspace to reconnect");
-    await connectRemoteWorkspace(link.selection, { select: false });
+    const target =
+      link?.selection ?? (await readWorkspaceHostTarget(dataDirectory));
+    if (!target) throw new Error("Connect to a Linux workspace first");
+    await connectRemoteWorkspace(target, { select: false });
     return;
   }
   if (request.op === "terminal.quick-open" && request.location === "local") {
@@ -1605,6 +1614,15 @@ async function start(): Promise<void> {
           console.error("Could not open release notes", error);
       }
     }
+    const savedHost = await readWorkspaceHostTarget(dataDirectory).catch(
+      () => null,
+    );
+    const resumeHost = takeConnectedHost(dataDirectory, savedHost);
+    if (savedHost)
+      workspaceHostRecovery = {
+        alias: savedHost.alias,
+        status: resumeHost ? "connecting" : "saved",
+      };
     initialized = true;
     displayedWorkspace = operations.activeWorkspaceId;
     commandServer = await startCommandSocket(defaultSocketPath(), (request) => {
@@ -2285,6 +2303,14 @@ async function start(): Promise<void> {
     };
     refreshKeyboardMenu();
     createWindow();
+    if (savedHost && resumeHost && !remoteWorkspace && !attachingWorkspace) {
+      startupConnection = connectRemoteWorkspace(savedHost, { select: false })
+        .then(() => undefined)
+        .catch(() => {
+          workspaceHostRecovery = { alias: savedHost.alias, status: "offline" };
+          if (!shutdown && !quitting) showWorkspaceState();
+        });
+    }
     startReleaseChecks();
     canOpenUrls = true;
     for (const url of [...pendingUrls.splice(0), ...startupUrls])
@@ -2507,6 +2533,13 @@ app.on("before-quit", (event) => {
       commandServer?.close();
       commandServer = null;
       attachingWorkspace?.abort();
+      if (remoteWorkspace?.connected) {
+        try {
+          rememberConnectedHost(dataDirectory, remoteWorkspace.selection);
+        } catch (error) {
+          console.error(error);
+        }
+      }
       remoteWorkspace?.close();
       remoteWorkspace = undefined;
       shutdown = operations
