@@ -3463,9 +3463,10 @@ for (const paired of [false, true]) {
           if (paired)
             await expect
               .poll(() =>
-                desktop.page.evaluate(async () =>
-                  ((await window.cod.invoke({ op: "state" })) as AppState)
-                    .remoteWorkspace,
+                desktop.page.evaluate(
+                  async () =>
+                    ((await window.cod.invoke({ op: "state" })) as AppState)
+                      .remoteWorkspace,
                 ),
               )
               .toMatchObject({
