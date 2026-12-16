@@ -273,6 +273,9 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (options.onEvent) this.listeners.add(options.onEvent);
   }
 
+  get nativeWorkflow() {
+    return this.options.nativeWorkflow;
+  }
   get nativeId() {
     return this.id;
   }

@@ -17,7 +17,10 @@ import { parseProviderCommand } from "../provider-commands";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
-import { inspectManagedCodexMessaging } from "../agent-plugin-receipt";
+import {
+  inspectManagedCodexMessaging,
+  readAgentWorkflow,
+} from "../agent-plugin-receipt";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NativeAdapter } from "../providers/adapter";
 import {
@@ -823,6 +826,7 @@ export class ConversationApplicationService {
       if (
         this.runtime !== undefined &&
         current.provider !== "kimi" &&
+        !current.nativeWorkflow &&
         current.messengerToolStatus !== "ready"
       )
         throw new Error(
@@ -1968,11 +1972,16 @@ export class ConversationApplicationService {
     const env: NodeJS.ProcessEnv = { ...resolved.env, ...codEnvironment };
     let adapter: ProviderAdapter;
     const provider = conversation.provider;
+    const direct = this.runtime !== undefined && !onEvent;
+    const nativeWorkflow =
+      direct &&
+      provider !== "kimi" &&
+      (await readAgentWorkflow(provider)) === "native";
     const directClaudeMessenger =
-      this.runtime !== undefined && !onEvent && provider === "claude";
+      direct && !nativeWorkflow && provider === "claude";
     const profilePath = env.CODEX_HOME || path.join(os.homedir(), ".codex");
     const inspectDirectCodex =
-      this.runtime !== undefined && !onEvent && provider === "codex"
+      direct && !nativeWorkflow && provider === "codex"
         ? () =>
             inspectManagedCodexMessaging({
               profilePath: path.resolve(profilePath),
@@ -1983,6 +1992,7 @@ export class ConversationApplicationService {
       directMessenger || process.env.COD_TEST_MESSENGER_FINAL === "1";
     const messengerMcp =
       provider !== "kimi" &&
+      !nativeWorkflow &&
       (directMessenger || (!onEvent && process.env.COD_TEST_MESSENGER === "1"))
         ? this.messengerConfig(
             conversation.id,
@@ -2020,6 +2030,7 @@ export class ConversationApplicationService {
           ? codexMessengerArguments(resolved.args, messengerMcp)
           : resolved.args,
       messengerMcp,
+      nativeWorkflow,
       directClaudeMessenger,
       ...(inspectDirectCodex && {
         readCodexStop: async () => (await inspectDirectCodex()).stop,
@@ -2243,6 +2254,7 @@ export class ConversationApplicationService {
       this.runtime === "desktop" &&
       adapter.provider === "codex" &&
       adapter instanceof DetachedProviderAdapter &&
+      !adapter.nativeWorkflow &&
       !adapter.managedMessaging
     );
   }

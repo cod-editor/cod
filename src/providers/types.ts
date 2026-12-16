@@ -113,6 +113,7 @@ export type ProviderEvent = {
   | { type: "diagnostic"; message: string }
 );
 export interface AdapterOptions {
+  nativeWorkflow?: boolean;
   readCodexStop?: () => Promise<
     import("./codex-messenger-readiness").ManagedCodexStop | undefined
   >;
@@ -222,6 +223,7 @@ export interface ProviderAdapter {
   readonly provider: ProviderId;
   readonly nativeId: string | null;
   readonly capabilities: ProviderCapabilities;
+  readonly nativeWorkflow?: boolean;
   readonly messengerToolStatus?: MessengerToolStatus;
   ensureMessengerReady?(): Promise<void>;
   codexHookConfigPath?(): Promise<string>;

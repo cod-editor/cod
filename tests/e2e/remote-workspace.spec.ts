@@ -1,3 +1,4 @@
+import { LocalProviderOwner } from "../../src/providers/local-owner-client";
 import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
 import { accentIcon } from "./helpers/accent-icon";
 import { fixturePdf, rendered, openPdfFromTree } from "./helpers/fixture-pdf";
@@ -9982,3 +9983,149 @@ for (const paired of [false, true])
       }
     });
   }
+
+for (const mode of ["direct", "detached", "paired Linux"] as const)
+  test(`Explicit native Codex shows replies and preserves approvals (${mode})`, async () => {
+    const paired = mode === "paired Linux";
+    test.skip(
+      paired && process.platform !== "linux",
+      "The workspace host requires Linux",
+    );
+    const desktop = new ChatApp(),
+      owner = paired ? new ChatApp() : desktop;
+    await desktop.prepare();
+    if (paired) await owner.prepare();
+    const detached =
+      mode === "detached" ? new LocalProviderOwner(owner.data) : undefined;
+    let host: ChildProcess | undefined;
+    try {
+      const profile = path.join(owner.temporary, "native-codex");
+      owner.environment.CODEX_HOME = profile;
+      const directory = path.join(profile, "cod-integration");
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const marker = path.join(directory, "codex-native");
+      const selectNative = () => writeFile(marker, "native\n", { mode: 0o600 });
+      await selectNative();
+      if (paired) {
+        owner.socket = path.join(owner.data, "cod.sock");
+        owner.environment.COD_SOCKET_PATH = owner.socket;
+        host = spawn(
+          process.execPath,
+          ["dist/workspace-host.cjs", owner.data],
+          {
+            env: owner.environment,
+            stdio: "ignore",
+          },
+        );
+        await expect
+          .poll(async () => (await owner.raw("capabilities")).code)
+          .toBe(0);
+      } else await desktop.start();
+      if (detached)
+        await owner.cli(
+          "settings",
+          "update",
+          "--values",
+          '{"chat.detachedSessions":true}',
+        );
+      const { id: workspace } = await owner.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Native owner",
+        "--focus",
+        "true",
+      );
+      await owner.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        owner.folders[0],
+      );
+      const chat = await owner.newChat(workspace, "codex");
+      if (paired) {
+        const key = path.join(desktop.temporary, "invented-key");
+        execFileSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-N",
+          "",
+          "-t",
+          "ed25519",
+          "-f",
+          key,
+        ]);
+        await writeFile(
+          path.join(owner.data, "desktop-signers"),
+          'cod-desktop namespaces="cod-review" ' +
+            (await readFile(key + ".pub", "utf8")),
+          { mode: 0o600 },
+        );
+        await desktop.start();
+        await installWorkspaceRelay(desktop);
+        await connectWorkspace(desktop, owner.socket, key + ".pub");
+      }
+      const inspect = () =>
+        owner.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const original = await inspect();
+      expect(!!original.detachedOwner).toBe(!!detached);
+      const pane = () => desktop.pane(chat.paneId);
+      const send = async (text: string) => {
+        const input = pane().getByRole("textbox", {
+          name: "Message",
+          exact: true,
+        });
+        await input.fill(text);
+        await input.press("Enter");
+      };
+      await send("Check sample [approve]");
+      await pane()
+        .getByRole("button", { name: "Allow once", exact: true })
+        .click();
+      await expect(pane()).toContainText("ALLOWED Check sample");
+      await expect.poll(async () => (await inspect()).status).toBe("ready");
+      // Changing the profile cannot replace the running controller.
+      await unlink(marker);
+      await send("Pause sample [hold]");
+      await expect.poll(async () => (await owner.prompts()).length).toBe(2);
+      await pane().getByRole("button", { name: "Stop", exact: true }).click();
+      await expect
+        .poll(async () => (await inspect()).turns?.at(-1)?.outcome)
+        .toBe("cancelled");
+      await selectNative();
+      if (paired) {
+        await desktop.command("Disconnect Linux workspace");
+        await desktop.command("Reconnect to Linux workspace");
+      } else {
+        await desktop.stop();
+        await desktop.start();
+      }
+      await expect(pane()).toContainText("ALLOWED Check sample");
+      expect(await owner.prompts()).toHaveLength(2);
+      await send("Resume sample");
+      await expect(pane()).toContainText("DONE Resume sample");
+      const resumed = await inspect();
+      expect(resumed.nativeId).toBe(original.nativeId);
+      expect(resumed.turns?.some((turn) => turn.messengerOutput)).toBe(false);
+      expect(await owner.prompts()).toHaveLength(3);
+      expect(JSON.stringify(await owner.records())).not.toContain(
+        "cod_messenger",
+      );
+    } finally {
+      await desktop.stop();
+      await detached?.stop();
+      if (host?.exitCode === null) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+      }
+      if (paired) await owner.cleanup();
+      await desktop.cleanup();
+    }
+  });

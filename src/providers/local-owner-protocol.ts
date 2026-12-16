@@ -43,6 +43,7 @@ export interface LocalOwnerState {
   nativeId: string | null;
   activeTurnId?: string;
   managedMessaging?: true;
+  nativeWorkflow?: true;
   messengerToolStatus?: ProviderAdapter["messengerToolStatus"];
   selection?: ReturnType<ProviderAdapter["getSelection"]>;
   capabilities: ProviderAdapter["capabilities"];

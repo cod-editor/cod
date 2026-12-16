@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
-import { inspectManagedCodexMessaging } from "./agent-plugin-receipt";
+import {
+  inspectManagedCodexMessaging,
+  readAgentWorkflow,
+} from "./agent-plugin-receipt";
 import type { Socket } from "node:net";
 import { startCommandSocket } from "./application/command-socket";
 import { object, requiredString } from "./application/request";
@@ -135,6 +138,7 @@ class OwnedChat {
       nativeId: this.adapter.nativeId,
       activeTurnId: this.adapter.activeTurnIdentity(),
       ...(this.managedMessaging && { managedMessaging: true }),
+      ...(this.adapter.nativeWorkflow && { nativeWorkflow: true }),
       messengerToolStatus: this.adapter.messengerToolStatus,
       selection,
       capabilities: this.adapter.capabilities,
@@ -376,6 +380,9 @@ async function main() {
       }
       if (request.op === "owner.add") {
         const id = requiredString(request, "id");
+        const nativeWorkflow =
+          request.provider === "codex" &&
+          (await readAgentWorkflow("codex")) === "native";
         if (chats.has(id)) throw new Error("This chat already has an owner");
         if (chats.size >= maximumChats)
           throw new Error("Detached chat limit reached");
@@ -388,6 +395,7 @@ async function main() {
         )
           throw new Error("Invalid provider arguments");
         const options = {
+          nativeWorkflow,
           executable: requiredString(request, "executable"),
           args: request.args as string[] | undefined,
           cwd: requiredString(request, "cwd"),
@@ -412,9 +420,11 @@ async function main() {
           });
         const managedMessaging =
           request.provider === "codex" &&
+          !nativeWorkflow &&
           request.managedMessaging === "required";
         if (
           request.provider === "codex" &&
+          !nativeWorkflow &&
           (managedMessaging || environment[detachedMessengerFixture] === "1")
         ) {
           const token = randomUUID();
