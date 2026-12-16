@@ -4,6 +4,7 @@
 
 **Before sending to Claude Code, check the account and gateway on each machine that runs Claude.** Cod now uses that machine’s Claude Code sign-in or gateway configuration. The API URL and token fields have been removed from Settings. Previously saved credentials stay on disk, unused. Cod does not transfer or migrate them.
 
+- Claude history now keeps literal interruption messages entered through the CLI or sent from Cod when you reopen the chat.
 - If Claude Code stops before confirming a follow-up, use Check delivery after reopening the chat. Cod checks the saved session and keeps the queue paused when the message was not delivered.
 - Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar.
 - When Linux loses the reply to Send feedback, Cod reconnects and checks the original Review round without submitting again.

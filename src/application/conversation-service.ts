@@ -1052,7 +1052,12 @@ export class ConversationApplicationService {
         );
       else if (conversation.provider === "kimi") stageKimiEvent(history, event);
       else if (conversation.provider === "claude" && event.type === "history")
-        stageClaudeHistory(history, event.details, conversation.nativeId);
+        stageClaudeHistory(
+          history,
+          event.details,
+          conversation.nativeId,
+          conversation,
+        );
     });
     this.replays.add(replay);
     try {
@@ -4615,7 +4620,12 @@ export class ConversationApplicationService {
         conversation.provider === "claude" &&
         event.type === "history"
       ) {
-        stageClaudeHistory(resume, event.details, conversation.nativeId);
+        stageClaudeHistory(
+          resume,
+          event.details,
+          conversation.nativeId,
+          conversation,
+        );
       }
       this.store.notify(true);
       return;

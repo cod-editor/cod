@@ -205,6 +205,7 @@ export function stageClaudeHistory(
   staged: StagedHistory,
   value: unknown,
   nativeId: string,
+  known?: Pick<ConversationState, "messages" | "turns">,
 ): void {
   if (!Array.isArray(value)) return;
   const tools = new Map<string, ToolActivity>();
@@ -263,9 +264,22 @@ export function stageClaudeHistory(
         }
       }
     }
-    const interrupted =
-      /^\[Request interrupted by user(?: for tool use)?\]$/.test(prose);
-    if ((prose || images.length) && !(role === "user" && interrupted)) {
+    // Claude emits synthetic stops as one text block. CLI strings and
+    // input UUIDs recorded by this owner are explicit prompts, even if
+    // their text is identical. External SDK blocks remain ambiguous (#1033).
+    if (
+      role === "user" &&
+      Array.isArray(message.content) &&
+      content.length === 1 &&
+      /^\[Request interrupted by user(?: for tool use)?\]$/.test(prose) &&
+      !known?.turns?.some((turn) => turn.acceptedInputId === uuid) &&
+      !known?.messages.some(
+        (item) =>
+          item.role === "user" && item.id === `claude/live/${nativeId}/${uuid}`,
+      )
+    )
+      continue;
+    if (prose || images.length) {
       if (role === "user") {
         turnId = `claude/${nativeId}/${uuid}`;
         // Background notices start a response without a human prompt.

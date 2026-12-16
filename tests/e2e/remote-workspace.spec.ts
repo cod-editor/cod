@@ -18,7 +18,13 @@ import {
 } from "./helpers/chat-fixture/claude-model";
 import { expect, test, type TestInfo } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  spawn,
+  type ChildProcess,
+} from "node:child_process";
+import { promisify } from "node:util";
 import { once } from "node:events";
 import { connect } from "node:net";
 import { createServer } from "node:http";
@@ -3233,6 +3239,7 @@ async function withChat(
     dropReply: string,
     restartOwner: () => Promise<void>,
   ) => Promise<void>,
+  configureOwner?: (owner: ChatApp) => Promise<void>,
 ) {
   test.skip(
     paired && process.platform !== "linux",
@@ -3270,8 +3277,9 @@ async function withChat(
     }
   }
   try {
+    if (paired) await owner.prepare();
+    await configureOwner?.(owner);
     if (paired) {
-      await owner.prepare();
       owner.socket = path.join(owner.data, "cod.sock");
       owner.environment.COD_SOCKET_PATH = owner.socket;
       await prepareHostedCodex(owner, { options: true });
@@ -3401,6 +3409,106 @@ for (const replace of [false, true])
   });
 
 for (const paired of [false, true]) {
+  test(`Claude replays literal interruption prompts (${paired ? "paired Linux" : "local"})`, async () => {
+    test.setTimeout(75_000);
+    const model = await loopbackModel();
+    const nativeId = randomUUID();
+    const literal = "[Request interrupted by user]";
+    const tool = "[Request interrupted by user for tool use]";
+    try {
+      await withChat(
+        paired,
+        async (desktop, owner, workspace, _relay, restartOwner) => {
+          const chat = await owner.cli<Chat>(
+            "conversation",
+            "resume",
+            "--workspace",
+            workspace,
+            "--provider",
+            "claude",
+            "--native-id",
+            nativeId,
+            "--cwd",
+            owner.folders[0],
+          );
+          const pane = () => desktop.pane(chat.paneId);
+          const userMessages = async () =>
+            (await owner.inspect(chat.id)).messages
+              .filter(({ role }) => role === "user")
+              .map(({ id, text }) => ({ id, text }));
+          await expect(pane()).toContainText(literal);
+          expect(model.requests).toBe(2);
+          const send = async (text: string) => {
+            const input = pane().getByRole("textbox", {
+              name: "Message",
+              exact: true,
+            });
+            const before = model.requests;
+            await input.fill(text);
+            await input.press("Enter");
+            await expect.poll(() => model.requests).toBe(before + 1);
+            await expect
+              .poll(async () => (await owner.inspect(chat.id)).status)
+              .toBe("ready");
+          };
+          await send(tool);
+          const original = await userMessages();
+          expect(original.map(({ text }) => text)).toEqual([
+            "Initial question",
+            literal,
+            tool,
+          ]);
+          await restartOwner();
+          await expect(pane()).toContainText(tool);
+          expect(model.requests).toBe(3);
+          await send(followUp);
+          await expect(pane()).toContainText(followUpReply);
+          expect((await owner.inspect(chat.id)).nativeId).toBe(nativeId);
+          expect((await userMessages()).slice(0, 3)).toEqual(original);
+          expect(model.requests).toBe(4);
+        },
+        async (owner) => {
+          const profile = path.join(owner.temporary, "literal-claude");
+          const directory = path.join(profile, "cod-integration");
+          await mkdir(directory, { recursive: true, mode: 0o700 });
+          await writeFile(path.join(directory, "claude-native"), "native\n", {
+            mode: 0o600,
+          });
+          const executable = path.resolve(
+            "node_modules",
+            "@anthropic-ai",
+            `claude-agent-sdk-${process.platform}-${process.arch}`,
+            "claude",
+          );
+          Object.assign(owner.environment, {
+            COD_CLAUDE_EXECUTABLE: executable,
+            CLAUDE_CONFIG_DIR: profile,
+            ANTHROPIC_AUTH_TOKEN: "invented-loopback-token",
+            ANTHROPIC_BASE_URL: model.endpoint,
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+          });
+          const options = {
+            cwd: owner.folders[0],
+            env: owner.environment,
+            timeout: 15_000,
+          };
+          await promisify(execFile)(
+            executable,
+            ["--print", "--session-id", nativeId, "Initial question"],
+            options,
+          );
+          await promisify(execFile)(
+            executable,
+            ["--print", "--resume", nativeId, literal],
+            options,
+          );
+        },
+      );
+    } finally {
+      await model.close();
+    }
+  });
+
   test(`Busy Review feedback follows normal completion once (${paired ? "paired Linux" : "local"})`, async () => {
     await withChat(paired, async (desktop, owner, workspace) => {
       const chat = await owner.newChat(workspace, "codex");
