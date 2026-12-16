@@ -411,7 +411,7 @@ export function createConversationViews({
         if (!saves.has(key) && failedComposerSaves.has(key))
           await persistComposer(key);
       });
-      panel.append(message, retry);
+      panel.append(retry);
       return panel;
     }
     panel.setAttribute("aria-label", "Draft conflict");
@@ -436,7 +436,7 @@ export function createConversationViews({
       await persistComposer(key);
       invalidate();
     };
-    panel.append(message, keep, use);
+    panel.append(keep, use);
     return panel;
   }
   function persistComposer(key: string, textOnly = false): Promise<void> {
