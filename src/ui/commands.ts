@@ -260,6 +260,27 @@ export function createCommands(
     },
     { signal: events.signal },
   );
+  // Only the focused Preview may request Find. Never dispatch arbitrary frame commands.
+  window.addEventListener(
+    "message",
+    (event) => {
+      if (event.data?.type !== "cod-preview-shortcut") return;
+      const frame = document.activeElement;
+      const { input } = event.data;
+      if (
+        !(frame instanceof HTMLIFrameElement) ||
+        frame.contentWindow !== event.source ||
+        !frame.closest(".markdown-preview") ||
+        typeof input?.key !== "string" ||
+        typeof input.code !== "string"
+      )
+        return;
+      const match = resolveKeybinding(input, keyboardPlatform, "shell");
+      if (match?.command === "content.find" && match.dispatch)
+        void execute(match.command);
+    },
+    { signal: events.signal },
+  );
   let refreshPalette: (() => void) | undefined;
   const listen = (
     type: "keydown",

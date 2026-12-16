@@ -4587,7 +4587,7 @@ for (const paired of [false, true]) {
         );
         await writeFile(
           fixture.file,
-          `# ${title} updated\n\nA reading column should keep the rest of the pane clear even when a code block or table is wider than the text.\n\n![In root](./figure.png)\n\n![Outside](../outside.png)\n\n[Companion](./companion.md)\n\n` +
+          `# ${title} updated\n\nA reading column for this material should keep the rest of the pane clear even when a code block or table is wider than the text.\n\n![In root](./figure.png)\n\n![Outside](../outside.png)\n\n[Companion](./companion.md)\n\n` +
             "~~~\n" +
             "sample ".repeat(45) +
             "\n~~~\n\n" +
@@ -4772,7 +4772,61 @@ for (const paired of [false, true]) {
         await expect.poll(geometry).toMatchObject({ width: 800 });
         await search.press("Escape");
       };
-      if (paired) await checkWidth("local");
+      const checkPreviewFind = async (location: string) => {
+        const input = desktop.page.getByRole("textbox", {
+          name: "Find in current content",
+        });
+        const status = desktop.page.getByRole("status", {
+          name: "Find results",
+        });
+        const showSource = desktop.page.getByRole("button", {
+          name: "Show source",
+          exact: true,
+        });
+        await showSource.focus();
+        await desktop.page.keyboard.press(`${modifier}+f`);
+        await expect(input).toBeFocused();
+        await desktop.page.keyboard.type("Material");
+        await expect(status).toHaveText("1 of 2");
+        const highlighted = () =>
+          body.evaluate(() => {
+            const highlight = CSS.highlights.get("cod-find-match");
+            const range = highlight?.values().next().value;
+            return range?.startContainer.parentElement?.tagName;
+          });
+        expect(await highlighted()).toBe("H1");
+        await desktop.page.keyboard.press("Enter");
+        await expect(status).toHaveText("2 of 2");
+        expect(await highlighted()).toBe("P");
+        await desktop.page.screenshot({
+          path: info.outputPath(location + "-find.png"),
+        });
+        await desktop.page.keyboard.press("Shift+Enter");
+        await expect(status).toHaveText("1 of 2");
+        await expect(input).toBeFocused();
+        await desktop.page.keyboard.press("Escape");
+        await expect(showSource).toBeFocused();
+        const companion = body.getByRole("link", { name: "Companion" });
+        await companion.focus();
+        await body.locator("h1").selectText();
+        await expect(companion).toBeFocused();
+        await desktop.page.keyboard.press(`${modifier}+f`);
+        await expect(input).toBeFocused();
+        await input.fill("not present here");
+        await expect(status).toHaveText("No matches");
+        await input.fill("reading column");
+        await expect(status).toHaveText("1 of 1");
+        await desktop.page.keyboard.press("Escape");
+        await expect(companion).toBeFocused();
+        await expect.poll(highlighted).toBeUndefined();
+        expect(await body.evaluate(() => getSelection()?.toString())).toContain(
+          "material",
+        );
+      };
+      if (paired) {
+        await checkWidth("local");
+        await checkPreviewFind("local");
+      }
       const localDiff = await desktop.cli<{ paneId: string }>(
         "diff",
         "open",
@@ -4861,7 +4915,10 @@ for (const paired of [false, true]) {
       await desktop.page.screenshot({
         path: info.outputPath("host-preview.png"),
       });
-      if (paired) await checkWidth("paired");
+      if (paired) {
+        await checkWidth("paired");
+        await checkPreviewFind("paired");
+      }
       const hostPreview = (await linux.workspace(workspace)).panes.find(
         (pane) => pane.kind === "preview",
       )!;
