@@ -4587,7 +4587,15 @@ for (const paired of [false, true]) {
         );
         await writeFile(
           fixture.file,
-          `# ${title} updated\n\n![In root](./figure.png)\n\n![Outside](../outside.png)\n\n[Companion](./companion.md)\n`,
+          `# ${title} updated\n\nA reading column should keep the rest of the pane clear even when a code block or table is wider than the text.\n\n![In root](./figure.png)\n\n![Outside](../outside.png)\n\n[Companion](./companion.md)\n\n` +
+            "~~~\n" +
+            "sample ".repeat(45) +
+            "\n~~~\n\n" +
+            [
+              "| Field ".repeat(20) + "|",
+              "| --- ".repeat(20) + "|",
+              "| Value ".repeat(20) + "|",
+            ].join("\n"),
         );
         await writeFile(path.join(fixture.folders[0], "figure.png"), image);
         await writeFile(path.join(fixture.temporary, "outside.png"), image);
@@ -4682,6 +4690,88 @@ for (const paired of [false, true]) {
         "naturalWidth",
         120,
       );
+      const checkWidth = async (location: string) => {
+        const main = body.locator("main");
+        const split = desktop.page.getByRole("button", {
+          name: "Toggle split view",
+        });
+        const geometry = () =>
+          main.evaluate((node) => {
+            const rect = node.getBoundingClientRect();
+            const viewport = document.documentElement.clientWidth;
+            return {
+              width: rect.width,
+              centered: Math.abs(rect.x + rect.width / 2 - viewport / 2) < 1,
+              inset: rect.x,
+              overflow: document.documentElement.scrollWidth > viewport,
+            };
+          });
+        if ((await split.getAttribute("aria-pressed")) !== "true")
+          await split.click();
+        await expect
+          .poll(geometry)
+          .toMatchObject({ centered: true, inset: 20, overflow: false });
+        await desktop.page.screenshot({
+          path: info.outputPath(location + "-narrow.png"),
+        });
+        await split.click();
+        await expect
+          .poll(geometry)
+          .toMatchObject({ width: 800, centered: true, overflow: false });
+        await desktop.page.screenshot({
+          path: info.outputPath(location + "-wide.png"),
+        });
+        await main.locator("h1").selectText();
+        const selected = () => main.evaluate(() => getSelection()?.toString());
+        const heading = await selected();
+        expect(heading).toContain("material");
+        await desktop.cli(
+          "settings",
+          "update",
+          "--values",
+          JSON.stringify({ "markdownPreview.maxWidth": 520 }),
+        );
+        await expect
+          .poll(geometry)
+          .toMatchObject({ width: 520, centered: true, overflow: false });
+        expect(await selected()).toBe(heading);
+        expect(
+          await main
+            .locator("pre")
+            .evaluate((node) => node.scrollWidth > node.clientWidth),
+        ).toBe(true);
+        await desktop.page.keyboard.press(`${modifier}+,`);
+        const dialog = desktop.page.getByRole("dialog", { name: "Settings" });
+        const search = dialog.getByRole("searchbox", {
+          name: "Search settings",
+        });
+        await search.fill("Markdown preview");
+        const width = dialog.getByRole("spinbutton", {
+          name: "Markdown Preview Maximum width (px)",
+        });
+        await expect(width).toHaveValue("520");
+        const limit = dialog.getByRole("switch", {
+          name: "Markdown Preview Limit content width",
+        });
+        await limit.press("Space");
+        await expect
+          .poll(geometry)
+          .toMatchObject({ inset: 20, centered: true, overflow: false });
+        await expect(width).toHaveValue("520");
+        await limit.press("Space");
+        await expect.poll(geometry).toMatchObject({ width: 520 });
+        await desktop.page.screenshot({
+          path: info.outputPath(location + "-settings.png"),
+        });
+        await dialog
+          .getByRole("button", {
+            name: "Reset Markdown Preview Maximum width (px)",
+          })
+          .click();
+        await expect.poll(geometry).toMatchObject({ width: 800 });
+        await search.press("Escape");
+      };
+      if (paired) await checkWidth("local");
       const localDiff = await desktop.cli<{ paneId: string }>(
         "diff",
         "open",
@@ -4770,6 +4860,7 @@ for (const paired of [false, true]) {
       await desktop.page.screenshot({
         path: info.outputPath("host-preview.png"),
       });
+      if (paired) await checkWidth("paired");
       const hostPreview = (await linux.workspace(workspace)).panes.find(
         (pane) => pane.kind === "preview",
       )!;
@@ -4851,6 +4942,38 @@ for (const paired of [false, true]) {
       await expect(diff.locator("pre")).toContainText(
         "+# Host material updated",
       );
+      if (paired) {
+        await desktop.cli(
+          "settings",
+          "update",
+          "--values",
+          JSON.stringify({ "markdownPreview.maxWidth": 560 }),
+        );
+        await desktop.stop();
+        await desktop.start();
+        for (const [id, file] of [
+          [local, desktop.file],
+          [workspace, linux.file],
+        ]) {
+          if (id === workspace) {
+            await desktop.overview();
+            await desktop.row("Remote material").click();
+          }
+          await desktop.cli(
+            "preview",
+            "open",
+            "--workspace",
+            id,
+            "--path",
+            file,
+          );
+          await expect(
+            desktop.page
+              .frameLocator('iframe[title="Markdown preview"]')
+              .locator("main"),
+          ).toHaveCSS("max-width", "560px");
+        }
+      }
     } finally {
       await desktop.cleanup();
       if (host?.exitCode === null) host.kill("SIGTERM");

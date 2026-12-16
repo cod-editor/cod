@@ -30,6 +30,18 @@ export const settingsSchema = {
     group: "Editor",
     default: false,
   },
+  "markdownPreview.limitContentWidth": {
+    label: "Limit content width",
+    group: "Markdown Preview",
+    default: true,
+  },
+  "markdownPreview.maxWidth": number(
+    "Maximum width (px)",
+    "Markdown Preview",
+    800,
+    320,
+    4000,
+  ),
   "chat.fontFamily": font(
     "Font family",
     "Chat",
