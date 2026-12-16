@@ -6,6 +6,7 @@
 
 - Claude history now keeps literal interruption messages entered through the CLI or sent from Cod when you reopen the chat.
 - If Claude Code stops before confirming a follow-up, use Check delivery after reopening the chat. Cod checks the saved session and keeps the queue paused when the message was not delivered.
+- In Linux workspaces, queued messages hide Retry and delivery checks when this desktop is disconnected or no longer paired.
 - Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar.
 - When Linux loses the reply to Send feedback, Cod reconnects and checks the original Review round without submitting again.
 - Scripts can set or clear a chat icon color in tabs and Overview and check pending approval counts. Provider only leaves chat icons neutral. Reapply custom colors after restarting the machine’s Cod app or workspace host.
