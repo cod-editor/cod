@@ -1069,8 +1069,8 @@ test("Claude permission Settings apply on the first safe local send", async ({},
     undefined,
     undefined,
     undefined,
-    // Each of the five deliberately unanswered Stop reminders adds a request.
-    24,
+    // Include the unanswered Stop reminders for ordinary and Review sends.
+    32,
   );
   try {
     await app.prepare();
@@ -1291,9 +1291,55 @@ test("Claude permission Settings apply on the first safe local send", async ({},
     await openSettings();
     await expect(mode()).toHaveValue("bypassPermissions");
     await closeSettings();
+    expect(model.requests).toBe(beforeRestart);
+    const openReview = async (
+      target: string,
+      conversation: string,
+      name: string,
+    ) => {
+      const file = path.join(app.folders[0], name + ".md");
+      await writeFile(file, "# Invented review\n");
+      return app.cli<{ paneId: string; reviewId: string; roundId: string }>(
+        "review",
+        "open-document",
+        "--workspace",
+        target,
+        "--path",
+        file,
+        "--conversation",
+        conversation,
+      );
+    };
+    const modeAfterFeedback = async (paneId: string) => {
+      await expect(
+        app.pane(paneId).getByText("Feedback sent", { exact: true }),
+      ).toBeVisible();
+      const native = await app.page.evaluate(async (id) => {
+        const state = await window.cod.invoke<AppState>({ op: "state" });
+        return state.conversations.find((c) => c.id === id);
+      }, local.id);
+      expect(native?.nativeId).toBe(chat.nativeId);
+      return native?.claudePermissionMode;
+    };
+    const feedback = await openReview(workspace, local.id, "after-restart");
+    const pane = app.pane(feedback.paneId);
+    await pane
+      .getByRole("textbox", { name: "Review source", exact: true })
+      .press(modifier + "+Shift+M");
+    await pane
+      .getByRole("textbox", { name: "Comment", exact: true })
+      .fill("Check this example");
+    await pane
+      .getByRole("button", { name: "Save comment", exact: true })
+      .click();
+    await pane
+      .getByRole("button", { name: "Send feedback", exact: true })
+      .press("Enter");
+    expect(await modeAfterFeedback(feedback.paneId)).toBe("bypassPermissions");
+    const afterReview = model.requests;
     const firstWorkspace = await newWorkspace("Invented first Claude send");
     expect(await chatIn(firstWorkspace)).toBeUndefined();
-    expect(model.requests).toBe(beforeRestart);
+    expect(model.requests).toBe(afterReview);
     await app.page.screenshot({
       path: info.outputPath("claude-permission-new-chat.png"),
     });
@@ -1320,6 +1366,22 @@ test("Claude permission Settings apply on the first safe local send", async ({},
     await expect(
       access(path.join(app.folders[0], "fixture-restored")),
     ).rejects.toMatchObject({ code: "ENOENT" });
+
+    await app.cli("workspace", "focus", "--id", workspace);
+    const restored = await openReview(workspace, local.id, "restored");
+    const submitFromCli = (review: typeof restored) =>
+      app.cli(
+        "review",
+        "submit",
+        "--id",
+        review.reviewId,
+        "--round",
+        review.roundId,
+        "--request-id",
+        randomUUID(),
+      );
+    await submitFromCli(restored);
+    expect(await modeAfterFeedback(restored.paneId)).toBe("default");
 
     await app.app!.evaluate(({ dialog }) => {
       const original = dialog.showMessageBox.bind(dialog);
@@ -1376,6 +1438,20 @@ test("Claude permission Settings apply on the first safe local send", async ({},
         ({ role }) => role === "user",
       ),
     ).toHaveLength(0);
+    const blocked = await openReview(policyWorkspace, policy.id, "policy");
+    const blockedPane = app.pane(blocked.paneId);
+    await submitFromCli(blocked);
+    await expect
+      .poll(async () => (await chatIn(policyWorkspace))?.error)
+      .toContain(
+        "Feedback remains queued: Claude Code did not allow Bypass confirmations.",
+      );
+    const retry = blockedPane.getByRole("button", {
+      name: "Deliver queued feedback",
+      exact: true,
+    });
+    await expect(retry).toBeVisible();
+    expect(model.requests).toBe(beforePolicy);
     await openSettings();
     await mode().selectOption("default");
     await expect(mode()).toBeEnabled();
@@ -1388,6 +1464,15 @@ test("Claude permission Settings apply on the first safe local send", async ({},
     expect(
       (await chatIn(policyWorkspace))?.messages.filter(
         ({ role }) => role === "user",
+      ),
+    ).toHaveLength(1);
+    await retry.press("Enter");
+    await expect(
+      blockedPane.getByText("Feedback sent", { exact: true }),
+    ).toBeVisible();
+    expect(
+      (await chatIn(policyWorkspace))?.messages.filter(
+        (m) => m.role === "user" && m.text.includes(blocked.reviewId),
       ),
     ).toHaveLength(1);
   } finally {

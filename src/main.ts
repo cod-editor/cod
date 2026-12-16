@@ -1320,7 +1320,10 @@ async function displayCommand(
   const result = await operations.dispatch(
     request,
     trustedUi,
-    caller === "socket" && request.op === "conversation.send",
+    caller === "socket" &&
+      ["conversation.send", "review.submit", "review.deliver"].includes(
+        request.op,
+      ),
   );
   if (
     remoteView &&
