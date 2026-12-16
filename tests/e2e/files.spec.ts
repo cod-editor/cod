@@ -1192,6 +1192,9 @@ test("Open source refreshes external changes and protects dirty text until expli
   await expect(host.getByRole("status")).toContainText("changed on disk");
   await expect(source).toHaveValue("# My unsaved rewrite\n");
   await tabTo(app.page, reload);
+  await app.page.screenshot({
+    path: info.outputPath("editor-conflict-focused.png"),
+  });
   await app.page.keyboard.press("Enter");
   await expect(cancel).toBeFocused();
   await app.page.keyboard.press("Escape");

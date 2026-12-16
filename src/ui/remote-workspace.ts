@@ -5,6 +5,7 @@ import type { WorkspaceHostSelection } from "../remote-workspace/protocol";
 import { dialogRegions, dialogSurface, uiButton, textField } from "../ui-kit";
 
 type WorkspaceConnection = {
+  workspaceId: string | null;
   alias: string;
   reviewAccess: boolean;
 };

@@ -1,7 +1,27 @@
 import { uiButton, dialogRegions, dialogSurface, textField } from "../ui-kit";
-let formSequence = 0;
 import { formField } from "./form-field";
 import { actionButton } from "./action-feedback";
+
+let formSequence = 0;
+
+// Escape and Cancel restore the invoker before the next keystroke. A later
+// close event only removes the dialog. Successful actions own their next focus.
+export function bindDialogDismissal(
+  dialog: HTMLDialogElement,
+  restore: () => void,
+) {
+  const dismiss = () => {
+    dialog.close();
+    if (!document.querySelector("dialog[open]")) restore();
+  };
+  dialog.oncancel = (event) => {
+    event.preventDefault();
+    dismiss();
+  };
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  return dismiss;
+}
+
 interface InputDialog {
   title: string;
   label: string;
@@ -29,7 +49,6 @@ export function inputDialog(options: InputDialog): void {
         }
       : undefined;
   const dialog = dialogSurface(options.title);
-  dialog.setAttribute("aria-label", options.title);
   const { body, actions } = dialogRegions(dialog, options.title);
   const form = document.createElement("form");
   form.id = `input-dialog-form-${++formSequence}`;
@@ -45,9 +64,8 @@ export function inputDialog(options: InputDialog): void {
   const error = document.createElement("div");
   error.className = "dialog-error";
   error.setAttribute("role", "alert");
-  const restore = () => {
-    if (!previous?.isConnected || document.querySelector("dialog[open]"))
-      return;
+  const close = bindDialogDismissal(dialog, () => {
+    if (!previous?.isConnected) return;
     previous.focus({ preventScroll: true });
     if (
       selection &&
@@ -63,17 +81,7 @@ export function inputDialog(options: InputDialog): void {
       previous.scrollTop = selection.top;
       previous.scrollLeft = selection.left;
     }
-  };
-  let closing = false;
-  const close = () => {
-    closing = true;
-    dialog.close();
-    restore();
-  };
-  dialog.oncancel = (event) => {
-    event.preventDefault();
-    close();
-  };
+  });
   const cancel = actionButton("Cancel", async () => close());
   cancel.classList.add("quiet");
   const submit = uiButton(options.submitLabel, "primary");
@@ -83,8 +91,7 @@ export function inputDialog(options: InputDialog): void {
   form.append(label, error);
   body.append(form);
   document.body.append(dialog);
-  let completed = false,
-    busy = false;
+  let busy = false;
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (busy) return;
@@ -94,7 +101,6 @@ export function inputDialog(options: InputDialog): void {
     error.textContent = "";
     try {
       await options.submit(input.value);
-      completed = true;
       dialog.close();
       options.completed?.();
     } catch (cause) {
@@ -105,13 +111,6 @@ export function inputDialog(options: InputDialog): void {
       submit.disabled = false;
       submit.removeAttribute("aria-busy");
     }
-  };
-  dialog.onclose = () => {
-    const abandoned =
-      dialog.contains(document.activeElement) ||
-      document.activeElement === document.body;
-    dialog.remove();
-    if (!closing && !completed && abandoned) restore();
   };
   dialog.showModal();
   input.focus();

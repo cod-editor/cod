@@ -265,3 +265,19 @@ export function numberStepper(input: HTMLInputElement) {
   refresh();
   return { element, refresh };
 }
+
+/** One live message. Callers own action effects, visibility and focus recovery. */
+export function notice(
+  text: string,
+  tone: "info" | "warning" | "error",
+  ...actions: HTMLButtonElement[]
+) {
+  const element = document.createElement("div");
+  element.className = "ui-notice";
+  element.dataset.tone = tone;
+  const message = document.createElement("span");
+  message.setAttribute("role", "status");
+  message.textContent = text;
+  element.append(message, ...actions);
+  return { element, message };
+}

@@ -2698,11 +2698,35 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
   for (const directory of path.relative(folder, nested).split(path.sep)) {
     await files.getByRole("treeitem", { name: directory, exact: true }).click();
   }
+  const projectSeparator = shell.page.getByRole("separator", {
+    name: "Resize files",
+    exact: true,
+  });
+  const projectRow = files.getByRole("treeitem", { name, exact: true });
+  const projectLabel = projectRow.locator(".tree-label");
+  await expect(projectRow).toHaveAccessibleDescription("Modified");
+  await expect(row).toHaveAccessibleDescription("Modified");
+  await expect(
+    files.getByRole("treeitem", { name: "shared", exact: true }),
+  ).toHaveAccessibleDescription("Contains changed files");
+  await projectSeparator.press("Home");
+  await separator.press("Home");
+  await expect.poll(() => width(files)).toBe(160);
+  await expect.poll(() => width(list)).toBe(160);
   await checkIndent(files);
-  await shell.page
-    .getByRole("separator", { name: "Resize files", exact: true })
-    .press("End");
+  await checkIndent(tree);
+  expect(await width(label)).toBe(await width(projectLabel));
+  expect(await width(label)).toBeGreaterThan(50);
+  await projectRow.press("Home");
+  await shell.page.keyboard.press("End");
+  await expect(files.getByRole("treeitem").last()).toBeFocused();
+  await shell.page.screenshot({
+    path: info.outputPath("files-comparison-narrow.png"),
+  });
+  await projectSeparator.press("End");
+  await separator.press("End");
   await checkIndent(files);
+  await checkIndent(tree);
   await shell.page.screenshot({
     path: info.outputPath("files-comparison.png"),
   });

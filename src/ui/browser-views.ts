@@ -1,3 +1,5 @@
+import { bindDialogDismissal } from "./dialogs";
+import { actionButton, actionIcon, showActionError } from "./action-feedback";
 import { browserLabel } from "./browser-label";
 import {
   browserAddress,
@@ -6,9 +8,11 @@ import {
 } from "../browser/view-state";
 import {
   actionRow,
+  dialogSurface,
+  dialogRegions,
+  notice,
   dismissOnOutsideClick,
   uiSwitch,
-  icon,
   textField,
 } from "../ui-kit";
 import { isInsecureSite } from "../browser/address";
@@ -41,10 +45,6 @@ export function createBrowserViews(
   panes: HTMLElement,
   getState: () => AppState,
   invoke: Invoke,
-  paneButton: (
-    label: string,
-    action: () => Promise<unknown>,
-  ) => HTMLButtonElement,
   focus: ReturnType<typeof createFocusManager>,
 ) {
   const browserPanes = new Map<string, HTMLElement>();
@@ -755,15 +755,9 @@ export function createBrowserViews(
       ["Forward", "forward"],
       ["Reload", "reload"],
     ] as const) {
-      const button = paneButton(label, () =>
-        invoke(`browser.${op}`, { id: record.id }),
+      navigation.append(
+        actionIcon(op, label, () => invoke(`browser.${op}`, { id: record.id })),
       );
-      button.type = "button";
-      button.setAttribute("aria-label", label);
-      button.title = label;
-      button.classList.add("icon-button");
-      button.replaceChildren(icon(op));
-      navigation.append(button);
     }
     const address = textField();
     address.setAttribute("aria-label", "Address");
@@ -810,12 +804,11 @@ export function createBrowserViews(
       });
     }
     navigation.addEventListener("submit", (event) => event.preventDefault());
-    const blocking = paneButton("Ad blocking", async () => {
-      const dialog = document.createElement("dialog");
-      dialog.className = "browser-protection";
-      dialog.setAttribute("aria-label", "Site protection");
-      const title = document.createElement("h2");
-      title.textContent = "Site protection";
+    const blocking = actionIcon("shield", "Ad blocking", async () => {
+      const dialog = dialogSurface("Site protection");
+      dialog.classList.add("browser-protection");
+      const { body, actions } = dialogRegions(dialog, "Site protection");
+      const dismiss = bindDialogDismissal(dialog, () => blocking.focus());
       const status = document.createElement("div");
       status.setAttribute("role", "region");
       status.setAttribute("aria-label", "Browser add-on status");
@@ -830,14 +823,17 @@ export function createBrowserViews(
         status.replaceChildren();
         const addStatus = (
           heading: string,
+          tone: "info" | "warning" | "error",
           detail?: string,
           technical = false,
         ) => {
           const section = document.createElement("section");
-          const title = document.createElement("p");
-          title.className = "protection-status-title";
-          title.textContent = heading;
-          section.append(title);
+          const { element } = notice(
+            heading,
+            tone,
+            ...(technical || !adblock?.error ? [] : [retry]),
+          );
+          section.append(element);
           if (detail) {
             const text = document.createElement("p");
             text.textContent = detail;
@@ -860,20 +856,22 @@ export function createBrowserViews(
             adblock.status === "ready"
               ? "Filter update failed. Saved filters remain active."
               : "Ad blocking unavailable",
+            adblock.status === "ready" ? "warning" : "error",
             detail,
           );
         } else if (adblock?.status !== "ready")
-          addStatus("Filters are loading...");
+          addStatus("Filters are loading…", "info");
         const bitwarden = current?.addons?.bitwarden;
         if (bitwarden?.error)
           addStatus(
             "Bitwarden unavailable",
+            "error",
             bitwarden.error.replace(/^Bitwarden unavailable:\s*/i, ""),
             true,
           );
-        retry.hidden = !adblock?.error;
       };
       checkbox.onchange = async () => {
+        dialog.querySelector(".action-error")?.remove();
         checkbox.disabled = true;
         try {
           await invoke(
@@ -884,68 +882,53 @@ export function createBrowserViews(
           refresh();
         } catch (error) {
           refresh();
-          status.textContent = String(error);
+          showActionError(error, dialog);
         }
       };
-      const retry = paneButton("Retry filter update", async () => {
-        status.textContent = "Updating filters...";
+      const retry = actionButton("Retry filter update", async () => {
+        status.replaceChildren(notice("Updating filters…", "info").element);
         try {
           await invoke(
             "browser.blocking-retry",
             { id: record.id },
             { reportError: false },
           );
-          refresh();
-        } catch (error) {
-          status.textContent = String(error);
+        } finally {
+          if (dialog.open) refresh();
         }
       });
-      const done = paneButton("Done", async () => dialog.close());
-      const actions = document.createElement("div");
-      actions.className = "dialog-actions";
+      const done = actionButton("Done", async () => dismiss());
       actions.append(
-        paneButton("Site permissions", async () => {
+        actionButton("Site permissions", async () => {
           dialog.close();
           await sitePermissions(
             invoke,
             getState().browsers.find((b) => b.id === record.id)?.url,
           );
         }),
-        retry,
         done,
       );
-      dialog.append(title, label, status, actions);
+      body.append(label, status);
       refresh();
+      if (checkbox.disabled) done.autofocus = true;
       document.body.append(dialog);
       dialog.showModal();
       const rect = blocking.getBoundingClientRect();
       dialog.style.left = `${Math.max(4, Math.min(rect.right - dialog.offsetWidth, innerWidth - dialog.offsetWidth - 4))}px`;
       dialog.style.top = `${rect.bottom + 4}px`;
-      dialog.onclose = () => {
-        dialog.remove();
-        if (blocking.isConnected) blocking.focus();
-      };
     });
-    blocking.setAttribute("aria-label", "Ad blocking");
-    blocking.title = "Ad blocking";
-    blocking.classList.add("icon-button");
-    blocking.replaceChildren(icon("shield"));
     navigation.append(blocking);
-    const downloads = paneButton("Downloads", async () => {
+    const downloads = actionIcon("download", "Downloads", async () => {
       showDownloads(downloads, record.id);
     });
-    downloads.type = "button";
     downloads.hidden = Boolean(record.agentPage);
-    downloads.classList.add("icon-button");
-    downloads.setAttribute("aria-label", "Downloads");
-    downloads.title = "Downloads";
     downloads.setAttribute("aria-haspopup", "dialog");
     downloads.setAttribute("aria-expanded", "false");
     downloads.classList.add("browser-download-trigger");
     const progress = document.createElement("span");
     progress.className = "browser-download-progress";
     progress.setAttribute("aria-hidden", "true");
-    downloads.replaceChildren(icon("download"), progress);
+    downloads.append(progress);
     navigation.append(downloads);
     const actions = document.createElement("browser-action-list");
     actions.addEventListener(
@@ -978,24 +961,24 @@ export function createBrowserViews(
     failureTitle.textContent = "Page could not load";
     const error = document.createElement("p");
     const url = document.createElement("code");
-    const retry = paneButton("Reload page", () =>
+    const retry = actionButton("Reload page", () =>
       invoke("browser.reload", { id: record.id }),
     );
-    const recover = paneButton("Return to previous page", () =>
+    const recover = actionButton("Return to previous page", () =>
       invoke("browser.recover", { id: record.id }),
     );
-    const systemBrowser = paneButton("Open in system browser", async () => {
+    const systemBrowser = actionButton("Open in system browser", async () => {
       const current = getState().browsers.find(({ id }) => id === record.id);
       if (current && untrustedCertificate(current))
         await invoke("browser.open-external", { url: current.url });
     });
-    const continueCertificate = paneButton("Open in temporary tab", () =>
+    const continueCertificate = actionButton("Open in temporary tab", () =>
       invoke("browser.continue-certificate", {
         id: record.id,
         offer: continueCertificate.dataset.offer,
       }),
     );
-    const proceed = paneButton("Open over HTTP", () =>
+    const proceed = actionButton("Open over HTTP", () =>
       invoke("browser.http-fallback", {
         id: record.id,
         offer: proceed.dataset.offer,

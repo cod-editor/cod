@@ -5,6 +5,8 @@ description: Design and iterate on Cod desktop interactions with the user, from 
 
 # Design an interaction for Cod
 
+Use the [design guide](../../../docs/design/README.md) to find the closest task, run the gallery and trace its controls to their source. Reuse the pattern in Cod. Verify the next action and recovery in the running app with the linked tests. Update the shared example and guide when behavior changes.
+
 ## Interview the user
 
 Start by reading the request, relevant issue, supplied reference and earlier answers. Conduct a conversation that uncovers what matters to this user. Choose the next question according to what its answer could change. A recent episode and the boundaries of the change are two possible lines of inquiry. Motivation, frequency, competing goals, familiar tools, accessibility, consequences of mistakes or how the user judges success may matter more. Follow a surprising answer. Let the user show you how they work.

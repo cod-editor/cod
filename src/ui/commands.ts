@@ -54,7 +54,7 @@ import {
 } from "./command-search";
 import { readPreference, writePreference } from "./preferences";
 import { appearanceDialog, changeTextSize } from "./appearance";
-import { inputDialog, confirmAction } from "./dialogs";
+import { bindDialogDismissal, inputDialog, confirmAction } from "./dialogs";
 import { actionButton as paneButton, showActionError } from "./action-feedback";
 import { menu, type MenuAction } from "./controls";
 import type {
@@ -154,7 +154,7 @@ export function createCommands(
         showKeyboardShortcuts(focus);
       },
       initialQuery,
-      origin.browserId ? () => focus.restore(origin) : undefined,
+      () => focus.restore(origin),
     );
   }
   const toggleFilesFocus = createFilesFocusToggle(
@@ -786,7 +786,6 @@ export function createCommands(
     let loading = false;
     let discoveryError = "";
     let opening = false;
-    let performed = false;
     const resume = async (
       id: string,
       directory?: string,
@@ -812,7 +811,6 @@ export function createCommands(
           },
         );
         if (!dialog.isConnected || !dialog.open) return;
-        performed = true;
         dialog.close();
         // Native close can reset the old caret. Preserve it without focusing
         // that pane again after the requested conversation was selected.
@@ -869,16 +867,9 @@ export function createCommands(
       }
     };
     manual.append(summary, manualFields);
-    const cancelPicker = () => {
-      dialog.close();
-      // Native dialog restoration focuses the invoker but resets its selection.
-      // Restore at cancellation, before a later close event can race new focus.
-      focus.restore(returnFocus);
-    };
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      cancelPicker();
-    });
+    const cancelPicker = bindDialogDismissal(dialog, () =>
+      focus.restore(returnFocus),
+    );
     const actions = document.createElement("div");
     actions.className = "session-picker-actions";
     const cancel = uiButton("Cancel", "quiet");
@@ -888,11 +879,6 @@ export function createCommands(
     document.body.append(dialog);
     dialog.onclose = () => {
       ++generation;
-      const restore =
-        dialog.contains(document.activeElement) ||
-        document.activeElement === document.body;
-      dialog.remove();
-      if (!performed && restore) focus.restore(returnFocus);
     };
     const filterRows = () => {
       const terms = filter.value
@@ -1434,14 +1420,14 @@ export function createCommands(
           remoteWorkspaceDialog(
             invoke,
             () => focus.restore(origin),
-            ({ alias, reviewAccess }, selectedKey) => {
-              const connected = `Connected to ${alias}.`;
-              setStatus(
-                selectedKey && !reviewAccess
-                  ? `${connected} Private review is unavailable with this key.`
-                  : connected,
-                { keepOverview: true },
-              );
+            ({ alias, workspaceId, reviewAccess }, selectedKey) => {
+              if (selectedKey && !reviewAccess)
+                setStatus(
+                  `Private review on ${alias} is unavailable with this key.`,
+                  { keepOverview: true },
+                );
+              else if (!workspaceId)
+                setStatus(`Connected to ${alias}.`, { keepOverview: true });
               const intent = keys.beginFocus();
               void features
                 .whenRendered(
@@ -1911,9 +1897,7 @@ export function createCommands(
       paneId: conversation?.paneId ?? workspace?.activePaneId,
       conversationId: conversation?.id,
     };
-    let performed = false;
-    const dialog = document.createElement("dialog");
-    dialog.setAttribute("aria-label", "Command palette");
+    const dialog = dialogSurface("Command palette");
     const input = textField();
     input.setAttribute("aria-label", "Filter commands");
     input.placeholder = "Search commands...";
@@ -1956,7 +1940,6 @@ export function createCommands(
           ...recent.filter((id) => id !== definition.id),
         ].slice(0, commandHistoryLimit);
         writePreference("recent-commands", recent);
-        performed = true;
         dialog.close();
         // The next dialog must inherit the original invoker, not the palette
         // or a transient native focus restoration while close is dispatched.
@@ -2063,24 +2046,13 @@ export function createCommands(
     dialog.classList.add("picker", "command-palette", "search-picker");
     dialog.append(input, list, empty, footer);
     document.body.append(dialog);
-    const cancel = () => {
-      dialog.close();
-      // Restore now; late native cleanup must not overwrite a newer target.
-      if (!performed) focus.restore(returnFocus);
-    };
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      cancel();
-    });
+    const cancel = bindDialogDismissal(dialog, () =>
+      focus.restore(returnFocus),
+    );
     dismissOnBackdrop(dialog, cancel);
-    dialog.addEventListener("close", () => {
-      const restore =
-        dialog.contains(document.activeElement) ||
-        document.activeElement === document.body;
-      dialog.remove();
+    dialog.onclose = () => {
       if (refreshPalette === refresh) refreshPalette = undefined;
-      if (!performed && restore) focus.restore(returnFocus);
-    });
+    };
     dialog.showModal();
     input.focus();
   }

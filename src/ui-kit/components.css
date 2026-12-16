@@ -1,37 +1,4 @@
 /* Shared scale and control geometry. Feature CSS owns layout, never a second button/form theme. */
-/* One Dark UI roles from the pinned Zed theme; content colors stay independent. */
-:root {
-  --text-primary: #dce0e5;
-  --text-muted: #a9afbc;
-  --text-placeholder: #878a98;
-  --text-disabled: #878a98;
-  --text-accent: #74ade8;
-  --status-working: #85b7ff;
-  --editor-foreground: #acb2be;
-  --terminal-foreground: #abb2bf;
-  --surface-base: #282c34;
-  --surface-raised: #2f343e;
-  --surface-control: #2e343e;
-  --border-default: #464b57;
-  --border-subtle: #363c46;
-  --element-hover: #363c46;
-  --element-selected: #454a56;
-  --element-pressed: #454a56;
-  --popup-radius: 6px;
-  --popup-shadow: 0 4px 16px #0003;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-6: 24px;
-  --radius: 3px;
-  --control-height: 28px;
-  --compact-icon-button-size: 20px;
-  --compact-icon-size: 14px;
-  --toolbar-height: 36px;
-  --font-small: calc(var(--ui-font-size) - 2px);
-  --ui-line-height: 1.4;
-}
 .ui-actions {
   display: flex;
   align-items: center;
@@ -74,7 +41,7 @@ select {
   color: inherit;
 }
 button {
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-subtle);
   background: var(--surface-control);
   border-radius: var(--radius);
   padding: 0 var(--space-2);
@@ -83,10 +50,10 @@ button {
   cursor: default;
 }
 button:not(:disabled):hover {
-  background: var(--control-hover);
+  background: var(--element-hover);
 }
 button:not(:disabled):active {
-  background: var(--control-pressed);
+  background: var(--element-pressed);
 }
 button:disabled {
   opacity: 1;
@@ -105,7 +72,7 @@ input,
 textarea,
 select {
   background: var(--surface-base);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   padding: var(--space-1) var(--space-2);
   line-height: var(--ui-line-height);
@@ -377,11 +344,11 @@ input.ui-switch:focus-visible {
 }
 /* Let active icon colors win while the pointer is over the button. */
 .icon-button:where(:not(:disabled)):hover {
-  background: var(--control-hover);
+  background: var(--element-hover);
   color: var(--text-primary);
 }
 .icon-button:not(:disabled):active {
-  background: var(--control-pressed);
+  background: var(--element-pressed);
 }
 
 dialog {
@@ -425,7 +392,7 @@ dialog input[type="radio"] {
   margin-top: var(--space-3);
 }
 .dialog-error {
-  color: #e06c75;
+  color: var(--text-error);
   margin: 0;
   font-size: calc(var(--ui-font-size) - 1px);
 }
@@ -527,7 +494,7 @@ dialog .setting-row.compact {
   display: block;
   min-width: 0;
   max-width: 50%;
-  color: var(--muted);
+  color: var(--text-muted);
   font-size: var(--font-small);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -549,10 +516,10 @@ button:is(.selected, :focus-visible) .ui-button-description {
   padding: var(--icon-button-padding);
 }
 .command-list .icon-button:not(:disabled):hover {
-  background: var(--control-hover);
+  background: var(--element-hover);
 }
 .command-list .icon-button:not(:disabled):active {
-  background: var(--control-pressed);
+  background: var(--element-pressed);
 }
 
 /* Compound picker rows have one surface, including disclosure and actions.
@@ -567,7 +534,7 @@ button:is(.selected, :focus-visible) .ui-button-description {
   padding-left: calc(var(--space-2) + var(--picker-row-indent, 0px));
 }
 .command-list .ui-picker-row:is(:hover, :has(.selected), :has(:focus-visible)) {
-  background: var(--control-hover);
+  background: var(--element-hover);
 }
 .command-list .ui-picker-row:has(.selected) {
   background: var(--element-selected);
@@ -740,7 +707,7 @@ option {
 .picker > input,
 .picker-search {
   border-radius: var(--radius);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 .picker-search {
   display: flex;
@@ -986,4 +953,26 @@ button.ui-button.embedded:not(:disabled):hover {
 }
 button.ui-button.embedded:not(:disabled):active {
   background: color-mix(in srgb, var(--text-primary) 13%, transparent);
+}
+
+.ui-notice {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-inline-size: 0;
+  line-height: var(--ui-line-height);
+}
+.ui-notice > [role="status"] {
+  flex: 1 1 18ch;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+.ui-notice[data-tone="warning"] > [role="status"] {
+  color: var(--text-warning);
+}
+.ui-notice[data-tone="error"] > [role="status"] {
+  color: var(--text-error);
 }

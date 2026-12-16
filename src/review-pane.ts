@@ -4,6 +4,7 @@ import { isMarkdownDocument } from "./markdown-document";
 import type { MarkdownImage } from "./markdown-view";
 import {
   uiButton,
+  notice,
   actionRow,
   selectField,
   toolbar,
@@ -285,11 +286,10 @@ export function reviewPane(
     () => {
       const width = workbench.clientWidth;
       // Preserve the usual list share in tight panes and leave room for the diff.
-      const maximum = Math.min(
+      return Math.min(
         Math.floor(width * 0.55),
         Math.max(Math.floor(width * 0.42), width - 220),
       );
-      return [160, Math.max(160, maximum)];
     },
     () => (width) => reviewWidth.apply(width),
   );
@@ -308,7 +308,6 @@ export function reviewPane(
     "changed",
   );
   const filesList = document.createElement("div");
-  filesList.className = "review-files-list";
   const filesTree = new FileTree(filesList, invoke);
   let reviewFiles: ReviewFilesSource | undefined;
   let filesOpen = true;
@@ -897,10 +896,9 @@ export function reviewPane(
   header.append(context, originLabel, controls, delivery);
   const bar = document.createElement("div");
   bar.className = "review-bar";
-  const warning = document.createElement("div");
-  warning.className = "review-revision-warning";
-  warning.setAttribute("role", "status");
-  warning.setAttribute("aria-label", "Revision warning");
+  const { element: warning, message: warningText } = notice("", "warning");
+  warning.classList.add("review-revision-warning");
+  warningText.setAttribute("aria-label", "Revision warning");
   warning.hidden = true;
   bar.append(header, warning);
   sourceArea.append(status, content, form, comments, feedback);
@@ -1749,7 +1747,7 @@ export function reviewPane(
         if (changed) {
           const text =
             message + " Approval applies only to the revision shown here.";
-          if (warning.textContent !== text) warning.textContent = text;
+          if (warningText.textContent !== text) warningText.textContent = text;
         }
         warning.hidden = !changed;
       })

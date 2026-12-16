@@ -1,11 +1,12 @@
-import { textField } from "../ui-kit";
+import { actionRow, dialogSurface, textField, uiButton } from "../ui-kit";
+import { providerLabels } from "../providers/types";
 import { formField } from "./form-field";
 import { readPreference, writePreference } from "./preferences";
 import type { Invoke } from "./contracts";
 import type { HookChanges, IntegrationPreview } from "../agent-plugin";
 type Preview = IntegrationPreview & { backups?: string[] };
 export interface IntegrationProfile {
-  provider: string;
+  provider: IntegrationPreview["provider"];
   profilePath: string;
   exists: boolean;
   installed: boolean;
@@ -52,28 +53,20 @@ export function createIntegrationSetup(invoke: Invoke, invalidate: () => void) {
     host.dataset.focusKey = key(profile);
     host.setAttribute("aria-label", "Agent setup");
     const title = document.createElement("strong");
-    title.textContent = `Connect ${provider === "codex" ? "Codex" : provider === "kimi" ? "Kimi" : "Claude Code"} to Cod`;
+    title.textContent = `Connect ${providerLabels[profile.provider]} to Cod`;
     const text = document.createElement("p");
     text.textContent = profile.linked
       ? "Review your linked Claude settings before adding the Cod hooks."
       : "Add Cod's workspace commands and status hooks to your agent profile.";
-    const actions = document.createElement("div");
-    actions.className = "setup-actions";
-    const setup = document.createElement("button");
-    setup.type = "button";
-    setup.textContent = "Set up integration";
-    setup.className = "primary";
+    const setup = uiButton("Set up integration", "primary");
     setup.onclick = () => open(provider);
-    const skip = document.createElement("button");
-    skip.type = "button";
-    skip.textContent = "Not now";
+    const skip = uiButton("Not now", "quiet");
     skip.onclick = () => {
       declined.add(key(profile));
       writePreference("integration-declined", [...declined]);
       invalidate();
     };
-    actions.append(setup, skip);
-    host.append(title, text, actions);
+    host.append(title, text, actionRow(setup, skip));
     return host;
   }
   return { open, offer };
@@ -83,19 +76,15 @@ export function integrationDialog(
   initial?: IntegrationProfile,
   installed?: (result: Preview) => void,
 ): void {
-  const dialog = document.createElement("dialog");
+  const dialog = dialogSurface("Install agent integration");
   dialog.className = "integration-dialog";
-  dialog.setAttribute("aria-label", "Install agent integration");
   const title = document.createElement("h2");
   title.textContent = "Agent integration";
   const form = document.createElement("form");
   const provider = document.createElement("select");
   provider.setAttribute("aria-label", "Provider");
-  provider.append(
-    new Option("Codex", "codex"),
-    new Option("Claude Code", "claude"),
-    new Option("Kimi", "kimi"),
-  );
+  for (const id of ["codex", "claude", "kimi"] as const)
+    provider.add(new Option(providerLabels[id], id));
   provider.value = initial?.provider ?? "codex";
   const path = textField();
   path.setAttribute("aria-label", "Agent profile directory");
@@ -110,24 +99,17 @@ export function integrationDialog(
   previewHost.className = "integration-preview";
   const trust = document.createElement("p");
   trust.className = "integration-trust";
-  const actions = document.createElement("div");
-  actions.className = "dialog-actions";
-  const cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.textContent = "Cancel";
+  const cancel = uiButton("Cancel");
   cancel.onclick = () => dialog.close();
-  const submit = document.createElement("button");
+  const submit = uiButton("Preview changes", "primary");
   submit.type = "submit";
-  submit.textContent = "Preview changes";
-  submit.className = "primary";
-  actions.append(cancel, submit);
   form.append(
     formField("Provider", provider),
     label,
     status,
     previewHost,
     trust,
-    actions,
+    actionRow(cancel, submit),
   );
   dialog.append(title, form);
   document.body.append(dialog);

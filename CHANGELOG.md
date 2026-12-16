@@ -6,15 +6,19 @@
 
 - Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar.
 - Markdown Preview centers text in an 800 px column by default. Change the maximum width or turn off the limit in Settings → Markdown Preview.
+- In Bookmarks and History, use the arrows to select a result while you keep typing. Enter opens the selected page. Site protection now shows retry next to a failed filter update.
+- Overview and Quick Terminal show a reconnect action when Linux disconnects. The title bar no longer repeats a connection message after the workspace opens.
+- Closing Keyboard shortcuts no longer moves your cursor back after you start typing or change focus.
 - Find now highlights matching text in Markdown Preview. Use Enter and Shift+Enter to move between matches and Escape to return to the preview.
 - Review feedback sent while an idle Claude Code chat is reopening now arrives once the chat is ready, without a second click.
 - Cod now asks agents to briefly explain their approach before starting substantial work, raise concerns early and answer quick questions directly.
 - Expand Review feedback in chat to read comments in order, with file names, line numbers, quoted text and outdated markers.
 - Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.
-- When a chat draft can’t be saved, retry beside the message without sending it. If two versions conflict, choose which to keep there. The workspace selector stays visible.
+- If a chat draft fails to save, press Shift+Tab from the message to reach Retry save. If two versions conflict, choose which to keep beside the draft. The workspace selector stays visible.
 - Sending or retrying Review feedback in an idle local Claude Code chat now uses the permission mode you selected, even after restarting Cod.
 - Linux workspaces stay connected when updates arrive faster than the desktop can read them. Cod skips intermediate snapshots and shows the latest state as the connection catches up.
 - If the Save As destination changes, the warning and retry button stay visible while you edit the untitled draft. You can reopen the Linux picker immediately after pressing Escape.
+- Files and Review show more of long filenames in narrow trees and announce Git changes on files and folders. File errors and Review warnings use the same layout, with recovery actions beside the message.
 
 ## 0.1.22
 

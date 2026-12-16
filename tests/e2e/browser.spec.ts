@@ -3345,7 +3345,8 @@ test("Browser pickers keep long results readable and let the keyboard target row
   const bookmark = bookmarks.getByRole("button", { name: /^Research notes/ });
   await expect(bookmark).toBeVisible();
   await bookmarkQuery.press("ArrowDown");
-  await expect(bookmark).toBeFocused();
+  await expect(bookmarkQuery).toBeFocused();
+  await expect(bookmark).toHaveAttribute("aria-current", "true");
   await expect(bookmark).toHaveAccessibleDescription(origin + routes[0]);
   await expect(bookmark.locator("small")).toHaveCSS(
     "color",
@@ -3366,7 +3367,7 @@ test("Browser pickers keep long results readable and let the keyboard target row
   await shell.page.screenshot({
     path: info.outputPath("browser-bookmarks-narrow.png"),
   });
-  await bookmark.press("Tab");
+  await bookmarkQuery.press("Tab");
   const edit = bookmarks.getByRole("button", { name: "Edit", exact: true });
   await expect(edit).toBeFocused();
   await edit.press("Tab");
@@ -4476,12 +4477,12 @@ test("Optional bookmarks edit in place and stay separate from home pins", async 
   await dialog()
     .getByRole("textbox", { name: "Search bookmarks" })
     .fill("reading");
-  await dialog()
-    .getByRole("textbox", { name: "Search bookmarks" })
-    .press("ArrowDown");
+  const query = dialog().getByRole("textbox", { name: "Search bookmarks" });
   await expect(
     dialog().getByRole("button", { name: "Reading list", exact: true }),
-  ).toBeFocused();
+  ).toHaveAttribute("aria-current", "true");
+  await query.press("ArrowDown");
+  await expect(query).toBeFocused();
   await shell.page.keyboard.press("Enter");
   await expect
     .poll(async () =>
@@ -4653,13 +4654,7 @@ test("File search covers the native browser with the Cod surface and restores it
   const cover = shell
     .pane(browser.paneId)
     .getByRole("region", { name: "Browser content", exact: true });
-  const colors = await cover.evaluate((node) => ({
-    cover: getComputedStyle(node).backgroundColor,
-    panel: getComputedStyle(document.documentElement)
-      .getPropertyValue("--panel")
-      .trim(),
-  }));
-  expect(colors.cover).toBe("rgb(47, 52, 62)");
+  await expect(cover).toHaveCSS("background-color", "rgb(47, 52, 62)");
   await shell.page.keyboard.press("Escape");
   await expect.poll(async () => (await nativeView("/one"))?.visible).toBe(true);
   expect(await remote("/one", "window.identity")).toBe(identity);
@@ -6055,4 +6050,67 @@ test("Browser page zoom follows its site and keeps the surrounding workspace unc
   expect((await inspect(otherSite.id)).url).toBe(
     otherOrigin + "/zoom-other-site",
   );
+});
+
+test("Bookmark search keeps selection by identity and ignores Enter on stale results", async () => {
+  const workspace = await shell.create("Bookmark navigation");
+  await open(workspace, "/home");
+  for (const suffix of ["first", "second", "third"])
+    await shell.cli(
+      "browser",
+      "bookmark",
+      "--url",
+      origin + "/notes-" + suffix,
+      "--title",
+      "Notes",
+    );
+  await shell.command("Bookmarks");
+  const dialog = shell.page.getByRole("dialog", {
+    name: "Bookmarks",
+    exact: true,
+  });
+  const input = dialog.getByRole("textbox", { name: "Search bookmarks" });
+  const selected = dialog.locator(".bookmark-link.selected");
+  await expect(
+    dialog.getByRole("button", { name: "Notes", exact: true }),
+  ).toHaveCount(3);
+  await input.press("ArrowDown");
+  await expect(input).toBeFocused();
+  const chosen = (await selected.locator("small").textContent())!;
+  await input.press("Tab");
+  const edit = selected.locator("..").getByRole("button", { name: "Edit" });
+  await expect(edit).toBeFocused();
+  await edit.press("Enter");
+  const title = dialog.getByRole("textbox", { name: "Bookmark name" });
+  await title.fill("Renamed");
+  await title.press("Enter");
+  await expect(input).toBeFocused();
+  await expect(selected).toHaveAccessibleName("Renamed");
+  await expect(selected).toHaveAccessibleDescription(chosen);
+  // Submit in the same renderer task, before the next host reply is possible.
+  await input.evaluate((node) => {
+    const field = node as HTMLInputElement;
+    field.value = "no-such-bookmark";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(dialog.getByText("No bookmarks")).toBeVisible();
+  await expect(input).toBeFocused();
+  await input.fill("Renamed");
+  await expect(selected).toHaveAccessibleDescription(chosen);
+  await input.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () =>
+      (await shell.cli<{ browsers: BrowserRecord[] }>("state")).browsers.some(
+        (browser) => browser.url === chosen,
+      ),
+    )
+    .toBe(true);
 });

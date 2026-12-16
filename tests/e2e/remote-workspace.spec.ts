@@ -410,8 +410,13 @@ test("Paired Linux folder picker and Save As preserve the draft through cancel, 
     await expect(replace).toBeHidden();
     expect(await readFile(file, "utf8")).toBe("External edit");
     await expect(editor).toHaveValue(text);
-    const conflict = page.getByText(/Conflict: the destination changed/);
+    const conflict = page
+      .getByRole("status")
+      .filter({ hasText: "The destination changed" });
     await expect(conflict).toBeVisible();
+    await expect(page.locator("#status")).not.toContainText(
+      /destination changed/i,
+    );
     await editor.evaluate((element) => {
       element.addEventListener(
         "cod:file-ready",
@@ -2896,8 +2901,20 @@ for (const paired of [false, true]) {
         "--text",
         "Other writer",
       );
+      if (paired) {
+        await desktop.cli(
+          "settings",
+          "update",
+          "--values",
+          JSON.stringify({ "ui.fontSize": 18 }),
+        );
+        await page.setViewportSize({ width: 390, height: 650 });
+      }
       const conflict = pane.getByRole("region", { name: "Draft conflict" });
-      await expect(conflict).toBeVisible();
+      await expect(conflict.getByRole("status")).toContainText(
+        "which draft to keep",
+      );
+      await page.screenshot({ path: info.outputPath("draft-conflict.png") });
       await input.press("Enter");
       await expect(input).toHaveValue("Unsaved first edit");
       expect(await saved()).toBe("Other writer");
@@ -2912,7 +2929,12 @@ for (const paired of [false, true]) {
           if (paired) await writeFile(dropReply, "conversation.composer");
         }
         await input.fill(text);
-        await expect(retry).toBeVisible();
+        const failure = pane.getByRole("region", {
+          name: "Draft save problem",
+        });
+        await expect(failure.getByRole("status")).toContainText(
+          "Couldn’t confirm the save",
+        );
         if (paired && sent)
           await expect(pane).toContainText("Retry to reconnect");
         await input.press("Enter");
@@ -2920,6 +2942,8 @@ for (const paired of [false, true]) {
         await expect(input).toHaveValue(text);
         await expect(overview).toBeVisible();
         await expect(page.locator("#status")).toBeEmpty();
+        await input.press("Shift+Tab");
+        await expect(retry).toBeFocused();
         await page.screenshot({
           path: info.outputPath(`draft-retry-${sent}.png`),
         });
@@ -4419,17 +4443,17 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     await alias().press("Enter");
     await expect(dialog()).toHaveCount(0);
     await expect(title()).toHaveText("Linux fixture (invented-linux)");
-    const connectionStatus = desktop.page.locator("#status");
-    await expect(connectionStatus).toHaveText("Connected to invented-linux.");
-    for (const element of [title(), connectionStatus])
-      await expect
-        .poll(() =>
-          element.evaluate(
-            (node) =>
-              node.clientWidth > 0 && node.scrollWidth <= node.clientWidth,
-          ),
-        )
-        .toBe(true);
+    await expect(desktop.page.locator("#status")).not.toContainText(
+      "Connected to invented-linux.",
+    );
+    await expect
+      .poll(() =>
+        title().evaluate(
+          (node) =>
+            node.clientWidth > 0 && node.scrollWidth <= node.clientWidth,
+        ),
+      )
+      .toBe(true);
     await desktop.page.screenshot({
       path: info.outputPath("ssh-alias-connected.png"),
     });
@@ -6513,6 +6537,11 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     const retry = desktop.page.getByRole("button", {
       name: "Reconnect to invented-linux",
     });
+    await expect(
+      desktop.page.locator(
+        '.workspace-overview .ui-notice[data-tone="warning"]',
+      ),
+    ).toContainText("invented-linux is disconnected.");
     await expect(retry).toBeVisible({ timeout: 20000 });
     await expect(input).toBeFocused();
     await input.press("Tab");
@@ -6897,6 +6926,13 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
     await expect(dialog.getByRole("status")).toContainText(
       "Disconnected from invented-linux",
+    );
+    await expect(dialog.locator(".ui-notice")).toHaveAttribute(
+      "data-tone",
+      "warning",
+    );
+    await expect(desktop.page.locator("#status")).not.toContainText(
+      "Connected to invented-linux.",
     );
     await expect(output).toContainText("SSH_QUICK_OUTPUT");
     await desktop.page.screenshot({

@@ -8,7 +8,7 @@ import { build } from "esbuild";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const [name = "gallery", ...rest] = process.argv.slice(2);
 const titles = new Map([
-  ["gallery", "Cod component gallery"],
+  ["gallery", "Cod design system"],
   ["workspace", "Cod workspace preview"],
 ]);
 const title = titles.get(name);

@@ -1,4 +1,5 @@
-import { textField } from "../ui-kit";
+import { bindDialogDismissal } from "./dialogs";
+import { dialogSurface, textField, uiButton } from "../ui-kit";
 import type { KeymapState } from "../keyboard";
 import {
   commands,
@@ -75,9 +76,9 @@ export function showKeyboardShortcuts(
 ): void {
   if (document.querySelector("dialog[open]")) return;
   const origin = focus.capture();
-  const dialog = document.createElement("dialog");
+  const dialog = dialogSurface("Keyboard shortcuts");
   dialog.className = "picker search-picker keyboard-shortcuts";
-  dialog.setAttribute("aria-label", "Keyboard shortcuts");
+  bindDialogDismissal(dialog, () => focus.restore(origin));
   const input = textField();
   input.setAttribute("aria-label", "Search shortcuts");
   input.placeholder = "Search commands and shortcuts...";
@@ -90,9 +91,7 @@ export function showKeyboardShortcuts(
   note.className = "dialog-error";
   note.setAttribute("role", "status");
   note.setAttribute("aria-label", "Keyboard shortcuts configuration");
-  const openFile = document.createElement("button");
-  openFile.type = "button";
-  openFile.textContent = "Open keyboard shortcuts file";
+  const openFile = uiButton("Open keyboard shortcuts file");
   openFile.onclick = () => {
     openFile.disabled = true;
     void window.cod
@@ -172,8 +171,6 @@ export function showKeyboardShortcuts(
   document.body.append(dialog);
   dialog.onclose = () => {
     document.removeEventListener("cod:keymap-changed", fill);
-    dialog.remove();
-    focus.restore(origin);
   };
   fill();
   dialog.showModal();
