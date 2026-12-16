@@ -178,6 +178,9 @@ test("Untitled Save As cancellation and a changed destination retain the buffer"
     .getByRole("status")
     .filter({ hasText: "The destination changed" });
   await expect(warning).toBeVisible();
+  await expect(app.page.locator("#status")).not.toContainText(
+    /destination changed/i,
+  );
   await editor(id).evaluate((element) => {
     element.addEventListener(
       "cod:file-ready",

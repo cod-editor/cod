@@ -311,6 +311,11 @@ export function createDocumentViews(
       setStatus("The file could not be loaded. Retry loading before saving.");
       return;
     }
+    function reportConflict(problem: "destination" | "changed") {
+      messages.set(paneId, problem);
+      if (!views.get(paneId)?.getClientRects().length)
+        setStatus(problems[problem]);
+    }
     savingFiles.add(key);
     try {
       const pane = getState()
@@ -338,8 +343,7 @@ export function createDocumentViews(
         });
         if (result.conflict) {
           saveAs.delete(paneId);
-          messages.set(paneId, "destination");
-          setStatus("Destination changed; untitled text retained");
+          reportConflict("destination");
         } else {
           const pending = saveAs.get(paneId)!;
           pending.completed = true;
@@ -367,8 +371,7 @@ export function createDocumentViews(
         },
       );
       if (result.conflict) {
-        messages.set(paneId, "changed");
-        setStatus("External change detected; local draft retained");
+        reportConflict("changed");
       } else {
         for (const workspace of getState().workspaces)
           for (const pane of workspace.panes)

@@ -414,6 +414,9 @@ test("Paired Linux folder picker and Save As preserve the draft through cancel, 
       .getByRole("status")
       .filter({ hasText: "The destination changed" });
     await expect(conflict).toBeVisible();
+    await expect(page.locator("#status")).not.toContainText(
+      /destination changed/i,
+    );
     await editor.evaluate((element) => {
       element.addEventListener(
         "cod:file-ready",
