@@ -1,3 +1,4 @@
+import { accentIcon } from "./helpers/accent-icon";
 import { checkAgentReviewClose } from "./helpers/review-close";
 import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
 import {
@@ -4435,6 +4436,13 @@ test("Assistant visualization links open sandboxed HTML beside the chat", async 
   });
   await shell.send(chat.id, prompt);
   await expect.poll(() => status(chat.id)).toBe("ready");
+  const filesIcon = shell.page.getByRole("button", {
+    name: "Toggle files",
+    exact: true,
+  });
+  await filesIcon.click();
+  await accentIcon(filesIcon, info, "chat-files");
+  await filesIcon.click();
   const assistantReply = () =>
     transcript(chat).locator(".chat-message.assistant");
   const reply = assistantReply();

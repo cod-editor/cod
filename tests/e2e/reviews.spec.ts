@@ -1,3 +1,4 @@
+import { accentIcon } from "./helpers/accent-icon";
 import { test, expect, type Locator } from "@playwright/test";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createConnection } from "node:net";
@@ -1520,6 +1521,7 @@ test("Markdown review eye switches source and Mermaid preview and preserves exac
   await host.screenshot({ path: info.outputPath("review-source.png") });
   const eye = host.locator("[data-preview-toggle]");
   await eye.click();
+  await accentIcon(eye, info, "review-eye");
   const rendered = host.getByRole("document", { name: "Review preview" });
   await expect(
     rendered.getByRole("heading", { name: "Review fixture" }),

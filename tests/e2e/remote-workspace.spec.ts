@@ -1,3 +1,4 @@
+import { accentIcon } from "./helpers/accent-icon";
 import { fixturePdf, rendered, openPdfFromTree } from "./helpers/fixture-pdf";
 import { checkAgentReviewClose } from "./helpers/review-close";
 import {
@@ -4304,6 +4305,7 @@ for (const paired of [false, true]) {
       });
       const frame = preview.locator("iframe");
       const body = frame.contentFrame().locator("body");
+      let previewNumber = 0;
       const openPreview = async () => {
         const button = desktop.page.getByRole("button", {
           name: "Preview Markdown",
@@ -4312,6 +4314,14 @@ for (const paired of [false, true]) {
         await button.focus();
         await expect(button).toBeFocused();
         await button.press("Enter");
+        await accentIcon(
+          desktop.page.getByRole("button", {
+            name: "Show source",
+            exact: true,
+          }),
+          info,
+          `preview-hover-${++previewNumber}`,
+        );
       };
       await openPreview();
       await expect(

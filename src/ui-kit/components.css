@@ -330,7 +330,8 @@ input.ui-switch:focus-visible {
   color: var(--text-muted);
   flex: none;
 }
-.icon-button:not(:disabled):hover {
+/* Let active icon colors win while the pointer is over the button. */
+.icon-button:where(:not(:disabled)):hover {
   background: var(--control-hover);
   color: var(--text-primary);
 }
