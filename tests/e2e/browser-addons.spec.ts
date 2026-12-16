@@ -400,10 +400,20 @@ test("Add-ons AC2 first list failure and missing extension remain visible and ne
       exact: true,
     }),
   ).toContainText(/failed|unavailable/i);
+  await expect(
+    protection.getByRole("button", { name: "Done", exact: true }),
+  ).toBeFocused();
+  await expect(protection).not.toHaveAttribute("data-browser-preparing", "");
+  await expect(
+    protection.locator('.ui-notice[data-tone="error"]').first(),
+  ).toBeVisible();
   await shell.page.screenshot({
     path: info.outputPath("site-protection-switch-disabled.png"),
   });
   await shell.page.keyboard.press("Escape");
+  await expect(
+    pane.getByRole("button", { name: "Ad blocking", exact: true }),
+  ).toBeFocused();
   await expect
     .poll(() => observe())
     .toMatchObject({ allowed: true, blocked: true });
@@ -589,6 +599,7 @@ test("Add-ons failed initial filters can be retried without restarting the brows
   await expect(protection).not.toContainText(
     "Blocking unavailable: Blocking unavailable",
   );
+  await expect(protection).not.toHaveAttribute("data-browser-preparing", "");
   await shell.page.screenshot({
     path: info.outputPath("filter-update-failure.png"),
   });

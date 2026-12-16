@@ -4443,17 +4443,17 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     await alias().press("Enter");
     await expect(dialog()).toHaveCount(0);
     await expect(title()).toHaveText("Linux fixture (invented-linux)");
-    const connectionStatus = desktop.page.locator("#status");
-    await expect(connectionStatus).toHaveText("Connected to invented-linux.");
-    for (const element of [title(), connectionStatus])
-      await expect
-        .poll(() =>
-          element.evaluate(
-            (node) =>
-              node.clientWidth > 0 && node.scrollWidth <= node.clientWidth,
-          ),
-        )
-        .toBe(true);
+    await expect(desktop.page.locator("#status")).not.toContainText(
+      "Connected to invented-linux.",
+    );
+    await expect
+      .poll(() =>
+        title().evaluate(
+          (node) =>
+            node.clientWidth > 0 && node.scrollWidth <= node.clientWidth,
+        ),
+      )
+      .toBe(true);
     await desktop.page.screenshot({
       path: info.outputPath("ssh-alias-connected.png"),
     });
@@ -6930,6 +6930,9 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     await expect(dialog.locator(".ui-notice")).toHaveAttribute(
       "data-tone",
       "warning",
+    );
+    await expect(desktop.page.locator("#status")).not.toContainText(
+      "Connected to invented-linux.",
     );
     await expect(output).toContainText("SSH_QUICK_OUTPUT");
     await desktop.page.screenshot({

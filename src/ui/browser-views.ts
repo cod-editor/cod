@@ -1,4 +1,5 @@
-import { actionButton, actionIcon } from "./action-feedback";
+import { bindDialogDismissal } from "./dialogs";
+import { actionButton, actionIcon, showActionError } from "./action-feedback";
 import { browserLabel } from "./browser-label";
 import {
   browserAddress,
@@ -7,6 +8,9 @@ import {
 } from "../browser/view-state";
 import {
   actionRow,
+  dialogSurface,
+  dialogRegions,
+  notice,
   dismissOnOutsideClick,
   uiSwitch,
   textField,
@@ -801,11 +805,10 @@ export function createBrowserViews(
     }
     navigation.addEventListener("submit", (event) => event.preventDefault());
     const blocking = actionIcon("shield", "Ad blocking", async () => {
-      const dialog = document.createElement("dialog");
-      dialog.className = "browser-protection";
-      dialog.setAttribute("aria-label", "Site protection");
-      const title = document.createElement("h2");
-      title.textContent = "Site protection";
+      const dialog = dialogSurface("Site protection");
+      dialog.classList.add("browser-protection");
+      const { body, actions } = dialogRegions(dialog, "Site protection");
+      const dismiss = bindDialogDismissal(dialog, () => blocking.focus());
       const status = document.createElement("div");
       status.setAttribute("role", "region");
       status.setAttribute("aria-label", "Browser add-on status");
@@ -820,14 +823,17 @@ export function createBrowserViews(
         status.replaceChildren();
         const addStatus = (
           heading: string,
+          tone: "info" | "warning" | "error",
           detail?: string,
           technical = false,
         ) => {
           const section = document.createElement("section");
-          const title = document.createElement("p");
-          title.className = "protection-status-title";
-          title.textContent = heading;
-          section.append(title);
+          const { element } = notice(
+            heading,
+            tone,
+            ...(technical || !adblock?.error ? [] : [retry]),
+          );
+          section.append(element);
           if (detail) {
             const text = document.createElement("p");
             text.textContent = detail;
@@ -850,20 +856,22 @@ export function createBrowserViews(
             adblock.status === "ready"
               ? "Filter update failed. Saved filters remain active."
               : "Ad blocking unavailable",
+            adblock.status === "ready" ? "warning" : "error",
             detail,
           );
         } else if (adblock?.status !== "ready")
-          addStatus("Filters are loading...");
+          addStatus("Filters are loading…", "info");
         const bitwarden = current?.addons?.bitwarden;
         if (bitwarden?.error)
           addStatus(
             "Bitwarden unavailable",
+            "error",
             bitwarden.error.replace(/^Bitwarden unavailable:\s*/i, ""),
             true,
           );
-        retry.hidden = !adblock?.error;
       };
       checkbox.onchange = async () => {
+        dialog.querySelector(".action-error")?.remove();
         checkbox.disabled = true;
         try {
           await invoke(
@@ -874,25 +882,22 @@ export function createBrowserViews(
           refresh();
         } catch (error) {
           refresh();
-          status.textContent = String(error);
+          showActionError(error, dialog);
         }
       };
       const retry = actionButton("Retry filter update", async () => {
-        status.textContent = "Updating filters...";
+        status.replaceChildren(notice("Updating filters…", "info").element);
         try {
           await invoke(
             "browser.blocking-retry",
             { id: record.id },
             { reportError: false },
           );
-          refresh();
-        } catch (error) {
-          status.textContent = String(error);
+        } finally {
+          if (dialog.open) refresh();
         }
       });
-      const done = actionButton("Done", async () => dialog.close());
-      const actions = document.createElement("div");
-      actions.className = "dialog-actions";
+      const done = actionButton("Done", async () => dismiss());
       actions.append(
         actionButton("Site permissions", async () => {
           dialog.close();
@@ -901,20 +906,16 @@ export function createBrowserViews(
             getState().browsers.find((b) => b.id === record.id)?.url,
           );
         }),
-        retry,
         done,
       );
-      dialog.append(title, label, status, actions);
+      body.append(label, status);
       refresh();
+      if (checkbox.disabled) done.autofocus = true;
       document.body.append(dialog);
       dialog.showModal();
       const rect = blocking.getBoundingClientRect();
       dialog.style.left = `${Math.max(4, Math.min(rect.right - dialog.offsetWidth, innerWidth - dialog.offsetWidth - 4))}px`;
       dialog.style.top = `${rect.bottom + 4}px`;
-      dialog.onclose = () => {
-        dialog.remove();
-        if (blocking.isConnected) blocking.focus();
-      };
     });
     navigation.append(blocking);
     const downloads = actionIcon("download", "Downloads", async () => {

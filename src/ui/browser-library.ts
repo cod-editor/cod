@@ -1,3 +1,4 @@
+import { bindDialogDismissal } from "./dialogs";
 import { actionRow, dialogSurface, iconButton, textField } from "../ui-kit";
 import type { Invoke } from "./contracts";
 import { actionButton, showActionError } from "./action-feedback";
@@ -90,18 +91,7 @@ export function libraryPicker<
     selection.update();
     void refresh();
   };
-  function close() {
-    dialog.close();
-    restoreFocus();
-  }
-  dialog.oncancel = (event) => {
-    event.preventDefault();
-    close();
-  };
-  dialog.onclose = () => {
-    revision++;
-    dialog.remove();
-  };
+  const close = bindDialogDismissal(dialog, restoreFocus);
   function show(...buttons: HTMLButtonElement[]) {
     dialog.append(
       input,

@@ -1980,11 +1980,11 @@ browser-action-list::part(action):focus-visible {
   white-space: normal;
 }
 .browser-protection {
-  width: 340px;
-  padding: 12px;
+  width: min(390px, calc(100vw - var(--space-2)));
   margin: 0;
 }
 .browser-protection p {
+  margin: var(--space-1) 0 0;
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
@@ -1995,14 +1995,8 @@ browser-action-list::part(action):focus-visible {
   gap: var(--space-2);
 }
 
-.browser-protection [aria-label="Browser add-on status"] section {
-  margin: 14px 0;
-}
-.browser-protection [aria-label="Browser add-on status"] p {
-  margin: 4px 0;
-}
-.protection-status-title {
-  color: var(--text-primary);
+.browser-protection section {
+  margin-top: var(--space-3);
 }
 .browser-protection details {
   color: var(--text-muted);

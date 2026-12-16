@@ -1420,14 +1420,14 @@ export function createCommands(
           remoteWorkspaceDialog(
             invoke,
             () => focus.restore(origin),
-            ({ alias, reviewAccess }, selectedKey) => {
-              const connected = `Connected to ${alias}.`;
-              setStatus(
-                selectedKey && !reviewAccess
-                  ? `${connected} Private review is unavailable with this key.`
-                  : connected,
-                { keepOverview: true },
-              );
+            ({ alias, workspaceId, reviewAccess }, selectedKey) => {
+              if (selectedKey && !reviewAccess)
+                setStatus(
+                  `Private review on ${alias} is unavailable with this key.`,
+                  { keepOverview: true },
+                );
+              else if (!workspaceId)
+                setStatus(`Connected to ${alias}.`, { keepOverview: true });
               const intent = keys.beginFocus();
               void features
                 .whenRendered(
