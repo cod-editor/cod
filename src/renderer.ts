@@ -197,7 +197,7 @@ const navigation = createWorkspaceNavigation(() => state, invoke, {
 const projects = new FileTree(
   document.querySelector("#project-panel")!,
   invoke,
-  { addFolder: (workspace) => commands.folder(workspace), focus },
+  { addFolder: (workspace) => commands.folder(workspace), focus, whenRendered },
 );
 
 const finder = createContentFind(

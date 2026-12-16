@@ -2,7 +2,7 @@ import { focusReadyEditor } from "./document-views";
 import { createSearchList } from "./search-list";
 import { readPreference, writePreference } from "./preferences";
 import type { WorkspaceState } from "../types";
-import type { Invoke } from "./contracts";
+import type { Invoke, WhenRendered } from "./contracts";
 import type { createFocusManager } from "./focus";
 import { icon, pickerShortcuts, textField } from "../ui-kit";
 import { menu } from "./controls";
@@ -43,6 +43,7 @@ export function changedFolderStatuses(changes: ReadonlyMap<string, string>) {
   return folders;
 }
 interface ProjectTreeActions {
+  whenRendered: WhenRendered;
   addFolder: (workspace: string) => void;
   focus: Pick<ReturnType<typeof createFocusManager>, "capture" | "restore">;
 }
@@ -598,13 +599,61 @@ export class FileTree {
             )
     ]?.focus();
   }
-  private async openFile(
+  async openFile(
     path: string,
     line?: number,
     workspace = this.workspace,
+    sourcePane?: string,
   ): Promise<void> {
-    if (!workspace) return;
-    return openEditorFile(this.invoke, workspace.id, path, line);
+    if (!workspace || !this.project) return;
+    // Native dialog focus restoration is not a new user navigation intent.
+    // A later real key/pointer action is, and must cancel deferred autofocus.
+    const intent = new AbortController();
+    const cancel = (event: Event) => {
+      if (event.isTrusted) intent.abort();
+    };
+    for (const type of ["keydown", "pointerdown"])
+      document.addEventListener(type, cancel, {
+        capture: true,
+        signal: intent.signal,
+      });
+    try {
+      const result = await this.invoke<{ paneId: string }>("file.open", {
+        workspace: workspace.id,
+        ...(sourcePane ? { sourcePane, focus: true } : {}),
+        path,
+        ...(line ? { line } : {}),
+      });
+      const active = () =>
+        this.workspace?.id === workspace.id &&
+        this.workspace.activePaneId === result.paneId;
+      const ready = await this.project.whenRendered(() => {
+        if (
+          this.workspace?.id !== workspace.id ||
+          document.querySelector("dialog[open]")
+        )
+          return false;
+        return active() || undefined;
+      }, intent.signal);
+      if (!ready) {
+        intent.abort();
+        return;
+      }
+      const pane = document.querySelector<HTMLElement>(
+        `[data-pane-id="${result.paneId}"][data-active=true]`,
+      );
+      const editor = pane?.querySelector<HTMLTextAreaElement>(".file-editor");
+      if (editor) focusReadyEditor(editor, active, intent);
+      else {
+        pane
+          ?.querySelector<HTMLElement>(".image-preview-pane")
+          ?.focus({ preventScroll: true });
+        intent.abort();
+      }
+    } catch (error) {
+      intent.abort();
+      throw error;
+    }
   }
   search(path?: string): void {
     this.openPicker(false, path);
@@ -785,51 +834,5 @@ export class FileTree {
     };
     dialog.showModal();
     input.focus();
-  }
-}
-
-export async function openEditorFile(
-  invoke: Invoke,
-  workspaceId: string,
-  path: string,
-  line: number | undefined,
-  sourcePane?: string,
-) {
-  // Native dialog focus restoration is not a new user navigation intent.
-  // A later real key/pointer action is, and must cancel deferred autofocus.
-  const intent = new AbortController();
-  const cancel = (event: Event) => {
-    if (event.isTrusted) intent.abort();
-  };
-  for (const type of ["keydown", "pointerdown"])
-    document.addEventListener(type, cancel, {
-      capture: true,
-      signal: intent.signal,
-    });
-  try {
-    const result = await invoke<{ paneId: string }>("file.open", {
-      workspace: workspaceId,
-      ...(sourcePane ? { sourcePane, focus: true } : {}),
-      path,
-      ...(line ? { line } : {}),
-    });
-    requestAnimationFrame(() => {
-      if (intent.signal.aborted) return;
-      const pane = document.querySelector<HTMLElement>(
-        `[data-pane-id="${result.paneId}"][data-active=true]`,
-      );
-      const editor = pane?.querySelector<HTMLTextAreaElement>(".file-editor");
-      if (editor)
-        focusReadyEditor(editor, () => pane?.dataset.active === "true", intent);
-      else {
-        pane
-          ?.querySelector<HTMLElement>(".image-preview-pane")
-          ?.focus({ preventScroll: true });
-        intent.abort();
-      }
-    });
-  } catch (error) {
-    intent.abort();
-    throw error;
   }
 }

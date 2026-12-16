@@ -34,7 +34,6 @@ import type { ReviewedGitFile } from "./reviews/git-source";
 import { reviewFileNavigation } from "./ui/review-file-navigation";
 import {
   changedFolderStatuses,
-  openEditorFile,
   FileTree,
   type ReviewFilesSource,
 } from "./ui/files";
@@ -93,6 +92,7 @@ export function reviewPane(
   initial: AppState,
   invoke: Invoke,
   openLink: (document: string, href: string) => void,
+  openEditorFile: (path: string, line: number) => Promise<void>,
 ): HTMLElement {
   const host = document.createElement("div");
   host.className = "pane-body review-body";
@@ -267,10 +267,7 @@ export function reviewPane(
         [...rows].reverse().find((row) => row.newLine)?.newLine ??
         1;
     }
-    const workspace = detail.workspaceId;
-    void openEditorFile(invoke, workspace, gitFile.newPath, line, paneId).catch(
-      showError,
-    );
+    void openEditorFile(gitFile.newPath, line).catch(showError);
   }
   const fileNavigation = reviewFileNavigation(
     sourceArea,
