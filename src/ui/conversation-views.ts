@@ -3817,7 +3817,11 @@ export function createConversationViews({
           draft.clearedFromVersion === unconfirmed.version
         )
           void settleRemoteSend(key, unconfirmed, false).catch(() => {});
-        const hydrated = hydratedComposers.has(key);
+        // If the first write failed, a different writer can create the first
+        // saved version. It isn't the base version of our unsaved edits.
+        const hydrated =
+          hydratedComposers.has(key) ||
+          (dirtyComposers.has(key) && version !== "");
         if (hydrated && version === seenVersions.get(key)) continue;
         hydratedComposers.add(key);
         seenVersions.set(key, version);

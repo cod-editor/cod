@@ -2803,7 +2803,8 @@ for (const paired of [false, true]) {
           if (
             request.op === "conversation.composer" &&
             !request.confirmCommittedDraft &&
-            (request.text === "New draft" ||
+            (request.text === "Unsaved first edit" ||
+              request.text === "New draft" ||
               (!paired && request.text === "Existing draft")) &&
             !failed.has(request.text)
           ) {
@@ -2815,6 +2816,29 @@ for (const paired of [false, true]) {
           return original(event, request);
         });
       }, paired);
+      // The first saved version may belong to another writer, even before
+      // this composer has ever received a draft snapshot.
+      await input.fill("Unsaved first edit");
+      await expect(retry).toBeVisible();
+      await owner.cli(
+        "conversation",
+        "composer",
+        "--workspace",
+        workspace,
+        "--pane-id",
+        paneId,
+        "--text",
+        "Other writer",
+      );
+      const conflict = pane.getByRole("region", { name: "Draft conflict" });
+      await expect(conflict).toBeVisible();
+      await input.press("Enter");
+      await expect(input).toHaveValue("Unsaved first edit");
+      expect(await saved()).toBe("Other writer");
+      expect(await owner.prompts()).toHaveLength(0);
+      await conflict.getByRole("button", { name: "Use saved version" }).click();
+      await expect(input).toHaveValue("Other writer");
+      await expect(input).toBeFocused();
       for (const [sent, text] of ["New draft", "Existing draft"].entries()) {
         if (sent) {
           await input.fill("Earlier version");
