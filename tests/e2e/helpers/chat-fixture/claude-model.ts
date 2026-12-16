@@ -99,9 +99,13 @@ export async function loopbackModel(
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    receivedMessengerGuidance ||= JSON.stringify(body.system ?? "").includes(
-      messengerGuidance,
-    );
+    receivedMessengerGuidance ||=
+      JSON.stringify(body.system ?? "").includes(messengerGuidance) &&
+      (body.tools ?? []).some(
+        (tool: { name: string; description?: string }) =>
+          tool.name === "mcp__cod_messenger__send_message" &&
+          tool.description?.includes(messengerGuidance),
+      );
     const users = body.messages.filter(
       (item: { role: string }) => item.role === "user",
     );

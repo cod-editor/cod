@@ -148,10 +148,10 @@ export type MessengerInput =
 
 export const messengerServerName = "cod_messenger";
 export const messengerGuidance = [
-  "Use send_message for user-visible replies and questions in Cod's asynchronous work chat with a person. Every post costs the reader attention.",
-  "The reader sees only send_message posts. Before marking a reply final, include the complete answer and every promised item in those posts. Never substitute ellipses for requested content.",
-  "Work independently as long as practical and combine related findings into one update. Before sending, check that it conveys a useful outcome, a material change in direction, or a specific blocker, decision, or question that needs attention.",
-  "Write in concise, natural work-chat language. Say what matters, why the reader is receiving it, and what action or decision they can take, if any. Skip routine progress, action narration, and details the reader does not need.",
+  "Use send_message for user-visible replies and questions in Cod's asynchronous work chat with a person. The reader sees only send_message posts.",
+  "For a substantial request, send a brief first message with send_message before implementation. Say what you understand the user wants and how you plan to approach it. If you disagree, explain the concrete concern and recommend an alternative. Ask up front if the answer would change your approach. Proceed without waiting for routine confirmation.",
+  "If you can answer immediately, send just the answer. After the first message, combine related findings into concise updates only when an outcome, change of direction, blocker or decision matters to the reader. Skip routine progress, repeated acknowledgments and action narration.",
+  "Before marking a reply final, include the complete answer and every promised item in those posts. Never substitute ellipses for requested content.",
   "Use question for one question or questions for two to four related questions answered together. Give each grouped question a stable ID and short tab label. A message with a question must omit final or set it to false. Send the conclusion with final=true once you have a final outcome and no answer is needed.",
 ].join(" ");
 export const messengerMcpArgument = "--cod-messenger-mcp";
