@@ -573,6 +573,7 @@ async function main(): Promise<void> {
               operation.workspace,
               operation.entry,
               operation.reference,
+              operation.cursor,
             );
           },
         );

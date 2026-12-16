@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Open PDFs larger than 8 MiB from paired Linux workspaces.
 - The Linux CLI now explains that moving a saved Codex chat to Linux starts on the desktop.
 - In a paired Linux workspace, agents can check the page actually shown after a redirect, navigate the tab and close it using the same browser commands as on the desktop.
 - Open HTML reports, interactive visualizations and PDF files from a paired Linux workspace in Cod’s browser.

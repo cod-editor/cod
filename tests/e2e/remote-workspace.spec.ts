@@ -456,7 +456,7 @@ async function checkWorkspacePreviews(
       file,
       '<button onclick="this.textContent=&quot;Updated&quot;">Update</button>',
     );
-  await writeFile(pdf, fixturePdf());
+  await writeFile(pdf, fixturePdf(9 * 1024 * 1024));
   const prompt = "[messenger-media-fixture] Open previews";
   await owner.configureManagedCodex({
     messengerMedia: {
@@ -536,6 +536,7 @@ async function checkWorkspacePreviews(
   await expect(desktop.pane(opened.paneId)).toBeVisible();
   const tab = (await state()).browsers.find((b) => b.paneId === opened.paneId)!;
   await rendered(desktop, tab.id);
+  return tab;
 }
 
 test("Local workspace opens interactive chat previews and PDF files", async () => {
@@ -823,7 +824,8 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
     );
     await desktop.stop();
     await desktop.start();
-    await installWorkspaceRelay(desktop);
+    const dropReply = path.join(desktop.temporary, "interrupt-pdf");
+    await installWorkspaceRelay(desktop, dropReply);
     await connectWorkspace(desktop, linux.socket, key + ".pub");
     await expect(desktop.pane(tab.paneId)).toBeVisible();
     await expect.poll(() => !!artifact()).toBe(true);
@@ -840,7 +842,27 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
       path: info.outputPath("host-artifact-content.png"),
     });
     expect(await linux.prompts()).toHaveLength(0);
-    await checkWorkspacePreviews(desktop, linux, workspace, origin);
+    const largePdf = await checkWorkspacePreviews(
+      desktop,
+      linux,
+      workspace,
+      origin,
+    );
+    // Drop a reply after the first chunk, then retry in the same tab.
+    await writeFile(dropReply, "workspace-host.artifact-read:continue");
+    const reload = desktop
+      .pane(largePdf.paneId)
+      .getByRole("button", { name: "Reload", exact: true });
+    await reload.click();
+    await expect
+      .poll(async () => (await state()).remoteWorkspace?.connected)
+      .toBe(false);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect
+      .poll(async () => (await state()).remoteWorkspace?.reviewAccess)
+      .toBe(true);
+    await reload.click();
+    await rendered(desktop, largePdf.id);
   } finally {
     await desktop.cleanup();
     const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));

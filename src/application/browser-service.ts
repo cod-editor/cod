@@ -1,3 +1,4 @@
+import type { ArtifactReader } from "../artifact-assets";
 import type { BoundSubmission } from "../agent-pages/form-payload";
 import { normalizeGroups } from "../workspace-layout";
 import { toggleDevTools } from "../devtools";
@@ -437,8 +438,8 @@ export class BrowserApplicationService {
     if (!this.agentPages || !binding)
       throw new Error("Agent page host unavailable");
     const host = record.desktopPresentation?.host;
-    const read = host
-      ? (reference: string) => {
+    const read: ArtifactReader | undefined = host
+      ? (reference, cursor) => {
           if (!this.placeRemoteTab)
             throw new Error("Linux artifact is unavailable");
           return this.placeRemoteTab(host, {
@@ -446,7 +447,8 @@ export class BrowserApplicationService {
             workspace: record.workspaceId,
             entry: binding.path,
             reference,
-          }) as Promise<{ data: string; contentType: string }>;
+            cursor,
+          }) as ReturnType<ArtifactReader>;
         }
       : undefined;
     const page = await this.agentPages.open({

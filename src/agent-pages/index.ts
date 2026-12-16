@@ -14,6 +14,8 @@ import { randomUUID } from "node:crypto";
 import { realpath, stat, open } from "node:fs/promises";
 import path from "node:path";
 import {
+  type ArtifactReader,
+  pdfResponse,
   artifactPathInside,
   artifactTypes,
   maximumArtifactBytes,
@@ -59,9 +61,6 @@ interface Options {
   onSubmit: (submission: BoundSubmission) => Promise<void> | void;
   onVisibilityChange?: (id: string, visible: boolean) => void;
 }
-export type ArtifactReader = (
-  reference: string,
-) => Promise<{ data: string; contentType: string }>;
 interface Record {
   id: string;
   workspaceId: string;
@@ -186,26 +185,23 @@ export class AgentPageService {
         const reference = decoded.slice(1);
         if (!validArtifactReference(reference))
           return new Response("Not found", { status: 404 });
-        const asset = await page.read(reference);
-        const pdf = !page.conversationId && /\.pdf$/i.test(page.url);
+        const read = page.read;
+        const asset = await read(reference);
+        if (!page.conversationId && /\.pdf$/i.test(page.url))
+          return pdfResponse(
+            asset,
+            (cursor) => read(reference, cursor),
+            () => !request.signal.aborted && this.hosts.get(url.host) === page,
+          );
         if (
           typeof asset?.data !== "string" ||
           asset.data.length > Math.ceil(maximumArtifactBytes / 3) * 4 ||
-          (pdf
-            ? asset.contentType !== "application/pdf"
-            : !Object.values(artifactTypes).includes(asset.contentType))
+          !Object.values(artifactTypes).includes(asset.contentType)
         )
           return new Response("Not found", { status: 404 });
         const body = Uint8Array.from(Buffer.from(asset.data, "base64"));
         if (body.length > maximumArtifactBytes)
           return new Response("Not found", { status: 404 });
-        if (pdf)
-          return new Response(body, {
-            headers: {
-              "Content-Type": "application/pdf",
-              "X-Content-Type-Options": "nosniff",
-            },
-          });
         return new Response(body, {
           headers: {
             "Content-Type": asset.contentType,

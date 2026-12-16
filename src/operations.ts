@@ -275,11 +275,17 @@ export class ApplicationOperations {
       open,
     );
   }
-  readWorkspaceArtifact(workspaceId: string, entry: string, reference: string) {
+  readWorkspaceArtifact(
+    workspaceId: string,
+    entry: string,
+    reference: string,
+    cursor?: unknown,
+  ) {
     return readWorkspaceArtifact(
       this.store.workspace(workspaceId).folders,
       entry,
       reference,
+      cursor,
     );
   }
   clearBrowserPresentation(): void {

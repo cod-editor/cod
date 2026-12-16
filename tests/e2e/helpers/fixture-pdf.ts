@@ -2,8 +2,9 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import type { WorkspaceApp } from "./workspace-app";
 
-export function fixturePdf() {
+export function fixturePdf(padding = 0) {
   const stream =
+    " ".repeat(padding) +
     "1 0 0 rg 70 400 220 220 re f\n0 0 1 rg 320 160 220 220 re f\nBT /F1 24 Tf 70 720 Td (Invented PDF page content) Tj ET\n";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",

@@ -18,7 +18,10 @@ createServer((client) => {
       watch ||= frame.op === "workspace.watch";
       const request = frame.request ?? frame;
       const operation = request.op;
-      const phase = request.phase ?? (request.transferId ? "commit" : "check");
+      const phase =
+        request.cursor && operation === "workspace-host.artifact-read"
+          ? "continue"
+          : (request.phase ?? (request.transferId ? "commit" : "check"));
       const matches = (selector) =>
         selector === operation || selector === operation + ":" + phase;
       if (
