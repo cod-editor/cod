@@ -414,3 +414,207 @@ test("the project controls Deferred and Blocked even with a different native sta
   assert.doesNotMatch(result.reason, /#3|#4|label|PR check/);
   assert.deepEqual(check(["in-progress", "bug", "agent: Mira"]), result);
 });
+
+const { monitor } = require("./monitor.cjs");
+const linuxOnly = { skip: process.platform !== "linux" };
+function bound(t) {
+  const dir = fixture(t);
+  const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  writeFileSync(path.join(dir, "target-conversation"), id);
+  const chat = {
+    id,
+    nativeId: thread,
+    provider: "codex",
+    status: "ready",
+    pendingPermissions: [],
+  };
+  const posts = [];
+  const command = (args) => {
+    assert.equal(args[2], id);
+    if (args[0] === "inspect") return chat;
+    assert.deepEqual(args.slice(0, -1), [
+      "send-tool-result",
+      "--id",
+      id,
+      "--name",
+      "teamlead_queue",
+      "--output",
+    ]);
+    posts.push(args.at(-1));
+    return { id, status: "accepted", nativeTurnId: "turn-" + posts.length };
+  };
+  return { dir, chat, posts, command };
+}
+
+test(
+  "idle monitor retains only current cues across process restarts",
+  linuxOnly,
+  (t) => {
+    const { dir, chat } = bound(t);
+    const cli = path.join(dir, "cli.cjs");
+    const calls = path.join(dir, "calls");
+    const board = path.join(dir, "board");
+    writeFileSync(
+      path.join(dir, "gh"),
+      '#!/bin/sh\ncat "$COD_DATA_DIR/board"\n',
+      { mode: 0o700 },
+    );
+    writeFileSync(
+      cli,
+      `
+    const [noun,op,flag,id,...args]=process.argv.slice(2);
+    const chat=${JSON.stringify(chat)};
+    if(noun!=="conversation" || flag!=="--id" || id!==chat.id) process.exit(1);
+    if(op==="inspect")console.log(JSON.stringify(chat));
+    else if(op==="send-tool-result"){
+      require("node:fs").appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+"\\n");
+      console.log(JSON.stringify({id,status:"accepted",nativeTurnId:"turn-1"}));
+    }else process.exit(1);
+  `,
+    );
+    const run = (...items) => {
+      writeFileSync(board, JSON.stringify([page(items)]));
+      execFileSync(
+        process.execPath,
+        [path.join(__dirname, "monitor.cjs"), dir],
+        {
+          env: {
+            PATH: dir + ":/usr/bin:/bin",
+            COD_DATA_DIR: dir,
+            COD_SOCKET_PATH: path.join(dir, "invented.sock"),
+            COD_CLI_PATH: cli,
+            COD_NODE_PATH: process.execPath,
+          },
+        },
+      );
+    };
+    run(item(1), item(2, "Deferred"));
+    run(item(2, "Deferred"), item(1));
+    run(item(1), item(3));
+    run();
+    run(item(1));
+    const posts = readFileSync(calls, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(
+      posts.map((args) => args[3].match(/Todo #\d+/g)),
+      [["Todo #1"], ["Todo #3"], ["Todo #1"]],
+    );
+    assert.deepEqual(posts[0].slice(0, 3), [
+      "--name",
+      "teamlead_queue",
+      "--output",
+    ]);
+  },
+);
+
+test(
+  "busy, paused, switched and uncertain owners never receive a replay",
+  linuxOnly,
+  (t) => {
+    const { dir, chat, command, posts } = bound(t);
+    const run = () => [page([item(1)])];
+    for (const change of [
+      { status: "working" },
+      { turns: [{}] },
+      { pendingPermissions: [{}] },
+      { queuedMessages: [{}] },
+      { transfer: {} },
+      { handoffTerminalId: "terminal" },
+    ])
+      monitor(dir, run, () => ({ ...chat, ...change }));
+    assert.throws(
+      () => monitor(dir, run, () => ({ ...chat, nativeId: "other" })),
+      /wrong controller/,
+    );
+    assert.throws(
+      () =>
+        monitor(
+          dir,
+          () => {
+            throw Error("offline");
+          },
+          command,
+        ),
+      /offline/,
+    );
+    const checkpoints = path.join(dir, "continuation.json");
+    monitor(dir, run, () => {
+      writeFileSync(checkpoints, JSON.stringify({ ...local, paused: true }));
+      return chat;
+    });
+    writeFileSync(
+      checkpoints,
+      JSON.stringify({
+        paused: false,
+        checkpoints: [{ issue: 1, paused: true }],
+      }),
+    );
+    monitor(dir, run, command);
+    assert.equal(posts.length, 0);
+    writeFileSync(checkpoints, JSON.stringify(local));
+    assert.throws(
+      () =>
+        monitor(dir, run, (args) => {
+          if (args[0] === "inspect") {
+            monitor(dir, run, command);
+            return chat;
+          }
+          command(args);
+          return { status: "accepted", id: chat.id };
+        }),
+      /unverified receipt/,
+    );
+    assert.throws(() => monitor(dir, run, command), /unverified receipt/);
+    assert.equal(posts.length, 1);
+  },
+);
+
+test(
+  "a new PR head or later due follow-up re-arms matching cues",
+  linuxOnly,
+  (t) => {
+    const { dir, command, posts } = bound(t);
+    let head = "abc";
+    const run = (args) =>
+      args[0] === "api"
+        ? [
+            page([
+              item(1, "In review", active.names),
+              item(2, "Blocked", active.names),
+            ]),
+          ]
+        : [
+            {
+              number: 3,
+              headRefOid: head,
+              closingIssuesReferences: [
+                {
+                  number: 1,
+                  repository: { owner: { login: "cod-editor" }, name: "cod" },
+                },
+              ],
+              statusCheckRollup: [
+                {
+                  workflowName: "Check",
+                  name: "e2e",
+                  status: "COMPLETED",
+                  conclusion: "SUCCESS",
+                },
+              ],
+            },
+          ];
+    monitor(dir, run, command);
+    head = "def";
+    monitor(dir, run, command);
+    writeFileSync(
+      path.join(dir, "continuation.json"),
+      JSON.stringify({ ...local, checkpoints: [{ ...waiting, issue: 2 }] }),
+    );
+    monitor(dir, run, command);
+    assert.equal(posts.length, 3);
+    assert.match(posts[1], /Check passed on PR #3/);
+    assert.match(posts[2], /Recheck blocker #2/);
+  },
+);
