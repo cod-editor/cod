@@ -10763,3 +10763,82 @@ for (const outcome of [
       await expect.poll(disk).toBe(text + "x");
     });
   });
+
+for (const paired of [false, true])
+  test(`Follow-up admission precedes the promoted draft snapshot (${paired ? "paired Linux" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      await owner.configureManagedCodex({ steering: "unsupported" });
+      const chat = await owner.newChat(workspace, "codex");
+      await owner.send(chat.id, "Invented foreground [hold]");
+      const pane = desktop.pane(chat.paneId);
+      await expect(
+        pane.getByRole("button", { name: "Stop", exact: true }),
+      ).toBeVisible();
+      const composer = pane.getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      const draft = async () =>
+        (await owner.cli<AppState>("state")).workspaces.find(
+          (w) => w.id === workspace,
+        )?.chatDrafts?.[chat.paneId];
+      const backlog = async () =>
+        (
+          await owner.cli<ConversationState>(
+            "conversation",
+            "inspect",
+            "--id",
+            chat.id,
+          )
+        ).queuedMessages?.map((m) => m.text);
+      const first = "Invented follow-up A",
+        second = "Invented follow-up B";
+      await desktop.app!.evaluate(({ BrowserWindow, ipcMain }, first) => {
+        const wc = BrowserWindow.getAllWindows()[0].webContents;
+        const send = wc.send.bind(wc);
+        const snapshots: AppState[] = [];
+        wc.send = (name, ...args) => {
+          if (name === "cod:state") snapshots.push(structuredClone(args[0]));
+          else send(name, ...args);
+        };
+        ipcMain.once("release-state", () => {
+          wc.send = send;
+          for (const state of snapshots) send("cod:state", state);
+        });
+        const gate = new Promise<void>((resolve) =>
+          ipcMain.once("release-first", () => resolve()),
+        );
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (request.op === "conversation.send" && request.text === first)
+            await gate;
+          return original(event, request);
+        });
+      }, first);
+      await composer.fill(first);
+      await composer.press("Enter");
+      await expect(composer).toHaveValue("");
+      await composer.fill(second);
+      await composer.press("Enter");
+      await expect
+        .poll(async () => (await draft())?.localDraft?.text)
+        .toBe(second);
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-first"),
+      );
+      await expect.poll(backlog).toEqual([first, second]);
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-state"),
+      );
+      await expect
+        .poll(async () => (await draft())?.text, { timeout: 2000 })
+        .toBe("");
+      await expect(composer).toHaveValue("");
+      await composer.fill(second);
+      await expect.poll(async () => (await draft())?.text).toBe(second);
+      await expect(composer).toHaveValue(second);
+      expect(await backlog()).toEqual([first, second]);
+      await pane.getByRole("button", { name: "Stop", exact: true }).click();
+    });
+  });

@@ -5864,12 +5864,33 @@ export class ConversationApplicationService {
       case "conversation.resume":
         return this.createConversation(request, true);
 
-      case "conversation.send":
-        return this.sendConversation(
+      case "conversation.send": {
+        const result = await this.sendConversation(
           request,
           false,
           localDesktopSocket ? "local-desktop-socket" : trustedUi,
         );
+        // Admission can promote a following draft before its snapshot reaches
+        // the desktop. Return only this writer's exact version transition.
+        if (
+          typeof request.writer !== "string" ||
+          typeof request.draftVersion !== "string"
+        )
+          return result;
+        const chat = this.store.data.conversations.find(
+          (c) => c.id === result.id,
+        );
+        const draft =
+          chat &&
+          this.store.data.workspaces.find((w) => w.id === chat.workspaceId)
+            ?.chatDrafts?.[chat.paneId];
+        return draft?.writer === request.writer &&
+          draft.clearedFromVersion === request.draftVersion &&
+          draft.text &&
+          !draft.localDraft
+          ? { ...result, promotedDraftVersion: draft.version }
+          : result;
+      }
 
       case "conversation.send-tool-result":
         return this.sendToolResult(request);

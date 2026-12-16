@@ -4096,7 +4096,7 @@ export function createConversationViews({
             conversation.claudePermissionMode ?? null,
         }),
       };
-      await invoke(
+      const receipt = await invoke<{ promotedDraftVersion?: string }>(
         "conversation.send",
         {
           id,
@@ -4114,7 +4114,15 @@ export function createConversationViews({
         },
         { reportError: false },
       );
-      if (preview) preview.accepted = true;
+      if (preview) {
+        preview.accepted = true;
+        // A newer save or snapshot already has authority over the next draft.
+        if (
+          receipt?.promotedDraftVersion &&
+          versions.get(id) === submittedVersion
+        )
+          versions.set(id, receipt.promotedDraftVersion);
+      }
       if (remote) rememberRemoteSend(id, null);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
