@@ -12372,6 +12372,11 @@ for (const mode of [
     await expect
       .poll(() => status(chat.id))
       .toBe(mode === "accepted" ? "waiting" : "working");
+    // Enter checks that no new permission arrives while the draft is saved.
+    if (mode === "accepted")
+      await expect(
+        pane().getByRole("button", { name: "Allow once" }),
+      ).toBeVisible();
     if (mode === "uncertain") {
       await expectHiddenNativeReply(chat, streamed);
       await expect.poll(holdTranscript).toEqual(displayedOrder.slice(0, -1));
