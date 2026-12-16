@@ -19,9 +19,16 @@ Keep simple tasks in one issue. For large tasks, track each independently verifi
 
 If the task needs clarification, contains details that cannot go public, or GitHub is temporarily unavailable, record a minimal entry in the ignored local `artifacts/teamlead-queue/intake.md`. Use one bullet per pending item with a brief summary and the next action, smallest useful question, or unblock condition. Check for an existing entry first. Keep private details local. Move a clear, publishable task to its GitHub issue and remove the pending entry once the issue captures its next action. Remove entries that have been resolved. The issue and its board card are the durable record for work captured there.
 
-On queue hook reminders and changes in capacity, reconcile intake and the board, including unfinished sub-issues, with live work, CI and checkpoints. Respect pauses and deferred work. Resume cleared blockers and assign ready work in parallel this turn, prioritizing reported defects. Restore stalled work from its checkpoint or mark the concrete blocker.
+At intake, before finishing each Teamlead turn, on queue reminders and when capacity changes, reconcile intake and open issues against the board, live work, CI and checkpoints. Include unlisted issues and unfinished sub-issues even when no hook fires. Respect pauses and deferred work. Resume cleared blockers and assign ready work in parallel this turn, prioritizing reported defects. Restore stalled work from its checkpoint or mark the concrete blocker.
 
-Assign one owner and set In Progress with the matching label. Confirm work started and read back board status. Verify closure and Done after delivery.
+Use GitHub’s native issue and project Status sync. Change status once and verify the result on the board. Keep one owner and use labels for ownership and classification.
+
+- **Deferred** is project-only for ideas and intentionally postponed work. Select it on the board because native Backlog does not map to Deferred. Record the reason and revisit trigger. Resume explicit user pauses only on the user’s instruction.
+- **Todo** is ready for an executor.
+- **In progress** has an active executor.
+- **In review** has a review or linked PR whose checks the owner is watching.
+- **Blocked** is project-only for concrete external obstacles. Follow the [blocker procedure](../../../AGENTS.md#delivery) and resume when it clears.
+- **Done** follows a verified merge and completed acceptance. Verify releases in batches. Keep an issue open for publication only when its acceptance requires a published build.
 
 Respect requests for explanation only and explicit pauses. When investigation yields neither a reproduction nor a supported cause, close as Not planned with the checks, rationale and evidence needed to reopen. Report the product fix, verification and blockers. Offer workarounds only on request.
 
@@ -31,7 +38,7 @@ Use the [optional project hooks](queue/README.md) only when requested. A Teamlea
 
 In the bound thread maintain the primary checkout’s ignored `artifacts/teamlead-queue/continuation.json`. On an explicit pause set `paused: true` globally or on the relevant checkpoint before finishing. Resume only on the user’s instruction. Keep checkpoints for current work, remove completed entries and leave unrelated entries alone. Use `resume.state` of `ready` for an authorized next action without an executor, `working` for active execution or `waiting` for an external dependency. Record the verified owner, the last actual check in `resume.checkedAt` and a concrete next check in `resume.checkAt`, both ISO timestamps with a time zone. Never advance dates without verifying progress.
 
-For Blocked work record the cause, owner, attempted action, specific unblock condition and next check time on the issue. Mirror that check in the checkpoint even when a separate event may unblock it sooner. If a board read fails, report the gap internally, retry with a bounded read and reconcile before assigning. Hooks run only at prompt submission and turn completion. Keep required live watches running through delivery.
+For Blocked work mirror the issue’s next check in the checkpoint even when a separate event may unblock it sooner. If a board read fails, report the gap internally, retry with a bounded read and reconcile before assigning. Hooks run only at prompt submission and turn completion. Keep required live watches running through delivery.
 
 ## Handoffs
 

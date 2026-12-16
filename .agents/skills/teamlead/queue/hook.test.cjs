@@ -28,7 +28,7 @@ const before = "2026-03-01T13:00:00Z",
 const active = {
   number: 1,
   names: ["agent: Mira"],
-  status: "In Progress",
+  status: "In progress",
   updatedAt: before,
 };
 const waiting = {
@@ -118,12 +118,12 @@ test("paginated Todo and missing execution surface even while other work is acti
     assert.ok(args.includes("--slurp"));
     return [
       page(
-        [item(1, "In Progress", active.names), item(8), item(9, "Ideas")],
+        [item(1, "In Progress", active.names), item(8), item(9, "Deferred")],
         true,
       ),
       page([
         item(23),
-        item(24, "In Progress", ["agent: evil"]),
+        item(24, "In progress", ["agent: evil"]),
         item(25, "Blocked"),
         item(26, "private prompt"),
       ]),
@@ -145,7 +145,8 @@ test("paginated Todo and missing execution surface even while other work is acti
 test("active owner conflicts, missing work, ready steps, invalid and due dates are actionable", () => {
   const check = (issue, record) =>
     cues([issue], new Map(), { checkpoints: record ? [record] : [] }, now);
-  assert.deepEqual(check(active, waiting), []);
+  assert.deepEqual(check(active, waiting), ["Verify active wait #1"]);
+  assert.deepEqual(check({ ...active, status: "Blocked" }, waiting), []);
   assert.deepEqual(check(active), ["Reconcile active #1"]);
   assert.deepEqual(check(active, { ...waiting, owner: "Leo" }), [
     "Verify owner #1",
@@ -158,7 +159,13 @@ test("active owner conflicts, missing work, ready steps, invalid and due dates a
     ).includes("Verify owner #1"),
   );
   for (const issue of [active, { ...active, status: "Blocked" }]) {
-    assert.deepEqual(check(issue, waiting), []);
+    assert.deepEqual(
+      check(issue, {
+        ...waiting,
+        resume: { ...waiting.resume, state: "working" },
+      }),
+      [],
+    );
     assert.deepEqual(check(issue, { ...waiting, paused: true }), []);
     assert.ok(
       check({ ...issue, updatedAt: "2026-03-01T13:01:00Z" }, waiting).length,
@@ -196,10 +203,10 @@ test("a linked PR cannot mask missing execution, published results and failed ch
     status: "COMPLETED",
     conclusion: "SUCCESS",
   };
-  const check = (change = {}) =>
+  const check = (change = {}, status = "In progress") =>
     hook(stop, dir, (args) =>
       args[0] === "api"
-        ? [page([item(1, "In Progress", active.names)])]
+        ? [page([item(1, status, active.names)])]
         : [
             {
               number: 100,
@@ -209,7 +216,16 @@ test("a linked PR cannot mask missing execution, published results and failed ch
             },
           ],
     );
-  assert.match(check().reason, /Check passed on PR #100/);
+  for (const status of [
+    "In progress",
+    "In review",
+    "In Progress",
+    "In Review",
+  ]) {
+    const { reason } = check({}, status);
+    assert.match(reason, /Check passed on PR #100/);
+    assert.match(reason, /Reconcile active #1/);
+  }
   assert.match(
     check({ statusCheckRollup: [{ ...gate, conclusion: "FAILURE" }] }).reason,
     /Check needs attention on PR #100/,
@@ -226,6 +242,31 @@ test("a linked PR cannot mask missing execution, published results and failed ch
     check({ closingIssuesReferences: [] }).reason,
     /Reconcile active #1/,
   );
+  writeFileSync(
+    path.join(dir, "continuation.json"),
+    JSON.stringify({
+      paused: false,
+      checkpoints: [
+        {
+          ...waiting,
+          resume: { ...waiting.resume, checkAt: "2099-01-01T00:00:00Z" },
+        },
+      ],
+    }),
+  );
+  const running = {
+    workflowName: "Check",
+    name: "Service tests",
+    status: "IN_PROGRESS",
+  };
+  for (const status of ["In progress", "In review"])
+    assert.deepEqual(check({ statusCheckRollup: [running] }, status), {});
+  assert.match(
+    check({ statusCheckRollup: [{ ...running, workflowName: "Other" }] })
+      .reason,
+    /Verify active wait #1/,
+  );
+  assert.equal(check().reason.includes("Verify active wait"), false);
 });
 test("failure, incomplete pagination and missing project access stay visible and retry on the next event", (t) => {
   const dir = fixture(t);
@@ -318,4 +359,58 @@ test("missing or invalid checkpoints cannot silently hide work on a bound thread
       /invalid local checkpoints.*Todo #8/,
     );
   }
+});
+
+test("missing board items and blank statuses stay visible on prompt and stop unless explicitly paused", (t) => {
+  const dir = fixture(t, {
+    paused: false,
+    checkpoints: [
+      { issue: 5, paused: true },
+      { issue: 6, paused: "false" },
+    ],
+  });
+  const unlisted = (number, names) => {
+    const row = item(number, "Todo", names);
+    row.projectItems.nodes.pop();
+    return row;
+  };
+  const run = ([op]) =>
+    op === "api"
+      ? [
+          page([
+            unlisted(2),
+            item(3, null),
+            unlisted(4, ["in-progress"]),
+            unlisted(5),
+            item(6),
+          ]),
+        ]
+      : [];
+  const text = hook(submit, dir, run).hookSpecificOutput.additionalContext;
+  for (const number of [2, 3, 4])
+    assert.ok(text.includes("Verify board status #" + number));
+  assert.doesNotMatch(text, /Reconcile active|Verify owner|label|PR check/);
+  assert.match(text, /Todo #6/);
+  assert.doesNotMatch(text, /#5/);
+  assert.deepEqual(hook(stop, dir, run), { decision: "block", reason: text });
+});
+
+test("the project controls Deferred and Blocked even with a different native status or old labels", (t) => {
+  const dir = fixture(t);
+  const check = (labels) =>
+    hook(stop, dir, ([op]) => {
+      assert.equal(op, "api");
+      return [
+        page(
+          ["Todo", "Blocked", "Deferred", "Done"].map((status, i) => ({
+            ...item(i + 1, status, labels),
+            status: { name: "In progress" },
+          })),
+        ),
+      ];
+    });
+  const result = check([]);
+  assert.match(result.reason, /Todo #1.*Recheck blocker #2/);
+  assert.doesNotMatch(result.reason, /#3|#4|label|PR check/);
+  assert.deepEqual(check(["in-progress", "bug", "agent: Mira"]), result);
 });

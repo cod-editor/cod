@@ -3,6 +3,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 
 const repository = "cod-editor/cod";
+const active = /^In (progress|review)$/i;
 const owners = /^agent: (Alex|Ada|Ilya|Iris|Leo|Mira|Nora)$/i;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const validId = (n) => Number.isSafeInteger(n) && n > 0;
@@ -68,14 +69,11 @@ function readIssues(run) {
         ({ project }) =>
           project.number === 1 && project.owner.login === "cod-editor",
       );
-      const status = item?.fieldValueByName?.name;
-      const names = labels.nodes.map(({ name }) => name);
       return {
         number,
-        status:
-          status ?? (names.includes("in-progress") ? "In Progress" : undefined),
+        status: item?.fieldValueByName?.name,
         updatedAt,
-        names,
+        names: labels.nodes.map(({ name }) => name),
       };
     });
   });
@@ -103,13 +101,17 @@ function readPulls(run) {
     const gate = pull.statusCheckRollup?.find(
       (check) => check.workflowName === "Check" && check.name === "e2e",
     );
+    const running = pull.statusCheckRollup?.some(
+      (check) =>
+        check.workflowName === "Check" && check.status === "IN_PROGRESS",
+    );
     for (const ref of pull.closingIssuesReferences) {
       if (
         ref.repository?.name !== "cod" ||
         ref.repository.owner?.login !== "cod-editor"
       )
         continue;
-      linked.set(ref.number, { number: pull.number, gate });
+      linked.set(ref.number, { number: pull.number, gate, running });
     }
   }
   return linked;
@@ -135,14 +137,15 @@ function cues(issues, pulls, local, now) {
   const lines = new Set();
   for (const { number, status, names, updatedAt } of issues) {
     const records = local.checkpoints.filter((entry) => entry.issue === number);
-    if (records.some((entry) => entry.paused)) continue;
+    if (records.some((entry) => entry.paused === true)) continue;
+    if (!status) lines.add("Verify board status #" + number);
     const record = records.length === 1 ? records[0] : undefined;
     const resume = record?.resume;
     if (status === "Todo") {
       lines.add("Todo #" + number);
       continue;
     }
-    if (status !== "Blocked" && status !== "In Progress") continue;
+    if (status !== "Blocked" && !active.test(status)) continue;
     const agents = names.map((name) => owners.exec(name)?.[1]).filter(Boolean);
     const owned = agents.length === 1;
     const matches =
@@ -169,6 +172,12 @@ function cues(issues, pulls, local, now) {
           : "Check needs attention on PR #") + pull.number,
       );
     if (!later) lines.add("Reconcile active #" + number);
+    else if (
+      resume.state === "waiting" &&
+      !pull?.running &&
+      pull?.gate?.status !== "COMPLETED"
+    )
+      lines.add("Verify active wait #" + number);
   }
   return [...lines];
 }
@@ -211,7 +220,7 @@ function hook(input, dir, run = gh) {
   const notes = [];
   try {
     issues = readIssues(run);
-    if (issues.some((issue) => issue.status === "In Progress"))
+    if (issues.some((issue) => active.test(issue.status)))
       pulls = readPulls(run);
   } catch {
     notes.push(issues ? "PR check unavailable" : "Board check unavailable");
