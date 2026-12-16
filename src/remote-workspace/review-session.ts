@@ -78,18 +78,22 @@ export function serveWorkspaceReview(
       });
     }
   };
+  const disconnect = (reason: string) => {
+    console.warn("Workspace watch closed:", reason);
+    connection.destroy();
+  };
   connection.on("data", (chunk: string) => {
     const newline = chunk.indexOf("\n");
     const part = newline < 0 ? chunk : chunk.slice(0, newline);
     input.push(part);
     bytes += Buffer.byteLength(part);
     if (bytes > (proof ? maximumWorkspaceFrameBytes : maximumProofFrameBytes)) {
-      connection.destroy();
+      disconnect("request size limit exceeded");
       return;
     }
     if (newline < 0) return;
     if (busy || newline !== chunk.length - 1) {
-      connection.destroy();
+      disconnect("overlapping requests");
       return;
     }
     const line = input.join("");
@@ -97,7 +101,7 @@ export function serveWorkspaceReview(
     bytes = 0;
     busy = true;
     void receive(line)
-      .catch(() => connection.destroy())
+      .catch(() => disconnect("invalid request"))
       .finally(() => (busy = false));
   });
   send({ type: "review-challenge", value: challenge });

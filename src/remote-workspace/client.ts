@@ -261,6 +261,12 @@ export async function attachWorkspaceHost(
     close();
     rejectInitial?.(initialFailure);
     if (link) {
+      // SSH details can include private aliases and paths. Log only the
+      // fixed failure category or the local protocol error.
+      console.warn(
+        "Linux workspace disconnected:",
+        typeof error === "string" ? error : "SSH tunnel failed",
+      );
       link.connected = false;
       update(link);
     }

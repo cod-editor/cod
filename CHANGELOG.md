@@ -13,6 +13,7 @@
 - Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.
 - When a chat draft can’t be saved, retry beside the message without sending it. If two versions conflict, choose which to keep there. The workspace selector stays visible.
 - Sending or retrying Review feedback in an idle local Claude Code chat now uses the permission mode you selected, even after restarting Cod.
+- Linux workspaces stay connected when updates arrive faster than the desktop can read them. Cod skips intermediate snapshots and shows the latest state as the connection catches up.
 
 ## 0.1.22
 
