@@ -21,7 +21,7 @@ If the task needs clarification, contains details that cannot go public, or GitH
 
 At intake, before finishing each Teamlead turn, on queue reminders and when capacity changes, reconcile intake and open issues against the board, live work, CI and checkpoints. Include unlisted issues and unfinished sub-issues even when no hook fires. Respect pauses and deferred work. Resume cleared blockers and assign ready work in parallel this turn, prioritizing reported defects. Restore stalled work from its checkpoint or mark the concrete blocker.
 
-Match status to verified work. Keep one owner, apply `in-progress` only for In Progress, and read back the board and labels after changes.
+Track workflow state only in the project board’s Status field. Read it back after changes. Keep one owner and use labels for ownership and classification.
 
 - **Todo** is ready for an executor.
 - **In Progress** has an active executor or checks the owner is watching.

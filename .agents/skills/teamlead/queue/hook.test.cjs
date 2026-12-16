@@ -379,32 +379,27 @@ test("missing board items and blank statuses stay visible on prompt and stop unl
   const text = hook(submit, dir, run).hookSpecificOutput.additionalContext;
   for (const number of [2, 3, 4])
     assert.ok(text.includes("Verify board status #" + number));
-  assert.match(text, /Reconcile active #4/);
+  assert.doesNotMatch(text, /Reconcile active|Verify owner|label|PR check/);
   assert.match(text, /Todo #6/);
   assert.doesNotMatch(text, /#5/);
   assert.deepEqual(hook(stop, dir, run), { decision: "block", reason: text });
 });
 
-test("status conflicts surface without resuming paused or deferred work", (t) => {
-  const dir = fixture(t, {
-    paused: false,
-    checkpoints: [
-      { issue: 1, paused: true },
-      { issue: 2, paused: true },
-    ],
-  });
-  const result = hook(stop, dir, () => [
-    page([
-      item(1, "Todo", ["in-progress"]),
-      item(2, "Blocked", ["in-progress"]),
-      item(3, "Deferred", ["in-progress"]),
-      item(4, "Deferred"),
-    ]),
-  ]);
-  for (const n of [1, 2, 3])
-    assert.ok(result.reason.includes("Verify in-progress label #" + n));
-  assert.doesNotMatch(
-    result.reason,
-    /Todo|Recheck blocker|Reconcile active|#4/,
-  );
+test("board status alone determines workflow even when old labels disagree", (t) => {
+  const dir = fixture(t);
+  const check = (labels) =>
+    hook(stop, dir, ([op]) => {
+      assert.equal(op, "api");
+      return [
+        page(
+          ["Todo", "Blocked", "Deferred", "Ideas"].map((status, i) =>
+            item(i + 1, status, labels),
+          ),
+        ),
+      ];
+    });
+  const result = check([]);
+  assert.match(result.reason, /Todo #1.*Recheck blocker #2/);
+  assert.doesNotMatch(result.reason, /#3|#4|label|PR check/);
+  assert.deepEqual(check(["in-progress", "bug", "agent: Mira"]), result);
 });

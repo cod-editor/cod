@@ -68,15 +68,11 @@ function readIssues(run) {
         ({ project }) =>
           project.number === 1 && project.owner.login === "cod-editor",
       );
-      const status = item?.fieldValueByName?.name;
-      const names = labels.nodes.map(({ name }) => name);
       return {
         number,
-        missingStatus: !status,
-        status:
-          status || (names.includes("in-progress") ? "In Progress" : undefined),
+        status: item?.fieldValueByName?.name,
         updatedAt,
-        names,
+        names: labels.nodes.map(({ name }) => name),
       };
     });
   });
@@ -138,15 +134,10 @@ function timestamp(value) {
 
 function cues(issues, pulls, local, now) {
   const lines = new Set();
-  for (const { number, status, names, updatedAt, missingStatus } of issues) {
+  for (const { number, status, names, updatedAt } of issues) {
     const records = local.checkpoints.filter((entry) => entry.issue === number);
-    if (
-      ["Todo", "Blocked", "Deferred"].includes(status) &&
-      names.includes("in-progress")
-    )
-      lines.add("Verify in-progress label #" + number);
     if (records.some((entry) => entry.paused === true)) continue;
-    if (missingStatus) lines.add("Verify board status #" + number);
+    if (!status) lines.add("Verify board status #" + number);
     const record = records.length === 1 ? records[0] : undefined;
     const resume = record?.resume;
     if (status === "Todo") {

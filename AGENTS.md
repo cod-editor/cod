@@ -16,7 +16,7 @@ Start with the original request and what Cod already does. Prefer reusing existi
 
 ## Delivery
 
-- Use [GitHub Issues](https://github.com/cod-editor/cod/issues) for the queue. Search for an existing issue, write observable acceptance, and apply `in-progress` before implementation. Prioritize new defects at the next safe checkpoint. Use separate worktrees for independent work. Link the PR and close only after delivery.
+- Use [GitHub Issues](https://github.com/cod-editor/cod/issues) for the queue. Use the project board’s Status field as the sole workflow state. Keep labels for ownership and classification. Search for an existing issue, write observable acceptance, and set In Progress on the board before implementation. Prioritize new defects at the next safe checkpoint. Use separate worktrees for independent work. Link the PR and close only after delivery.
 - Give every task an owner, observable outcome, next action and plan through delivery. Start ready Todo work in parallel as capacity permits. Honor explicit pauses. Close work with no useful outcome as Not planned and explain why.
 - When blocked, mark Blocked immediately and try to remove the blocker. Comment on the issue with the cause, owner, action taken, resume condition and next check or trigger. Update the comment when the cause changes and resume promptly when clear.
 - Public issues and PRs use invented data. Keep real profiles, raw logs, screenshots, transcripts and paths in ignored local artifacts. Stage specific files. Commit coherent changes and merge through a PR after required checks.
