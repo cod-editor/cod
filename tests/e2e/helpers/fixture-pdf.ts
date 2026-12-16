@@ -40,8 +40,13 @@ async function pagePixels(app: WorkspaceApp, id: string) {
       : webContents
           .getAllWebContents()
           .find((item) => item.getURL() === tab.url);
-    if (!contents) return { red: 0, blue: 0 };
-    const bitmap = (await contents.capturePage()).toBitmap();
+    const frame = await contents?.capturePage().catch((error: unknown) => {
+      // A reload can briefly leave the new PDF without a compositor frame.
+      if (String(error).includes("UnknownVizError")) return;
+      throw error;
+    });
+    if (!frame) return { red: 0, blue: 0 };
+    const bitmap = frame.toBitmap();
     let red = 0,
       blue = 0;
     for (let i = 0; i < bitmap.length; i += 4) {
