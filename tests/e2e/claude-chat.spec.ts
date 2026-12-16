@@ -299,7 +299,7 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
       [
         reason,
         {
-          text: "An explicit final from the native continuation\n\n![Invented chart](chart.png)",
+          text: "An explicit final from the native continuation\n2. Река\n3. Гора\n\n![Invented chart](chart.png)",
           final: true,
         },
       ],
@@ -377,6 +377,9 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
     expect(saved.messages.some(({ text }) => text.includes(imageReply))).toBe(
       true,
     );
+    await expect(
+      app.pane(chat.paneId).locator('.markdown-message ol[start="2"] li'),
+    ).toHaveText(["Река", "Гора"]);
     await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
     await app.page.screenshot({
       path: info.outputPath("ordinary-claude-explicit-final.png"),
@@ -389,6 +392,9 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
       .toBe("missing");
     expect((await current()).messengerMessages).toHaveLength(1);
     await expect(app.pane(chat.paneId)).not.toContainText(reason);
+    await expect(
+      app.pane(chat.paneId).locator('.markdown-message ol[start="2"] li'),
+    ).toHaveText(["Река", "Гора"]);
     await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
     await expect(
       app
@@ -416,6 +422,9 @@ test("Ordinary desktop Claude uses Messenger and the native completion hook", as
     await expect(app.pane(chat.paneId)).toContainText(
       "An explicit final from the native continuation",
     );
+    await expect(
+      app.pane(chat.paneId).locator('.markdown-message ol[start="2"] li'),
+    ).toHaveText(["Река", "Гора"]);
     await expect(app.pane(chat.paneId)).not.toContainText(imageReply);
     await expect(app.pane(chat.paneId)).toContainText(followUpReply);
   } finally {

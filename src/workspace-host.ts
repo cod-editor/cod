@@ -449,6 +449,15 @@ async function main(): Promise<void> {
         throw error;
       }
     }
+    if (request?.op === "workspace-host.browser-pane") {
+      const pane = runtime
+        .snapshot(true)
+        .workspaces.find((item) => item.id === request.workspace)
+        ?.panes.find((item) => item.id === request.id);
+      if (pane?.kind !== "browser" || pane.browserId !== request.browserId)
+        throw new Error(`Unknown browser: ${request.browserId}`);
+      return pane;
+    }
     if (request?.op === "workspace-host.browser-place")
       return runtime.placeDesktopBrowser(request);
     if (request?.op !== "workspace.prepare") return runtime.dispatch(request);

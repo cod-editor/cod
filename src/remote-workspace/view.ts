@@ -27,6 +27,7 @@ const groupOperations = new Set([
 const paneOperations = new Set([
   "pane.new",
   "pane.split",
+  "pane.resize",
   "pane.move",
   "pane.focus",
   "pane.reopen",

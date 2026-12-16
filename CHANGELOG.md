@@ -2,12 +2,16 @@
 
 ## Unreleased
 
+- The desktop CLI can close browser tabs and resize split panes in a connected Linux workspace.
+- Closing an HTML preview in a paired Linux workspace no longer leaves a hidden copy running when the window resizes.
+- Active icons stay blue when you hover over them or press them.
 - Open PDFs larger than 8 MiB from paired Linux workspaces.
 - The Linux CLI now explains that moving a saved Codex chat to Linux starts on the desktop.
 - In a paired Linux workspace, agents can check the page actually shown after a redirect, navigate the tab and close it using the same browser commands as on the desktop.
 - Open HTML reports, interactive visualizations and PDF files from a paired Linux workspace in Cod’s browser.
 - Agents can close Reviews on a paired Linux workspace while preserving saved comments, unfinished drafts, pinned tabs and pending feedback.
 - In paired Linux workspaces, Add folder and Save now let you browse folders on the host, create folders and choose where to save a new file.
+- Cod now asks agents to include every promised item in chat before marking an answer final and to avoid replacing requested content with ellipses.
 - Keep typing in chat when an agent opens a page beside it or refreshes an HTML tab.
 - After restarting Cod, scrolling back to an earlier Codex message loads its attached image without a reload.
 - Review now uses the same fixed folder indentation as Files. Scroll horizontally to read long names in narrow panels.
@@ -15,7 +19,7 @@
 - Reopening a Claude Code chat no longer shows background task notices as messages you sent.
 - While renaming a chat tab, background updates no longer move the cursor or clear the text you selected to copy.
 - Captions stay readable while a sent image loads, even when the image is tiny.
-- Chat replies keep each line that starts with a • bullet on its own line.
+- Chat replies keep • bullets and numbered lists on separate lines, including lists that resume after a paragraph.
 
 ## 0.1.21
 

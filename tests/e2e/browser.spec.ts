@@ -1,3 +1,4 @@
+import { accentIcon } from "./helpers/accent-icon";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -3959,6 +3960,11 @@ test("Downloads open under their toolbar button over a still interactive browser
   await expect(trigger).toBeVisible();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await expect.poll(async () => (await inspect(record.id)).visible).toBe(true);
+  const forward = pane.getByRole("button", { name: "Forward", exact: true });
+  await expect(forward).toBeDisabled();
+  await forward.hover();
+  await expect(forward).toHaveCSS("color", "rgb(135, 138, 152)");
+  await expect(forward).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const begin = (file: string) =>
     remote(
       route,
@@ -3999,6 +4005,8 @@ test("Downloads open under their toolbar button over a still interactive browser
     "1",
   );
   await expect(trigger).toHaveAttribute("data-download-active", "");
+  await accentIcon(trigger, info, "downloads-active", "rgb(116, 173, 232)");
+
   await expect(trigger).not.toHaveAttribute("data-download-indeterminate", "");
   await expect(trigger).toHaveAttribute(
     "aria-description",

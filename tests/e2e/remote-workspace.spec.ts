@@ -1,3 +1,4 @@
+import { accentIcon } from "./helpers/accent-icon";
 import { fixturePdf, rendered, openPdfFromTree } from "./helpers/fixture-pdf";
 import { checkAgentReviewClose } from "./helpers/review-close";
 import {
@@ -1553,7 +1554,7 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
     await expect(secondAddress).toHaveValue(url);
 
     // Command-socket creation uses the same ownership route as the chooser.
-    const fromSocket = await desktop.cli<{ paneId: string }>(
+    const fromSocket = await desktop.cli<BrowserState>(
       "browser",
       "open",
       "--workspace",
@@ -1567,6 +1568,10 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
     );
     expect(fromSocket.paneId).not.toBe(first);
     await expect(desktop.pane(fromSocket.paneId)).toBeVisible();
+    expect(
+      await desktop.cli("browser", "close", "--id", fromSocket.id),
+    ).toEqual({ id: fromSocket.id, closed: true });
+    await expect(desktop.pane(fromSocket.paneId)).not.toBeVisible();
     const invalid = await desktop.raw(
       "browser",
       "open",
@@ -2277,7 +2282,99 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       await expect(desktop.pane(passive.paneId)).toBeVisible();
       execFileSync("xdotool", ["type", "p"]);
       await expect(composer).toHaveValue("ap");
-      await target.cli("browser", "close", "--id", passive.id);
+      const resize = (ratio: string) => [
+        "pane",
+        "resize",
+        "--workspace",
+        workspaceId,
+        "--id",
+        passive.paneId,
+        "--ratio",
+        ratio,
+      ];
+      expect(await desktop.cli(...resize("0.6"))).toEqual({
+        paneId: passive.paneId,
+        ratio: 0.6,
+      });
+      expect((await desktop.raw(...resize("1"))).stderr).toContain(
+        "Invalid ratio",
+      );
+      expect((await target.workspace(workspaceId)).groupLayout).toMatchObject({
+        type: "split",
+        ratio: 0.6,
+      });
+      const close = () => desktop.cli("browser", "close", "--id", passive.id);
+      const pinPassive = (value: string) =>
+        target.cli(
+          "pane",
+          "pin",
+          "--workspace",
+          workspaceId,
+          "--id",
+          passive.paneId,
+          "--pinned",
+          value,
+        );
+      const native = desktop
+        .app!.context()
+        .pages()
+        .find((page) => page.url() === passive.url)!;
+      await beforeNextWorkspaceSnapshot(dropReply, async () => {
+        await pinPassive("true");
+        expect(await close()).toEqual({ id: passive.id, closed: false });
+        await expect(desktop.pane(passive.paneId)).toBeVisible();
+        expect(native.isClosed()).toBe(false);
+      });
+      const currentPane = async () =>
+        (await state()).workspaces
+          .find((item) => item.id === workspaceId)
+          ?.panes.find((item) => item.id === passive.paneId);
+      await expect.poll(async () => (await currentPane())?.pinned).toBe(true);
+      await beforeNextWorkspaceSnapshot(dropReply, async () => {
+        await pinPassive("false");
+        expect(
+          await desktop.cli(
+            "pane",
+            "close",
+            "--workspace",
+            workspaceId,
+            "--id",
+            passive.paneId,
+          ),
+        ).toMatchObject({ paneId: passive.paneId });
+        await desktop.app!.evaluate(({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows()[0];
+          const [width, height] = win.getSize();
+          win.setSize(width - 72, height - 32);
+        });
+        await desktop.page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            ),
+        );
+        expect(
+          (await desktop.raw("browser", "inspect", "--id", passive.id)).stderr,
+        ).toContain("Unknown browser");
+      });
+      await expect.poll(() => native.isClosed()).toBe(true);
+      await expect.poll(currentPane).toBeUndefined();
+      expect(
+        await desktop.app!.evaluate(
+          ({ webContents }, address) =>
+            webContents
+              .getAllWebContents()
+              .some((item) => item.getURL() === address),
+          passive.url,
+        ),
+      ).toBe(false);
+      expect(
+        (await target.workspace(workspaceId)).panes.some(
+          (p) => p.id === passive.paneId,
+        ),
+      ).toBe(false);
       const requested = new URL("/redirect", url).href;
       const assigned = new URL("/assigned", url).href;
       const opened = await target.cli<BrowserState>(
@@ -2417,6 +2514,9 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         closed: true,
       });
       expect((await target.raw(...command("inspect"))).stderr).toContain(
+        "Unknown browser",
+      );
+      expect((await desktop.raw(...command("inspect"))).stderr).toContain(
         "Unknown browser",
       );
     };
@@ -4304,6 +4404,7 @@ for (const paired of [false, true]) {
       });
       const frame = preview.locator("iframe");
       const body = frame.contentFrame().locator("body");
+      let previewNumber = 0;
       const openPreview = async () => {
         const button = desktop.page.getByRole("button", {
           name: "Preview Markdown",
@@ -4312,6 +4413,14 @@ for (const paired of [false, true]) {
         await button.focus();
         await expect(button).toBeFocused();
         await button.press("Enter");
+        await accentIcon(
+          desktop.page.getByRole("button", {
+            name: "Show source",
+            exact: true,
+          }),
+          info,
+          `preview-hover-${++previewNumber}`,
+        );
       };
       await openPreview();
       await expect(
@@ -4705,11 +4814,43 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
       .getByRole("tab", { name: "report.html", exact: true })
       .click();
     await expect(desktop.pane(ordinary.paneId)).toBeVisible();
-    await desktop.page.evaluate(
-      ({ workspace, id }) =>
-        window.cod.invoke({ op: "pane.close", workspace, id }),
-      { workspace, id: ordinary.paneId },
-    );
+    const closeReport = () =>
+      desktop.page.evaluate(
+        ({ workspace, id }) =>
+          window.cod.invoke({ op: "pane.close", workspace, id }),
+        { workspace, id: ordinary.paneId },
+      );
+    const pinReport = (pinned: boolean) =>
+      desktop.page.evaluate(
+        ({ workspace, id, pinned }) =>
+          window.cod.invoke({ op: "pane.pin", workspace, id, pinned }),
+        { workspace, id: ordinary.paneId, pinned },
+      );
+    const original = artifact()!;
+    await pinReport(true);
+    await expect(closeReport()).resolves.toMatchObject({ closed: false });
+    expect(artifact()).toBe(original);
+    await pinReport(false);
+    await desktop.page
+      .getByRole("tab", { name: "report.html", exact: true })
+      .click();
+    // A real resize can report the old pane's bounds while a host frame is in flight.
+    await beforeNextWorkspaceSnapshot(dropReply, async () => {
+      await closeReport();
+      await desktop.app!.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        const [width, height] = window.getSize();
+        window.setSize(width - 72, height - 32);
+      });
+      await desktop.page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      expect(artifact()).toBe(original);
+    });
+    await expect(desktop.pane(ordinary.paneId)).not.toBeVisible();
     await expect.poll(() => !!artifact()).toBe(false);
     const opened = await openForm();
     expect(opened.code, opened.stderr).toBe(0);
@@ -4756,6 +4897,39 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
     await expect(form.locator("output")).toContainText(
       "Submit the form using its controls",
     );
+    await desktop.page.evaluate(
+      (workspace) => window.cod.invoke({ op: "pane.reopen", workspace }),
+      workspace,
+    );
+    await expect(desktop.pane(ordinary.paneId)).toBeVisible();
+    const reopened = () =>
+      desktop
+        .app!.context()
+        .pages()
+        .find(
+          (page) => page !== form && page.url().startsWith("cod-artifact://"),
+        );
+    await expect.poll(() => !!reopened()).toBe(true);
+    await expect(reopened()!.locator("output")).toHaveText(
+      "No form controls for this page",
+    );
+    // The host can close the ordinary tab while the desktop is offline.
+    await desktop.command("Disconnect Linux workspace");
+    await linux.cli(
+      "pane",
+      "close",
+      "--workspace",
+      workspace,
+      "--id",
+      ordinary.paneId,
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect.poll(() => !!reopened()).toBe(false);
+    expect(artifact()).toBe(form);
+    await desktop.page
+      .getByRole("tab", { name: "report.html", exact: true })
+      .click();
+    await expect(desktop.pane(tab.paneId)).toBeVisible();
     await form.getByRole("link", { name: "Open appendix" }).click();
     await expect(form.getByRole("heading")).toHaveText("Invented appendix");
     expect(await form.evaluate(() => typeof (window as any).codPage)).toBe(
@@ -6761,7 +6935,9 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       [
         reason,
         {
-          text: final + "\n\n![Hosted Claude chart](claude-chart.png)",
+          text:
+            final +
+            "\n2. Река\n3. Гора\n\n![Hosted Claude chart](claude-chart.png)",
           final: true,
         },
       ],
@@ -6871,6 +7047,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     await composer().fill(prompt);
     await composer().press(`${modifier}+Enter`);
     await expect(question()).toBeVisible();
+    expect(model.receivedMessengerGuidance).toBe(true);
     expect(model.toolOffers[0]).toEqual(
       expect.arrayContaining(["Bash", "mcp__cod_messenger__send_message"]),
     );
@@ -7020,6 +7197,9 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     await open(key + ".pub");
     await expect(question()).toContainText(answer);
     await expect(pane()).toContainText(final);
+    await expect(
+      pane().locator('.markdown-message ol[start="2"] li'),
+    ).toHaveText(["Река", "Гора"]);
     await expect(
       pane().getByRole("img", { name: "Hosted Claude chart" }),
     ).toHaveAttribute(

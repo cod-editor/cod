@@ -257,8 +257,19 @@ export class ApplicationOperations {
   }): void {
     this.browsers.showRemoteWorkspace(presentation);
   }
-  requestRemoteBrowserClose(workspace: string, browser: string) {
-    return this.browsers.requestRemoteBrowserClose(workspace, browser);
+  reconcileRemoteBrowserClosures(
+    host: string,
+    current: AppState,
+    previous?: AppState,
+  ) {
+    this.browsers.reconcileRemoteBrowserClosures(host, current, previous);
+  }
+  closeRemoteBrowserPane(
+    workspace: string,
+    browser: string,
+    commit: () => Promise<unknown>,
+  ) {
+    return this.browsers.closeRemoteBrowserPane(workspace, browser, commit);
   }
   presentRemoteBrowser(
     host: string,

@@ -458,7 +458,14 @@ test("Header split mode follows position while the Files panel stays independent
       exact: true,
     });
     await expect(split).toHaveAttribute("aria-pressed", "true");
-    await files.click();
+    await expect(files).toHaveCSS("color", gray);
+    await files.hover();
+    await expect(files).toHaveCSS("color", "rgb(220, 224, 229)");
+    await app.page.keyboard.press("Tab");
+    await files.focus();
+    await expect(files).toHaveCSS("outline-style", "solid");
+    await files.press("Enter");
+    await expect(files).toHaveCSS("color", blue);
     await editor.click();
     await expect(leftFill).toHaveCSS("fill", blue);
     await expect(rightFill).toHaveCSS("fill", gray);

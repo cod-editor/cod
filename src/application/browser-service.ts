@@ -220,27 +220,66 @@ export class BrowserApplicationService {
       throw error;
     }
   }
-  async requestRemoteBrowserClose(
+  // A late layout may still contain the old pane. Keep a closing web view
+  // dormant and retain an artifact until the host confirms removal.
+  reconcileRemoteBrowserClosures(
+    host: string,
+    current: AppState,
+    previous?: AppState,
+  ) {
+    for (const browser of this.store.data.browsers) {
+      if (browser.desktopPresentation?.host !== host) continue;
+      const present = (state: AppState) =>
+        state.workspaces
+          .find((w) => w.id === browser.workspaceId)
+          ?.panes.some(
+            (pane) =>
+              pane.kind === "browser" &&
+              pane.browserId === browser.id &&
+              pane.id === browser.paneId,
+          );
+      if (!browser.agentPage) {
+        if (
+          this.closingRemoteTabs.has(browser.id) &&
+          (!previous || !present(current))
+        )
+          this.closingRemoteTabs.delete(browser.id);
+        continue;
+      }
+      // A fresh connection starts with the complete host state. Later frames
+      // must skip new views whose initial placement has not been acknowledged.
+      if (
+        this.agentPages?.has(browser.id) &&
+        (!previous || present(previous)) &&
+        !present(current)
+      ) {
+        this.agentPages.close(browser.id);
+        browser.visible = false;
+      }
+    }
+  }
+  async closeRemoteBrowserPane(
     workspace: string,
     id: string,
-  ): Promise<boolean> {
+    commit: () => Promise<unknown>,
+  ) {
     const record = this.store.data.browsers.find(
       (browser) =>
         browser.id === id &&
         browser.workspaceId === workspace &&
         browser.desktopPresentation,
     );
-    if (!record) return true;
-    if (record.agentPage) {
-      this.agentPages?.close(id);
-      record.visible = false;
-      return true;
-    }
+    if (!record || record.agentPage) return commit();
     this.closingRemoteTabs.add(id);
+    let closed = false;
     try {
-      return await this.requestClose(record);
+      if (!(await this.requestClose(record)))
+        return { paneId: record.paneId, closed: false };
+      const result = (await commit()) as { closed?: boolean };
+      closed = result.closed !== false;
+      return result;
     } finally {
-      this.closingRemoteTabs.delete(id);
+      if (!closed) this.closingRemoteTabs.delete(id);
     }
   }
   diagnosticContext(contentsId: number) {
@@ -1315,6 +1354,7 @@ export class BrowserApplicationService {
         record &&
         hasViewport(record) &&
         !record.agentPage &&
+        !this.closingRemoteTabs.has(id) &&
         !service.list().some((item) => item.id === id) &&
         !this.browserInitializations.has(id)
       )

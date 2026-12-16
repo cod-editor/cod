@@ -90,6 +90,7 @@ import { defaultDataDirectory, defaultSocketPath } from "./paths";
 import type {
   AppState,
   BrowserState,
+  PaneState,
   BrowserLayout,
   BrowserModalCover,
   ShellMenuAnchor,
@@ -569,6 +570,86 @@ function pairedBrowserState(record: BrowserState): BrowserState {
   };
 }
 
+// A pin change or a close may be ahead of the watch stream. Check the
+// owning host before exposing a retained tab or releasing a native view.
+async function remoteBrowserPane(
+  link: HostLink,
+  workspace: string,
+  id: string,
+  browserId: string,
+) {
+  const pane = (await link.invoke({
+    op: "workspace-host.browser-pane",
+    workspace,
+    id,
+    browserId,
+  })) as PaneState;
+  if (
+    remoteWorkspace !== link ||
+    !link.connected ||
+    pane?.kind !== "browser" ||
+    pane.browserId !== browserId ||
+    pane.id !== id
+  )
+    throw new Error(`Unknown browser: ${browserId}`);
+  return pane;
+}
+
+async function closeRemotePane(
+  link: HostLink,
+  request: OperationRequest,
+  browserId?: string,
+) {
+  if (browserId) {
+    const workspace = requiredString(request, "workspace");
+    const pane = await remoteBrowserPane(
+      link,
+      workspace,
+      requiredString(request, "id"),
+      browserId,
+    );
+    const closesPinned =
+      request.includePinned === true || request.includePinned === "true";
+    if (!pane.pinned || closesPinned)
+      return operations.closeRemoteBrowserPane(workspace, browserId, () =>
+        link.invoke(request),
+      );
+  }
+  return link.invoke(request);
+}
+
+async function remoteBrowserAction(
+  browser: BrowserState,
+  request: OperationRequest,
+) {
+  const link = remoteWorkspace;
+  if (
+    !link?.connected ||
+    browser.desktopPresentation?.host !== workspaceHostIdentity(link)
+  )
+    throw new Error("Reconnect to the browser tab’s Linux workspace first");
+  if (request.op === "browser.inspect") {
+    await remoteBrowserPane(
+      link,
+      browser.workspaceId,
+      browser.paneId,
+      browser.id,
+    );
+    return browser;
+  }
+  const result = (await closeRemotePane(
+    link,
+    {
+      op: "pane.close",
+      workspace: browser.workspaceId,
+      id: browser.paneId,
+      includePinned: request.includePinned,
+    },
+    browser.id,
+  )) as { closed?: boolean };
+  return { id: browser.id, closed: result.closed !== false };
+}
+
 async function pairedBrowserCommand(
   link: HostLink,
   frame: Extract<WorkspaceHostFrame, { type: "browser-command" }>,
@@ -599,18 +680,8 @@ async function pairedBrowserCommand(
     throw new Error(
       "The browser tab is no longer open in this Linux workspace",
     );
-  if (request.op === "browser.close") {
-    const result = (await displayCommand(
-      {
-        op: "pane.close",
-        workspace,
-        id: browser.paneId,
-        includePinned: request.includePinned,
-      },
-      "socket",
-    )) as { closed?: boolean };
-    return { id: browser.id, closed: result.closed !== false };
-  }
+  if (request.op === "browser.close")
+    return remoteBrowserAction(browser, request);
   const result = await operations.dispatch(request);
   if (result && typeof result === "object" && "workspaceId" in result) {
     const tab = result as BrowserState;
@@ -707,8 +778,14 @@ async function connectRemoteWorkspace(
   try {
     const link = await attachWorkspaceHost(
       selection,
-      (link, frame) => {
+      (link, frame, previous) => {
         if (remoteWorkspace !== link) return;
+        if (previous)
+          operations.reconcileRemoteBrowserClosures(
+            workspaceHostIdentity(link),
+            link.state,
+            previous,
+          );
         if (frame?.type === "terminal")
           mainWindow?.webContents.send("cod:terminal", frame.value);
         else if (frame?.type === "browser-presentation")
@@ -822,6 +899,10 @@ async function connectRemoteWorkspace(
     pendingWorkspace = undefined;
     previousRemoteView = undefined;
     remoteWorkspace = link;
+    operations.reconcileRemoteBrowserClosures(
+      workspaceHostIdentity(link),
+      link.state,
+    );
     if (link.reviewAccess)
       operations.refreshRemoteArtifactResponses(workspaceHostIdentity(link));
     reconcileQuickTerminalCompanions(link);
@@ -1087,6 +1168,15 @@ async function displayCommand(
     (!link || !requestBelongsToHost(link.state, request))
   )
     throw new Error("Reconnect to the Linux workspace first");
+  if (request.op === "browser.close" || request.op === "browser.inspect") {
+    const browser = (await operations.dispatch({
+      op: "browser.inspect",
+      id: request.id,
+    })) as BrowserState;
+    if (browser.desktopPresentation)
+      return remoteBrowserAction(browser, request);
+    if (request.op === "browser.inspect") return browser;
+  }
   const remoteOwner = link && requestBelongsToHost(link.state, request);
   if (link && request.op === "conversation.move") {
     const remoteDestination = link.state.workspaces.some(
@@ -1179,18 +1269,11 @@ async function displayCommand(
         (item) => item.id === request.workspace,
       );
       const pane = workspace?.panes.find((item) => item.id === request.id);
-      const closesPinned =
-        request.includePinned === true || request.includePinned === "true";
-      if (
-        workspace &&
-        pane?.kind === "browser" &&
-        (!pane.pinned || closesPinned) &&
-        !(await operations.requestRemoteBrowserClose(
-          workspace.id,
-          pane.browserId,
-        ))
-      )
-        return { paneId: pane.id, closed: false };
+      return closeRemotePane(
+        link,
+        request,
+        pane?.kind === "browser" ? pane.browserId : undefined,
+      );
     }
     if (request.op === "workspace.focus") {
       const navigation = ++workspaceNavigation;
