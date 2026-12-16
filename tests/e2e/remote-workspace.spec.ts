@@ -3279,6 +3279,81 @@ async function withChat(
   }
 }
 
+for (const replace of [false, true])
+  test(`Initial chat identity on reconnect (${replace ? "changed owner" : "same owner"})`, async () => {
+    await withChat(true, async (desktop, owner, workspace, relay) => {
+      const starting = relay + ".starting";
+      await writeFile(starting, "");
+      const chat = await owner.newChat(workspace, "codex");
+      expect(chat.nativeId).toBeTruthy();
+      await expect
+        .poll(() =>
+          access(starting).then(
+            () => false,
+            () => true,
+          ),
+        )
+        .toBe(true);
+      const pane = desktop.pane(chat.paneId);
+      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      await expect(input).toHaveValue("");
+      await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
+      const overview = desktop.page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      await expect(overview).toContainText("disconnected");
+      if (replace)
+        await desktop.app!.evaluate(({ ipcMain }) => {
+          const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+          const gate = new Promise<void>((resolve) =>
+            ipcMain.once("release-connect", () => resolve()),
+          );
+          ipcMain.removeHandler("cod:invoke");
+          ipcMain.handle("cod:invoke", async (evt, request) => {
+            if (request.op === "remote.reconnect-current") await gate;
+            return original(evt, request);
+          });
+        });
+      const text = "Keep the first message";
+      await input.fill(text);
+      await input.press("Enter");
+      if (replace) {
+        const cancel = pane.getByRole("button", { name: "Cancel send" });
+        await expect(cancel).toBeVisible();
+        await desktop.page.evaluate(
+          async (options) =>
+            window.cod.invoke({
+              op: "workspace.connect",
+              alias: "replacement-linux",
+              ...options,
+            }),
+          {
+            socketPath: owner.socket,
+            publicKey: path.join(
+              desktop.temporary,
+              "invented-composer-key.pub",
+            ),
+          },
+        );
+        await expect(overview).toContainText("replacement-linux");
+        await desktop.app!.evaluate(({ ipcMain }) =>
+          ipcMain.emit("release-connect"),
+        );
+        await expect(cancel).toBeHidden();
+        await expect(input).toHaveValue(text);
+        expect(await owner.prompts()).toHaveLength(0);
+      } else {
+        await expect.poll(() => owner.prompts()).toHaveLength(1);
+        expect((await owner.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+        expect(JSON.stringify(await owner.prompts())).toContain(text);
+        await expect(input).toBeFocused();
+        await desktop.page.keyboard.type("x");
+        await expect(input).toHaveValue("x");
+      }
+    });
+  });
+
 for (const paired of [false, true]) {
   test(`Busy Review feedback follows normal completion once (${paired ? "paired Linux" : "local"})`, async () => {
     await withChat(paired, async (desktop, owner, workspace) => {

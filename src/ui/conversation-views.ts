@@ -442,10 +442,12 @@ export function createConversationViews({
       text.length > maximumMessageLength
     )
       return false;
+    const original = getState().conversations.find((item) => item.id === key);
     const queuedPermissions = queuedAfter
-      ? getState().conversations.find((item) => item.id === key)
-          ?.pendingPermissions
+      ? original?.pendingPermissions
       : undefined;
+    const starting = original?.status === "starting";
+    let nativeId = original?.nativeId;
     const target = () => {
       const state = getState();
       const host = state.remoteWorkspace;
@@ -454,11 +456,15 @@ export function createConversationViews({
       if (!pane) return;
       const chat = state.conversations.find((item) => item.id === key);
       if (chat && (chat.handoffTerminalId || chat.transfer)) return;
+      // The pane can arrive before the first provider ID. Pin that first
+      // assignment across retries, even when it arrives on reconnect.
+      if (starting && nativeId === "" && chat?.nativeId)
+        nativeId = chat.nativeId;
+      if (chat?.nativeId !== nativeId) return;
       return JSON.stringify([
         host?.ids.includes(workspace) ? host.alias : null,
         pane.kind,
         pane.kind === "conversation" && pane.conversationId,
-        chat?.nativeId,
         chat?.provider ?? draftProviders.get(paneId) ?? "codex",
         chat?.claudePermissionMode,
         // Answering an earlier queued post's permission leaves the same

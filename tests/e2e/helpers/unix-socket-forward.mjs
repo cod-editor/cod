@@ -56,6 +56,16 @@ createServer((client) => {
         process.exit(0);
       if (!watch || frame.type !== "state") return true;
       if (withholding) return false;
+      // Model a link lost after opening the chat but before the provider responds.
+      if (
+        existsSync(dropReply + ".starting") &&
+        frame.value.conversations?.some(
+          (c) => c.status === "starting" && c.nativeId === "",
+        )
+      ) {
+        withholding = true;
+        unlinkSync(dropReply + ".starting");
+      }
       if (holdState && existsSync(holdState)) {
         pendingState = line;
         if (!releaseState) {
