@@ -23,7 +23,7 @@ At intake, before finishing each Teamlead turn, on queue reminders and when capa
 
 Use GitHub’s native issue and project Status sync. Change status once and verify the result on the board. Keep one owner and use labels for ownership and classification.
 
-- **Deferred** is project-only for ideas and intentionally postponed work. Select it on the board because native Backlog does not map to Deferred. Record the reason and revisit trigger. Resume explicit user pauses only on the user’s instruction.
+- **Deferred** holds ideas and postponed tasks. Set it directly on the board. Start only when the user explicitly asks.
 - **Todo** is ready for an executor.
 - **In progress** has an active executor.
 - **In review** has a review or linked PR whose checks the owner is watching.
