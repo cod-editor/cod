@@ -1288,6 +1288,25 @@ test("Claude permission Settings apply on the first safe local send", async ({},
 
     const beforeRestart = model.requests;
     await app.stop();
+    // Keep the model picker's lazy resume in flight until Review submits.
+    const wrapper = path.join(app.temporary, "resuming-claude");
+    const gate = path.join(app.temporary, "hold-resume");
+    await writeFile(gate, "");
+    await writeFile(
+      wrapper,
+      [
+        "#!/bin/sh",
+        'while [ -f "$COD_RESUME_GATE" ]; do sleep 0.02; done',
+        'exec "$COD_RESUME_EXECUTABLE" "$@"',
+        "",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+    Object.assign(app.environment, {
+      COD_RESUME_EXECUTABLE: executable,
+      COD_RESUME_GATE: gate,
+      COD_CLAUDE_EXECUTABLE: wrapper,
+    });
     await app.start();
     await openSettings();
     await expect(mode()).toHaveValue("bypassPermissions");
@@ -1336,7 +1355,18 @@ test("Claude permission Settings apply on the first safe local send", async ({},
     await pane
       .getByRole("button", { name: "Send feedback", exact: true })
       .press("Enter");
+    await expect(
+      pane.getByText("Feedback queued", { exact: true }),
+    ).toBeVisible();
+    expect((await chatIn(workspace))?.status).toBe("starting");
+    expect(model.requests).toBe(beforeRestart);
+    await rm(gate);
     expect(await modeAfterFeedback(feedback.paneId)).toBe("bypassPermissions");
+    expect(
+      (await chatIn(workspace))?.messages.filter(
+        (m) => m.role === "user" && m.text.includes(feedback.reviewId),
+      ),
+    ).toHaveLength(1);
     const afterReview = model.requests;
     const firstWorkspace = await newWorkspace("Invented first Claude send");
     expect(await chatIn(firstWorkspace)).toBeUndefined();

@@ -838,6 +838,17 @@ export class ConversationApplicationService {
       throw new Error(kimiChatPaused);
   }
 
+  isResumingIdleClaude(conversation: ConversationState): boolean {
+    return (
+      conversation.provider === "claude" &&
+      conversation.status === "starting" &&
+      this.controllerInitializations.has(conversation.id) &&
+      !conversation.pendingPermissions.length &&
+      !conversation.claudeSubmission &&
+      !hasRunningBackground(conversation)
+    );
+  }
+
   async ensureReady(
     conversation: ConversationState,
     explicitLocalSend: boolean,
