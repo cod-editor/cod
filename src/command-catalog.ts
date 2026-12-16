@@ -241,6 +241,7 @@ export type OperationName =
   keyof typeof commands | (typeof trustedReviewOperations)[number];
 export const operations = Object.keys(commands);
 export const desktopWorkspaceOperations = new Set<string>([
+  "conversation.transfer",
   "workspace.connect",
   "workspace.reconnect",
 ]);

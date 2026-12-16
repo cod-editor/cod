@@ -146,7 +146,6 @@ async function main(): Promise<void> {
   const watchers = new Map<
     Socket,
     {
-      browserPresentation: boolean;
       browserTabCommands: boolean;
       artifactPresentation: boolean;
       boundArtifactPresentation: boolean;
@@ -223,6 +222,10 @@ async function main(): Promise<void> {
     await requireReady();
     if (request?.op === hostEndpointOperation)
       return { socketPath, build: __COD_HOST_BUILD__ };
+    if (request?.op === "conversation.transfer")
+      throw new Error(
+        "Run conversation transfer on the desktop to move a saved Codex chat to Linux. Transfers from Linux are unavailable.",
+      );
     if (request?.op === "review.close") {
       const id = requiredString(request, "id");
       const desktop = await pairedDesktop();
@@ -502,14 +505,12 @@ async function main(): Promise<void> {
       );
       if (connection.destroyed) return;
       const capabilities: {
-        browserPresentation: boolean;
         browserTabCommands: boolean;
         artifactPresentation: boolean;
         boundArtifactPresentation: boolean;
         reviewEditor?: ReviewEditorChecks;
         review?: ReturnType<typeof serveWorkspaceReview>;
       } = {
-        browserPresentation: request.browserPresentation === true,
         browserTabCommands: request.browserTabCommands === true,
         artifactPresentation: request.artifactPresentation === true,
         boundArtifactPresentation: request.boundArtifactPresentation === true,

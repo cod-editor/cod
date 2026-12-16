@@ -371,6 +371,20 @@ test(
       assert(capability.operations.includes("browser.open"));
       assert(capability.operations.includes("browser.inspect"));
       assert(!capability.operations.includes("browser.history"));
+      assert(!capability.operations.includes("conversation.transfer"));
+      await assert.rejects(
+        cli(
+          "conversation",
+          "transfer",
+          "--id",
+          "invented",
+          "--workspace",
+          "other",
+          "--cwd",
+          "/example",
+        ),
+        /Run conversation transfer on the desktop/,
+      );
       assert.deepEqual(capability.providers.claude, {
         available: true,
         nativeResume: true,
