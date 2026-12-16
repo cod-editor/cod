@@ -524,11 +524,13 @@ export class ReviewService {
       return this.summary(review);
     });
   }
-  async changed(id: string) {
+  async changed(id: string, roundId?: string) {
     const state = await this.read(),
       review = this.review(state, id),
       saved =
-        state.snapshots[this.round(review, review.currentRoundId).snapshotId];
+        state.snapshots[
+          this.round(review, roundId ?? review.currentRoundId).snapshotId
+        ];
     try {
       const current = await capture(
         review.target,
