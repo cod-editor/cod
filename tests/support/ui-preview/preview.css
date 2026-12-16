@@ -32,28 +32,107 @@ body {
   max-inline-size: 380px;
 }
 
-.gallery {
-  width: min(840px, 100%);
-  padding: var(--space-4);
+.catalog {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
 }
-
-.gallery section + section {
-  margin-block-start: var(--space-6);
+.catalog nav {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
 }
-
-.gallery h2 {
-  margin: 0 0 var(--space-2);
+.catalog a {
+  color: var(--text-accent);
+}
+.catalog nav a {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+  line-height: var(--ui-line-height);
   color: var(--text-muted);
+  text-decoration: none;
+}
+.catalog nav a:hover {
+  background: var(--element-hover);
+}
+.catalog nav [aria-current] {
+  background: var(--element-selected);
+  color: var(--text-primary);
+}
+.catalog a:focus-visible {
+  outline: 1px solid var(--focus);
+}
+.gallery {
+  width: min(760px, 100%);
+  padding: var(--space-4);
+  line-height: var(--ui-line-height);
+}
+.gallery h2,
+.gallery h3,
+.gallery p,
+.gallery dd {
+  margin: 0;
+}
+.gallery h2 {
+  font-size: 1.45rem;
+}
+.gallery h3 {
   font-size: 1rem;
-  font-weight: 500;
+}
+.gallery p,
+.gallery output {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.gallery > section > * + *,
+.gallery li + li,
+.recovery-examples section + section {
+  margin-block-start: var(--space-3);
+}
+.gallery .ui-stack {
+  background: var(--surface-raised);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  min-inline-size: 0;
+}
+.gallery .ui-stack > button {
+  align-self: flex-start;
+}
+.gallery input[type="range"] {
+  vertical-align: middle;
+  accent-color: var(--text-accent);
+}
+.gallery textarea {
+  resize: vertical;
+}
+.gallery dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-3);
+  font-family: monospace;
+}
+.gallery dt::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: var(--space-2);
+  width: 1.5em;
+  height: 1.5em;
+  background: var(--swatch);
+  border: 1px solid var(--border-default);
+}
+@media (max-width: 720px) {
+  .catalog {
+    display: block;
+  }
+  .catalog nav {
+    display: flex;
+    flex-wrap: wrap;
+  }
 }
 
 .gallery .ui-toolbar {
   flex-wrap: wrap;
-}
-
-.gallery output {
-  color: var(--text-muted);
 }
 
 .gallery .preview-choice-row,

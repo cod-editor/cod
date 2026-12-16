@@ -29,10 +29,15 @@ test("Segmented switches share an outline and keep equal targets through mouse a
       await page
         .getByLabel("Interface font size")
         .selectOption(width === 160 ? "18" : "14");
-      await files.evaluate(
-        (node, width) => (node.style.flex = `0 0 ${width}px`),
-        width,
-      );
+      const slider = page.getByRole("slider", { name: "Group width" });
+      if (width === 160) {
+        await slider.press("Home");
+        await expect(slider).toHaveValue("160");
+        await page.keyboard.press("Tab");
+        await expect(
+          files.getByRole("radio", { name: "Changed" }),
+        ).toBeFocused();
+      } else await slider.fill(String(width));
       const compact = await layout.boundingBox();
       for (const group of [files, layout]) {
         const [first, second] = await group.getByRole("radio").all();
@@ -75,6 +80,61 @@ test("Segmented switches share an outline and keep equal targets through mouse a
 
       await page.screenshot({ path: info.outputPath(`segments-${width}.png`) });
     }
+    await page.getByRole("link", { name: "Choosing a control" }).press("Enter");
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: "Warnings and errors" })
+      .press("Enter");
+    await page.getByLabel("Preview width").selectOption("narrow");
+    await page.getByLabel("Interface font size").selectOption("18");
+    const review = page.getByLabel("Review comment");
+    await review.fill("My private comment");
+    await page.keyboard.press("Tab");
+    const open = page.getByRole("button", { name: "Open File" });
+    await expect(open).toBeFocused();
+    await expect(page.locator(".ui-notice")).toHaveCount(3);
+    for (const notice of await page.locator(".ui-notice").all()) {
+      await expect(notice.getByRole("status")).toHaveCount(1);
+      expect(
+        await notice.evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBe(true);
+    }
+    await page.screenshot({
+      path: info.outputPath("notices-narrow.png"),
+      fullPage: true,
+    });
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Working file")).toBeFocused();
+    await expect(review).toHaveValue("My private comment");
+    const draft = page.getByLabel("Message", { exact: true });
+    await draft.fill("Still editing");
+    await page.getByRole("button", { name: "Retry save" }).press("Enter");
+    await expect(draft).toBeFocused();
+    await expect(draft).toHaveValue("Still editing");
+    await expect(page.getByLabel("Saved draft")).toContainText("Still editing");
+    const query = page.getByRole("searchbox", { name: "Search workspaces" });
+    await query.fill("unchanged");
+    await page
+      .getByRole("button", { name: "Reconnect to sample-linux" })
+      .click();
+    await expect(query).toBeFocused();
+    await expect(query).toHaveValue("unchanged");
+    await expect(page.getByText("Connected to sample-linux.")).toBeVisible();
+    await page.screenshot({
+      path: info.outputPath("notices-recovered.png"),
+      fullPage: true,
+    });
+    await page.getByRole("button", { name: "Reset examples" }).click();
+    await expect(
+      page.getByRole("button", { name: "Retry save" }),
+    ).toBeVisible();
+    await page
+      .getByRole("navigation")
+      .getByRole("link", { name: "Color roles" })
+      .click();
+    await expect(
+      page.getByText("--text-warning", { exact: true }),
+    ).toBeVisible();
     await page.close();
   } finally {
     await shell.cleanup();
