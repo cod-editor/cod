@@ -145,7 +145,8 @@ test("paginated Todo and missing execution surface even while other work is acti
 test("active owner conflicts, missing work, ready steps, invalid and due dates are actionable", () => {
   const check = (issue, record) =>
     cues([issue], new Map(), { checkpoints: record ? [record] : [] }, now);
-  assert.deepEqual(check(active, waiting), []);
+  assert.deepEqual(check(active, waiting), ["Verify active wait #1"]);
+  assert.deepEqual(check({ ...active, status: "Blocked" }, waiting), []);
   assert.deepEqual(check(active), ["Reconcile active #1"]);
   assert.deepEqual(check(active, { ...waiting, owner: "Leo" }), [
     "Verify owner #1",
@@ -158,7 +159,13 @@ test("active owner conflicts, missing work, ready steps, invalid and due dates a
     ).includes("Verify owner #1"),
   );
   for (const issue of [active, { ...active, status: "Blocked" }]) {
-    assert.deepEqual(check(issue, waiting), []);
+    assert.deepEqual(
+      check(issue, {
+        ...waiting,
+        resume: { ...waiting.resume, state: "working" },
+      }),
+      [],
+    );
     assert.deepEqual(check(issue, { ...waiting, paused: true }), []);
     assert.ok(
       check({ ...issue, updatedAt: "2026-03-01T13:01:00Z" }, waiting).length,
@@ -226,6 +233,30 @@ test("a linked PR cannot mask missing execution, published results and failed ch
     check({ closingIssuesReferences: [] }).reason,
     /Reconcile active #1/,
   );
+  writeFileSync(
+    path.join(dir, "continuation.json"),
+    JSON.stringify({
+      paused: false,
+      checkpoints: [
+        {
+          ...waiting,
+          resume: { ...waiting.resume, checkAt: "2099-01-01T00:00:00Z" },
+        },
+      ],
+    }),
+  );
+  const running = {
+    workflowName: "Check",
+    name: "Service tests",
+    status: "IN_PROGRESS",
+  };
+  assert.deepEqual(check({ statusCheckRollup: [running] }), {});
+  assert.match(
+    check({ statusCheckRollup: [{ ...running, workflowName: "Other" }] })
+      .reason,
+    /Verify active wait #1/,
+  );
+  assert.equal(check().reason.includes("Verify active wait"), false);
 });
 test("failure, incomplete pagination and missing project access stay visible and retry on the next event", (t) => {
   const dir = fixture(t);
@@ -318,4 +349,62 @@ test("missing or invalid checkpoints cannot silently hide work on a bound thread
       /invalid local checkpoints.*Todo #8/,
     );
   }
+});
+
+test("missing board items and blank statuses stay visible on prompt and stop unless explicitly paused", (t) => {
+  const dir = fixture(t, {
+    paused: false,
+    checkpoints: [
+      { issue: 5, paused: true },
+      { issue: 6, paused: "false" },
+    ],
+  });
+  const unlisted = (number, names) => {
+    const row = item(number, "Todo", names);
+    row.projectItems.nodes.pop();
+    return row;
+  };
+  const run = ([op]) =>
+    op === "api"
+      ? [
+          page([
+            unlisted(2),
+            item(3, null),
+            unlisted(4, ["in-progress"]),
+            unlisted(5),
+            item(6),
+          ]),
+        ]
+      : [];
+  const text = hook(submit, dir, run).hookSpecificOutput.additionalContext;
+  for (const number of [2, 3, 4])
+    assert.ok(text.includes("Verify board status #" + number));
+  assert.match(text, /Reconcile active #4/);
+  assert.match(text, /Todo #6/);
+  assert.doesNotMatch(text, /#5/);
+  assert.deepEqual(hook(stop, dir, run), { decision: "block", reason: text });
+});
+
+test("status conflicts surface without resuming paused or deferred work", (t) => {
+  const dir = fixture(t, {
+    paused: false,
+    checkpoints: [
+      { issue: 1, paused: true },
+      { issue: 2, paused: true },
+    ],
+  });
+  const result = hook(stop, dir, () => [
+    page([
+      item(1, "Todo", ["in-progress"]),
+      item(2, "Blocked", ["in-progress"]),
+      item(3, "Deferred", ["in-progress"]),
+      item(4, "Deferred"),
+    ]),
+  ]);
+  for (const n of [1, 2, 3])
+    assert.ok(result.reason.includes("Verify in-progress label #" + n));
+  assert.doesNotMatch(
+    result.reason,
+    /Todo|Recheck blocker|Reconcile active|#4/,
+  );
 });

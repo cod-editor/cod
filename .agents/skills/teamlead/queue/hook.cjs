@@ -72,8 +72,9 @@ function readIssues(run) {
       const names = labels.nodes.map(({ name }) => name);
       return {
         number,
+        missingStatus: !status,
         status:
-          status ?? (names.includes("in-progress") ? "In Progress" : undefined),
+          status || (names.includes("in-progress") ? "In Progress" : undefined),
         updatedAt,
         names,
       };
@@ -103,13 +104,17 @@ function readPulls(run) {
     const gate = pull.statusCheckRollup?.find(
       (check) => check.workflowName === "Check" && check.name === "e2e",
     );
+    const running = pull.statusCheckRollup?.some(
+      (check) =>
+        check.workflowName === "Check" && check.status === "IN_PROGRESS",
+    );
     for (const ref of pull.closingIssuesReferences) {
       if (
         ref.repository?.name !== "cod" ||
         ref.repository.owner?.login !== "cod-editor"
       )
         continue;
-      linked.set(ref.number, { number: pull.number, gate });
+      linked.set(ref.number, { number: pull.number, gate, running });
     }
   }
   return linked;
@@ -133,9 +138,15 @@ function timestamp(value) {
 
 function cues(issues, pulls, local, now) {
   const lines = new Set();
-  for (const { number, status, names, updatedAt } of issues) {
+  for (const { number, status, names, updatedAt, missingStatus } of issues) {
     const records = local.checkpoints.filter((entry) => entry.issue === number);
-    if (records.some((entry) => entry.paused)) continue;
+    if (
+      ["Todo", "Blocked", "Deferred"].includes(status) &&
+      names.includes("in-progress")
+    )
+      lines.add("Verify in-progress label #" + number);
+    if (records.some((entry) => entry.paused === true)) continue;
+    if (missingStatus) lines.add("Verify board status #" + number);
     const record = records.length === 1 ? records[0] : undefined;
     const resume = record?.resume;
     if (status === "Todo") {
@@ -169,6 +180,12 @@ function cues(issues, pulls, local, now) {
           : "Check needs attention on PR #") + pull.number,
       );
     if (!later) lines.add("Reconcile active #" + number);
+    else if (
+      resume.state === "waiting" &&
+      !pull?.running &&
+      pull?.gate?.status !== "COMPLETED"
+    )
+      lines.add("Verify active wait #" + number);
   }
   return [...lines];
 }

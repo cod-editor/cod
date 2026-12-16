@@ -39,11 +39,15 @@ Use the primary checkout on the machine running Codex. The hook needs Node and a
 }
 ```
 
+## Verify the bound thread
+
+Project trust on disk does not prove a running thread loaded these hooks. Compare `hooks/list` for `cwds` and for the bound `threadId` on its existing owner. Verify both events are enabled and trusted with matching keys and hashes. If the thread is stale, finish active work first. Approving a hook in Cod reloads the idle owner with `config/batchWrite` (`edits: []`, `reloadUserConfig: true`). If trust is already saved and the owner cannot reload, resume the same native ID after the old owner exits normally. Recheck the thread inventory. Never start a second controller or grant trust as a repair.
+
 ## Behavior
 
-`UserPromptSubmit` adds developer context. The first `Stop` can request one native continuation marked as internal queue context. A repeated Stop with `stop_hook_active` set does nothing. Neither event calls a message API. Only fixed cues and numeric issue or PR IDs reach the model. There is no output for unrelated threads, global pauses or a clear queue. A missing target disables the integration. A missing or unreadable checkpoint file on a bound thread raises a reminder to verify pauses and restore local state.
+`UserPromptSubmit` adds developer context. The first `Stop` can request one native continuation marked as internal queue context. When several Stop handlers request continuation, Codex combines their reasons. A repeated Stop with `stop_hook_active` set does nothing. Neither event calls a message API. Only fixed cues and numeric issue or PR IDs reach the model. There is no output for unrelated threads, global pauses or a clear queue. A missing target disables the integration. A missing or unreadable checkpoint file on a bound thread raises a reminder to verify pauses and restore local state.
 
-Each check reads paginated open issues, including Cod project status and owner labels, and reads open PRs for active work. A call to `gh` has an eight-second timeout. An incomplete or unavailable scan reports a bounded cue and retries on the next eligible event. Todo remains visible alongside busy work. Ideas and closed issues are excluded. In Progress and Blocked require a single matching owner and a current checkpoint. A linked PR alone cannot establish that someone is handling it. A completed Check aggregate is surfaced separately. Changes on the issue after the last check trigger an early follow-up.
+Each check reads paginated open issues, including Cod project status and owner labels, and reads open PRs for active work. A call to `gh` has an eight-second timeout. An incomplete or unavailable scan reports a bounded cue and retries on the next eligible event. Todo remains visible alongside busy work. Verify open issues missing from the board or lacking a status before assigning them. Only a boolean `true` pauses an issue. A conflicting `in-progress` label on Todo, Blocked or Deferred prompts a label check. A paused or Deferred issue never prompts execution. Ideas and closed issues are excluded. In Progress and Blocked require a single matching owner and a current checkpoint. Review an In Progress wait without a running linked Check. Move external blockers to Blocked after verification. A completed Check aggregate is surfaced separately. Changes on the issue after the last check trigger an early follow-up.
 
 For example, after a real verification, a waiting checkpoint could look like this.
 
