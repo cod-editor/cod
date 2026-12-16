@@ -178,10 +178,13 @@ test("Agent HTML reloads leave native typing in the neighboring composer", async
     );
   const reload = (id: string) => shell.cli("browser", "reload", "--id", id);
   await composer.click();
-  await type("ab");
-  await expect(composer).toHaveValue("ab");
+  await type("abcd");
+  await expect(composer).toHaveValue("abcd");
   await composer.press("ArrowLeft");
+  await composer.press("Shift+ArrowLeft");
   const plain = await open();
+  await expect(composer).toHaveJSProperty("selectionDirection", "backward");
+  await composer.press("Shift+ArrowLeft");
   const reportPage = () =>
     shell
       .app!.context()
@@ -193,7 +196,7 @@ test("Agent HTML reloads leave native typing in the neighboring composer", async
   await Promise.all([reload(plain.id), type("during")]);
   await expect(report).toHaveTitle("Updated");
   await type("after");
-  await expect(composer).toHaveValue("aduringafterb");
+  await expect(composer).toHaveValue("aduringafterd");
   await expect(report.locator("input")).toHaveValue("");
   expect((await shell.workspace(workspace)).activePaneId).toBe(chat.paneId);
 
@@ -229,7 +232,7 @@ test("Agent HTML reloads leave native typing in the neighboring composer", async
   await composer.selectText();
   await type("before");
   await expect(composer).toHaveValue("before");
-  await composer.selectText();
+  await composer.press("Shift+Home");
   await shell.app!.evaluate(({ webContents }) => {
     for (const contents of webContents.getAllWebContents())
       if (contents.getURL().endsWith("/report.html"))
@@ -241,6 +244,7 @@ test("Agent HTML reloads leave native typing in the neighboring composer", async
   await reload(bound.id);
   expect(await form("--refresh", "true")).toEqual(bound);
   expect((await shell.workspace(workspace)).activePaneId).toBe(chat.paneId);
+  await expect(composer).toHaveJSProperty("selectionDirection", "backward");
   await type("replacement");
   await expect(composer).toHaveValue("replacement");
   expect(

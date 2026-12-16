@@ -65,7 +65,13 @@ export function createWorkspaceView(
   const viewScrolls = new Map<string, { top: number; bottom: boolean }>();
   const editorSelections = new Map<
     string,
-    { start: number; end: number; top: number; left: number }
+    {
+      start: number;
+      end: number;
+      direction: HTMLTextAreaElement["selectionDirection"];
+      top: number;
+      left: number;
+    }
   >();
   let outgoingChat:
     { workspace: string; pane: string; view: HTMLElement } | undefined;
@@ -136,6 +142,7 @@ export function createWorkspaceView(
           editorSelections.set(id + ":" + input.getAttribute("aria-label"), {
             start: input.selectionStart,
             end: input.selectionEnd,
+            direction: input.selectionDirection,
             top: input.scrollTop,
             left: input.scrollLeft,
           });
@@ -261,7 +268,7 @@ export function createWorkspaceView(
           ? editorSelections.get(id + ":" + input.getAttribute("aria-label"))
           : undefined;
         if (saved) {
-          input.setSelectionRange(saved.start, saved.end);
+          input.setSelectionRange(saved.start, saved.end, saved.direction);
           input.scrollTop = saved.top;
           input.scrollLeft = saved.left;
           if (input.classList.contains("file-editor"))
