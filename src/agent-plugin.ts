@@ -771,6 +771,7 @@ async function applyIntegration(
   const backups: string[] = [];
   const written: FileWrite[] = [];
   let linkedBackup: string | undefined;
+  let workflowCommitted = false;
   try {
     for (const change of writes) {
       await safeAncestors(change.path);
@@ -863,6 +864,7 @@ async function applyIntegration(
           await mkdir(path.dirname(marker), { recursive: true, mode: 0o700 });
           await writeFile(marker, "native\n", { flag: "wx", mode: 0o600 });
         } else await rm(marker);
+        workflowCommitted = true;
       }
     }
     const result = await inspectIntegration(options);
@@ -870,6 +872,13 @@ async function applyIntegration(
       throw new Error("Could not verify the installed integration");
     return { ...result, backups };
   } catch (error) {
+    // After committing the owner preference, rolling back just the hooks
+    // would leave native mode with Cod hooks (or the reverse).
+    if (workflowCommitted)
+      throw new Error(
+        "The workflow changed, but Cod could not verify it. Reopen agent integration to check the current workflow before applying more changes.",
+        { cause: error },
+      );
     if (linkedBackup)
       throw new Error(
         `Could not verify the applied integration. The original settings are backed up at ${linkedBackup}`,
