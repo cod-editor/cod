@@ -3950,7 +3950,9 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
     ).toContain("pending move");
     await confirm.press("Escape");
     await picker.getByRole("textbox").press("Escape");
-    await (await desktop.overview())
+    await (
+      await desktop.overview()
+    )
       .getByRole("combobox")
       .fill("Invented desktop project");
     await desktop.row("Invented desktop project").click();
