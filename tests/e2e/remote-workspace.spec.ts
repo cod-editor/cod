@@ -380,10 +380,23 @@ test("Paired Linux folder picker and Save As preserve the draft through cancel, 
     await editor.press(`${modifier}+s`);
     await expect(name).toHaveValue("Untitled 1");
     await save.screenshot({ path: info.outputPath("save-picker.png") });
+    // Escape returns focus before the next frame dispatches the close event.
+    const dismissed = await save.elementHandle();
+    await dismissed!.evaluate((dialog) =>
+      dialog.addEventListener(
+        "close",
+        (event) => event.stopImmediatePropagation(),
+        { capture: true, once: true },
+      ),
+    );
     await name.press("Escape");
     await expect(editor).toBeFocused();
     await expect(editor).toHaveValue(text);
     await editor.press(`${modifier}+s`);
+    await expect(name).toBeFocused();
+    await dismissed!.evaluate((dialog) =>
+      dialog.dispatchEvent(new Event("close")),
+    );
     await save.getByRole("button", { name: "example.txt" }).click();
     await name.press("Enter");
     await expect(replace.getByRole("button", { name: "Cancel" })).toBeFocused();

@@ -182,9 +182,11 @@ export function chooseHostPath(
   dialog.showModal();
   navigate();
   return new Promise((resolve) => {
-    dialog.onclose = () => {
-      dialog.remove();
-      resolve(choice);
+    // Release the save lock as focus returns. The close event can arrive
+    // a frame later, after the next Save shortcut.
+    dialog.onbeforetoggle = (event) => {
+      if (event.newState === "closed") resolve(choice);
     };
+    dialog.onclose = () => dialog.remove();
   });
 }
