@@ -644,7 +644,9 @@ export class FileApplicationService {
     } finally {
       if (!replaced) await unlink(temporary).catch(() => undefined);
     }
-    const saved = await this.fileVersion(request);
+    // Only the editor supplies a source key and needs the new version for recovery.
+    const saved =
+      request.sourceKey === undefined ? {} : await this.fileVersion(request);
     const draft = this.store.data.drafts[targetPath];
     if (draft?.content === content && draft.expectedContent === expectedContent)
       delete this.store.data.drafts[targetPath];

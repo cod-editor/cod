@@ -331,6 +331,20 @@ for (const paired of [false, true]) {
         "--path",
         owner.file,
       );
+      expect(
+        await owner.cli(
+          "file",
+          "save",
+          "--workspace",
+          workspace,
+          "--pane-id",
+          paneId,
+          "--expected-content",
+          await readFile(owner.file, "utf8"),
+          "--content",
+          "Saved from CLI",
+        ),
+      ).toEqual({ saved: true, conflict: false });
       if (paired) {
         await installWorkspaceRelay(desktop, relay);
         await connectWorkspace(
@@ -342,7 +356,7 @@ for (const paired of [false, true]) {
       const pane = desktop.pane(paneId),
         editor = pane.getByRole("textbox", { name: "File contents" });
       const disk = () => readFile(owner.file, "utf8");
-      await expect(editor).toHaveValue(await disk());
+      await expect(editor).toHaveValue("Saved from CLI");
       await desktop.app!.evaluate(({ ipcMain }) => {
         const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
         ipcMain.removeHandler("cod:invoke");
