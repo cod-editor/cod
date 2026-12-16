@@ -624,6 +624,7 @@ for (const scenario of [
       await expect(bubble()).toHaveCount(1);
       await expect(pane().locator(".message-queue")).toHaveCount(0);
       await expect(stop()).toBeVisible();
+      await expect(bubble().locator("time")).toBeAttached();
       const pending = (await current()).queuedMessages?.find(
         ({ text }) => text === followup,
       );
@@ -667,6 +668,7 @@ for (const scenario of [
         const laterBubble = () =>
           transcript().locator(".chat-message.user").filter({ hasText: later });
         await expect(laterBubble()).toHaveCount(1);
+        await expect(laterBubble().locator("time")).toBeAttached();
         const parked = (await current()).queuedMessages!;
         expect(parked.map(({ text }) => text)).toEqual([followup, later]);
         const laterPost = parked[1].post!;
@@ -2398,6 +2400,7 @@ test("Claude failure closes approvals without restoring an active turn", async (
         .locator(".transcript .chat-message.user")
         .filter({ hasText: blocked });
     await expect(bubble()).toHaveCount(1);
+    await expect(bubble().locator("time")).toBeAttached();
     const pending = (await current())?.queuedMessages?.find(
       ({ text }) => text === blocked,
     );

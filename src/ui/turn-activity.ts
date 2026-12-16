@@ -1,3 +1,4 @@
+import { foregroundCommand, toolFailed } from "../providers/tool-activity";
 import { icon, uiButton } from "../ui-kit";
 import { canStopResponse } from "../conversation-actions";
 import {
@@ -10,31 +11,6 @@ type Conversation = import("../types").ConversationState;
 type ToolActivity = import("../types").ToolActivity;
 
 type ToolDetails = Record<string, unknown> | null;
-
-function toolReportsError(info: ToolDetails): boolean {
-  return !!(
-    info?.error ||
-    info?.isError ||
-    (info?.result as { isError?: boolean } | null)?.isError
-  );
-}
-
-export function toolFailed(info: ToolDetails): boolean {
-  return (
-    toolReportsError(info) || ["failed", "error"].includes(String(info?.status))
-  );
-}
-
-export function isRoutineCodexCommand(
-  provider: Conversation["provider"],
-  info: ToolDetails,
-): boolean {
-  return (
-    provider === "codex" &&
-    info?.type === "commandExecution" &&
-    !toolReportsError(info)
-  );
-}
 
 export function toolRequestsAnswer(info: ToolDetails): boolean {
   return (
@@ -140,43 +116,33 @@ function shortCommand(command: string): string | undefined {
     .join(" ");
 }
 
-export function currentWorkCalls(
+export function currentKimiCalls(
   conversation: Conversation,
   tools: ToolActivity[],
 ) {
   const turn = conversation.turns?.at(-1);
   if (!turn || turn.finishedAt) return [];
-  const calls = tools.flatMap((tool) => {
+  // Only Kimi uses the raw calls list. Other providers use turnWorkHistory.
+  return tools.flatMap((tool) => {
     const info = tool.details as ToolDetails;
-    const failed = toolFailed(info);
     if (
       tool.turnId !== turn.id ||
       !info ||
-      (failed && !isRoutineCodexCommand(conversation.provider, info)) ||
+      toolFailed(info) ||
       toolRequestsAnswer(info)
     )
       return [];
-    const bash =
-      conversation.provider === "claude" && info.kind === "Bash"
-        ? (info.input as Record<string, unknown> | undefined)
-        : undefined;
-    const command = info.command ?? bash?.command;
+    const command = info.command;
     return [
       {
         id: tool.id,
         info,
         command:
           typeof command === "string" && command.trim() ? command : undefined,
-        active:
-          !failed &&
-          tool.phase !== "completed" &&
-          bash?.run_in_background !== true,
+        active: tool.phase !== "completed",
       },
     ];
   });
-  return conversation.provider === "kimi" || calls.some(({ active }) => active)
-    ? calls
-    : [];
 }
 
 type TurnCommand = {
@@ -221,46 +187,32 @@ export function turnWorkHistory(conversation: Conversation) {
   const current = conversation.turns?.at(-1);
   for (const tool of conversation.tools) {
     const { turnId, id, order } = tool;
-    const info = tool.details as ToolDetails;
-    if (!turnId || turnId.endsWith("/unknown-turn") || !info) continue;
-    const bash =
-      info.kind === "Bash" && conversation.provider === "claude"
-        ? (info.input as Record<string, unknown> | undefined)
-        : undefined;
-    if (bash?.run_in_background === true) continue;
-    const command =
-      conversation.provider === "codex" && info.type === "commandExecution"
-        ? info.command
-        : bash?.command;
-    if (typeof command !== "string" || !command.trim()) continue;
-    const failed =
-      toolFailed(info) ||
-      (typeof info.exitCode === "number" && info.exitCode !== 0);
+    if (!turnId || turnId.endsWith("/unknown-turn")) continue;
+    const facts = foregroundCommand(conversation.provider, tool.details);
+    if (!facts) continue;
+    const { command, durationMs, exitCode, outcome } = facts;
     const completed = tool.phase === "completed";
-    const state = failed
-      ? "Failed"
-      : info.status === "declined"
-        ? "Declined"
-        : info.status === "interrupted" ||
-            (!completed && turns.get(turnId)?.outcome === "cancelled")
-          ? "Interrupted"
-          : completed
-            ? "Completed"
-            : current?.id === turnId &&
-                !current.finishedAt &&
-                canStopResponse(conversation)
-              ? "Running"
-              : "State unknown";
-    const duration =
-      typeof info.durationMs === "number" &&
-      Number.isFinite(info.durationMs) &&
-      info.durationMs >= 0
-        ? `${Math.floor(info.durationMs / 1000)}s`
-        : undefined;
+    const state =
+      outcome === "failed"
+        ? "Failed"
+        : outcome === "declined"
+          ? "Declined"
+          : outcome === "interrupted" ||
+              (!completed && turns.get(turnId)?.outcome === "cancelled")
+            ? "Interrupted"
+            : completed
+              ? "Completed"
+              : current?.id === turnId &&
+                  !current.finishedAt &&
+                  canStopResponse(conversation)
+                ? "Running"
+                : "State unknown";
     const details = [
       state,
-      duration,
-      typeof info.exitCode === "number" ? `Exit ${info.exitCode}` : undefined,
+      durationMs !== undefined
+        ? `${Math.floor(durationMs / 1000)}s`
+        : undefined,
+      exitCode !== undefined ? `Exit ${exitCode}` : undefined,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -374,7 +326,7 @@ export function currentWorkHistory(
 
 export function turnWorkStatus(
   conversation: Conversation,
-  calls: ReturnType<typeof currentWorkCalls>,
+  calls: ReturnType<typeof currentKimiCalls>,
   expanded: boolean,
   choose: (open: boolean) => void,
   workHistory?: TurnWorkEntry[],
@@ -417,16 +369,9 @@ export function turnWorkStatus(
     return status;
   }
   if (!calls.length) return status;
-  const activity =
-    currentCommand ?? calls.filter(({ active }) => active).at(-1);
   const caption =
-    conversation.provider === "kimi"
-      ? (currentCommand?.command && shortCommand(currentCommand.command)) ||
-        `Calls ${calls.length}`
-      : activity &&
-        ((activity.command && shortCommand(activity.command)) ||
-          compactToolCaption(activity.info));
-  if (!caption) return status;
+    (currentCommand?.command && shortCommand(currentCommand.command)) ||
+    `Calls ${calls.length}`;
   const trigger = uiButton(caption, "quiet");
   trigger.onclick = (event) =>
     choose(
@@ -453,20 +398,6 @@ export function turnWorkStatus(
       );
       text.textContent = command ?? compactToolCaption(info);
       row.append(text);
-      if (
-        isRoutineCodexCommand(conversation.provider, info) &&
-        toolFailed(info)
-      ) {
-        row.append(document.createTextNode(" · failed"));
-        if (
-          typeof info.aggregatedOutput === "string" &&
-          info.aggregatedOutput
-        ) {
-          const output = document.createElement("pre");
-          output.textContent = info.aggregatedOutput.slice(-8192);
-          row.append(output);
-        }
-      }
       list.append(row);
     }
     status.append(list);

@@ -1143,6 +1143,17 @@ async function displayCommand(
     return result;
   }
   if (request.op === "remote.reconnect-current") {
+    // An interrupted send may only recover the existing link. A deliberate
+    // disconnect must not fall back to the last saved destination.
+    if (request.workspace !== undefined) {
+      if (
+        !link ||
+        link.selection.alias !== request.alias ||
+        !link.state.workspaces.some(({ id }) => id === request.workspace)
+      )
+        throw new Error("The Linux workspace changed.");
+      if (link.connected) return;
+    }
     const target =
       link?.selection ?? (await readWorkspaceHostTarget(dataDirectory));
     if (!target) throw new Error("Connect to a Linux workspace first");

@@ -65,6 +65,14 @@ async function checkDatedHeaders(visibleHistoryTime: boolean, info: TestInfo) {
   await composer().fill(second);
   await composer().press("Enter");
   await expect(transcript().getByText(second, { exact: true })).toBeVisible();
+  // The pending row appears before the follow-up belongs to the held turn.
+  await expect
+    .poll(async () =>
+      (await shell.inspect(chat.id)).messages.some(
+        ({ role, text }) => role === "user" && text === second,
+      ),
+    )
+    .toBe(true);
   await pane().getByRole("button", { name: "Stop", exact: true }).click();
   await ready();
   await shell.configureManagedCodex({

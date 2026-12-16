@@ -6718,7 +6718,7 @@ for (const interruption of [
   "save acknowledgment failure",
   "admission refusal",
 ] as const) {
-  test(`Send after image acknowledgment keeps the draft after ${interruption} and allows one explicit retry`, async () => {
+  test(`Send after image acknowledgment protects one submission through ${interruption}`, async () => {
     await shell.startManagedCodex();
     const workspace = await shell.create("Image acknowledgment fixture");
     const chat = await shell.newChat(workspace, "codex");
@@ -6750,25 +6750,17 @@ for (const interruption of [
       );
     } else if (interruption === "admission refusal") {
       await expect(pane()).toContainText("Invented admission refusal");
-    } else {
-      const retry = pane().getByRole("button", { name: "Retry save" });
-      await expect(retry).toBeVisible();
-      await expect(shell.page.locator("#status")).toBeEmpty();
-      await retry.click();
-      await expect(retry).not.toBeVisible();
-      await expect(
-        pane().getByRole("region", { name: "Draft conflict" }),
-      ).toHaveCount(0);
-      await expect(composer()).toBeFocused();
     }
-    await expect(composer()).toHaveValue(message);
-    await expect(images()).toHaveCount(1);
-    expect(await shell.prompts()).toHaveLength(0);
-    await shell.stop();
-    await shell.start();
-    await expect(composer()).toHaveValue(message);
-    await expect(images()).toHaveCount(1);
-    await composer().press(`${modifier}+Enter`);
+    if (changed || interruption === "admission refusal") {
+      await expect(composer()).toHaveValue(message);
+      await expect(images()).toHaveCount(1);
+      expect(await shell.prompts()).toHaveLength(0);
+      await shell.stop();
+      await shell.start();
+      await expect(composer()).toHaveValue(message);
+      await expect(images()).toHaveCount(1);
+      await composer().press(`${modifier}+Enter`);
+    }
     await expect(composer()).toHaveValue("");
     await expect.poll(() => status(chat.id)).toBe("ready");
     const admissions = (await shell.records()).filter(
@@ -11113,6 +11105,9 @@ test("Ordinary Codex sends steer without a backlog and wait behind pending posts
   await composer.press("Enter");
   await expect(transcript(chat)).toContainText("Wait behind the earlier post");
   await expect(composer).toHaveValue("");
+  await expect
+    .poll(async () => (await inspectQueuedChat(chat.id)).queuedMessages?.length)
+    .toBe(2);
   const waiting = await inspectQueuedChat(chat.id);
   expect(waiting.queuedMessages?.map((item) => item.text)).toEqual([
     "Keep waiting",
@@ -11225,6 +11220,9 @@ test("Stopped Codex post actions stay below the bubble and retry one FIFO head",
     await composer().press("Enter");
     await expect(composer()).toHaveValue("");
   }
+  await expect
+    .poll(async () => (await snapshot()).queuedMessages?.length)
+    .toBe(labels.length);
   const posts = (await snapshot()).queuedMessages!;
   expect(posts.map(({ text }) => text)).toEqual(labels);
   const row = (index: number) =>
@@ -11358,8 +11356,10 @@ test("Detached Codex clears Sending on the exact native receipt while the turn i
         transcript(chat).getByText(text, { exact: true }),
       ).toBeVisible();
     }
+    await expect
+      .poll(async () => (await read()).queuedMessages?.map(({ text }) => text))
+      .toEqual([head, later]);
     const queue = (await read()).queuedMessages!;
-    expect(queue.map(({ text }) => text)).toEqual([head, later]);
     const owned = (await read()).detachedOwner!;
     const headRow = () =>
       transcript(chat).locator(`[data-message-id="${queue[0]!.id}"]`);
@@ -11495,6 +11495,9 @@ test("Detached Codex resumes an explicitly stopped backlog in order after the ne
     await shell.send(chat.id, "Invented current [hold]");
     await expect.poll(() => status(chat.id)).toBe("working");
     for (const label of older) await send(label);
+    await expect
+      .poll(async () => (await read()).queuedMessages?.map(({ text }) => text))
+      .toEqual(older);
     const original = (await read()).queuedMessages!.map(({ text, post }) => ({
       text,
       post,
@@ -11523,7 +11526,15 @@ test("Detached Codex resumes an explicitly stopped backlog in order after the ne
           )?.nativeMessageId,
       )
       .toBeTruthy();
+    // A native receipt precedes the permission change. Send against the
+    // displayed approval so the draft guard does not see a different target.
+    await expect(
+      pane().getByRole("button", { name: "Allow once" }),
+    ).toBeVisible();
     await send(all[4]);
+    await expect
+      .poll(async () => (await read()).queuedMessages?.at(-1)?.text)
+      .toBe(all[4]);
     await expect(
       pane().getByRole("button", { name: "Resume sending", exact: true }),
     ).toHaveCount(0);
@@ -11789,6 +11800,13 @@ test("Codex does not read back a pending post bound to a different saved native 
   await composer().fill("Keep the existing saved follow-up");
   await composer().press("Enter");
   await expect(composer()).toHaveValue("");
+  await expect
+    .poll(
+      async () =>
+        (await inspectQueuedChat(chat.id)).queuedMessages?.[0]?.steering
+          ?.receiptOwner,
+    )
+    .toBeDefined();
   await shell.stop();
   const saved = readWorkspaceState(shell.data);
   const pending = saved.conversations.find(({ id }) => id === chat.id)
@@ -11842,6 +11860,12 @@ test("A follow-up absent from the finished native turn returns to a paused queue
   await composer.fill("Keep this follow-up");
   await composer.press("Enter");
   await expect(composer).toHaveValue("");
+  await expect
+    .poll(
+      async () =>
+        (await inspectQueuedChat(chat.id)).queuedMessages?.[0]?.steering,
+    )
+    .toBeDefined();
   await shell.cli("conversation", "interrupt", "--id", chat.id);
   await expect(
     pane.getByRole("button", { name: "Resume sending" }),
@@ -12357,10 +12381,11 @@ for (const mode of [
       await expect
         .poll(async () => (await current()).queuedMessages?.[0]?.presentPost)
         .toBe(false);
-      await expect(bubble()).toHaveCount(0);
+      await expect(bubble().getByRole("status")).toHaveText("Sending…");
       await expect(followups()).toHaveCount(0);
-      await expect(input()).toHaveValue(submitted);
+      await expect(input()).toHaveValue("");
       await shell.configureManagedCodex({ steering: "reject" });
+      await expect(bubble()).toHaveCount(0);
       await expect(
         pane().getByRole("status", { name: "Conversation status" }),
       ).toContainText("Fixture turn no longer active");
@@ -12444,6 +12469,7 @@ for (const mode of [
           .locator(".chat-message.user")
           .filter({ hasText: later });
       await expect(laterBubble()).toHaveCount(1);
+      await expect(laterBubble().locator("time")).toHaveCount(1);
       const parked = (await current()).queuedMessages!;
       expect(parked.map(({ text }) => text)).toEqual([submitted, later]);
       const laterPost = parked[1].post!;

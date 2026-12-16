@@ -2799,7 +2799,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
 });
 
 for (const paired of [false, true]) {
-  test(`Failed draft recovery beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+  test(`One Enter recovers failed draft saves beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
     test.skip(
       paired && process.platform !== "linux",
       "The workspace host requires Linux",
@@ -2884,18 +2884,38 @@ for (const paired of [false, true]) {
       await desktop.app!.evaluate(({ ipcMain }, paired) => {
         const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
         const failed = new Set<string>();
+        let newDraftWrites = 0;
+        const acknowledgement = new Promise<void>((resolve) =>
+          ipcMain.once("release-composer-save", () => resolve()),
+        );
         ipcMain.removeHandler("cod:invoke");
         ipcMain.handle("cod:invoke", async (event, request) => {
           if (
             request.op === "conversation.composer" &&
+            request.text === "Delayed save"
+          ) {
+            const result = await original(event, request);
+            await acknowledgement;
+            return result;
+          }
+          if (
+            request.op === "conversation.composer" &&
+            (request.text === "Cancel this send" ||
+              (request.text === "New draft[Image 1]" &&
+                ++newDraftWrites === 1)) &&
+            !request.confirmCommittedDraft
+          )
+            throw new Error("Invented persistent failure");
+          if (
+            request.op === "conversation.composer" &&
             !request.confirmCommittedDraft &&
             (request.text === "Unsaved first edit" ||
-              request.text === "New draft" ||
-              (!paired && request.text === "Existing draft")) &&
+              request.text === "New draft[Image 1]" ||
+              (!paired && request.text === "Existing draft[Image 1]")) &&
             !failed.has(request.text)
           ) {
             failed.add(request.text);
-            if (request.text === "Existing draft")
+            if (request.text === "Existing draft[Image 1]")
               await original(event, request);
             throw new Error("Invented lost write or reply");
           }
@@ -2937,13 +2957,50 @@ for (const paired of [false, true]) {
       await conflict.getByRole("button", { name: "Use saved version" }).click();
       await expect(input).toHaveValue("Other writer");
       await expect(input).toBeFocused();
+      await input.fill("Cancel this send");
+      await expect(retry).toBeVisible();
+      await input.press("Enter");
+      const cancel = pane.getByRole("button", { name: "Cancel send" });
+      await expect(cancel).toBeVisible();
+      await input.press("Enter");
+      await input.press("Shift+Tab");
+      await expect(cancel).toBeFocused();
+      await page.screenshot({ path: info.outputPath("cancel-send.png") });
+      await cancel.press("Enter");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue("Cancel this send");
+      // A late successful save must never submit the subsequent edit.
+      await input.fill("Delayed save");
+      await expect.poll(saved).toBe("Delayed save");
+      await input.press("Enter");
+      await input.fill("Unsubmitted later text");
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-composer-save"),
+      );
+      await expect.poll(saved).toBe("Unsubmitted later text");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue("Unsubmitted later text");
+      expect(await owner.prompts()).toHaveLength(0);
       for (const [sent, text] of ["New draft", "Existing draft"].entries()) {
-        if (sent) {
-          await input.fill("Earlier version");
-          await expect.poll(saved).toBe("Earlier version");
-          if (paired) await writeFile(dropReply, "conversation.composer");
-        }
         await input.fill(text);
+        await expect.poll(saved).toBe(text);
+        if (paired && sent) await writeFile(dropReply, "conversation.composer");
+        await input.evaluate((element, image) => {
+          const transfer = new DataTransfer();
+          transfer.items.add(
+            new File(
+              [Uint8Array.from(atob(image), (c) => c.charCodeAt(0))],
+              "fixture.png",
+              { type: "image/png" },
+            ),
+          );
+          element.dispatchEvent(
+            new ClipboardEvent("paste", {
+              clipboardData: transfer,
+              bubbles: true,
+            }),
+          );
+        }, messengerChart.toString("base64"));
         const failure = pane.getByRole("region", {
           name: "Draft save problem",
         });
@@ -2951,26 +3008,13 @@ for (const paired of [false, true]) {
           "Couldn’t confirm the save",
         );
         if (paired && sent)
-          await expect(pane).toContainText("Retry to reconnect");
-        await input.press("Enter");
-        await expect(input).toBeFocused();
-        await expect(input).toHaveValue(text);
+          await expect(pane).toContainText("Sending will reconnect");
+        await expect(input).toHaveValue(text + "[Image 1]");
         await expect(overview).toBeVisible();
         await expect(page.locator("#status")).toBeEmpty();
-        await input.press("Shift+Tab");
-        await expect(retry).toBeFocused();
         await page.screenshot({
-          path: info.outputPath(`draft-retry-${sent}.png`),
+          path: info.outputPath("draft-retry-" + sent + ".png"),
         });
-        expect(await owner.prompts()).toHaveLength(sent);
-        await retry.press("Enter");
-        await expect(retry).not.toBeVisible();
-        await expect(input).toBeFocused();
-        await expect(input).toHaveValue(text);
-        await expect(
-          pane.getByRole("region", { name: "Draft conflict" }),
-        ).toHaveCount(0);
-        await expect.poll(saved).toBe(text);
         expect(await owner.prompts()).toHaveLength(sent);
         await input.press("Enter");
         await expect(input).toHaveValue("");
@@ -2985,8 +3029,318 @@ for (const paired of [false, true]) {
               )?.status,
           )
           .toBe("ready");
+        await expect(input).toBeFocused();
+        const posted = (await owner.cli<AppState>("state")).conversations
+          .find((c) => c.paneId === paneId)!
+          .messages.filter((m) => m.role === "user");
+        expect(posted).toHaveLength(sent + 1);
+        expect(posted[sent].text).toBe(text + "[Image 1]");
+        expect(posted[sent].images).toHaveLength(1);
       }
+      await input.press("x");
+      await expect.poll(saved).toBe("x");
       expect(await owner.prompts()).toHaveLength(2);
+
+      // Keep submission and the next keystrokes separate even before storage
+      // or the provider can acknowledge either operation.
+      await desktop.app!.evaluate(({ ipcMain }) => {
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        const saved = new Promise<void>((resolve) =>
+          ipcMain.once("release-text-save", () => resolve()),
+        );
+        const accepted = new Promise<void>((resolve) =>
+          ipcMain.once("release-text-send", () => resolve()),
+        );
+        const followingReply = new Promise<void>((resolve) =>
+          ipcMain.once("release-following-reply", () => resolve()),
+        );
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (
+            request.op === "conversation.composer" &&
+            request.text === "Pending writer" &&
+            !request.confirmCommittedDraft
+          )
+            await saved;
+          if (
+            request.op === "conversation.send" &&
+            request.text === "Pending writer"
+          )
+            await accepted;
+          const result = await original(event, request);
+          if (request.op === "conversation.composer" && request.following)
+            await followingReply;
+          return result;
+        });
+      });
+      const submitted = "Pending writer";
+      await input.fill(submitted);
+      await input.press("Enter");
+      const row = pane
+        .locator(".chat-message.user")
+        .filter({ hasText: submitted });
+      await expect(row).toHaveCount(1);
+      await expect(input).toHaveValue("");
+      await expect(input).toBeFocused();
+      await input.press("n");
+      await expect(input).toHaveValue("n");
+      await page.screenshot({ path: info.outputPath("pending-text.png") });
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-text-save"),
+      );
+      await expect
+        .poll(async () => {
+          const draft = (await owner.cli<AppState>("state")).workspaces.find(
+            (w) => w.id === workspace,
+          )?.chatDrafts?.[paneId];
+          return [draft?.text, draft?.localDraft?.text];
+        })
+        .toEqual([submitted, "n"]);
+      expect(await owner.prompts()).toHaveLength(2);
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-text-send"),
+      );
+      await expect.poll(saved).toBe("n");
+      await expect.poll(() => owner.prompts()).toHaveLength(3);
+      await expect(row.locator("time")).toHaveCount(1);
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-following-reply"),
+      );
+      await expect(row).toHaveCount(1);
+      await expect(input).toHaveValue("n");
+      await expect(input).toBeFocused();
+      await input.press("x");
+      await expect.poll(saved).toBe("nx");
+      await expect
+        .poll(
+          async () =>
+            (await owner.cli<AppState>("state")).conversations.find(
+              (c) => c.paneId === paneId,
+            )?.status,
+        )
+        .toBe("ready");
+      await desktop.app!.evaluate(({ ipcMain }) => {
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        const refused = new Promise<void>((resolve) =>
+          ipcMain.once("refuse-admission", () => resolve()),
+        );
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (
+            request.op === "conversation.send" &&
+            request.text === "Rejected original"
+          ) {
+            await refused;
+            throw new Error("Invented refusal");
+          }
+          return original(event, request);
+        });
+      });
+      await input.fill("Rejected original");
+      await input.press("Enter");
+      await expect(input).toHaveValue("");
+      await input.fill("Newer draft");
+      await expect
+        .poll(
+          async () =>
+            (await owner.cli<AppState>("state")).workspaces.find(
+              (w) => w.id === workspace,
+            )?.chatDrafts?.[paneId],
+        )
+        .toMatchObject({
+          text: "Rejected original",
+          localDraft: { text: "Newer draft" },
+        });
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("refuse-admission"),
+      );
+      await expect(pane).toContainText("Invented refusal");
+      await expect(conflict).toBeVisible();
+      await expect(input).toHaveValue("Newer draft");
+      await conflict.getByRole("button", { name: "Use saved version" }).click();
+      await expect(input).toHaveValue("Rejected original");
+      await expect(input).toBeFocused();
+      expect(await owner.prompts()).toHaveLength(3);
+
+      const queued = pane.getByRole("region", { name: "Queued messages" });
+      for (const phase of ["before write", "accepted", "refused"]) {
+        const original = "Displaced post " + phase;
+        await desktop.app!.evaluate(
+          ({ ipcMain }, { phase, original }) => {
+            const invoke = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+            const gate = new Promise<void>((resolve) =>
+              ipcMain.once("release-displaced", () => resolve()),
+            );
+            const save = new Promise<void>((resolve) =>
+              ipcMain.once("release-after-cancel", () => resolve()),
+            );
+            ipcMain.removeHandler("cod:invoke");
+            ipcMain.handle("cod:invoke", async (event, request) => {
+              if (
+                phase === "accepted" &&
+                request.op === "conversation.composer" &&
+                request.text === original
+              )
+                await save;
+              if (
+                request.op ===
+                  (phase === "before write"
+                    ? "conversation.composer"
+                    : "conversation.send") &&
+                request.text === original &&
+                !request.confirmCommittedDraft
+              ) {
+                await gate;
+                if (phase === "refused")
+                  throw new Error("Invented refusal after external edit");
+              }
+              return invoke(event, request);
+            });
+          },
+          { phase, original },
+        );
+        const draft = async () =>
+          (await owner.cli<AppState>("state")).workspaces.find(
+            (w) => w.id === workspace,
+          )?.chatDrafts?.[paneId];
+        await input.fill(original);
+        await input.press("Enter");
+        await expect(input).toHaveValue("");
+        await input.press("b");
+        if (phase === "accepted") {
+          if (paired) await unlink(dropReply + ".hold-state");
+          await expect(queued).toHaveCount(0);
+          await desktop.app!.evaluate(({ ipcMain }) =>
+            ipcMain.emit("release-after-cancel"),
+          );
+        }
+        if (phase !== "before write")
+          await expect
+            .poll(draft)
+            .toMatchObject({ text: original, localDraft: { text: "b" } });
+        await owner.cli(
+          "conversation",
+          "composer",
+          "--workspace",
+          workspace,
+          "--pane-id",
+          paneId,
+          "--text",
+          "Other writer",
+        );
+        await expect.poll(saved).toBe("Other writer");
+        if (phase !== "before write") await expect(conflict).toBeVisible();
+        await desktop.app!.evaluate(({ ipcMain }) =>
+          ipcMain.emit("release-displaced"),
+        );
+        if (phase === "accepted") {
+          await expect.poll(() => owner.prompts()).toHaveLength(4);
+          await expect(queued).toHaveCount(0);
+          await expect
+            .poll(
+              async () =>
+                (await owner.cli<AppState>("state")).conversations.find(
+                  (c) => c.paneId === paneId,
+                )?.status,
+            )
+            .toBe("ready");
+        } else {
+          await expect(queued).toContainText(original);
+          await expect(queued).toContainText("Queue paused");
+          expect(await owner.prompts()).toHaveLength(
+            phase === "refused" ? 4 : 3,
+          );
+        }
+        await expect(conflict).toBeVisible();
+        await expect(input).toHaveValue("b");
+        if (phase === "before write") {
+          await page.reload();
+          await expect(queued).toContainText(original);
+          await expect(input).toHaveValue("b");
+        }
+        await input.press("End");
+        await input.press("x");
+        await expect
+          .poll(draft)
+          .toMatchObject({ text: "Other writer", localDraft: { text: "bx" } });
+        if (phase === "refused") {
+          await page.reload();
+          await expect(queued).toContainText(original);
+          await expect(input).toHaveValue("bx");
+          await queued.getByRole("button", { name: "Continue queue" }).click();
+          await expect.poll(() => owner.prompts()).toHaveLength(5);
+          await expect(input).toHaveValue("bx");
+          break;
+        }
+        // The cancellation snapshot can arrive during the next idle save.
+        if (paired && phase === "before write")
+          await writeFile(dropReply + ".hold-state", "");
+        if (phase === "before write")
+          await queued
+            .getByRole("button", { name: "Cancel queued message" })
+            .click();
+        await conflict
+          .getByRole("button", { name: "Use saved version" })
+          .click();
+        await expect(input).toHaveValue("Other writer");
+      }
+      if (paired) {
+        await conflict
+          .getByRole("button", { name: "Use saved version" })
+          .click();
+        await expect(input).toHaveValue("Other writer");
+        await expect
+          .poll(
+            async () =>
+              (await owner.cli<AppState>("state")).conversations.find(
+                (c) => c.paneId === paneId,
+              )?.status,
+          )
+          .toBe("ready");
+        // Reload after dispatch while the send is in transit to the host.
+        const hold = dropReply + ".hold";
+        await writeFile(hold, "conversation.send");
+        await input.fill("Already dispatched");
+        await input.press("Enter");
+        await expect(input).toHaveValue("");
+        await input.fill("Next draft");
+        await expect
+          .poll(() =>
+            access(hold + ".seen").then(
+              () => true,
+              () => false,
+            ),
+          )
+          .toBe(true);
+        await expect
+          .poll(
+            async () =>
+              (await owner.cli<AppState>("state")).workspaces.find(
+                (w) => w.id === workspace,
+              )?.chatDrafts?.[paneId]?.localDraft?.text,
+          )
+          .toBe("Next draft");
+        await page.reload();
+        await expect(input).toHaveValue("Next draft");
+        await expect(conflict).toBeVisible();
+        await input.press("End");
+        await input.press("z");
+        await expect
+          .poll(
+            async () =>
+              (await owner.cli<AppState>("state")).workspaces.find(
+                (w) => w.id === workspace,
+              )?.chatDrafts?.[paneId]?.localDraft?.text,
+          )
+          .toBe("Next draftz");
+        await unlink(hold);
+        await expect.poll(saved).toBe("Next draftz");
+        await expect.poll(() => owner.prompts()).toHaveLength(6);
+        await expect(conflict).toHaveCount(0);
+        await input.press("End");
+        await input.press("x");
+        await expect.poll(saved).toBe("Next draftzx");
+      }
     } finally {
       await desktop.cleanup();
       if (host && host.exitCode === null) {
@@ -6253,6 +6607,15 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
     await expect(completedRow).toHaveAttribute("data-status", "");
     await desktop.page.keyboard.press("Escape");
 
+    const commands = desktop.page.getByRole("button", {
+      name: /Codex .*command history/,
+    });
+    await commands.press("Enter");
+    await expect(
+      desktop.page.getByRole("list", { name: /Commands for Codex/ }),
+    ).toContainText("echo invented-tool");
+    await desktop.page.keyboard.press("Escape");
+    await expect(commands).toBeFocused();
     await linux.send(hosted.id, "[hold] Another active Linux turn");
     await expect
       .poll(async () => (await linux.inspect(hosted.id)).status)
@@ -7351,10 +7714,6 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
       const followup = "Invented exact paired follow-up";
       await writeFile(relay, "conversation.send");
       await submit(followup);
-      await expect(status()).toContainText(
-        "The Linux host did not confirm this message.",
-      );
-      await composer().press("Enter");
       await expect
         .poll(async () => (await current()).queuedMessages?.[0]?.status)
         .toBe("sending");
@@ -7370,7 +7729,6 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
           clientUserMessageId: pending?.id,
         },
       ]);
-      await desktop.command("Reconnect to Linux workspace");
       await expect(composer()).toHaveValue("");
       await expect(status()).toHaveCount(0);
       expect((await current()).queuedMessages?.[0]?.status).toBe("sending");
@@ -8473,6 +8831,22 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       { mode: 0o600 },
     );
     await connectWorkspace(desktop, linux.socket, key + ".pub");
+    // Keep the connection down until the desktop has attempted recovery.
+    await desktop.app!.evaluate(({ ipcMain }) => {
+      const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+      const resume = new Promise<void>((resolve) =>
+        ipcMain.once("resume-receipt", () => resolve()),
+      );
+      let attempts = 0;
+      ipcMain.removeHandler("cod:invoke");
+      ipcMain.handle("cod:invoke", async (event, request) => {
+        if (request.op === "remote.reconnect-current") {
+          await resume;
+          if (!attempts++) throw new Error("Invented temporary outage");
+        }
+        return original(event, request);
+      });
+    });
     const late = "Invented paired follow-up after the reply drops";
     await writeFile(reply, "conversation.send");
     await enter(late);
@@ -8492,16 +8866,73 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       (await nativePrompts("turn/steer"))[0].message?.params
         ?.clientUserMessageId,
     ).toBe(hostPost!.id);
-    await desktop.command("Reconnect to Linux workspace");
-    await expect(composer()).toHaveValue("");
+    // A separate offline edit is still a new draft when its text matches
+    // the accepted post. Receipt reconciliation must keep it editable.
+    await composer().fill("Unsent next message");
+    await composer().fill(late);
+    await desktop.app!.evaluate(({ ipcMain }) =>
+      ipcMain.emit("resume-receipt"),
+    );
+    await expect(composer()).toHaveValue(late);
+    await expect(composer()).toBeFocused();
     await expect(status()).toHaveCount(0);
     await expect(bubble(late)).toHaveCount(1);
+    await composer().press("x");
+    const nextDraft = late + "x";
+    await expect(composer()).toHaveValue(nextDraft);
+    await expect
+      .poll(
+        async () =>
+          (await linux.cli<AppState>("state")).workspaces.find(
+            ({ id }) => id === workspace,
+          )?.chatDrafts?.[chat.paneId]?.text,
+      )
+      .toBe(nextDraft);
     await expect(bubble(late)).toHaveAttribute("data-message-id", hostPost!.id);
     await expect(bubble(late).locator("time")).toHaveAttribute(
       "datetime",
       hostPost!.postedAt,
     );
     expect(await nativePrompts("turn/steer")).toHaveLength(1);
+
+    for (const same of [true, false]) {
+      const submitted = "Held paired post " + same;
+      const next = same ? submitted : "Unsent following draft";
+      await desktop.app!.evaluate(({ ipcMain }) => {
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        const gate = new Promise<void>((resolve) =>
+          ipcMain.once("release-send", () => resolve()),
+        );
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (request.op === "conversation.send") await gate;
+          return original(event, request);
+        });
+      });
+      const draft = async () =>
+        (await linux.cli<AppState>("state")).workspaces.find(
+          (w) => w.id === workspace,
+        )?.chatDrafts?.[chat.paneId];
+      await writeFile(reply, "conversation.send");
+      await enter(submitted);
+      await expect(composer()).toHaveValue("");
+      await composer().fill(next);
+      await expect
+        .poll(draft)
+        .toMatchObject({ text: submitted, localDraft: { text: next } });
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-send"),
+      );
+      await expect(bubble(submitted).locator("time")).toHaveCount(1);
+      await expect(status()).toHaveCount(0);
+      await expect(composer()).toHaveValue(next);
+      await expect(
+        pane().getByRole("region", { name: "Draft conflict" }),
+      ).toHaveCount(0);
+      await composer().press("x");
+      await expect.poll(async () => (await draft())?.text).toBe(next + "x");
+      expect(await nativePrompts("turn/steer")).toHaveLength(same ? 2 : 3);
+    }
 
     await linux.cli("conversation", "interrupt", "--id", chat.id);
     await ready();
@@ -8510,7 +8941,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
     ).toHaveCount(0);
     const pairedIdle = "Invented paired idle send";
     await enter(pairedIdle);
-    await expect(bubble(pairedIdle)).toHaveCount(1);
+    await expect(bubble(pairedIdle).locator("time")).toHaveCount(1);
     await expect(composer()).toHaveValue("");
     await ready();
     const settled = await current();
@@ -8560,7 +8991,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
     })) as { version: string };
     expect(newer.version).not.toBe(original?.version);
     await unlink(hold);
-    await expect(bubble(concurrent)).toHaveCount(1);
+    await expect(bubble(concurrent).locator("time")).toHaveCount(1);
     await ready();
     expect(await hostDraft()).toMatchObject({
       text: concurrent,
@@ -8788,15 +9219,6 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       name: "Overview",
       exact: true,
     });
-    await expect(overview).toHaveText(
-      "Remote review fixture (invented-linux, disconnected)",
-    );
-    await expect(
-      chatPane.getByRole("status", { name: "Conversation status" }),
-    ).toContainText("The Linux host did not confirm this message.");
-    await expect(composer).toHaveValue(liveFollowUp);
-    await composer.press("Enter");
-    await desktop.command("Reconnect to Linux workspace");
     await expect(composer).toHaveValue("");
     await expect
       .poll(
