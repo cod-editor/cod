@@ -47,11 +47,11 @@ Open **Commands → Manage agent integration...** from a Codex or Claude Code ch
 
 Finish active work and resolve pending deliveries before switching. If Claude settings are linked, review the destination first. Cod backs up files it changes and rejects a stale preview. If a change was interrupted, reopen the dialog and review the current profile before applying it again.
 
-New chats use your selection. Existing chats keep their native ID and pick it up the next time their idle controller starts. Earlier instructions can remain in native history. Start a new chat for a clean context. To switch back, choose **Cod workflow**, preview the proposed changes and confirm **Restore Cod workflow**.
+New chats use your selection immediately. An existing chat keeps its native ID and starts using the new workflow when its idle controller restarts. A running controller can still use the previous instructions, even for its first message. Earlier instructions can remain in native history. Start a new chat for a clean context. To switch back, choose **Cod workflow**, preview the proposed changes and confirm **Restore Cod workflow**.
 
 ### Chat icon scripts
 
-Run a script yourself or from a hook you trust. Cod does not discover or launch custom scripts. The [bundled plugin](plugins/cod/attention.ts) chooses colors when installed. **Provider only** starts with neutral chat icons. A script can set a six-digit RGB color or clear it in either workflow. This affects the chat tab and Overview. Approval controls, error messages and existing `report-status` calls continue to work independently.
+Run a script yourself or from a hook you trust. Cod does not discover or launch custom scripts. The [bundled plugin](plugins/cod/attention.ts) chooses colors when installed. Switching to **Provider only** immediately makes unassigned chat icons neutral, even while an existing controller finishes using the previous workflow. A script can set a six-digit RGB color or clear it in either workflow. This affects the chat tab and Overview. Approval controls, error messages and existing `report-status` calls continue to work independently.
 
 Read the current facts on the machine that owns the chat. The commands below use the environment provided to hooks. From a checkout, use `npm run --silent codctl --` and supply the chat ID explicitly.
 
