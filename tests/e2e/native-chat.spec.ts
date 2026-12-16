@@ -2081,10 +2081,12 @@ for (const route of ["direct", "detached live", "detached ended"] as const) {
 
 async function deliveryGeometry(surface: Locator) {
   return surface.evaluate((element) => {
+    // Closing an approval can expand the transcript and reset its scroll.
+    const scrollTop = element.closest(".transcript")!.scrollTop;
     const rect = (node: Element | null) => {
       if (!node) return null;
       const { x, y, width, height } = node.getBoundingClientRect();
-      return { x, y, width, height };
+      return { x, y: y + scrollTop, width, height };
     };
     const row = element.closest(".chat-message")!;
     return {
