@@ -1093,14 +1093,17 @@ export class BrowserApplicationService {
         item.id === id && item.workspaceId === this.presentedWorkspaceId,
     );
     if (!browser) return;
-    if (
-      !browser.visible &&
-      this.presentedWorkspace?.activePaneId === browser.paneId
-    ) {
-      this.focusOnShow = browser.paneId;
-      return;
-    }
     try {
+      // A dormant view can already be visible before Chromium creates a focus target.
+      if (
+        this.presentedWorkspace?.activePaneId === browser.paneId &&
+        (!browser.visible ||
+          (!browser.agentPage &&
+            !this.browserService?.getWebContents(id).getURL()))
+      ) {
+        this.focusOnShow = browser.paneId;
+        return;
+      }
       if (browser.agentPage) this.agentPages?.focus(id);
       else this.browserService?.focus(id);
     } catch {
@@ -1361,7 +1364,7 @@ export class BrowserApplicationService {
         if (popup?.id === item.id && !record.agentPage) popupSlot = rect;
       }
       if (item.visible !== visible) itemService.setVisible(item.id, visible);
-      if (visible && this.focusOnShow === record.paneId) {
+      if (visible && item.url && this.focusOnShow === record.paneId) {
         this.focusOnShow = undefined;
         itemService.focus(item.id);
       }
