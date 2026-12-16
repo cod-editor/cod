@@ -1,6 +1,8 @@
 import type { OperationName } from "../command-catalog";
 export type DesktopOperationName =
   | OperationName
+  | "file.browse"
+  | "file.save-choice"
   | "browser.search-suggestions"
   | "browser.continue-certificate"
   | "conversation.messenger-answer"

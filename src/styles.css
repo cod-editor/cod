@@ -1381,6 +1381,13 @@ a {
 .platform-mac #visibility-controls {
   padding-left: 70px;
 }
+.host-file-picker .command-list {
+  height: min(240px, 30vh);
+}
+.host-file-picker .command-list button {
+  justify-content: flex-start;
+}
+
 .form-field {
   display: flex;
   flex-direction: column;

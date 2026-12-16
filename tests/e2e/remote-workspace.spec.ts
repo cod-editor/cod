@@ -240,6 +240,195 @@ async function connectWorkspace(
   await expect(connect).not.toBeVisible();
 }
 
+test("Paired Linux folder picker and Save As preserve the draft through cancel, conflict and disconnect", async ({}, info) => {
+  test.skip(process.platform !== "linux", "The workspace host requires Linux");
+  const desktop = new ChatApp(),
+    linux = new ChatApp();
+  await Promise.all([desktop.prepare(), linux.prepare()]);
+  linux.socket = path.join(linux.data, "cod.sock");
+  linux.environment.COD_SOCKET_PATH = linux.socket;
+  const home = path.join(linux.temporary, "Invented home");
+  await mkdir(home);
+  const host = spawn(
+    process.execPath,
+    ["dist/workspace-host.cjs", linux.data],
+    {
+      env: { ...linux.environment, HOME: home },
+      stdio: "ignore",
+    },
+  );
+  const exited = once(host, "exit");
+  try {
+    await expect
+      .poll(async () => (await linux.raw("capabilities")).code)
+      .toBe(0);
+    const { id: workspace } = await linux.cli<{ id: string }>(
+      "workspace",
+      "create",
+      "--name",
+      "Invented chooser workspace",
+      "--focus",
+      "true",
+    );
+    const key = path.join(desktop.temporary, "invented-chooser-key");
+    execFileSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-N",
+      "",
+      "-t",
+      "ed25519",
+      "-f",
+      key,
+    ]);
+    await writeFile(
+      path.join(linux.data, "desktop-signers"),
+      'cod-desktop namespaces="cod-review" ' +
+        (await readFile(key + ".pub", "utf8")),
+      { mode: 0o600 },
+    );
+    await desktop.start();
+    await installWorkspaceRelay(desktop);
+    const page = desktop.page;
+    await connectWorkspace(desktop, linux.socket);
+    await expect(
+      page.evaluate(
+        (workspace) => window.cod.invoke({ op: "file.browse", workspace }),
+        workspace,
+      ),
+    ).rejects.toThrow("Pair this desktop to browse files");
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect(
+      invokeCommand(linux.socket, { op: "file.browse", workspace }),
+    ).rejects.toThrow("Use the file picker");
+    await expect(
+      invokeCommand(desktop.socket, { op: "file.browse", workspace }),
+    ).rejects.toThrow("Use the chat or review");
+    const add = page.getByRole("dialog", { name: "Add folder to workspace" });
+    const folder = add.getByRole("textbox", { name: "Folder" });
+    await desktop.command("Add folder");
+    await expect(folder).toHaveValue(home);
+    await folder.fill(path.join(home, "missing"));
+    await folder.press("Enter");
+    await expect(add.getByRole("alert")).toContainText("ENOENT");
+    await folder.fill(linux.folders[1]);
+    await folder.press("Enter");
+    await expect(add.getByRole("button", { name: ".git" })).toBeVisible();
+    await folder.press("Escape");
+    await expect(add).not.toBeVisible();
+    expect((await linux.workspace(workspace)).folders).toEqual([]);
+    await desktop.command("Add folder");
+    await expect(folder).toHaveValue(home);
+    await add.getByRole("button", { name: "New folder" }).click();
+    const sub = page.getByRole("textbox", { name: "Folder name" });
+    await sub.fill("../outside");
+    await sub.press("Enter");
+    await expect(
+      page.getByRole("alert").filter({ hasText: "without a folder path" }),
+    ).toBeVisible();
+    await sub.fill("Example project");
+    await sub.press("Enter");
+    const root = path.join(home, "Example project");
+    await expect(folder).toHaveValue(root);
+    await add.getByRole("button", { name: "Up", exact: true }).click();
+    await expect(folder).toHaveValue(home);
+    await folder.press("ArrowDown");
+    await add.screenshot({ path: info.outputPath("folder-picker.png") });
+    await folder.press("Enter");
+    await expect(folder).toHaveValue(root);
+    await folder.press("Enter");
+    await expect(add).not.toBeVisible();
+    await expect
+      .poll(async () => (await linux.workspace(workspace)).folders)
+      .toEqual([root]);
+    const file = path.join(root, "example.txt");
+    await writeFile(file, "Existing text");
+    await desktop.command("New file");
+    const editor = page.getByRole("textbox", {
+      name: "File contents",
+      exact: true,
+    });
+    await expect(editor).toBeFocused();
+    const text = "Invented draft";
+    await editor.fill(text);
+    const save = page.getByRole("dialog", { name: "Save file" });
+    const name = save.getByRole("textbox", { name: "File name" });
+    const replace = page.getByRole("dialog", { name: "Replace file?" });
+    await editor.press(`${modifier}+s`);
+    await expect(name).toHaveValue("Untitled 1");
+    await save.screenshot({ path: info.outputPath("save-picker.png") });
+    await name.press("Escape");
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue(text);
+    await editor.press(`${modifier}+s`);
+    await save.getByRole("button", { name: "example.txt" }).click();
+    await name.press("Enter");
+    await expect(replace.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(replace).not.toBeVisible();
+    expect(await readFile(file, "utf8")).toBe("Existing text");
+    await name.press("Enter");
+    await expect(replace).toBeVisible();
+    await writeFile(file, "External edit");
+    await replace.getByRole("button", { name: "Replace", exact: true }).click();
+    await expect(
+      page.getByText(/Conflict: the destination changed/),
+    ).toBeVisible();
+    expect(await readFile(file, "utf8")).toBe("External edit");
+    await expect(editor).toHaveValue(text);
+    await editor.press(`${modifier}+s`);
+    await expect(name).toHaveValue("Untitled 1");
+    await name.fill("example.txt");
+    await name.press("Enter");
+    await replace.getByRole("button", { name: "Replace", exact: true }).click();
+    await expect.poll(() => readFile(file, "utf8")).toBe(text);
+    await expect
+      .poll(async () =>
+        (await linux.workspace(workspace)).panes.some(
+          (pane) => pane.kind === "document" && pane.filePath === file,
+        ),
+      )
+      .toBe(true);
+    await desktop.command("New file");
+    const second = page
+      .getByRole("tabpanel", { name: "Untitled 2" })
+      .getByRole("textbox", { name: "File contents" });
+    await expect(second).toBeFocused();
+    await second.fill("New text");
+    await second.press(`${modifier}+s`);
+    await expect(name).toHaveValue("Untitled 2");
+    await name.fill("New example.txt");
+    await name.press("Enter");
+    await expect
+      .poll(() =>
+        readFile(path.join(root, "New example.txt"), "utf8").catch(() => ""),
+      )
+      .toBe("New text");
+    await expect(
+      page.getByRole("tabpanel", { name: "New example.txt" }),
+    ).toBeVisible();
+    await desktop.command("New file");
+    const third = page
+      .getByRole("tabpanel", { name: "Untitled 3" })
+      .getByRole("textbox", { name: "File contents" });
+    await expect(third).toBeFocused();
+    await third.fill("Keep me");
+    await third.press(`${modifier}+s`);
+    await expect(name).toHaveValue("Untitled 3");
+    await name.fill("offline.txt");
+    host.kill("SIGTERM");
+    await exited;
+    await name.press("Enter");
+    await expect(save.getByRole("alert")).toBeVisible();
+    await name.press("Escape");
+    await expect(third).toHaveValue("Keep me");
+    await expect(access(path.join(root, "offline.txt"))).rejects.toThrow();
+  } finally {
+    if (host.exitCode === null && !host.signalCode) host.kill("SIGTERM");
+    await exited;
+    await Promise.all([desktop.cleanup(), linux.cleanup()]);
+  }
+});
+
 async function beforeNextWorkspaceSnapshot(
   relayControl: string,
   action: () => Promise<void>,
@@ -267,7 +456,7 @@ async function checkWorkspacePreviews(
       file,
       '<button onclick="this.textContent=&quot;Updated&quot;">Update</button>',
     );
-  await writeFile(pdf, fixturePdf());
+  await writeFile(pdf, fixturePdf(9 * 1024 * 1024));
   const prompt = "[messenger-media-fixture] Open previews";
   await owner.configureManagedCodex({
     messengerMedia: {
@@ -347,6 +536,7 @@ async function checkWorkspacePreviews(
   await expect(desktop.pane(opened.paneId)).toBeVisible();
   const tab = (await state()).browsers.find((b) => b.paneId === opened.paneId)!;
   await rendered(desktop, tab.id);
+  return tab;
 }
 
 test("Local workspace opens interactive chat previews and PDF files", async () => {
@@ -634,7 +824,8 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
     );
     await desktop.stop();
     await desktop.start();
-    await installWorkspaceRelay(desktop);
+    const dropReply = path.join(desktop.temporary, "interrupt-pdf");
+    await installWorkspaceRelay(desktop, dropReply);
     await connectWorkspace(desktop, linux.socket, key + ".pub");
     await expect(desktop.pane(tab.paneId)).toBeVisible();
     await expect.poll(() => !!artifact()).toBe(true);
@@ -651,7 +842,27 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
       path: info.outputPath("host-artifact-content.png"),
     });
     expect(await linux.prompts()).toHaveLength(0);
-    await checkWorkspacePreviews(desktop, linux, workspace, origin);
+    const largePdf = await checkWorkspacePreviews(
+      desktop,
+      linux,
+      workspace,
+      origin,
+    );
+    // Drop a reply after the first chunk, then retry in the same tab.
+    await writeFile(dropReply, "workspace-host.artifact-read:continue");
+    const reload = desktop
+      .pane(largePdf.paneId)
+      .getByRole("button", { name: "Reload", exact: true });
+    await reload.click();
+    await expect
+      .poll(async () => (await state()).remoteWorkspace?.connected)
+      .toBe(false);
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect
+      .poll(async () => (await state()).remoteWorkspace?.reviewAccess)
+      .toBe(true);
+    await reload.click();
+    await rendered(desktop, largePdf.id);
   } finally {
     await desktop.cleanup();
     const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));

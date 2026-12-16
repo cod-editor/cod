@@ -90,6 +90,8 @@ export function workspaceBrowserUrl(value: unknown): string {
 
 const pairedDesktopOperations = new Set<string>([
   ...trustedReviewOperations,
+  "file.browse",
+  "file.save-choice",
   "review.show",
   "review.open-diff",
   "review.open-document",

@@ -2,8 +2,9 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import type { WorkspaceApp } from "./workspace-app";
 
-export function fixturePdf() {
+export function fixturePdf(padding = 0) {
   const stream =
+    " ".repeat(padding) +
     "1 0 0 rg 70 400 220 220 re f\n0 0 1 rg 320 160 220 220 re f\nBT /F1 24 Tf 70 720 Td (Invented PDF page content) Tj ET\n";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -39,8 +40,13 @@ async function pagePixels(app: WorkspaceApp, id: string) {
       : webContents
           .getAllWebContents()
           .find((item) => item.getURL() === tab.url);
-    if (!contents) return { red: 0, blue: 0 };
-    const bitmap = (await contents.capturePage()).toBitmap();
+    const frame = await contents?.capturePage().catch((error: unknown) => {
+      // A reload can briefly leave the new PDF without a compositor frame.
+      if (String(error).includes("UnknownVizError")) return;
+      throw error;
+    });
+    if (!frame) return { red: 0, blue: 0 };
+    const bitmap = frame.toBitmap();
     let red = 0,
       blue = 0;
     for (let i = 0; i < bitmap.length; i += 4) {

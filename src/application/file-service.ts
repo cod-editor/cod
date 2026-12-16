@@ -3,6 +3,8 @@ import os from "node:os";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import {
+  mkdir,
+  opendir,
   realpath,
   stat,
   readFile,
@@ -14,6 +16,7 @@ import {
 } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type {
+  ChooserDirectory,
   OperationRequest,
   WorkspaceState,
   PaneState,
@@ -38,6 +41,13 @@ async function readTextFile(file: string): Promise<string> {
   if (bytes.includes(0) || !isUtf8(bytes))
     throw new Error("Binary files cannot be opened or saved as text");
   return bytes.toString("utf8");
+}
+
+function chooserName(request: OperationRequest, key: string): string {
+  const name = requiredString(request, key);
+  if (name === "." || name === ".." || path.basename(name) !== name)
+    throw new Error("Enter a name without a folder path");
+  return name;
 }
 
 export class FileApplicationService {
@@ -70,6 +80,55 @@ export class FileApplicationService {
         return { path: target };
       throw error;
     }
+  }
+  // A chooser must also work before the first project root is attached.
+  // Keep this separate from project.list and available only to the desktop.
+  private async browse(request: OperationRequest): Promise<ChooserDirectory> {
+    const workspace = this.store.workspace(
+      requiredString(request, "workspace"),
+    );
+    const suggested =
+      request.paneId === undefined
+        ? undefined
+        : this.saveDefault(workspace.id, requiredString(request, "paneId"));
+    let folder =
+      request.path === undefined
+        ? (workspace.folders[0] ?? os.homedir())
+        : requiredString(request, "path");
+    if (folder === "~" || folder.startsWith("~/"))
+      folder = path.join(os.homedir(), folder.slice(2));
+    if (!path.isAbsolute(folder))
+      throw new Error("Enter an absolute folder path");
+    folder = await realpath(folder);
+    if (request.newFolder !== undefined) {
+      folder = path.join(folder, chooserName(request, "newFolder"));
+      await mkdir(folder);
+    }
+    const entries: ChooserDirectory["entries"] = [];
+    for await (const item of await opendir(folder)) {
+      let directory = item.isDirectory();
+      if (item.isSymbolicLink()) {
+        const target = await stat(path.join(folder, item.name)).catch(
+          () => undefined,
+        );
+        if (!target?.isDirectory() && !target?.isFile()) continue;
+        directory = target.isDirectory();
+      } else if (!directory && !item.isFile()) continue;
+      if (directory || suggested) entries.push({ name: item.name, directory });
+      if (entries.length > 20_000)
+        throw new Error("Too many entries. Enter a more specific folder path.");
+    }
+    entries.sort(
+      (a, b) =>
+        Number(b.directory) - Number(a.directory) ||
+        a.name.localeCompare(b.name),
+    );
+    return {
+      path: folder,
+      parent: path.dirname(folder),
+      name: suggested && path.basename(suggested),
+      entries,
+    };
   }
   async newFile(request: OperationRequest): Promise<{ paneId: string }> {
     return this.store.change(() => {
@@ -657,11 +716,21 @@ export class FileApplicationService {
     return { saved: true, conflict: false, path: target };
   }
 
-  async handle(
-    request: OperationRequest,
-    _trustedUi = false,
-  ): Promise<unknown> {
+  async handle(request: OperationRequest, trustedUi = false): Promise<unknown> {
     switch (request.op) {
+      case "file.browse":
+      case "file.save-choice": {
+        if (!trustedUi) throw new Error("Use the file picker in Cod");
+        if (request.op === "file.browse") return this.browse(request);
+        this.saveDefault(
+          requiredString(request, "workspace"),
+          requiredString(request, "paneId"),
+        );
+        const folder = requiredString(request, "path");
+        if (!path.isAbsolute(folder))
+          throw new Error("Enter an absolute folder path");
+        return this.saveChoice(path.join(folder, chooserName(request, "name")));
+      }
       case "file.new":
         return this.newFile(request);
 
