@@ -2652,6 +2652,9 @@ export class ConversationApplicationService {
     });
   }
 
+  // Only edits paired with this submission may replace the cleared draft.
+  // If the process exits first the saved pair uses normal conflict recovery.
+  private followingDrafts = new WeakMap<object, string>();
   private clearSubmittedDraft(
     conversation: ConversationState,
     text: string,
@@ -2663,7 +2666,10 @@ export class ConversationApplicationService {
     const draft = workspace.chatDrafts?.[conversation.paneId];
     const attachments = draft?.images ?? [];
     if (
-      !draft?.localDraft &&
+      (!draft?.localDraft ||
+        (writer &&
+          expectedVersion &&
+          this.followingDrafts.get(draft.localDraft) === writer)) &&
       (expectedVersion === undefined ||
         (draft?.version ?? "") === expectedVersion) &&
       draft?.text === text &&
@@ -2675,10 +2681,11 @@ export class ConversationApplicationService {
           image.reference === images[i].reference,
       )
     ) {
-      // Keep one empty version transition so this writer can rebase an autosave
+      // Keep one version transition so the writer can rebase an autosave
       // that was already in flight when its submitted message was cleared.
       workspace.chatDrafts![conversation.paneId] = {
         text: "",
+        ...draft.localDraft,
         version: randomUUID(),
         writer:
           typeof writer === "string" && writer.length <= 64
@@ -5491,14 +5498,15 @@ export class ConversationApplicationService {
             typeof request.writer === "string" &&
             request.writer.length <= 64);
         const textOnly = versioned && request.images === undefined;
-        const save = textOnly
-          ? (mutation: () => unknown) =>
-              this.store.changeDraft(
-                `composer:${requiredString(request, "workspace")}:${requiredString(request, "paneId")}`,
-                mutation,
-              )
-          : (mutation: () => unknown) => this.store.change(mutation);
-        return save(() => {
+        const save =
+          textOnly && request.parkSubmitted === undefined
+            ? (mutation: () => unknown) =>
+                this.store.changeDraft(
+                  `composer:${requiredString(request, "workspace")}:${requiredString(request, "paneId")}`,
+                  mutation,
+                )
+            : (mutation: () => unknown) => this.store.change(mutation);
+        const result = await save(() => {
           const workspace = this.store.workspace(
             requiredString(request, "workspace"),
           );
@@ -5517,9 +5525,12 @@ export class ConversationApplicationService {
           )
             throw new Error("Not a chat composer");
           const previous = workspace.chatDrafts?.[pane.id];
+          const following =
+            typeof request.following === "string" &&
+            request.following === request.expectedVersion &&
+            typeof request.writer === "string";
           const ownSubmittedVersion =
-            previous?.text === "" &&
-            !previous.images?.length &&
+            previous &&
             !previous.localDraft &&
             previous.clearedFromVersion !== undefined &&
             previous.clearedFromVersion === request.expectedVersion &&
@@ -5527,7 +5538,7 @@ export class ConversationApplicationService {
             previous.writer === request.writer;
           if (
             versioned &&
-            request.saveConflict !== true &&
+            (request.saveConflict !== true || following) &&
             !ownSubmittedVersion &&
             typeof request.expectedVersion === "string" &&
             request.expectedVersion !== (previous?.version ?? "")
@@ -5550,9 +5561,49 @@ export class ConversationApplicationService {
               ? previous?.provider
               : providerId(request);
           workspace.chatDrafts ??= {};
-          if (versioned && request.saveConflict === true) {
+          if (
+            versioned &&
+            request.saveConflict === true &&
+            !(following && ownSubmittedVersion)
+          ) {
             if (!previous)
               throw new Error("Conflicting draft is no longer available");
+            if (
+              following &&
+              previous.localDraft &&
+              this.followingDrafts.get(previous.localDraft) !== request.writer
+            )
+              return { paneId: pane.id, conflict: true, draft: previous };
+            // A third writer displaced the submitted text before admission.
+            // Keep the existing two draft slots for their edit and the next
+            // draft. Only an explicit Continue queue can release this copy.
+            if (
+              request.parkSubmitted !== undefined &&
+              request.submittedVersion !== previous.version
+            ) {
+              if (!trustedUi || pane.kind !== "conversation")
+                throw new Error("Recover the unsent message from its chat");
+              const chat = this.store.conversation(pane.conversationId);
+              const id = requiredString(request, "submittedId");
+              if (!chat.queuedMessages?.some((message) => message.id === id)) {
+                const submitted = requiredString(request, "parkSubmitted");
+                if (
+                  !submitted.trim() ||
+                  submitted.length > maximumMessageLength ||
+                  parseProviderCommand(submitted, chat.provider) ||
+                  (chat.queuedMessages?.length ?? 0) >= 100
+                )
+                  throw new Error("The conflicting draft changed");
+                this.store.appendQueuedMessage(chat, {
+                  id,
+                  text: submitted,
+                  status: "queued",
+                });
+                this.store.edit(chat, () => {
+                  chat.queuePaused = true;
+                });
+              }
+            }
             workspace.chatDrafts[pane.id] = {
               ...previous,
               localDraft: {
@@ -5567,6 +5618,11 @@ export class ConversationApplicationService {
                   : { images }),
               },
             };
+            if (following)
+              this.followingDrafts.set(
+                workspace.chatDrafts[pane.id].localDraft!,
+                request.writer as string,
+              );
             return {
               paneId: pane.id,
               version: previous.version,
@@ -5611,6 +5667,15 @@ export class ConversationApplicationService {
           };
           return { paneId: pane.id, version };
         });
+        // Partial draft writes do not publish state. Keep a paired desktop's
+        // cached conflict copy current across renderer reloads.
+        if (
+          this.runtime === "workspace-host" &&
+          textOnly &&
+          request.saveConflict === true
+        )
+          this.store.notify(true);
+        return result;
       }
 
       case "conversation.acknowledge":

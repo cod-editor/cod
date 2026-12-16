@@ -126,7 +126,11 @@ export function isWorkspaceArtifactPath(value: unknown): value is string {
 }
 
 export function canUsePairedDesktop(request: OperationRequest): boolean {
-  return pairedDesktopOperations.has(request?.op);
+  return (
+    pairedDesktopOperations.has(request?.op) ||
+    (request?.op === "conversation.composer" &&
+      request.parkSubmitted !== undefined)
+  );
 }
 
 export interface RemoteWorkspaceView {

@@ -1110,13 +1110,16 @@ for (const active of [false, true]) {
         await input().press("Enter");
         await expect(input()).toHaveValue("", { timeout: 1000 });
         await expect(input()).toBeFocused();
+        if (active)
+          await expect
+            .poll(async () =>
+              (await inspect()).queuedMessages?.map(({ text }) => text),
+            )
+            .toEqual([earlier, submitted]);
       } finally {
         if (active) db.exec("DROP TRIGGER reject_full_admission");
       }
       if (active) {
-        expect(
-          (await inspect()).queuedMessages?.map(({ text }) => text),
-        ).toEqual([earlier, submitted]);
         expect(await shell.prompts()).toHaveLength(1);
       } else {
         await expect.poll(() => shell.prompts()).toHaveLength(2);
@@ -1243,7 +1246,13 @@ for (const mode of ["uncommitted", "other writer", "failed write"] as const) {
           completed: mode !== "uncommitted",
           matched: false,
         });
-        await expect(input).toHaveValue(text);
+        await expect(input).toHaveValue("");
+        await expect(
+          shell
+            .pane(chat.paneId)
+            .locator(".chat-message.user")
+            .filter({ hasText: text }),
+        ).toHaveCount(1);
         expect(await shell.prompts()).toHaveLength(0);
         if (mode === "uncommitted") {
           expect((await evidence()).saved).toBe(false);

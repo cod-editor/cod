@@ -11350,8 +11350,10 @@ test("Detached Codex clears Sending on the exact native receipt while the turn i
         transcript(chat).getByText(text, { exact: true }),
       ).toBeVisible();
     }
+    await expect
+      .poll(async () => (await read()).queuedMessages?.map(({ text }) => text))
+      .toEqual([head, later]);
     const queue = (await read()).queuedMessages!;
-    expect(queue.map(({ text }) => text)).toEqual([head, later]);
     const owned = (await read()).detachedOwner!;
     const headRow = () =>
       transcript(chat).locator(`[data-message-id="${queue[0]!.id}"]`);
@@ -11487,6 +11489,9 @@ test("Detached Codex resumes an explicitly stopped backlog in order after the ne
     await shell.send(chat.id, "Invented current [hold]");
     await expect.poll(() => status(chat.id)).toBe("working");
     for (const label of older) await send(label);
+    await expect
+      .poll(async () => (await read()).queuedMessages?.map(({ text }) => text))
+      .toEqual(older);
     const original = (await read()).queuedMessages!.map(({ text, post }) => ({
       text,
       post,
@@ -11515,7 +11520,15 @@ test("Detached Codex resumes an explicitly stopped backlog in order after the ne
           )?.nativeMessageId,
       )
       .toBeTruthy();
+    // A native receipt precedes the permission change. Send against the
+    // displayed approval so the draft guard does not see a different target.
+    await expect(
+      pane().getByRole("button", { name: "Allow once" }),
+    ).toBeVisible();
     await send(all[4]);
+    await expect
+      .poll(async () => (await read()).queuedMessages?.at(-1)?.text)
+      .toBe(all[4]);
     await expect(
       pane().getByRole("button", { name: "Resume sending", exact: true }),
     ).toHaveCount(0);
