@@ -2895,7 +2895,15 @@ export class ConversationApplicationService {
         request.expectedTurn === null
           ? this.isActive(conversation.id)
           : request.expectedTurn !== undefined &&
-            request.expectedTurn !== localTurnId
+            request.expectedTurn !== localTurnId &&
+            // Approval can advance the active turn while the composer saves.
+            // A follow-up still behind the same post belongs in that queue.
+            !(
+              typeof request.queuedAfter === "string" &&
+              conversation.queuedMessages?.some(
+                (item) => item.id === request.queuedAfter,
+              )
+            )
       )
         throw new Error(
           request.expectedTurn === null

@@ -421,7 +421,12 @@ export function createConversationViews({
   // A retry here can only save a draft. Provider admission stays on the
   // ordinary send path, after the original target and draft are rechecked.
   const recoveringSends = new Map<string, () => boolean>();
-  async function prepareSend(key: string, workspace: string, paneId: string) {
+  async function prepareSend(
+    key: string,
+    workspace: string,
+    paneId: string,
+    queuedAfter?: string,
+  ) {
     const text = composerDrafts.get(key) ?? "";
     if (
       recoveringSends.has(key) ||
@@ -429,10 +434,9 @@ export function createConversationViews({
       text.length > maximumMessageLength
     )
       return false;
-    const queuedPermissions = pendingTexts.has(key)
-      ? getState().conversations.find(
-          (item) => item.id === key && item.queuedMessages?.length,
-        )?.pendingPermissions
+    const queuedPermissions = queuedAfter
+      ? getState().conversations.find((item) => item.id === key)
+          ?.pendingPermissions
       : undefined;
     const target = () => {
       const state = getState();
@@ -456,7 +460,9 @@ export function createConversationViews({
           .map((p) => p.id),
         // Unpaired desktops only submit to idle chats. Let the host explain
         // a busy rejection even if its activity snapshot arrived during save.
-        host?.ids.includes(workspace) && !host.reviewAccess
+        (host?.ids.includes(workspace) && !host.reviewAccess) ||
+        (queuedAfter &&
+          chat?.queuedMessages?.some((item) => item.id === queuedAfter))
           ? undefined
           : chat?.turns?.at(-1)?.id,
         skillDrafts.get(key) ?? [],
@@ -3885,6 +3891,10 @@ export function createConversationViews({
       return;
     const turn = conversation?.turns?.at(-1);
     const expectedTurn = turn && !turn.finishedAt ? turn.id : undefined;
+    const queuedAfter =
+      preview && provider === "codex"
+        ? conversation?.queuedMessages?.at(-1)?.id
+        : undefined;
     const imagePhase = loadingImages.get(id);
     if (imagePhase === "decoding") {
       setStatus("Wait for the image to finish loading");
@@ -3944,7 +3954,12 @@ export function createConversationViews({
     if (
       conversation &&
       !started &&
-      !(await prepareSend(id, conversation.workspaceId, conversation.paneId))
+      !(await prepareSend(
+        id,
+        conversation.workspaceId,
+        conversation.paneId,
+        queuedAfter,
+      ))
     )
       return;
     if (pendingSends.has(id)) return;
@@ -4091,6 +4106,7 @@ export function createConversationViews({
           writer,
           draftVersion: submittedVersion,
           ...imageAdmission,
+          ...(queuedAfter && { queuedAfter }),
           ...((expectedTurn || imageAdmission) && {
             expectedTurn: expectedTurn ?? null,
           }),
