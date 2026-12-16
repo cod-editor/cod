@@ -376,9 +376,10 @@ export async function attachWorkspaceHost(
           JSON.stringify({
             op: "workspace.watch",
             browserPresentation: true,
+            browserTabCommands: true,
             artifactPresentation: true,
             boundArtifactPresentation: true,
-            ...(target.publicKey ? { review: true } : {}),
+            ...(target.publicKey ? { review: true, reviewEditor: true } : {}),
           }) + "\n",
         ),
       );
@@ -460,6 +461,14 @@ export async function attachWorkspaceHost(
               else accept();
             }
           } else if (frame?.type === "terminal" && link) update(link, frame);
+          else if (
+            frame?.type === "browser-command" &&
+            link &&
+            link.reviewAccess &&
+            typeof frame.id === "string" &&
+            typeof frame.workspace === "string"
+          )
+            update(link, frame);
           else if (frame?.type === "browser-presentation" && link) {
             if (!link.reviewAccess) continue;
             if (
@@ -473,7 +482,8 @@ export async function attachWorkspaceHost(
                   !isWorkspaceArtifactPath(frame.artifact) ||
                   frame.url !== undefined ||
                   (frame.conversation !== undefined &&
-                    (typeof frame.conversation !== "string" ||
+                    (!/\.html?$/i.test(frame.artifact) ||
+                      typeof frame.conversation !== "string" ||
                       !frame.conversation ||
                       frame.conversation.length > 256)) ||
                   (frame.refresh !== undefined &&
@@ -491,6 +501,13 @@ export async function attachWorkspaceHost(
             } catch {
               continue;
             }
+            update(link, frame);
+          } else if (
+            frame?.type === "review-editor-check" &&
+            link?.reviewAccess &&
+            typeof frame.challenge === "string" &&
+            typeof frame.reviewId === "string"
+          ) {
             update(link, frame);
           } else if (
             frame?.type === "review-challenge" &&

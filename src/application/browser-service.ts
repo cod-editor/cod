@@ -195,6 +195,8 @@ export class BrowserApplicationService {
       () => record,
       async (browser) => {
         if (artifact) await this.loadAgentPage(browser);
+        else if (open.kind === "presentation")
+          await this.loadBrowser(browser, url);
         await place(browser);
       },
     );
@@ -1674,6 +1676,8 @@ export class BrowserApplicationService {
     const target = search
       ? { url: searchAddress(url, searchEngine) }
       : resolveAddress(url, searchEngine);
+    if (record.desktopPresentation && target.url.startsWith("file:"))
+      throw new Error("Open a Linux workspace artifact with browser open");
     await this.loadBrowser(record, this.browserUrl(target.url), {
       httpFallbackUrl: target.httpFallbackUrl,
     });

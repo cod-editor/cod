@@ -1,3 +1,5 @@
+import { fixturePdf, rendered, openPdfFromTree } from "./helpers/fixture-pdf";
+import { checkAgentReviewClose } from "./helpers/review-close";
 import {
   openWorkspaceState,
   readWorkspaceState,
@@ -39,7 +41,13 @@ import {
   type Chat,
 } from "./helpers/chat-fixture/harness";
 import { modifier } from "./helpers/workspace-app";
-import type { AppState, ConversationState } from "../../src/types";
+import { browserTabCommands } from "../../src/command-catalog";
+import type {
+  AppState,
+  BrowserState,
+  ConversationState,
+  ReviewSummary,
+} from "../../src/types";
 import { questionAnswers } from "../../src/codex-questions";
 import { invokeCommand } from "../../src/command-client";
 import { signWorkspaceReview } from "../../src/remote-workspace/review-signature";
@@ -245,6 +253,123 @@ async function beforeNextWorkspaceSnapshot(
   }
 }
 
+async function checkWorkspacePreviews(
+  desktop: ChatApp,
+  owner: ChatApp,
+  workspace: string,
+  origin: { id: string; paneId: string },
+) {
+  const visual = path.join(owner.folders[0], "interactive card.html");
+  const report = path.join(owner.folders[0], "linked report.htm");
+  const pdf = path.join(owner.folders[0], "printed report.pdf");
+  for (const file of [visual, report])
+    await writeFile(
+      file,
+      '<button onclick="this.textContent=&quot;Updated&quot;">Update</button>',
+    );
+  await writeFile(pdf, fixturePdf());
+  const prompt = "[messenger-media-fixture] Open previews";
+  await owner.configureManagedCodex({
+    messengerMedia: {
+      [prompt]: {
+        text: `Open\n\nvisualize${JSON.stringify({ path: visual })}\n\n[HTML example](<${report}>)\n\n[PDF example](<${pdf}>)`,
+        final: true,
+      },
+    },
+  });
+  await owner.send(origin.id, prompt);
+  await desktop.page.evaluate(
+    (id) => window.cod.invoke({ op: "conversation.show", id }),
+    origin.id,
+  );
+  const message = desktop
+    .pane(origin.paneId)
+    .locator(".chat-message.assistant")
+    .last();
+  for (const [action, file] of [
+    [
+      message.getByRole("button", { name: "Open visualization", exact: true }),
+      visual,
+    ],
+    [message.getByRole("link", { name: "HTML example" }), report],
+  ] as const) {
+    await action.focus();
+    await desktop.page.keyboard.press("Enter");
+    const content = () =>
+      desktop
+        .app!.context()
+        .pages()
+        .find((page) =>
+          page.url().endsWith("/" + encodeURIComponent(path.basename(file))),
+        );
+    await expect.poll(() => !!content()).toBe(true);
+    await content()!.getByRole("button", { name: "Update" }).click();
+    await expect(
+      content()!.getByRole("button", { name: "Updated" }),
+    ).toBeVisible();
+    await expect(desktop.pane(origin.paneId)).toBeVisible();
+  }
+  await message.getByRole("link", { name: "PDF example" }).click();
+  const address = desktop.page.locator('input[aria-label="Address"]:visible');
+  await expect(address).toHaveValue(/printed%20report\.pdf$/);
+  await expect(desktop.pane(origin.paneId)).toBeVisible();
+  const pdfTab = desktop.page.getByRole("tab", {
+    name: "printed report.pdf",
+    exact: true,
+  });
+  const state = async () =>
+    (await desktop.page.evaluate(() =>
+      window.cod.invoke({ op: "state" }),
+    )) as AppState;
+  const checkAndClose = async () => {
+    await expect(pdfTab).toHaveAttribute("aria-selected", "true");
+    const tab = (await state()).browsers.find((b) =>
+      b.url.endsWith("/printed%20report.pdf"),
+    )!;
+    await rendered(desktop, tab.id);
+    await desktop.page
+      .getByRole("button", { name: "Close printed report.pdf", exact: true })
+      .click();
+    await expect(pdfTab).toHaveCount(0);
+  };
+  await checkAndClose();
+  await openPdfFromTree(desktop, pdf);
+  await checkAndClose();
+  const opened = await owner.cli<{ paneId: string }>(
+    "file",
+    "open",
+    "--workspace",
+    workspace,
+    "--path",
+    pdf,
+  );
+  await pdfTab.click();
+  await expect(desktop.pane(opened.paneId)).toBeVisible();
+  const tab = (await state()).browsers.find((b) => b.paneId === opened.paneId)!;
+  await rendered(desktop, tab.id);
+}
+
+test("Local workspace opens interactive chat previews and PDF files", async () => {
+  const desktop = new ChatApp();
+  try {
+    await desktop.prepare();
+    await desktop.startManagedCodex();
+    const workspace = await desktop.create("Local previews");
+    await desktop.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      desktop.folders[0],
+    );
+    const origin = await desktop.newChat(workspace, "codex");
+    await checkWorkspacePreviews(desktop, desktop, workspace, origin);
+  } finally {
+    await desktop.cleanup();
+  }
+});
+
 test("Paired installed host opens an ordinary confined HTML artifact", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   const desktop = new ChatApp();
@@ -311,6 +436,8 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
       "--folders",
       JSON.stringify(linux.folders),
     );
+    await prepareHostedCodex(linux);
+    await installHostedCodex(linux);
     const origin = await linux.newChat(workspace, "codex");
     await desktop.start();
     const local = await desktop.create("Invented local workspace");
@@ -347,7 +474,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
           }),
         { workspace, report, reference },
       );
-    const openForm = () =>
+    const openForm = (file = report) =>
       linux.raw(
         "page",
         "open",
@@ -356,7 +483,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
         "--conversation",
         origin.id,
         "--path",
-        report,
+        file,
       );
     await connectWorkspace(desktop, linux.socket);
     expect(await resolve("assets/theme.css")).toEqual({
@@ -413,6 +540,14 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
           ).remoteWorkspace?.reviewAccess,
       )
       .toBe(true);
+    const pdf = path.join(linux.folders[0], "ordinary.pdf");
+    await writeFile(pdf, fixturePdf());
+    expect((await openForm(pdf)).stderr).toContain("HTML artifact");
+    const outsidePdf = path.join(linux.temporary, "outside.pdf");
+    await writeFile(outsidePdf, fixturePdf());
+    expect((await browserOpen(outsidePdf)).stderr).toContain(
+      "inside the workspace folders",
+    );
     expect((await browserOpen(outside)).stderr).toContain(
       "inside the workspace folders",
     );
@@ -516,6 +651,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
       path: info.outputPath("host-artifact-content.png"),
     });
     expect(await linux.prompts()).toHaveLength(0);
+    await checkWorkspacePreviews(desktop, linux, workspace, origin);
   } finally {
     await desktop.cleanup();
     const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));
@@ -1229,7 +1365,7 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
       "data:text/html,invented",
     );
     expect(invalid.code).not.toBe(0);
-    // Host-agent web presentation still cannot use the desktop-only blank path.
+    // A host agent needs pairing even for a blank tab.
     const hostBlank = await linux.raw(
       "browser",
       "open",
@@ -1238,7 +1374,7 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
       "--url",
       "about:blank",
     );
-    expect(hostBlank.stderr).toContain("HTTP or HTTPS");
+    expect(hostBlank.stderr).toContain("Pair this Linux workspace");
 
     const launcher = await desktop.cli<{ paneId: string }>(
       "pane",
@@ -1725,7 +1861,7 @@ test("Linux workspace chat actions keep the session on its owning host", async (
 
 test("Paired Linux agent presents a desktop browser tab in its own workspace", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
-  test.setTimeout(60_000);
+  test.setTimeout(100_000);
   const desktop = new ChatApp();
   const linux = new ChatApp();
   await Promise.all([desktop.prepare(), linux.prepare()]);
@@ -1742,9 +1878,20 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
   let visits = 0;
   const fixture = createServer((request, response) => {
     if (request.url === "/invented-board") visits++;
+    if (request.url === "/redirect") {
+      response.writeHead(302, { location: "/assigned" });
+      response.end();
+      return;
+    }
+    if (request.url === "/failed") {
+      request.socket.destroy();
+      return;
+    }
     response.writeHead(200, { "content-type": "text/html" });
     response.end(
-      '<!doctype html><title>Invented board</title><p>Invented desktop page</p><a href="/invented-details" target="_blank">Open details</a>',
+      request.url === "/assigned"
+        ? "<title>Assigned</title><h1>Assigned</h1><input autofocus>"
+        : '<!doctype html><title>Invented board</title><p>Invented desktop page</p><a href="/invented-details" target="_blank">Open details</a>',
     );
   });
   fixture.listen(0, "127.0.0.1");
@@ -1876,6 +2023,201 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       (await linux.raw(...browserOpen(workspace, "data:text/html,invented")))
         .stderr,
     ).toContain("HTTP or HTTPS");
+    const exerciseBrowser = async (
+      target: ChatApp,
+      workspaceId: string,
+      source: Pick<Chat, "id" | "paneId">,
+    ) => {
+      const conversation = source.id;
+      await focus(workspaceId);
+      const { operations } = await target.cli<{ operations: string[] }>(
+        "capabilities",
+      );
+      expect(operations).toEqual(
+        expect.arrayContaining([
+          "browser.open",
+          ...Object.keys(browserTabCommands),
+        ]),
+      );
+      const composer = desktop.pane(source.paneId).getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      await expect(composer).toBeVisible();
+      const bounds = await desktop.app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].getContentBounds(),
+      );
+      const box = (await composer.boundingBox())!;
+      execFileSync("xdotool", [
+        "mousemove",
+        String(Math.round(bounds.x + box.x + 10)),
+        String(Math.round(bounds.y + box.y + 10)),
+        "click",
+        "1",
+      ]);
+      await expect(composer).toBeFocused();
+      execFileSync("xdotool", ["type", "a"]);
+      await expect(composer).toHaveValue("a");
+      const passive = await target.cli<BrowserState>(
+        ...browserOpen(workspaceId, new URL("/passive", url).href),
+        "--beside-conversation",
+        conversation,
+      );
+      await expect(desktop.pane(passive.paneId)).toBeVisible();
+      execFileSync("xdotool", ["type", "p"]);
+      await expect(composer).toHaveValue("ap");
+      await target.cli("browser", "close", "--id", passive.id);
+      const requested = new URL("/redirect", url).href;
+      const assigned = new URL("/assigned", url).href;
+      const opened = await target.cli<BrowserState>(
+        ...browserOpen(workspaceId, requested),
+        "--beside-conversation",
+        conversation,
+        "--focus",
+        "true",
+      );
+      expect(opened).toMatchObject({
+        workspaceId,
+        paneId: expect.any(String),
+        id: expect.any(String),
+        url: assigned,
+      });
+      const command = (name: string, ...args: string[]) => [
+        "browser",
+        name,
+        "--id",
+        opened.id,
+        ...args,
+      ];
+      const inspect = () => target.cli<BrowserState>(...command("inspect"));
+      const actual = () =>
+        desktop
+          .app!.context()
+          .pages()
+          .find((page) => page.url() === assigned);
+      await expect.poll(() => !!actual()).toBe(true);
+      const page = actual()!;
+      await expect(
+        page.getByRole("heading", { name: "Assigned" }),
+      ).toBeVisible();
+      await expect(desktop.pane(opened.paneId)).toBeVisible();
+      await expect.poll(inspect).toMatchObject({
+        id: opened.id,
+        url: page.url(),
+        loading: false,
+        visible: true,
+        title: "Assigned",
+      });
+      await expect(
+        desktop.pane(opened.paneId).getByLabel("Address", { exact: true }),
+      ).toHaveValue(assigned);
+      await expect
+        .poll(() =>
+          desktop.app!.evaluate(({ webContents }) =>
+            webContents.getFocusedWebContents()?.getURL(),
+          ),
+        )
+        .toBe(assigned);
+      execFileSync("xdotool", ["type", "z"]);
+      await expect(page.getByRole("textbox")).toHaveValue("z");
+      const zoom = (action: string) =>
+        target.cli<{ zoomPercent: number }>(
+          ...command("zoom", "--action", action),
+        );
+      expect((await zoom("in")).zoomPercent).toBeGreaterThan(100);
+      expect((await zoom("reset")).zoomPercent).toBe(100);
+      expect(
+        (await target.raw(...command("diagnostics", "--action", "start")))
+          .stderr,
+      ).toContain("Diagnostics require a public Tracker authorization route");
+      const linkedUrl = new URL("/linked-details", url).href;
+      const linked = await target.cli<BrowserState>(
+        ...command("open-link", "--url", linkedUrl),
+      );
+      expect(linked).toMatchObject({ workspaceId, url: linkedUrl });
+      expect(linked.id).not.toBe(opened.id);
+      await expect
+        .poll(() =>
+          desktop
+            .app!.context()
+            .pages()
+            .some((p) => p.url() === linkedUrl),
+        )
+        .toBe(true);
+      const pin = (value: string) =>
+        target.cli(
+          "pane",
+          "pin",
+          "--workspace",
+          workspaceId,
+          "--id",
+          linked.paneId,
+          "--pinned",
+          value,
+        );
+      await pin("true");
+      expect(
+        await target.cli("browser", "close", "--id", linked.id),
+      ).toMatchObject({ id: linked.id, closed: false });
+      expect(
+        await target.cli("browser", "inspect", "--id", linked.id),
+      ).toMatchObject({ url: linkedUrl });
+      await pin("false");
+      expect(
+        await target.cli("browser", "close", "--id", linked.id),
+      ).toMatchObject({ closed: true });
+      await target.cli(...command("navigate", "--url", url));
+      await expect(page.getByText("Invented desktop page")).toBeVisible();
+      await expect
+        .poll(inspect)
+        .toMatchObject({ url, loading: false, canGoBack: true });
+      await target.cli(...command("back"));
+      await expect(page).toHaveURL(assigned);
+      await expect
+        .poll(inspect)
+        .toMatchObject({ url: assigned, canGoForward: true });
+      await target.cli(...command("forward"));
+      await expect(page).toHaveURL(url);
+      await target.cli(...command("reload"));
+      await expect.poll(inspect).toMatchObject({ url, loading: false });
+      const home = await target.cli<BrowserState>(
+        ...browserOpen(workspaceId, "about:blank"),
+      );
+      expect(home).toMatchObject({ workspaceId, url: "about:blank" });
+      await target.cli("browser", "close", "--id", home.id);
+      const blank = await target.cli<BrowserState>(
+        "pane",
+        "new",
+        "--workspace",
+        workspaceId,
+        "--same-as",
+        opened.paneId,
+      );
+      expect(blank).toMatchObject({ workspaceId, url: "about:blank" });
+      await target.cli("browser", "close", "--id", blank.id);
+      await target.raw(
+        ...command("navigate", "--url", new URL("/failed", url).href),
+      );
+      await expect
+        .poll(inspect)
+        .toMatchObject({ loading: false, error: expect.any(String) });
+      expect(await target.cli(...command("close"))).toEqual({
+        id: opened.id,
+        closed: true,
+      });
+      expect((await target.raw(...command("inspect"))).stderr).toContain(
+        "Unknown browser",
+      );
+    };
+    const localChat = await desktop.newChat(local, "codex");
+    await exerciseBrowser(desktop, local, localChat);
+    await exerciseBrowser(linux, workspace, chat);
+    const otherTab = (await state()).browsers.find(
+      (tab) => tab.workspaceId === other,
+    )!;
+    expect(
+      (await linux.raw("browser", "inspect", "--id", otherTab.id)).stderr,
+    ).toContain("conversation’s Linux workspace");
     await focus(local);
     await writeFile(dropReply, "workspace-host.browser-reply");
     const background = await linux.cli<{
@@ -1883,7 +2225,12 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       paneId: string;
       reused: boolean;
     }>(...browserOpen());
-    expect(background.reused).toBe(false);
+    expect(background).toMatchObject({
+      reused: false,
+      visible: false,
+      url,
+      workspaceId: workspace,
+    });
     await expect
       .poll(async () => (await state()).activeWorkspaceId)
       .toBe(local);
@@ -1905,7 +2252,9 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       paneId: string;
       reused: boolean;
     }>(...browserOpen());
-    expect(reused).toEqual({
+    expect(reused).toMatchObject({
+      url,
+      workspaceId: workspace,
       id: background.id,
       paneId: background.paneId,
       reused: true,
@@ -1948,7 +2297,12 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     await installWorkspaceRelay(desktop);
     await connectWorkspace(desktop, linux.socket, key + ".pub");
     await focus(workspace);
-    expect(await linux.cli(...browserOpen())).toEqual(reused);
+    expect(await linux.cli(...browserOpen())).toMatchObject({
+      id: reused.id,
+      paneId: reused.paneId,
+      url,
+      reused: true,
+    });
     await expect.poll(() => !!nativePage()).toBe(true);
     await nativePage()!.getByRole("link", { name: "Open details" }).click();
     const detailsUrl = new URL("/invented-details", url).href;
@@ -1970,7 +2324,12 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         );
       })
       .toBe(true);
-    expect(await linux.cli(...browserOpen())).toEqual(reused);
+    expect(await linux.cli(...browserOpen())).toMatchObject({
+      id: reused.id,
+      paneId: reused.paneId,
+      url,
+      reused: true,
+    });
     await expect(desktop.pane(reused.paneId)).toBeVisible();
     const workspaceAction = (op: "workspace.close" | "workspace.reopen") =>
       desktop.page.evaluate(({ op, id }) => window.cod.invoke({ op, id }), {
@@ -2001,7 +2360,12 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     await expect
       .poll(async () => (await state()).activeWorkspaceId)
       .toBe(workspace);
-    expect(await linux.cli(...browserOpen())).toEqual(reused);
+    expect(await linux.cli(...browserOpen())).toMatchObject({
+      id: reused.id,
+      paneId: reused.paneId,
+      url,
+      reused: true,
+    });
     await expect(desktop.pane(reused.paneId)).toBeVisible();
     await expect.poll(() => !!nativePage()).toBe(true);
   } finally {
@@ -7347,7 +7711,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
     await installHostedCodex(linux);
-    expect(await linux.cli("capabilities")).not.toMatchObject({
+    expect(await linux.cli("capabilities")).toMatchObject({
       operations: expect.arrayContaining(["review.close"]),
     });
     const workspace = (await linux.state()).activeWorkspaceId!;
@@ -7394,6 +7758,23 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       .poll(async () => (await linux.inspect(chat.id)).status)
       .toBe("waiting");
 
+    const openReview = () =>
+      linux.cli<ReviewSummary & { paneId: string }>(
+        "review",
+        "open-diff",
+        "--workspace",
+        workspace,
+        "--repo-root",
+        repo,
+        "--conversation",
+        chat.id,
+      );
+    const target = await openReview();
+    const close = ["review", "close", "--id", target.id];
+    expect((await linux.raw(...close)).stderr).toContain(
+      "Connect a Cod desktop",
+    );
+    await linux.cli("conversation", "show", "--id", chat.id);
     await desktop.start();
     const key = path.join(desktop.temporary, "invented-desktop");
     execFileSync("/usr/bin/ssh-keygen", [
@@ -7421,6 +7802,9 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       chatPane.getByRole("button", { name: "Deny", exact: true }),
     ).toHaveCount(0);
 
+    expect((await linux.raw(...close)).stderr).toContain(
+      "Pair this Linux workspace",
+    );
     await connectWorkspace(desktop, linux.socket, key + ".pub");
     await chatPane.getByRole("button", { name: "Deny", exact: true }).click();
     await expect
@@ -7478,20 +7862,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       .poll(async () => (await linux.inspect(chat.id)).status)
       .toBe("ready");
 
-    const review = await linux.cli<{
-      id: string;
-      paneId: string;
-      roundId: string;
-    }>(
-      "review",
-      "open-diff",
-      "--workspace",
-      workspace,
-      "--repo-root",
-      repo,
-      "--conversation",
-      chat.id,
-    );
+    const review = await openReview();
     const reviewPane = desktop.pane(review.paneId);
     const addComment = async () => {
       await reviewPane
@@ -7516,6 +7887,9 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     expect((await linux.raw("state")).stdout).not.toContain(message);
     expect(await linux.prompts()).toHaveLength(2);
 
+    expect((await linux.raw(...close)).stderr).toContain(
+      "Pair this Linux workspace",
+    );
     await writeFile(signer, pairedSigner);
     await desktop.command("Reconnect to Linux workspace");
     await expect(input).toHaveValue(message);
@@ -7571,6 +7945,45 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
         ?.submission?.envelope,
     ).toBe("");
     expect((await linux.inspect(other.id)).messages).toHaveLength(0);
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
+    await checkAgentReviewClose(
+      linux,
+      desktop,
+      target,
+      await openReview(),
+      async () => {
+        await desktop.command("Disconnect Linux workspace");
+        await desktop.command("Reconnect to Linux workspace");
+        await expect(overview).toHaveText(
+          "Remote review fixture (invented-linux)",
+        );
+      },
+      async (command) => {
+        const hold = dropReply + ".hold";
+        await writeFile(hold, "workspace-host.review-editor-ready");
+        const attempt = linux.raw(...command);
+        await expect
+          .poll(() =>
+            access(hold + ".seen").then(
+              () => true,
+              () => false,
+            ),
+          )
+          .toBe(true);
+        await desktop.command("Disconnect Linux workspace");
+        expect((await attempt).stderr).toContain("desktop disconnected");
+        await unlink(hold);
+        expect(
+          await linux.cli("review", "inspect", "--id", target.id),
+        ).toMatchObject({ status: "draft" });
+        await desktop.command("Reconnect to Linux workspace");
+        await expect(overview).toHaveText(
+          "Remote review fixture (invented-linux)",
+        );
+      },
+    );
   } finally {
     await desktop.cleanup();
     if (host?.exitCode === null) host.kill("SIGTERM");

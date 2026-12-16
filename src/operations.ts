@@ -33,7 +33,11 @@ import { ApplicationStateStore } from "./application/state";
 import { requiredString } from "./application/request";
 import { isReviewFeedbackPending } from "./reviews/delivery";
 import type { BrowserWindow, Session } from "electron";
-import { desktopWorkspaceOperations, operations } from "./command-catalog";
+import {
+  desktopWorkspaceOperations,
+  operations,
+  isBrowserTabCommand,
+} from "./command-catalog";
 import type { BuildInfo } from "./build-info";
 import { LocalProviderOwner } from "./providers/local-owner-client";
 import { isReleaseVersion } from "./release-update";
@@ -125,7 +129,9 @@ export class ApplicationOperations {
     this.settings = new SettingsService(dataDirectory);
     this.store = new ApplicationStateStore(dataDirectory);
     this.files = new FileApplicationService(this.store, (request) =>
-      this.browsers.openBrowser(request),
+      this.openDesktopBrowser
+        ? (this.openDesktopBrowser(request) as Promise<{ paneId: string }>)
+        : this.browsers.openBrowser(request),
     );
     this.browserHost = createBrowserHost?.(this.store, {
       enqueuePageResponse: async (response) => {
@@ -441,6 +447,7 @@ export class ApplicationOperations {
     return this.terminals.closeRemovedCompanions(host, state.workspaces);
   }
 
+  openDesktopBrowser?: (request: OperationRequest) => Promise<unknown>;
   private async newContextualTab(
     request: OperationRequest,
     trustedUi: boolean,
@@ -478,12 +485,17 @@ export class ApplicationOperations {
       sourcePane: source.pane.id,
       focus: request.focus ?? false,
     };
-    if (source.pane.kind === "browser")
-      return this.browsers.handle({
+    if (source.pane.kind === "browser") {
+      const open = {
         op: "browser.open",
         ...target,
         url: "about:blank",
-      });
+        conversation: request.conversation,
+      };
+      return this.openDesktopBrowser
+        ? this.openDesktopBrowser(open)
+        : this.browsers.handle(open);
+    }
     if (source.pane.kind === "terminal") {
       const cwd = await this.terminals.currentDirectory(source.pane.terminalId);
       return this.terminals.handle({ op: "terminal.open", ...target, cwd });
@@ -608,9 +620,10 @@ export class ApplicationOperations {
             ? operations
             : operations.filter(
                 (op) =>
-                  op !== "review.close" &&
-                  !op.startsWith("browser.") &&
-                  !op.startsWith("page.") &&
+                  (!op.startsWith("browser.") ||
+                    op === "browser.open" ||
+                    isBrowserTabCommand(op)) &&
+                  (!op.startsWith("page.") || op === "page.open") &&
                   !desktopWorkspaceOperations.has(op),
               ),
           // Adapter support does not imply that a provider is installed or signed in.

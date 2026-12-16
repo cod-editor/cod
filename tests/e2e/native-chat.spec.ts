@@ -1,3 +1,4 @@
+import { checkAgentReviewClose } from "./helpers/review-close";
 import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
 import {
   openWorkspaceState,
@@ -4166,11 +4167,6 @@ test("The plugin closes only its target Review, preserves comments and leaves ch
   const other = await open();
   const inspect = (id: string) =>
     shell.cli<ReviewSummary>("review", "inspect", "--id", id);
-  const showTarget = async () =>
-    shell.pane(
-      (await shell.cli<{ paneId: string }>("review", "show", "--id", target.id))
-        .paneId,
-    );
   expect(
     (await shell.raw("review", "close", "--id", "invalid-review")).code,
   ).not.toBe(0);
@@ -4192,101 +4188,13 @@ test("The plugin closes only its target Review, preserves comments and leaves ch
   expect((await inspect(target.id)).status).toBe("draft");
   expect((await inspect(other.id)).status).toBe("draft");
 
-  const close = ["review", "close", "--id", target.id];
-  await shell.cli(
-    "pane",
-    "pin",
-    "--workspace",
-    workspace,
-    "--id",
-    target.paneId,
-    "--pinned",
-    "true",
-  );
-  expect((await shell.raw(...close)).stderr).toContain("Unpin the Review");
-  await shell.cli(
-    "pane",
-    "pin",
-    "--workspace",
-    workspace,
-    "--id",
-    target.paneId,
-    "--pinned",
-    "false",
-  );
-  let review = await showTarget();
-  const startComment = async () => {
-    await review.locator(".review-line[data-diff-kind=added]").first().focus();
-    await shell.page.keyboard.press(`${modifier}+Shift+M`);
-    return review.getByRole("textbox", { name: "Comment", exact: true });
-  };
-  await (await startComment()).fill("A saved private note");
-  await review
-    .getByRole("button", { name: "Save comment", exact: true })
-    .click();
-  await expect
-    .poll(async () => (await inspect(target.id)).rounds[0].commentCount)
-    .toBe(1);
-  await (await startComment()).fill("An unfinished private note");
-  expect((await shell.raw(...close)).stderr).toContain(
-    "unfinished Review comment",
-  );
-  await shell.cli(
-    "pane",
-    "close",
-    "--workspace",
-    workspace,
-    "--id",
-    target.paneId,
-  );
-  await shell.stop();
-  await shell.start();
-  expect((await shell.raw(...close)).stderr).toContain(
-    "unfinished Review comment",
-  );
-  expect((await inspect(target.id)).status).toBe("draft");
-
-  review = await showTarget();
-  await expect(
-    review.getByRole("textbox", { name: "Comment", exact: true }),
-  ).toHaveValue("An unfinished private note");
-  await review
-    .getByRole("button", { name: "Cancel comment", exact: true })
-    .click();
-  const messages = (await shell.inspect(chat.id)).messages;
-  const receipt = { reviewId: target.id, closed: true };
-  expect(await shell.cli(...close)).toEqual(receipt);
-  expect(await shell.cli(...close)).toEqual(receipt);
-  await expect(review).toHaveCount(0);
-  const cancelled = await inspect(target.id);
-  expect(cancelled.status).toBe("cancelled");
-  expect(cancelled.rounds[0]).toMatchObject({ commentCount: 1 });
-  expect(cancelled.rounds[0].submission).toBeUndefined();
-  expect((await inspect(other.id)).status).toBe("draft");
-  expect((await shell.inspect(chat.id)).messages).toEqual(messages);
+  await checkAgentReviewClose(shell, shell, target, other, async () => {
+    await shell.stop();
+    await shell.start();
+  });
   expect(await git("rev-parse", "HEAD")).toBe(head);
   expect(await git("status", "--porcelain")).toBe(changes);
   expect(await readFile(shell.file, "utf8")).toBe(contents);
-
-  await shell.send(chat.id, "[hold] keep the other review feedback pending");
-  await expect.poll(() => status(chat.id)).toBe("working");
-  await shell.cli(
-    "review",
-    "submit",
-    "--id",
-    other.id,
-    "--round",
-    other.currentRoundId,
-    "--request-id",
-    "invented-close-review-pending",
-  );
-  expect(
-    (await shell.raw("review", "close", "--id", other.id)).stderr,
-  ).toContain("Resolve pending feedback");
-  expect((await inspect(other.id)).rounds[0].submission?.delivery.status).toBe(
-    "queued",
-  );
-  await shell.cli("conversation", "interrupt", "--id", chat.id);
 });
 
 test("Routine collaboration stays with Agents while failures remain in inspection through reopen", async ({}, info) => {

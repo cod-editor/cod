@@ -22,6 +22,7 @@ import {
   type CertificateIdentity,
 } from "./temporary-certificate";
 import {
+  isPdfViewerFrame,
   navigationWindow,
   normalizeNavigation,
   type BrowserNavigation,
@@ -380,14 +381,10 @@ export class BrowserService {
       }
     });
     contents.on("will-frame-navigate", (event) => {
-      // Chromium renders PDF streams in its built-in component extension frame.
-      // This does not admit extension URLs as top-level pages or user popups.
-      const pdfFrame =
-        !event.isMainFrame &&
-        event.url.startsWith(
-          "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/",
-        );
-      if ((!pdfFrame || resource.temporary) && !navigable(event.url)) {
+      if (
+        (!isPdfViewerFrame(event) || resource.temporary) &&
+        !navigable(event.url)
+      ) {
         event.preventDefault();
         if (event.isMainFrame) navigationBlocked();
       }

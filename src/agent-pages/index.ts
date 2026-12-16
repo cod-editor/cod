@@ -20,6 +20,7 @@ import {
   validArtifactReference,
 } from "../artifact-assets";
 import { jsonPayload, type BoundSubmission } from "./form-payload";
+import { isPdfViewerFrame } from "../browser/navigation";
 import { installPageContextMenu } from "../browser/context-menu";
 const SCHEME = "cod-artifact";
 let schemeRegistered = false;
@@ -186,15 +187,25 @@ export class AgentPageService {
         if (!validArtifactReference(reference))
           return new Response("Not found", { status: 404 });
         const asset = await page.read(reference);
+        const pdf = !page.conversationId && /\.pdf$/i.test(page.url);
         if (
           typeof asset?.data !== "string" ||
           asset.data.length > Math.ceil(maximumArtifactBytes / 3) * 4 ||
-          !Object.values(artifactTypes).includes(asset.contentType)
+          (pdf
+            ? asset.contentType !== "application/pdf"
+            : !Object.values(artifactTypes).includes(asset.contentType))
         )
           return new Response("Not found", { status: 404 });
         const body = Uint8Array.from(Buffer.from(asset.data, "base64"));
         if (body.length > maximumArtifactBytes)
           return new Response("Not found", { status: 404 });
+        if (pdf)
+          return new Response(body, {
+            headers: {
+              "Content-Type": "application/pdf",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
         return new Response(body, {
           headers: {
             "Content-Type": asset.contentType,
@@ -393,6 +404,7 @@ export class AgentPageService {
       if (!allowed(url)) event.preventDefault();
     });
     contents.on("will-frame-navigate", (event) => {
+      if (/\.pdf$/i.test(file) && isPdfViewerFrame(event)) return;
       if (!allowed(event.url)) event.preventDefault();
     });
     contents.on("will-attach-webview", (event) => event.preventDefault());

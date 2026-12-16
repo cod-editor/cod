@@ -9,3 +9,7 @@ Share answer fields and Submit between standalone and final grouped questions so
 ## Browser focus
 
 For passive HTML opens and reloads, verify typing with native input. The shell can still report a focused composer while Electron sends keys to a neighboring web view. Check deliberate navigation separately. See [#961](https://github.com/cod-editor/cod/issues/961) and the [native typing test](../tests/e2e/registered-page.spec.ts).
+
+## Linux workspace parity
+
+Local and paired Linux workspaces share the same command outcomes. Ownership determines where a command runs. For example, the desktop owns the browser, so verify that the requested page is displayed and that the agent can inspect the resulting address and navigate the same tab. A tab ID alone only confirms placement. See [#602](https://github.com/cod-editor/cod/issues/602) and [#965](https://github.com/cod-editor/cod/issues/965).
