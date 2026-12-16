@@ -186,9 +186,11 @@ function integrationDialog(
         ? "Workflow"
         : owner.workflow === "native"
           ? "Workflow · Currently provider only"
-          : owner.installed || owner.linked
+          : owner.installed
             ? "Workflow · Currently Cod workflow"
-            : "Workflow · Cod workflow needs setup";
+            : owner.linked || "linkedSettings" in owner
+              ? "Workflow · Review linked settings"
+              : "Workflow · Cod workflow needs setup";
     hint.textContent = custom
       ? "Installing here does not change this computer’s workflow."
       : selection.hidden

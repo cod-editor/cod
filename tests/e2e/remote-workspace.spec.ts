@@ -2962,6 +2962,7 @@ for (const paired of [false, true]) {
       await combo("Provider").selectOption("claude");
       await expect(action("Use provider only")).toHaveCount(0);
       await expect(profileField).toHaveValue(claude);
+      await expect(dialog).toContainText("Workflow · Review linked settings");
       await combo("Workflow").selectOption("native");
       await action("Preview changes").press("Enter");
       await expect(dialog).toContainText(target);
@@ -3949,9 +3950,7 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
     ).toContain("pending move");
     await confirm.press("Escape");
     await picker.getByRole("textbox").press("Escape");
-    await (
-      await desktop.overview()
-    )
+    await (await desktop.overview())
       .getByRole("combobox")
       .fill("Invented desktop project");
     await desktop.row("Invented desktop project").click();
@@ -10231,7 +10230,14 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
         chat.id,
       );
       await owner.cli("terminal", "close", "--id", terminalId);
+      // The desktop sees CLI changes through a separate state stream.
+      // Wait until it displays the handoff and then the reclaimed chat.
+      await desktop.page
+        .locator(`[role="tab"][data-tab-id="${chat.paneId}"]`)
+        .click();
+      await expect(pane()).toContainText("Open in the CLI terminal");
       await owner.cli("conversation", "reclaim", "--id", chat.id);
+      await expect(pane()).not.toContainText("Open in the CLI terminal");
       expect((await inspect()).nativeId).toBe(original.nativeId);
       expect(await owner.prompts()).toHaveLength(3);
       await send("After handoff");
