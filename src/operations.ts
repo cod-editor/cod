@@ -561,7 +561,11 @@ export class ApplicationOperations {
     if (request.op === "workspace.prepare" && request.location !== location)
       throw new Error("This workspace preparation targets a different host");
     if (request.op.startsWith("review."))
-      return this.reviews.handle(request, trustedUi);
+      return this.reviews.handle(
+        request,
+        trustedUi,
+        !!this.browserHost && (trustedUi || localDesktopSocket),
+      );
     if (request.op === "pane.new" && request.sameAs !== undefined) {
       if (request.sourcePane !== undefined)
         throw new Error("Choose sameAs or sourcePane, not both");

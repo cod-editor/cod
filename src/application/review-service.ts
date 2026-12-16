@@ -81,6 +81,7 @@ export class ReviewApplicationService {
   async reviewOperation(
     request: OperationRequest,
     trusted: boolean,
+    explicitLocalSend = false,
   ): Promise<unknown> {
     if (request.op === "review.close")
       throw new Error("Closing a Review requires its trusted desktop editor");
@@ -194,7 +195,11 @@ export class ReviewApplicationService {
     if (request.op === "review.changes")
       return this.reviews.documentChanges(id);
     if (request.op === "review.deliver")
-      return this.deliverReview(id, requiredString(request, "round"));
+      return this.deliverReview(
+        id,
+        requiredString(request, "round"),
+        explicitLocalSend,
+      );
     const summary = await this.reviews.inspect(id);
     this.store.workspace(summary.workspaceId);
     const expectedVersion =
@@ -226,9 +231,11 @@ export class ReviewApplicationService {
       });
       await this.refreshReviews(summary.originConversationId);
       // Submission is durable before delivery starts; waiters never wait for a model turn.
-      void this.deliverReview(id, requiredString(request, "round")).catch(
-        () => undefined,
-      );
+      void this.deliverReview(
+        id,
+        requiredString(request, "round"),
+        explicitLocalSend,
+      ).catch(() => undefined);
       return result;
     } else {
       if (!trusted || !privateOps.includes(request.op))
@@ -286,13 +293,21 @@ export class ReviewApplicationService {
     await this.refreshReviews();
     return result;
   }
-  deliverReview(id: string, roundId: string): Promise<unknown> {
-    const job = this.performReviewDelivery(id, roundId);
+  deliverReview(
+    id: string,
+    roundId: string,
+    explicitLocalSend: boolean,
+  ): Promise<unknown> {
+    const job = this.performReviewDelivery(id, roundId, explicitLocalSend);
     this.reviewJobs.add(job);
     void job.finally(() => this.reviewJobs.delete(job)).catch(() => undefined);
     return job;
   }
-  async performReviewDelivery(id: string, roundId: string): Promise<unknown> {
+  async performReviewDelivery(
+    id: string,
+    roundId: string,
+    explicitLocalSend: boolean,
+  ): Promise<unknown> {
     if (this.store.closing)
       throw new Error("Cod is shutting down; feedback remains queued");
     const summary = await this.reviews.inspect(id);
@@ -344,7 +359,7 @@ export class ReviewApplicationService {
             "Delivery remains uncertain. Inspect the frozen feedback and native history; do not resend automatically.",
           );
       } else if (submission.delivery.status === "queued") {
-        await this.conversations.ensureReady(conversation);
+        await this.conversations.ensureReady(conversation, explicitLocalSend);
         try {
           const sent = await this.conversations.sendReserved(
             conversation,
@@ -401,7 +416,11 @@ export class ReviewApplicationService {
     }
   }
 
-  handle(request: OperationRequest, trustedUi: boolean): Promise<unknown> {
+  handle(
+    request: OperationRequest,
+    trustedUi: boolean,
+    explicitLocalSend: boolean,
+  ): Promise<unknown> {
     const mutation = [
       "review.refresh",
       "review.submit",
@@ -413,7 +432,9 @@ export class ReviewApplicationService {
       "review.comment-reanchor",
     ].includes(request.op);
     return mutation
-      ? this.store.serialize(() => this.reviewOperation(request, trustedUi))
-      : this.reviewOperation(request, trustedUi);
+      ? this.store.serialize(() =>
+          this.reviewOperation(request, trustedUi, explicitLocalSend),
+        )
+      : this.reviewOperation(request, trustedUi, explicitLocalSend);
   }
 }

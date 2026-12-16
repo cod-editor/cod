@@ -841,11 +841,19 @@ export class ConversationApplicationService {
       throw new Error(kimiChatPaused);
   }
 
-  async ensureReady(conversation: ConversationState): Promise<void> {
+  async ensureReady(
+    conversation: ConversationState,
+    explicitLocalSend: boolean,
+  ): Promise<ProviderAdapter> {
     this.assertCanSend(conversation);
-    const adapter = await this.ensureController(conversation, true);
-    await this.ensureMessengerReady(conversation, adapter);
+    const adapter = await this.applyClaudePermissionPreference(
+      conversation,
+      await this.ensureController(conversation, true),
+      explicitLocalSend,
+    );
+    const ready = await this.ensureMessengerReady(conversation, adapter);
     this.assertCurrent(conversation);
+    return ready;
   }
   private assertReservedDispatch(
     conversation: ConversationState,
@@ -3055,14 +3063,12 @@ export class ConversationApplicationService {
                 : undefined),
           )
         : undefined;
-      let adapter = await this.applyClaudePermissionPreference(
+      const adapter = await this.ensureReady(
         conversation,
-        await this.ensureController(conversation, true),
         (trustedUi || source === "local-desktop-socket") &&
           !fromQueue &&
           !questionId,
       );
-      adapter = await this.ensureMessengerReady(conversation, adapter);
       if (adapter instanceof ClaudeAdapter)
         await adapter.prepareGatewayFirstTurn();
       await adapter.resolveSkills(text, skills);

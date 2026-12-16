@@ -530,6 +530,114 @@ test("Review AC3 refreshed rounds preserve outdated private anchors and compare 
   );
 });
 
+test("Submitted feedback in chat preserves quotes, order, and keyboard expansion", async ({}, info) => {
+  await shell.startManagedCodex();
+  const workspace = await shell.create("Design notes");
+  const chat = await shell.newChat(workspace, "codex");
+  const file = path.join(shell.folders[0], "Plan.md");
+  await writeFile(
+    file,
+    "Project notes\n  Keep <original> text.\nPending changes\nLimit 128\nLast line\n",
+  );
+  const review = await open(workspace, file);
+  const editor = source(review);
+  const bodies = [
+    "Keep this heading and the **literal** example.",
+    "Which changes are pending?",
+    "Please describe the units.",
+    "Add a link to the project plan.",
+  ];
+  for (const [index, body] of bodies.entries()) {
+    await editor.press(modifier + "+Home");
+    for (let i = 0; i < (index ? index + 1 : 0); i++)
+      await editor.press("ArrowDown");
+    await editor.press("Home");
+    if (!index) await editor.press("Shift+ArrowDown");
+    await editor.press("Shift+End");
+    await editor.press(modifier + "+Shift+M");
+    const field = pane(review).getByRole("textbox", {
+      name: "Comment",
+      exact: true,
+    });
+    await field.fill(body);
+    await field.press(modifier + "+Enter");
+    await expect(
+      pane(review).getByLabel("Draft comment", { exact: true }),
+    ).toHaveCount(index + 1);
+    if (!index) {
+      await writeFile(
+        file,
+        "Project notes\n  Changed wording.\nPending changes\nLimit 128\nLast line\n",
+      );
+      await shell.cli(
+        "review",
+        "refresh",
+        "--id",
+        review.reviewId,
+        "--expected-round",
+        review.roundId,
+      );
+      await expect(
+        pane(review).getByLabel("Draft comment", { exact: true }),
+      ).toContainText(/outdated/i);
+    }
+  }
+  await pane(review)
+    .getByRole("button", { name: "Send feedback", exact: true })
+    .press("Enter");
+  await expect
+    .poll(
+      async () =>
+        (await inspect(review)).rounds.at(-1)?.submission?.delivery.status,
+    )
+    .toBe("acknowledged");
+  const submission = (await inspect(review)).rounds.at(-1)!.submission!;
+  expect(
+    (await shell.inspect(chat.id)).messages.some(
+      (m) => m.text === submission.envelope,
+    ),
+  ).toBe(true);
+  await shell.cli("conversation", "show", "--id", chat.id);
+  const packet = shell.pane(chat.paneId).locator("details.structured-message");
+  const summary = packet.locator("summary");
+  await expect(summary).toHaveText("Review feedback: Plan.md (4 comments)");
+  await summary.press("Enter");
+  const rows = packet.getByRole("listitem");
+  await expect(rows).toContainText(bodies);
+  await expect(rows.first()).toContainText("Plan.md:1–2 · Outdated");
+  const excerpt = rows.first().locator("blockquote");
+  expect(await excerpt.textContent()).toBe(
+    "Project notes\n  Keep <original> text.",
+  );
+  await expect(packet).not.toContainText(submission.id);
+  await shell.page.screenshot({ path: info.outputPath("feedback-wide.png") });
+  await excerpt.evaluate((node) =>
+    window.getSelection()!.selectAllChildren(node),
+  );
+  await shell.cli(
+    "workspace",
+    "rename",
+    "--id",
+    workspace,
+    "--name",
+    "Updated plan",
+  );
+  await expect(
+    shell.page.getByText("Updated plan", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(summary).toBeFocused();
+  await expect(rows.first()).toBeVisible();
+  expect(
+    await shell.page.evaluate(() => window.getSelection()?.toString()),
+  ).toContain("<original>");
+  await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setSize(760, 740),
+  );
+  await shell.page.screenshot({ path: info.outputPath("feedback-narrow.png") });
+  await summary.press("Space");
+  await expect(rows.first()).not.toBeVisible();
+});
+
 for (const provider of interactiveProviders)
   test(`Review AC4 ${provider} origin-bound submission publishes frozen feedback once with stable identity`, async ({}, info) => {
     if (provider === "codex") await shell.startManagedCodex();

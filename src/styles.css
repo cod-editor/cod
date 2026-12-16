@@ -1663,6 +1663,27 @@ dialog .form-field {
   max-height: 240px;
   overflow: auto;
 }
+.review-feedback {
+  padding-left: 1.6em;
+  margin: 0;
+}
+.review-feedback li {
+  margin-top: var(--space-2);
+}
+.review-feedback li::marker,
+.review-feedback li > div {
+  color: var(--text-muted);
+  font-size: calc(var(--chat-font-size) - 1px);
+}
+.review-feedback blockquote {
+  border-left: 2px solid var(--line);
+  padding-left: var(--space-2);
+  margin: 4px 0;
+  color: var(--text-muted);
+  font:
+    calc(var(--chat-font-size) - 1px)/1.5 ui-monospace,
+    monospace;
+}
 .feedback-envelope {
   max-height: 240px;
   overflow: auto;
