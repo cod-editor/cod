@@ -14,7 +14,7 @@ If Cod offers **Open installer**, quit Cod and drag the verified update to Appli
 
 ## Run from source
 
-Use Node.js 24+ and npm. Install and authenticate in your chosen provider’s own CLI. Claude Code chats run locally in the foreground.
+Use Node.js 24+ and npm. Install and authenticate in your chosen provider’s own CLI.
 
 ```sh
 npm ci --ignore-scripts
@@ -36,6 +36,12 @@ Bitwarden setup is optional. Linux needs Electron's system libraries and a graph
 
 [Working on Cod](AGENTS.md) · [GPL-3.0-or-later](LICENSE)
 
+### Claude Code authentication
+
+Before sending a message, configure Claude Code on each machine where you use it and verify the intended account there. Sign in with the Claude Code CLI or use the `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` pair exported by that account’s login shell.
+
+If you previously saved a Claude API URL and token in Cod, the old encrypted files stay untouched. Cod no longer reads or migrates those credentials. The permission mode in Settings remains separate from authentication.
+
 ### Linux workspace host
 
 Use the Cod checkout on Linux with Node.js 24 and a persistent systemd user manager. Run these commands from that checkout:
@@ -46,7 +52,7 @@ npm run build
 node scripts/install-workspace-host.mjs
 ```
 
-Install and authenticate Codex or Claude Code in the Linux account running the host. A Claude API token configured on the desktop stays on the desktop.
+Install and authenticate Codex or Claude Code in the Linux account running the host. Cod does not copy desktop credentials to Linux. See [Claude Code authentication](#claude-code-authentication).
 
 To update, build and run the same installer from the updated source. If a service is already running, the installer stages the build. In the connected Cod chat, select **Review host update**, then **Restart host and reconnect** when the host is idle. Avoid starting work from another client during restart. If the chat is already compatible and an update was staged, run `~/.local/bin/cod-workspace-host status`, then `~/.local/bin/cod-workspace-host activate BUILD` with the staged build reported by status. Reconnect in Cod after activation.
 

@@ -448,8 +448,6 @@ export interface AppState {
     alias: string;
     status: "saved" | "connecting" | "offline";
   };
-  /** Local authentication generation for draft catalogs. Never persisted. */
-  localClaudeOptionsRevision?: number;
   /** Owner-validated display choices for the prospective visible draft. Never persisted. */
   localDraftOptionsSeed?: {
     workspaceId: string;
@@ -486,9 +484,6 @@ export interface CodBridge {
     id: string,
     approval?: string,
   ): Promise<import("./providers/codex-hook-review").CodexHookReviewView>;
-  claudeApiSettings(
-    request: import("./application/claude-api-settings").ClaudeApiRequest,
-  ): Promise<import("./application/claude-api-settings").ClaudeApiStatus>;
   claudePermissionPreference(
     mode?: import("./providers/types").ClaudePermissionChoice,
   ): Promise<import("./providers/types").ClaudePermissionChoice>;
