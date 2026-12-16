@@ -1952,7 +1952,9 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         .poll(() =>
           desktop.page
             .locator("input")
-            .evaluateAll((nodes) => nodes.map((node) => node.value)),
+            .evaluateAll((nodes) =>
+              nodes.map((node) => (node as HTMLInputElement).value),
+            ),
         )
         .toContain(assigned);
       execFileSync("xdotool", ["type", "z"]);
