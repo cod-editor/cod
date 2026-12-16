@@ -2800,7 +2800,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
 });
 
 for (const paired of [false, true]) {
-  test(`Workflow selection stays on the trusted owner (${paired ? "paired Linux" : "local"})`, async () => {
+  test(`Workflow selection stays on the trusted owner (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
     test.skip(
       paired && process.platform !== "linux",
       "The workspace host requires Linux",
@@ -2808,11 +2808,20 @@ for (const paired of [false, true]) {
     const desktop = new ChatApp(),
       owner = paired ? new ChatApp() : desktop;
     await desktop.prepare();
-    const dropReply = path.join(desktop.temporary, "drop-composer-reply");
+
     let host: ChildProcess | undefined;
     try {
+      if (paired) await owner.prepare();
+      const claude = path.join(owner.temporary, "reviewed-claude-profile");
+      owner.environment.CLAUDE_CONFIG_DIR = claude;
+      await mkdir(claude);
+      const target = path.join(owner.temporary, "linked-settings.json");
+      const privateSettings = JSON.stringify({
+        env: { SAMPLE_SECRET: "invented-private" },
+      });
+      await writeFile(target, privateSettings);
+      await symlink(target, path.join(claude, "settings.json"));
       if (paired) {
-        await owner.prepare();
         owner.socket = path.join(owner.data, "cod.sock");
         owner.environment.COD_SOCKET_PATH = owner.socket;
         await prepareHostedCodex(owner, { options: true });
@@ -2842,6 +2851,7 @@ for (const paired of [false, true]) {
         "--path",
         owner.folders[0],
       );
+      const first = await owner.newChat(workspace, "codex");
       if (paired) {
         const key = path.join(desktop.temporary, "invented-composer-key");
         execFileSync("/usr/bin/ssh-keygen", [
@@ -2860,7 +2870,7 @@ for (const paired of [false, true]) {
           { mode: 0o600 },
         );
         await desktop.start();
-        await installWorkspaceRelay(desktop, dropReply);
+        await installWorkspaceRelay(desktop);
         await connectWorkspace(desktop, owner.socket);
         await expect(
           desktop.page.evaluate(() =>
@@ -2918,10 +2928,56 @@ for (const paired of [false, true]) {
       const config = path.join(profile, "hooks.json");
       const original = JSON.parse(await readFile(config, "utf8"));
       await expect(access(marker)).rejects.toThrow();
-      expect(await select("native", preview.previewHash)).toMatchObject({
-        installed: true,
-        workflow: "native",
+      const page = desktop.page;
+      const dialog = page.getByRole("dialog", {
+        name: "Agent integration",
+        exact: true,
       });
+      const combo = (name: string) =>
+        dialog.getByRole("combobox", { name, exact: true });
+      const action = (name: string) =>
+        dialog.getByRole("button", { name, exact: true });
+      const profileField = dialog.getByRole("textbox", {
+        name: "Agent profile directory",
+      });
+      const open = async (paneId: string) => {
+        const input = desktop
+          .pane(paneId)
+          .getByRole("textbox", { name: "Message", exact: true });
+        await input.focus();
+        await desktop.command("Manage agent integration...");
+        await expect(combo("Provider")).toHaveValue("codex");
+        if (paired)
+          await expect(combo("Machine")).toHaveValue(request.location);
+        await expect(profileField).toHaveValue(profile);
+        return input;
+      };
+      const firstInput = await open(first.paneId);
+      await combo("Workflow").selectOption("native");
+      await action("Preview changes").press("Enter");
+      await expect(action("Use provider only")).toBeEnabled();
+      await page.screenshot({
+        path: info.outputPath("review-owner-hooks.png"),
+      });
+      await combo("Provider").selectOption("claude");
+      await expect(action("Use provider only")).toHaveCount(0);
+      await expect(profileField).toHaveValue(claude);
+      await combo("Workflow").selectOption("native");
+      await action("Preview changes").press("Enter");
+      await expect(dialog).toContainText(target);
+      await action("Review linked settings").press("Enter");
+      await expect(action("Use provider only")).toBeEnabled();
+      await expect(dialog).not.toContainText("invented-private");
+      await page.keyboard.press("Escape");
+      await expect(firstInput).toBeFocused();
+      expect(await readFile(target, "utf8")).toBe(privateSettings);
+      await expect(access(marker)).rejects.toThrow();
+      await open(first.paneId);
+      await combo("Workflow").selectOption("native");
+      await action("Preview changes").press("Enter");
+      await action("Use provider only").press("Enter");
+      await action("Done").press("Enter");
+      await expect(firstInput).toBeFocused();
       expect(await readFile(marker, "utf8")).toBe("native\n");
       expect(JSON.parse(await readFile(config, "utf8")).hooks.Stop).toEqual([]);
       const chat = await owner.newChat(workspace, "codex");
@@ -2947,10 +3003,17 @@ for (const paired of [false, true]) {
       await expect(desktop.pane(chat.paneId)).toContainText(
         "DENIED Synthetic approval",
       );
-      expect(await select("bundled", restore.previewHash)).toMatchObject({
-        installed: true,
-        workflow: "bundled",
+      const nextInput = await open(chat.paneId);
+      await expect(combo("Workflow")).toHaveValue("native");
+      await combo("Workflow").selectOption("bundled");
+      await action("Preview changes").press("Enter");
+      await expect(action("Restore Cod workflow")).toBeEnabled();
+      await page.screenshot({
+        path: info.outputPath("restore-owner-hooks.png"),
       });
+      await action("Restore Cod workflow").press("Enter");
+      await action("Done").press("Enter");
+      await expect(nextInput).toBeFocused();
       expect(JSON.parse(await readFile(config, "utf8"))).toEqual(original);
       await expect(access(marker)).rejects.toThrow();
       expect(await owner.prompts()).toHaveLength(1);
