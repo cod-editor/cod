@@ -120,7 +120,7 @@ import {
   validateRemoteRequest,
 } from "./remote-workspace/view";
 
-const reviewEditorChecks = new ReviewEditorChecks();
+const reviewEditorChecks = new ReviewEditorChecks<unknown>();
 
 registerAgentPageScheme([
   {
@@ -624,6 +624,22 @@ async function pairedBrowserCommand(
   return result;
 }
 
+function checkReviewEditor(
+  id: string,
+  commit: (held: () => boolean) => Promise<unknown>,
+) {
+  return reviewEditorChecks.request(
+    id,
+    (question) => {
+      const shell = mainWindow?.webContents;
+      if (!shell || shell.isDestroyed())
+        throw new Error("Open the trusted desktop to check for Review drafts");
+      shell.send("cod:review-completion", question);
+    },
+    commit,
+  );
+}
+
 function receiveBrowserPresentation(
   link: HostLink,
   frame: Extract<WorkspaceHostFrame, { type: "browser-presentation" }>,
@@ -713,6 +729,19 @@ async function connectRemoteWorkspace(
                 }),
             )
             .catch(() => undefined);
+        } else if (frame?.type === "review-editor-check") {
+          const reply = (ready: boolean) =>
+            link
+              .invoke({
+                op: "workspace-host.review-editor-ready",
+                challenge: frame.challenge,
+                ready,
+              })
+              .catch(() => undefined);
+          // Hold the renderer fence until the paired host finishes its transaction.
+          void checkReviewEditor(frame.reviewId, (held) => reply(held())).catch(
+            () => reply(false),
+          );
         } else {
           if (link.connected && link.reviewAccess)
             operations.refreshRemoteArtifactResponses(
@@ -1497,16 +1526,9 @@ async function start(): Promise<void> {
     displayedWorkspace = operations.activeWorkspaceId;
     commandServer = await startCommandSocket(defaultSocketPath(), (request) => {
       if (request?.op === "review.close") {
-        const shell = mainWindow?.webContents;
-        if (!shell || shell.isDestroyed())
-          throw new Error(
-            "Open the trusted desktop to check for Review drafts",
-          );
         const id = requiredString(request, "id");
-        return reviewEditorChecks.request(
-          id,
-          (question) => shell.send("cod:review-completion", question),
-          (editorFenceHeld) => operations.closeReview(id, editorFenceHeld),
+        return checkReviewEditor(id, (held) =>
+          operations.closeReview(id, held),
         );
       }
       return displayCommand(request, "socket");

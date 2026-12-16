@@ -68,6 +68,7 @@ export type WorkspaceHostFrame =
           refresh?: boolean;
         }
     ))
+  | { type: "review-editor-check"; challenge: string; reviewId: string }
   | { type: "review-challenge"; value: string }
   | { type: "review-access"; value: boolean }
   | { type: "review-reply"; id: number; result?: unknown; error?: string };
@@ -106,6 +107,7 @@ const pairedDesktopOperations = new Set<string>([
   "conversation.check-delivery",
   "conversation.retry-post",
   "conversation.accept-transfer",
+  "workspace-host.review-editor-ready",
   "workspace-host.artifact-read",
   "workspace-host.artifact-submit",
   "workspace-host.artifact-status",

@@ -620,7 +620,6 @@ export class ApplicationOperations {
             ? operations
             : operations.filter(
                 (op) =>
-                  op !== "review.close" &&
                   (!op.startsWith("browser.") ||
                     op === "browser.open" ||
                     isBrowserTabCommand(op)) &&

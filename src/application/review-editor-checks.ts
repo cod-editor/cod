@@ -1,21 +1,21 @@
 import { randomUUID } from "node:crypto";
 
 type Receipt = { reviewId: string; closed: true };
-type Commit = (editorFenceHeld: () => boolean) => Promise<Receipt>;
+type Commit<T> = (editorFenceHeld: () => boolean) => Promise<T>;
 type Requests = (request: { challenge: string; reviewId: string }) => void;
 
-export class ReviewEditorChecks {
+export class ReviewEditorChecks<T = Receipt> {
   private readonly pending = new Map<
     string,
     {
       timeout: ReturnType<typeof setTimeout>;
-      commit: Commit;
-      resolve: (value: Receipt) => void;
+      commit: Commit<T>;
+      resolve: (value: T) => void;
       reject: (error: unknown) => void;
     }
   >();
 
-  request(reviewId: string, send: Requests, commit: Commit): Promise<Receipt> {
+  request(reviewId: string, send: Requests, commit: Commit<T>): Promise<T> {
     const challenge = randomUUID();
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
@@ -31,6 +31,16 @@ export class ReviewEditorChecks {
         reject(error);
       }
     });
+  }
+
+  disconnect() {
+    for (const { timeout, reject } of this.pending.values()) {
+      clearTimeout(timeout);
+      reject(
+        new Error("The desktop disconnected before checking the Review editor"),
+      );
+    }
+    this.pending.clear();
   }
 
   async acknowledge(

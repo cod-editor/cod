@@ -379,7 +379,7 @@ export async function attachWorkspaceHost(
             browserTabCommands: true,
             artifactPresentation: true,
             boundArtifactPresentation: true,
-            ...(target.publicKey ? { review: true } : {}),
+            ...(target.publicKey ? { review: true, reviewEditor: true } : {}),
           }) + "\n",
         ),
       );
@@ -501,6 +501,13 @@ export async function attachWorkspaceHost(
             } catch {
               continue;
             }
+            update(link, frame);
+          } else if (
+            frame?.type === "review-editor-check" &&
+            link?.reviewAccess &&
+            typeof frame.challenge === "string" &&
+            typeof frame.reviewId === "string"
+          ) {
             update(link, frame);
           } else if (
             frame?.type === "review-challenge" &&

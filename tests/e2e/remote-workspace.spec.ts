@@ -1,4 +1,5 @@
 import { fixturePdf, rendered, openPdfFromTree } from "./helpers/fixture-pdf";
+import { checkAgentReviewClose } from "./helpers/review-close";
 import {
   openWorkspaceState,
   readWorkspaceState,
@@ -45,6 +46,7 @@ import type {
   AppState,
   BrowserState,
   ConversationState,
+  ReviewSummary,
 } from "../../src/types";
 import { questionAnswers } from "../../src/codex-questions";
 import { invokeCommand } from "../../src/command-client";
@@ -7704,7 +7706,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
     await installHostedCodex(linux);
-    expect(await linux.cli("capabilities")).not.toMatchObject({
+    expect(await linux.cli("capabilities")).toMatchObject({
       operations: expect.arrayContaining(["review.close"]),
     });
     const workspace = (await linux.state()).activeWorkspaceId!;
@@ -7751,6 +7753,23 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       .poll(async () => (await linux.inspect(chat.id)).status)
       .toBe("waiting");
 
+    const openReview = () =>
+      linux.cli<ReviewSummary & { paneId: string }>(
+        "review",
+        "open-diff",
+        "--workspace",
+        workspace,
+        "--repo-root",
+        repo,
+        "--conversation",
+        chat.id,
+      );
+    const target = await openReview();
+    const close = ["review", "close", "--id", target.id];
+    expect((await linux.raw(...close)).stderr).toContain(
+      "Connect a Cod desktop",
+    );
+    await linux.cli("conversation", "show", "--id", chat.id);
     await desktop.start();
     const key = path.join(desktop.temporary, "invented-desktop");
     execFileSync("/usr/bin/ssh-keygen", [
@@ -7778,6 +7797,9 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       chatPane.getByRole("button", { name: "Deny", exact: true }),
     ).toHaveCount(0);
 
+    expect((await linux.raw(...close)).stderr).toContain(
+      "Pair this Linux workspace",
+    );
     await connectWorkspace(desktop, linux.socket, key + ".pub");
     await chatPane.getByRole("button", { name: "Deny", exact: true }).click();
     await expect
@@ -7835,20 +7857,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       .poll(async () => (await linux.inspect(chat.id)).status)
       .toBe("ready");
 
-    const review = await linux.cli<{
-      id: string;
-      paneId: string;
-      roundId: string;
-    }>(
-      "review",
-      "open-diff",
-      "--workspace",
-      workspace,
-      "--repo-root",
-      repo,
-      "--conversation",
-      chat.id,
-    );
+    const review = await openReview();
     const reviewPane = desktop.pane(review.paneId);
     const addComment = async () => {
       await reviewPane
@@ -7873,6 +7882,9 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     expect((await linux.raw("state")).stdout).not.toContain(message);
     expect(await linux.prompts()).toHaveLength(2);
 
+    expect((await linux.raw(...close)).stderr).toContain(
+      "Pair this Linux workspace",
+    );
     await writeFile(signer, pairedSigner);
     await desktop.command("Reconnect to Linux workspace");
     await expect(input).toHaveValue(message);
@@ -7928,6 +7940,45 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
         ?.submission?.envelope,
     ).toBe("");
     expect((await linux.inspect(other.id)).messages).toHaveLength(0);
+    await expect
+      .poll(async () => (await linux.inspect(chat.id)).status)
+      .toBe("ready");
+    await checkAgentReviewClose(
+      linux,
+      desktop,
+      target,
+      await openReview(),
+      async () => {
+        await desktop.command("Disconnect Linux workspace");
+        await desktop.command("Reconnect to Linux workspace");
+        await expect(overview).toHaveText(
+          "Remote review fixture (invented-linux)",
+        );
+      },
+      async (command) => {
+        const hold = dropReply + ".hold";
+        await writeFile(hold, "workspace-host.review-editor-ready");
+        const attempt = linux.raw(...command);
+        await expect
+          .poll(() =>
+            access(hold + ".seen").then(
+              () => true,
+              () => false,
+            ),
+          )
+          .toBe(true);
+        await desktop.command("Disconnect Linux workspace");
+        expect((await attempt).stderr).toContain("desktop disconnected");
+        await unlink(hold);
+        expect(
+          await linux.cli("review", "inspect", "--id", target.id),
+        ).toMatchObject({ status: "draft" });
+        await desktop.command("Reconnect to Linux workspace");
+        await expect(overview).toHaveText(
+          "Remote review fixture (invented-linux)",
+        );
+      },
+    );
   } finally {
     await desktop.cleanup();
     if (host?.exitCode === null) host.kill("SIGTERM");

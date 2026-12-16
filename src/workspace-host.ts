@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ReviewEditorChecks } from "./application/review-editor-checks";
 import { requiredString } from "./application/request";
 import { resolveWorkspaceArtifact } from "./artifact-assets";
 import { ApplicationOperations } from "./operations";
@@ -149,6 +150,7 @@ async function main(): Promise<void> {
       browserTabCommands: boolean;
       artifactPresentation: boolean;
       boundArtifactPresentation: boolean;
+      reviewEditor?: ReviewEditorChecks;
       review?: ReturnType<typeof serveWorkspaceReview>;
     }
   >();
@@ -221,6 +223,27 @@ async function main(): Promise<void> {
     await requireReady();
     if (request?.op === hostEndpointOperation)
       return { socketPath, build: __COD_HOST_BUILD__ };
+    if (request?.op === "review.close") {
+      const id = requiredString(request, "id");
+      const desktop = await pairedDesktop();
+      const editor = watchers.get(desktop)?.reviewEditor;
+      if (!editor)
+        throw new Error(
+          "Update the paired Cod desktop to check the Review editor",
+        );
+      return editor.request(
+        id,
+        (question) =>
+          send(
+            desktop,
+            JSON.stringify({
+              type: "review-editor-check",
+              ...question,
+            } satisfies WorkspaceHostFrame) + "\n",
+          ),
+        (held) => runtime.closeReview(id, held),
+      );
+    }
     const tabCommand = isBrowserTabCommand(request?.op);
     if (
       tabCommand ||
@@ -483,6 +506,7 @@ async function main(): Promise<void> {
         browserTabCommands: boolean;
         artifactPresentation: boolean;
         boundArtifactPresentation: boolean;
+        reviewEditor?: ReviewEditorChecks;
         review?: ReturnType<typeof serveWorkspaceReview>;
       } = {
         browserPresentation: request.browserPresentation === true,
@@ -493,6 +517,7 @@ async function main(): Promise<void> {
       watchers.set(connection, capabilities);
       connection.once("close", () => {
         watchers.delete(connection);
+        capabilities.reviewEditor?.disconnect();
         for (const pending of browserRequests.values())
           if (pending.desktop === connection)
             pending.complete(
@@ -514,11 +539,22 @@ async function main(): Promise<void> {
         } satisfies WorkspaceHostFrame) + "\n",
       );
       if (request.review === true) {
+        if (request.reviewEditor === true)
+          capabilities.reviewEditor = new ReviewEditorChecks();
         capabilities.review = serveWorkspaceReview(
           connection,
           directory,
           (frame) => send(connection, JSON.stringify(frame) + "\n"),
           async (operation) => {
+            if (
+              operation.op === "workspace-host.review-editor-ready" &&
+              capabilities.reviewEditor
+            )
+              return capabilities.reviewEditor.acknowledge(
+                requiredString(operation, "challenge"),
+                operation.ready === true,
+                () => !connection.destroyed,
+              );
             if (
               operation.op === "workspace-host.artifact-submit" ||
               operation.op === "workspace-host.artifact-status"
