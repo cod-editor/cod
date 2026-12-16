@@ -404,7 +404,11 @@ export function createConversationViews({
         chat?.provider ?? draftProviders.get(paneId) ?? "codex",
         chat?.claudePermissionMode,
         chat?.pendingPermissions.map((p) => p.id),
-        chat?.turns?.at(-1)?.id,
+        // Unpaired desktops only submit to idle chats. Let the host explain
+        // a busy rejection even if its activity snapshot arrived during save.
+        host?.ids.includes(workspace) && !host.reviewAccess
+          ? undefined
+          : chat?.turns?.at(-1)?.id,
         skillDrafts.get(key) ?? [],
       ]);
     };
