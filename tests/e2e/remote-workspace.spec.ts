@@ -4070,7 +4070,7 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
       "Invented other workspace",
     );
     const foreign = await linux.newChat(another.id, "codex");
-    const openForm = (origin = conversation.id) =>
+    const openForm = (origin = conversation.id, ...flags: string[]) =>
       linux.raw(
         "page",
         "open",
@@ -4080,6 +4080,7 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
         origin,
         "--path",
         file,
+        ...flags,
       );
     await desktop.start();
     await installWorkspaceRelay(desktop, dropReply);
@@ -4139,6 +4140,20 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
     expect(opened.code, opened.stderr).toBe(0);
     const tab = JSON.parse(opened.stdout) as { id: string; paneId: string };
     expect(tab.id).not.toBe(ordinary.id);
+    await linux.cli(
+      "pane",
+      "focus",
+      "--workspace",
+      workspace,
+      "--id",
+      conversation.paneId,
+    );
+    expect(
+      JSON.parse((await openForm(conversation.id, "--refresh", "true")).stdout),
+    ).toEqual({ ...tab, reused: true });
+    expect((await linux.workspace(workspace)).activePaneId).toBe(
+      conversation.paneId,
+    );
     expect(JSON.parse((await openForm()).stdout)).toEqual({
       ...tab,
       reused: true,

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep typing in chat when an agent opens a page beside it or refreshes an HTML tab.
 - After restarting Cod, scrolling back to an earlier Codex message loads its attached image without a reload.
 - Review now uses the same fixed folder indentation as Files. Scroll horizontally to read long names in narrow panels.
 - Inline Git Review now shows a text cursor like Markdown Review. Click inside a line or use the arrow keys to move it.

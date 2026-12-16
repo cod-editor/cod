@@ -87,6 +87,7 @@ export class BrowserApplicationService {
   >();
   private browserAddons?: BrowserAddons;
   private selectedBrowserContents?: number;
+  private focusOnShow?: string;
   private synchronizingBrowserSelection = false;
   private activeFindBrowserId?: string;
   private findRevisions = new Map<string, number>();
@@ -568,8 +569,10 @@ export class BrowserApplicationService {
           )
         )
           throw new Error("Registered page was closed while opening");
-        workspace.activePaneId = existing.paneId;
-        normalizeGroups(workspace);
+        if (!refresh) {
+          workspace.activePaneId = existing.paneId;
+          normalizeGroups(workspace);
+        }
         return { id: existing.id, paneId: existing.paneId };
       });
     }
@@ -1091,6 +1094,16 @@ export class BrowserApplicationService {
     );
     if (!browser) return;
     try {
+      // A dormant view can already be visible before Chromium creates a focus target.
+      if (
+        this.presentedWorkspace?.activePaneId === browser.paneId &&
+        (!browser.visible ||
+          (!browser.agentPage &&
+            !this.browserService?.getWebContents(id).getURL()))
+      ) {
+        this.focusOnShow = browser.paneId;
+        return;
+      }
       if (browser.agentPage) this.agentPages?.focus(id);
       else this.browserService?.focus(id);
     } catch {
@@ -1246,6 +1259,8 @@ export class BrowserApplicationService {
       window = this.browserWindow;
     if (!service || !window || window.isDestroyed()) return;
     const active = this.presentedWorkspace;
+    if (active?.activePaneId !== this.focusOnShow || this.modalPresentation)
+      this.focusOnShow = undefined;
     const visiblePanes = new Set(
       active?.groups
         ?.filter((group) => !group.hidden)
@@ -1349,6 +1364,10 @@ export class BrowserApplicationService {
         if (popup?.id === item.id && !record.agentPage) popupSlot = rect;
       }
       if (item.visible !== visible) itemService.setVisible(item.id, visible);
+      if (visible && item.url && this.focusOnShow === record.paneId) {
+        this.focusOnShow = undefined;
+        itemService.focus(item.id);
+      }
     }
     const validOwner =
       popup &&
@@ -1544,6 +1563,13 @@ export class BrowserApplicationService {
       this.store.data.browsers.push(record);
       return record;
     });
+    // Loading and the first visible layout can arrive in either order.
+    if (
+      url !== "about:blank" &&
+      (request.focus === true || request.focus === "true") &&
+      this.presentedWorkspace?.activePaneId === record.paneId
+    )
+      this.browserFocus(record.id);
     const ready = this.loadBrowser(record, url, { certificate });
     // Home's address exists once the pane is admitted. Keep native loading
     // independent so only that foreground intent can focus the address.

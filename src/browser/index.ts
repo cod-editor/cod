@@ -465,6 +465,7 @@ export class BrowserService {
       webPreferences: {
         ...options?.webPreferences,
         session: temporary?.network ?? this.options.session,
+        focusOnNavigation: false,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,

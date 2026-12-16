@@ -140,6 +140,118 @@ test("Local HTML uses browser controls with chat binding only for explicit forms
   expect(await shell.prompts()).toHaveLength(0);
 });
 
+const run = promisify(execFile);
+async function click(x: number, y: number) {
+  const bounds = await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].getContentBounds(),
+  );
+  await run("xdotool", [
+    "mousemove",
+    "--sync",
+    String(Math.round(bounds.x + x)),
+    String(Math.round(bounds.y + y)),
+    "click",
+    "1",
+  ]);
+}
+
+test("Agent HTML reloads leave native typing in the neighboring composer", async () => {
+  test.skip(process.platform !== "linux", "Requires the isolated X11 desktop");
+  const workspace = await shell.create("Writing");
+  const chat = await shell.newChat(workspace, "codex");
+  const composer = shell.pane(chat.paneId).locator(".composer textarea");
+  const file = path.join(shell.folders[0], "report.html");
+  await writeFile(file, "<title>Report</title><input autofocus>");
+  const type = (text: string) =>
+    run("xdotool", ["type", "--delay", "25", text]);
+  const open = (...flags: string[]) =>
+    shell.cli<{ id: string; paneId: string }>(
+      "browser",
+      "open",
+      "--workspace",
+      workspace,
+      "--beside-conversation",
+      chat.id,
+      "--url",
+      pathToFileURL(file).href,
+      ...flags,
+    );
+  const reload = (id: string) => shell.cli("browser", "reload", "--id", id);
+  await composer.click();
+  await type("abcd");
+  await expect(composer).toHaveValue("abcd");
+  await composer.press("ArrowLeft");
+  await composer.press("Shift+ArrowLeft");
+  const plain = await open();
+  await expect(composer).toHaveJSProperty("selectionDirection", "backward");
+  await composer.press("Shift+ArrowLeft");
+  const reportPage = () =>
+    shell
+      .app!.context()
+      .pages()
+      .find((page) => page.url() === pathToFileURL(file).href);
+  await expect.poll(() => !!reportPage()).toBe(true);
+  const report = reportPage()!;
+  await writeFile(file, "<title>Updated</title><input autofocus>");
+  await Promise.all([reload(plain.id), type("during")]);
+  await expect(report).toHaveTitle("Updated");
+  await type("after");
+  await expect(composer).toHaveValue("aduringafterd");
+  await expect(report.locator("input")).toHaveValue("");
+  expect((await shell.workspace(workspace)).activePaneId).toBe(chat.paneId);
+
+  const selected = await open("--focus", "true");
+  await expect
+    .poll(() =>
+      shell.app!.evaluate(({ webContents }) =>
+        webContents.getFocusedWebContents()?.getURL(),
+      ),
+    )
+    .toBe(pathToFileURL(file).href);
+  expect((await shell.workspace(workspace)).activePaneId).toBe(selected.paneId);
+  const form = (...flags: string[]) =>
+    shell.cli<{ id: string; paneId: string }>(
+      "page",
+      "open",
+      "--workspace",
+      workspace,
+      "--conversation",
+      chat.id,
+      "--path",
+      file,
+      ...flags,
+    );
+  const bound = await form();
+  await expect(shell.pane(bound.paneId)).toBeVisible();
+  await shell.page.getByRole("tab", { name: "Codex", exact: true }).click();
+  const box = (await composer.boundingBox())!;
+  await click(box.x + 12, box.y + 12);
+  await expect
+    .poll(async () => (await shell.workspace(workspace)).activePaneId)
+    .toBe(chat.paneId);
+  await composer.selectText();
+  await type("before");
+  await expect(composer).toHaveValue("before");
+  await composer.press("Shift+Home");
+  await shell.app!.evaluate(({ webContents }) => {
+    for (const contents of webContents.getAllWebContents())
+      if (contents.getURL().endsWith("/report.html"))
+        contents.once("focus", () => {
+          (globalThis as any).reportFocused = true;
+        });
+  });
+  await reload(plain.id);
+  await reload(bound.id);
+  expect(await form("--refresh", "true")).toEqual(bound);
+  expect((await shell.workspace(workspace)).activePaneId).toBe(chat.paneId);
+  await expect(composer).toHaveJSProperty("selectionDirection", "backward");
+  await type("replacement");
+  await expect(composer).toHaveValue("replacement");
+  expect(
+    await shell.app!.evaluate(() => !!(globalThis as any).reportFocused),
+  ).toBe(false);
+});
+
 test("Agent opens in another workspace keep the foreground composer focused", async () => {
   const beta = await shell.create("Beta agent workspace");
   await shell.cli(
@@ -356,19 +468,6 @@ test("A native click gives an inactive registered split keyboard focus", async (
   const button = page!.getByRole("button", { name: "Select phrase" });
   const composer = shell.pane(chat.paneId).locator(".composer textarea");
   await expect(composer).toBeVisible();
-  const bounds = await shell.app!.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].getContentBounds(),
-  );
-  const run = promisify(execFile);
-  const click = (x: number, y: number) =>
-    run("xdotool", [
-      "mousemove",
-      "--sync",
-      String(Math.round(bounds.x + x)),
-      String(Math.round(bounds.y + y)),
-      "click",
-      "1",
-    ]);
   const chatBox = (await composer.boundingBox())!;
   await click(chatBox.x + 12, chatBox.y + 12);
   await expect(composer).toBeFocused();

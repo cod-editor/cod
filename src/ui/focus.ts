@@ -10,6 +10,7 @@ interface FocusLocation {
   input?: boolean;
   selectionStart?: number;
   selectionEnd?: number;
+  selectionDirection?: HTMLTextAreaElement["selectionDirection"];
   scrollTop?: number;
   scrollLeft?: number;
 }
@@ -43,6 +44,7 @@ export function createFocusManager(
       input: element instanceof HTMLInputElement,
       selectionStart: editor?.selectionStart ?? undefined,
       selectionEnd: editor?.selectionEnd ?? undefined,
+      selectionDirection: editor?.selectionDirection ?? undefined,
       scrollTop: editor?.scrollTop,
       scrollLeft: editor?.scrollLeft,
     };
@@ -125,7 +127,11 @@ export function createFocusManager(
       (target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLInputElement && target.selectionStart !== null))
     ) {
-      target.setSelectionRange(location.selectionStart, location.selectionEnd);
+      target.setSelectionRange(
+        location.selectionStart,
+        location.selectionEnd,
+        location.selectionDirection,
+      );
       target.scrollTop = location.scrollTop ?? 0;
       target.scrollLeft = location.scrollLeft ?? 0;
     }
