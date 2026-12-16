@@ -4609,9 +4609,9 @@ test("Explicit native Claude shows replies without Cod messaging on fresh and re
     const profile = app.environment.CLAUDE_CONFIG_DIR;
     const directory = path.join(profile, "cod-integration");
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(path.join(directory, "claude-native"), "native\n", {
-      mode: 0o600,
-    });
+    const marker = path.join(directory, "claude-native");
+    const selectNative = () => writeFile(marker, "native\n", { mode: 0o600 });
+    await selectNative();
     const cwd = await realpath(app.folders[0]);
     const hook = path.join(app.temporary, "custom-stop");
     const reason = "Custom native follow-through";
@@ -4676,11 +4676,29 @@ test("Explicit native Claude shows replies without Cod messaging on fresh and re
     );
     await expect.poll(() => readFile(hook, "utf8")).toBe("xxx");
     await app.stop();
-    await rm(path.join(directory, "claude-native"));
+    await rm(marker);
     await app.start();
     await send(bundledPrompt, bundledReply);
     expect(model.receivedMessengerGuidance).toBe(true);
     await expect(pane()).toContainText(followUpReply);
+    expect((await app.inspect(chat.id)).nativeId).toBe(initial.nativeId);
+
+    // Old posts remain in the native history after switching away again.
+    // The next request must have no fresh Cod instructions or Messenger tool.
+    await app.stop();
+    await selectNative();
+    await app.start();
+    await expect(pane()).toContainText(bundledReply);
+    const previous = model.requests;
+    await send(followUp, followUpReply);
+    await expect(pane().getByText(followUpReply, { exact: true })).toHaveCount(
+      2,
+    );
+    expect(model.requests).toBe(previous + 1);
+    expect(model.messengerInstructions.at(-1)).toBe(false);
+    expect(model.toolOffers.at(-1)).not.toContain(
+      "mcp__cod_messenger__send_message",
+    );
     expect((await app.inspect(chat.id)).nativeId).toBe(initial.nativeId);
   } finally {
     await app.cleanup();
