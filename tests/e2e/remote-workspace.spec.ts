@@ -394,17 +394,33 @@ test("Paired Linux folder picker and Save As preserve the draft through cancel, 
     await expect(replace).toBeVisible();
     await writeFile(file, "External edit");
     await replace.getByRole("button", { name: "Replace", exact: true }).click();
-    await expect(
-      page.getByText(/Conflict: the destination changed/),
-    ).toBeVisible();
+    await expect(replace).toBeHidden();
     expect(await readFile(file, "utf8")).toBe("External edit");
     await expect(editor).toHaveValue(text);
+    const conflict = page.getByText(/Conflict: the destination changed/);
+    await expect(conflict).toBeVisible();
+    await editor.evaluate((element) => {
+      element.addEventListener(
+        "cod:file-ready",
+        () => element.setAttribute("data-refreshed", "yes"),
+        { once: true },
+      );
+    });
+    const revised = "My revised draft";
+    await editor.fill(revised);
+    await expect(editor).toHaveAttribute("data-refreshed", "yes");
+    expect(await readFile(file, "utf8")).toBe("External edit");
+    await expect(editor).toHaveValue(revised);
+    await expect(conflict).toBeVisible();
+    await page.screenshot({ path: info.outputPath("save-conflict.png") });
     await editor.press(`${modifier}+s`);
     await expect(name).toHaveValue("Untitled 1");
     await name.fill("example.txt");
     await name.press("Enter");
     await replace.getByRole("button", { name: "Replace", exact: true }).click();
-    await expect.poll(() => readFile(file, "utf8")).toBe(text);
+    await expect.poll(() => readFile(file, "utf8")).toBe(revised);
+    await expect(conflict).toBeHidden();
+    await expect(editor).toHaveValue(revised);
     await expect
       .poll(async () =>
         (await linux.workspace(workspace)).panes.some(

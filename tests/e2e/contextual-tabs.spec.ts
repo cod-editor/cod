@@ -157,6 +157,43 @@ test("Untitled Save As cancellation and a changed destination retain the buffer"
   expect(result).toEqual({ saved: false, conflict: true });
   expect(await readFile(target, "utf8")).toBe("External text");
   await expect(editor(id)).toHaveValue("Keep this buffer");
+  await app.app!.evaluate(({ dialog, ipcMain }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+    const channel = "cod:choose-save-file";
+    const choose = (ipcMain as any)._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args) => {
+      const choice = await choose(event, ...args);
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, choose);
+      await process
+        .getBuiltinModule("node:fs/promises")!
+        .writeFile(target, "Later external edit");
+      return choice;
+    });
+  }, target);
+  await editor(id).press(`${modifier}+s`);
+  const warning = app.pane(id).getByText(/Conflict: the destination changed/);
+  await expect(warning).toBeVisible();
+  await editor(id).evaluate((element) => {
+    element.addEventListener(
+      "cod:file-ready",
+      () => element.setAttribute("data-refreshed", "yes"),
+      { once: true },
+    );
+  });
+  await editor(id).fill("My revised draft");
+  await expect(editor(id)).toHaveAttribute("data-refreshed", "yes");
+  expect(await readFile(target, "utf8")).toBe("Later external edit");
+  await expect(editor(id)).toHaveValue("My revised draft");
+  await expect(warning).toBeVisible();
+  await app
+    .pane(id)
+    .getByRole("button", { name: "Save as...", exact: true })
+    .click();
+  await expect.poll(() => readFile(target, "utf8")).toBe("My revised draft");
+  await expect(warning).toBeHidden();
+  await expect(editor(id)).toHaveValue("My revised draft");
 });
 
 test("New typing during an untitled save becomes a normal unsaved file revision", async () => {

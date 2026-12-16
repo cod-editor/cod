@@ -80,6 +80,8 @@ export function createDocumentViews(
   const originals = new Map<string, string>();
   const versions = new Map<string, string>();
   const messages = new Map<string, string>();
+  const destinationConflict =
+    "Conflict: the destination changed. Your untitled text is retained; choose its destination again.";
   const loading = new Set<string>();
   const pendingLoads = new Map<string, Promise<void>>();
   const failedLoads = new Set<string>();
@@ -253,6 +255,12 @@ export function createDocumentViews(
       const local = drafts.get(key);
       const dirty = local !== undefined && local !== originals.get(key);
       failedLoads.delete(paneId);
+      // An untitled draft refresh cannot recheck its separate Save As destination.
+      if (
+        !key.startsWith("untitled:") ||
+        messages.get(paneId) !== destinationConflict
+      )
+        messages.delete(paneId);
       if (result.unavailable) {
         messages.set(
           paneId,
@@ -267,7 +275,6 @@ export function createDocumentViews(
         originals.set(key, result.content);
         drafts.delete(key);
         syncDocumentViews(key, result.content);
-        messages.delete(paneId);
         // A clean persisted draft must not restore obsolete disk content later.
         if (
           result.draft &&
@@ -280,7 +287,7 @@ export function createDocumentViews(
             content: result.content,
             expectedContent: result.content,
           });
-      } else messages.delete(paneId);
+      }
       lineCache.delete(paneId);
     } catch {
       failedLoads.add(paneId);
@@ -339,10 +346,7 @@ export function createDocumentViews(
         });
         if (result.conflict) {
           saveAs.delete(paneId);
-          messages.set(
-            paneId,
-            "Conflict: the destination changed. Your untitled text is retained; choose its destination again.",
-          );
+          messages.set(paneId, destinationConflict);
           setStatus("Destination changed; untitled text retained");
         } else {
           const pending = saveAs.get(paneId)!;
