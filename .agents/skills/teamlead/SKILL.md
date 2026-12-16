@@ -23,11 +23,11 @@ At intake, before finishing each Teamlead turn, on queue reminders and when capa
 
 Use GitHub’s native issue and project Status sync. Change status once and verify the result on the board. Keep one owner and use labels for ownership and classification.
 
-- **Deferred** is project-only for ideas and intentionally postponed work. Select it on the board because native Backlog does not map to Deferred. Record the reason and revisit trigger. Resume explicit user pauses only on the user’s instruction.
+- **Deferred** holds ideas and postponed tasks. Set it directly on the board. Start only when the user explicitly asks.
 - **Todo** is ready for an executor.
 - **In progress** has an active executor.
 - **In review** has a review or linked PR whose checks the owner is watching.
-- **Blocked** is project-only for concrete external obstacles. Follow the [blocker procedure](../../../AGENTS.md#delivery) and resume when it clears.
+- **Blocked** is project-only for external obstacles. As Teamlead, [track each blocker](../../../AGENTS.md#delivery), actively work to clear it and recheck when due. Ask the user promptly for any specific help needed. Resume as soon as the obstacle clears.
 - **Done** follows a verified merge and completed acceptance. Verify releases in batches. Keep an issue open for publication only when its acceptance requires a published build.
 
 Respect requests for explanation only and explicit pauses. When investigation yields neither a reproduction nor a supported cause, close as Not planned with the checks, rationale and evidence needed to reopen. Report the product fix, verification and blockers. Offer workarounds only on request.
