@@ -11042,9 +11042,18 @@ for (const paired of [false, true]) {
           )
         ).code,
       ).toBe(2);
-      await owner.send(chat.id, "Next [approve]");
-      await expect.poll(async () => (await events()).pendingApprovals).toBe(1);
+      await owner.send(chat.id, "Next [overlap] [approve]");
+      await expect.poll(async () => (await events()).pendingApprovals).toBe(2);
       await expect(icon).not.toHaveCSS("color", "rgb(217, 189, 133)");
+      expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+      const denies = desktop
+        .pane(chat.paneId)
+        .getByRole("button", { name: "Deny", exact: true });
+      await expect(denies).toHaveCount(2);
+      await denies.first().press("Enter");
+      await expect.poll(async () => (await events()).pendingApprovals).toBe(1);
+      expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+      await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
       await desktop
         .pane(chat.paneId)
         .getByRole("button", { name: "Allow once", exact: true })
@@ -11053,6 +11062,7 @@ for (const paired of [false, true]) {
       await expect
         .poll(async () => (await owner.inspect(chat.id)).status)
         .toBe("ready");
+      expect(await sync()).toEqual({ id: chat.id, color: null });
       await owner.send(chat.id, "Cancellation [approve]");
       await expect.poll(async () => (await events()).pendingApprovals).toBe(1);
       expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });

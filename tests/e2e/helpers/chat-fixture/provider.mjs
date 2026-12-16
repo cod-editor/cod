@@ -2347,6 +2347,18 @@ function receive(message, external = false) {
       persist();
     }
     if (prompt.includes("[approve]")) {
+      // Only the final request completes this fixture turn.
+      if (provider === "codex" && prompt.includes("[overlap]"))
+        write({
+          id: "earlier-" + active.permissionId,
+          method: "item/commandExecution/requestApproval",
+          params: {
+            threadId: nativeId,
+            turnId: active.turnId,
+            itemId: "earlier-" + tool.id,
+            command: "echo invented-earlier-tool",
+          },
+        });
       write({
         id: active.permissionId,
         method:
