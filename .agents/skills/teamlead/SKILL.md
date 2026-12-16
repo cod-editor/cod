@@ -66,9 +66,9 @@ For remote Electron verification from macOS, use `artifacts/teamlead-review/run-
 
 Name the isolated runner in Electron handoffs. Prohibit host Playwright runs on the active desktop. Use Docker/Xvfb, the private runner or hosted CI.
 
-The delivery owner follows the [CI watch procedure](../cod-implement/SKILL.md) and reports the command result through collaboration. A subagent may not receive queue notifications.
+The delivery owner follows the [CI watch procedure](../cod-implement/SKILL.md), handles failures and retries, revalidates changed heads or merge bases and reports the command result through collaboration. A subagent may not receive queue notifications.
 
-Keep the parent turn open and wait for collaboration events while results are needed. The owner handles CI failures and retries and revalidates changed heads or merge bases.
+Immediately before each wait for CI or a teammate, and whenever an agent finishes, compare the live agent roster with Todo, cleared blockers and ready checkpoints. Assign available teammates independent work that fits their expertise. Even when PRs must merge in order, implementation can proceed in parallel in separate worktrees. Respect pauses and dependencies. Leave capacity idle when no suitable work is ready. Keep the parent turn open while awaiting results.
 
 In interaction QA, check placement, timing and the normal keyboard path with defaults and relevant local overrides. Check whether frequency justifies a persistent control or direct shortcut.
 
