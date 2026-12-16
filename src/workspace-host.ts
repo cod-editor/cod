@@ -179,13 +179,15 @@ async function main(): Promise<void> {
   };
   let newestState: ReturnType<typeof runtime.snapshot>;
   let stateTimer: ReturnType<typeof setTimeout> | undefined;
+  const publishState = () => {
+    clearTimeout(stateTimer);
+    stateTimer = undefined;
+    broadcast({ type: "state", value: watchState(newestState) });
+  };
   runtime.onDidChange = (value) => {
     if (!watchers.size) return;
     newestState = value;
-    stateTimer ??= setTimeout(() => {
-      stateTimer = undefined;
-      broadcast({ type: "state", value: watchState(newestState) });
-    }, 50);
+    stateTimer ??= setTimeout(publishState, 50);
     stateTimer.unref();
   };
   runtime.onDidTerminal = (value) => broadcast({ type: "terminal", value });
@@ -448,6 +450,13 @@ async function main(): Promise<void> {
         );
         throw error;
       }
+    }
+    if (request?.op === "pane.pin") {
+      const result = await runtime.dispatch(request);
+      // A following close consults the desktop's snapshot before releasing the
+      // native browser. Publish the confirmed pin before acknowledging it.
+      if (stateTimer) publishState();
+      return result;
     }
     if (request?.op === "workspace-host.browser-place")
       return runtime.placeDesktopBrowser(request);
