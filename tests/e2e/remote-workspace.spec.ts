@@ -6826,7 +6826,9 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       [
         reason,
         {
-          text: final + "\n\n![Hosted Claude chart](claude-chart.png)",
+          text:
+            final +
+            "\n2. Река\n3. Гора\n\n![Hosted Claude chart](claude-chart.png)",
           final: true,
         },
       ],
@@ -7086,6 +7088,9 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     await open(key + ".pub");
     await expect(question()).toContainText(answer);
     await expect(pane()).toContainText(final);
+    await expect(
+      pane().locator('.markdown-message ol[start="2"] li'),
+    ).toHaveText(["Река", "Гора"]);
     await expect(
       pane().getByRole("img", { name: "Hosted Claude chart" }),
     ).toHaveAttribute(

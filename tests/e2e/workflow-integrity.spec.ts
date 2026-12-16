@@ -1537,6 +1537,11 @@ test("Codex replies keep line-leading bullets after restart", async ({}, info) =
     "North • South\nline",
     labels.map((label) => `• **${label}**`).join("\n"),
     "- Local\n- Express",
+    "Сначала\n1. Река\n2. Мост",
+    "Дальше\n2. **Сосна**\n3. `Клён`",
+    "Ещё\r\n4) Озеро\r\n5) Парк",
+    "Пример `строки\n2. код\n3. текст`.",
+    "Маршрут\n2026. Поезд идёт\nдальше.",
     "```\n• Alpha\n• Beta\n```",
   ].join("\n\n");
   const check = async () => {
@@ -1549,8 +1554,25 @@ test("Codex replies keep line-leading bullets after restart", async ({}, info) =
     expect(lines).toEqual([
       "North • South line",
       labels.map((label) => `• ${label}`).join("\n"),
+      "Сначала",
+      "Дальше",
+      "Ещё",
+      "Пример строки 2. код 3. текст.",
+      "Маршрут 2026. Поезд идёт дальше.",
     ]);
-    await expect(message.locator("li")).toHaveText(["Local", "Express"]);
+    await expect(message.locator("ul li")).toHaveText(["Local", "Express"]);
+    await expect(message.locator("ol:not([start]) li")).toHaveText([
+      "Река",
+      "Мост",
+    ]);
+    await expect(message.locator('ol[start="2"] li')).toHaveText([
+      "Сосна",
+      "Клён",
+    ]);
+    await expect(message.locator('ol[start="4"] li')).toHaveText([
+      "Озеро",
+      "Парк",
+    ]);
     expect(await message.locator("pre code").textContent()).toBe(
       "• Alpha\n• Beta\n",
     );

@@ -17,7 +17,7 @@
 - Reopening a Claude Code chat no longer shows background task notices as messages you sent.
 - While renaming a chat tab, background updates no longer move the cursor or clear the text you selected to copy.
 - Captions stay readable while a sent image loads, even when the image is tiny.
-- Chat replies keep each line that starts with a • bullet on its own line.
+- Chat replies keep • bullets and numbered lists on separate lines, including lists that resume after a paragraph.
 
 ## 0.1.21
 

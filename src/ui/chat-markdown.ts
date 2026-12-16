@@ -2,6 +2,10 @@ import { Marked, Renderer, marked } from "marked";
 
 export const visualizationStart = "\ue200visualize\ue202";
 
+// Markdown only lets a list starting at 1 interrupt a paragraph. Require
+// two item markers so an isolated number in wrapped prose stays ordinary text.
+const continuedList = /\n {0,3}\d{1,9}([.)])[ \t][^\n]*\n {0,3}\d{1,9}\1[ \t]/;
+
 export function chatMarkdown(
   source: string,
   assistant: boolean,
@@ -16,6 +20,20 @@ export function chatMarkdown(
     const text = renderer.text.bind(renderer);
     renderer.text = (token) =>
       text(token).replace(/\n(?=[ \t]*•[ \t])/g, "<br>");
+  }
+  if (assistant && continuedList.test(source)) {
+    // Separate only plain paragraphs so code examples and existing lists stay intact.
+    source = marked
+      .lexer(source)
+      .map((token) =>
+        token.type === "paragraph" &&
+        !token.tokens?.some(
+          (part) => part.type !== "text" && part.raw.includes("\n"),
+        )
+          ? token.raw.replace(continuedList, "\n$&")
+          : token.raw,
+      )
+      .join("");
   }
   if (!assistant || !source.includes(visualizationStart))
     return {
