@@ -429,6 +429,11 @@ export function createConversationViews({
       text.length > maximumMessageLength
     )
       return false;
+    const queuedPermissions = pendingTexts.has(key)
+      ? getState().conversations.find(
+          (item) => item.id === key && item.queuedMessages?.length,
+        )?.pendingPermissions
+      : undefined;
     const target = () => {
       const state = getState();
       const host = state.remoteWorkspace;
@@ -444,7 +449,11 @@ export function createConversationViews({
         chat?.nativeId,
         chat?.provider ?? draftProviders.get(paneId) ?? "codex",
         chat?.claudePermissionMode,
-        chat?.pendingPermissions.map((p) => p.id),
+        // Answering an earlier queued post's permission leaves the same
+        // text follow-up valid. A new request still changes its target.
+        chat?.pendingPermissions
+          .filter((p) => !queuedPermissions?.some((prior) => prior.id === p.id))
+          .map((p) => p.id),
         // Unpaired desktops only submit to idle chats. Let the host explain
         // a busy rejection even if its activity snapshot arrived during save.
         host?.ids.includes(workspace) && !host.reviewAccess
