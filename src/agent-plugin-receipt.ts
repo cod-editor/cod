@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import os from "node:os";
+import { lstat, open, readFile } from "node:fs/promises";
 import path from "node:path";
 
 type IntegrationAsset =
@@ -65,6 +67,60 @@ export async function safeAncestors(file: string) {
     current = path.dirname(current);
   }
 }
+export type ManagedProvider = "codex" | "claude";
+export type AgentWorkflow = "bundled" | "native";
+export function ownerProfile(provider: ManagedProvider) {
+  const variable = provider === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
+  const profile =
+    process.env[variable] || path.join(os.homedir(), "." + provider);
+  if (!path.isAbsolute(profile))
+    throw new Error("The agent profile must be an absolute owner path");
+  return path.resolve(profile);
+}
+export const nativeMarker = (provider: ManagedProvider, profilePath: string) =>
+  path.join(profilePath, "cod-integration", provider + "-native");
+
+// Resolve this in the owner process, never from a project or provider launch environment.
+export async function readAgentWorkflow(
+  provider: ManagedProvider,
+  profilePath = ownerProfile(provider),
+): Promise<AgentWorkflow> {
+  const marker = nativeMarker(provider, profilePath);
+  const info = await lstat(marker).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!info) return "bundled";
+  await safeAncestors(marker);
+  const invalid = new Error(
+    "The native workflow preference is not a private owner file. Review agent setup.",
+  );
+  if (
+    !info.isFile() ||
+    info.uid !== process.getuid?.() ||
+    (info.mode & 0o777) !== 0o600 ||
+    info.nlink !== 1 ||
+    info.size !== 7
+  )
+    throw invalid;
+  const file = await open(
+    marker,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const stat = await file.stat();
+    if (
+      info.dev !== stat.dev ||
+      info.ino !== stat.ino ||
+      info.ctimeMs !== stat.ctimeMs ||
+      (await file.readFile("utf8")) !== "native\n"
+    )
+      throw invalid;
+    return "native";
+  } finally {
+    await file.close();
+  }
+}
+
 export type Manifest = {
   hashes: Record<string, string>;
   command: string;
