@@ -1,4 +1,5 @@
 import { showCodexHookReview } from "./codex-hook-review";
+import { chooseHostPath } from "./host-file-picker";
 import { remoteWorkspaceDialog } from "./remote-workspace";
 import { hostProviderProblem } from "../remote-workspace/view";
 import { providerIds, providerLabels } from "../providers/types";
@@ -1021,8 +1022,12 @@ export function createCommands(
       document.activeElement?.closest("dialog") ??
       panes.querySelector("[data-pane-id]") ??
       panes;
-    void window.cod
-      .chooseDirectory()
+    const selected = getState().remoteWorkspace?.ids.includes(workspaceId)
+      ? chooseHostPath(localInvoke, workspaceId).then(
+          (choice) => choice?.path ?? null,
+        )
+      : window.cod.chooseDirectory(workspaceId);
+    void selected
       .then(async (path) => {
         if (path !== null)
           await localInvoke("workspace.add-folder", { id: workspaceId, path });

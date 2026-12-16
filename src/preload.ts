@@ -49,8 +49,10 @@ const bridge: CodBridge = {
   openKeymap() {
     return ipcRenderer.invoke("cod:keymap-open");
   },
-  chooseDirectory() {
-    return ipcRenderer.invoke("cod:choose-directory") as Promise<string | null>;
+  chooseDirectory(workspace?: string) {
+    return ipcRenderer.invoke("cod:choose-directory", workspace) as Promise<
+      string | null
+    >;
   },
   chooseSaveFile(workspace: string, paneId: string) {
     return ipcRenderer.invoke("cod:choose-save-file", workspace, paneId);

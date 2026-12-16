@@ -6,6 +6,7 @@
 - In a paired Linux workspace, agents can check the page actually shown after a redirect, navigate the tab and close it using the same browser commands as on the desktop.
 - Open HTML reports, interactive visualizations and PDF files from a paired Linux workspace in Cod’s browser.
 - Agents can close Reviews on a paired Linux workspace while preserving saved comments, unfinished drafts, pinned tabs and pending feedback.
+- In paired Linux workspaces, Add folder and Save now let you browse folders on the host, create folders and choose where to save a new file.
 - Keep typing in chat when an agent opens a page beside it or refreshes an HTML tab.
 - After restarting Cod, scrolling back to an earlier Codex message loads its attached image without a reload.
 - Review now uses the same fixed folder indentation as Files. Scroll horizontally to read long names in narrow panels.

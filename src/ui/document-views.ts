@@ -1,4 +1,5 @@
 import { uiButton } from "../ui-kit";
+import { chooseHostPath } from "./host-file-picker";
 import { confirmAction } from "./dialogs";
 import {
   disposeHighlightedEditor,
@@ -317,7 +318,9 @@ export function createDocumentViews(
         .workspaces.find((item) => item.id === workspaceId)
         ?.panes.find((item) => item.id === paneId);
       if (pane?.kind === "untitled") {
-        const choice = await window.cod.chooseSaveFile(workspaceId, paneId);
+        const choice = getState().remoteWorkspace?.ids.includes(workspaceId)
+          ? await chooseHostPath(invoke, workspaceId, paneId)
+          : await window.cod.chooseSaveFile(workspaceId, paneId);
         if (!choice) return;
         const latest = drafts.get(key) ?? originals.get(key) ?? "";
         saveAs.set(paneId, { key, content: latest, completed: false });

@@ -324,7 +324,9 @@ export async function attachWorkspaceHost(
               throw new Error("Reconnect to the Linux workspace first");
             if (!link.reviewAccess)
               throw new Error(
-                "Pair this desktop to use remote review and approvals",
+                request.op.startsWith("file.")
+                  ? "Pair this desktop to browse files on the Linux host."
+                  : "Pair this desktop to use remote review and approvals",
               );
             return new Promise<unknown>((resolve, reject) => {
               const id = ++nextReviewId;

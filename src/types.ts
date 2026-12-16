@@ -6,6 +6,13 @@ import type {
   ProviderState,
 } from "./providers/types";
 
+export interface ChooserDirectory {
+  path: string;
+  parent: string;
+  name?: string;
+  entries: { name: string; directory: boolean }[];
+}
+
 export interface DocumentPane {
   id: string;
   kind: "document";
@@ -483,7 +490,7 @@ export interface CodBridge {
   getKeymap(): Promise<import("./keyboard").KeymapState>;
   onKeymap(callback: (state: import("./keyboard").KeymapState) => void): void;
   openKeymap(): Promise<void>;
-  chooseDirectory(): Promise<string | null>;
+  chooseDirectory(workspace?: string): Promise<string | null>;
   chooseSaveFile(
     workspace: string,
     paneId: string,

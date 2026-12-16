@@ -2009,43 +2009,35 @@ async function start(): Promise<void> {
         return operations.browserPrepareModal(ids, opening);
       },
     );
-    ipcMain.handle("cod:choose-directory", async (event) => {
-      const parent = mainWindow;
-      if (
-        !parent ||
-        event.sender !== parent.webContents ||
-        event.senderFrame !== parent.webContents.mainFrame ||
-        event.senderFrame.url !== rendererUrl
-      ) {
-        throw new Error(
-          "Directory chooser rejected from an untrusted renderer",
-        );
-      }
-      if (remoteView)
-        throw new Error("Add a folder by its Linux path from the host CLI");
-      const result = await dialog.showOpenDialog(parent, {
-        title: "Add folder to workspace",
-        properties: ["openDirectory", "createDirectory"],
-      });
-      return result.canceled ? null : (result.filePaths[0] ?? null);
-    });
+    ipcMain.handle(
+      "cod:choose-directory",
+      async (event, workspace?: string) => {
+        requireShellRenderer(event);
+        const parent = mainWindow!;
+        if (
+          remoteWorkspace?.state.workspaces.some(
+            (item) => item.id === (workspace ?? remoteView),
+          )
+        )
+          throw new Error("Use the workspace folder picker");
+        const result = await dialog.showOpenDialog(parent, {
+          title: "Add folder to workspace",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        return result.canceled ? null : (result.filePaths[0] ?? null);
+      },
+    );
     ipcMain.handle(
       "cod:choose-save-file",
       async (event, workspace: string, paneId: string) => {
-        const parent = mainWindow;
-        if (
-          !parent ||
-          event.sender !== parent.webContents ||
-          event.senderFrame !== parent.webContents.mainFrame ||
-          event.senderFrame.url !== rendererUrl
-        )
-          throw new Error("Save chooser rejected from an untrusted renderer");
+        requireShellRenderer(event);
+        const parent = mainWindow!;
         if (
           remoteWorkspace?.state.workspaces.some(
             (item) => item.id === workspace,
           )
         )
-          throw new Error("Save As in a Linux workspace is not available yet");
+          throw new Error("Use the workspace file picker");
         const defaultPath = operations.fileSaveDefault(workspace, paneId);
         const result = await dialog.showSaveDialog(parent, {
           title: "Save file",
@@ -2069,6 +2061,8 @@ async function start(): Promise<void> {
         request.op === "conversation.messenger-answer" ||
         request.op === "conversation.messenger-image" ||
         request.op === "conversation.attachment" ||
+        request.op === "file.browse" ||
+        request.op === "file.save-choice" ||
         request.op === "remote.update-status" ||
         request.op === "remote.activate-update"
       )
