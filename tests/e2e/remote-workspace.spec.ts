@@ -8565,15 +8565,19 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       (await nativePrompts("turn/steer"))[0].message?.params
         ?.clientUserMessageId,
     ).toBe(hostPost!.id);
-    const nextDraft = "Unsent next message";
-    await composer().fill(nextDraft);
+    // A separate offline edit is still a new draft when its text matches
+    // the accepted post. Receipt reconciliation must keep it editable.
+    await composer().fill("Unsent next message");
+    await composer().fill(late);
     await desktop.app!.evaluate(({ ipcMain }) =>
       ipcMain.emit("resume-receipt"),
     );
-    await expect(composer()).toHaveValue(nextDraft);
+    await expect(composer()).toHaveValue(late);
     await expect(composer()).toBeFocused();
     await expect(status()).toHaveCount(0);
     await expect(bubble(late)).toHaveCount(1);
+    await composer().press("x");
+    const nextDraft = late + "x";
     await expect(composer()).toHaveValue(nextDraft);
     await expect
       .poll(

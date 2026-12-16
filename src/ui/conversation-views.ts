@@ -3638,6 +3638,8 @@ export function createConversationViews({
       );
       if (remoteSend(id) !== pending) return;
       if (
+        // An offline edit can recreate the submitted text exactly.
+        !dirtyComposers.has(id) &&
         fingerprint === pending.fingerprint &&
         text === (composerDrafts.get(id) ?? "") &&
         images === (attachmentDrafts.get(id) ?? images) &&
