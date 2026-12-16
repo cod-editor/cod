@@ -4366,16 +4366,13 @@ export class ConversationApplicationService {
       // Preserve transactions already admitted before this result arrived.
       await this.store.serialize(() => undefined);
       this.assertCurrent(conversation);
-      const managedIdleResult =
+      const idleResult =
         this.runtime !== undefined && !this.activeTurns.has(id);
-      let adapter = await this.ensureController(
-        conversation,
-        managedIdleResult,
-      );
+      let adapter = await this.ensureController(conversation, idleResult);
       this.assertCurrent(conversation);
       const result = { name, namespace, output };
       const active = this.activeTurns.has(id);
-      if (managedIdleResult && !active && !adapter.activeTurnIdentity()) {
+      if (idleResult && !active && !adapter.activeTurnIdentity()) {
         adapter = await this.ensureMessengerReady(conversation, adapter);
         this.assertCurrent(conversation);
         if (
@@ -4386,8 +4383,8 @@ export class ConversationApplicationService {
           throw new Error(
             "The conversation changed while preparing the tool result",
           );
-        const inputId = randomUUID();
-        if (adapter instanceof DetachedProviderAdapter) {
+        const inputId = adapter.nativeWorkflow ? undefined : randomUUID();
+        if (inputId && adapter instanceof DetachedProviderAdapter) {
           // A native tool result has no user message. Use its preflight ID for
           // both the application turn and the root-authorized owner input.
           this.beginTurn(conversation, inputId, true, inputId);

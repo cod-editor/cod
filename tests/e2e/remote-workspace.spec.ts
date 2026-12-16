@@ -10160,6 +10160,38 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       expect(resumed.nativeId).toBe(original.nativeId);
       expect(resumed.turns?.some((turn) => turn.messengerOutput)).toBe(false);
       expect(await owner.prompts()).toHaveLength(3);
+      await expect.poll(async () => (await inspect()).status).toBe("ready");
+      const { terminalId } = await owner.cli<{ terminalId: string }>(
+        "conversation",
+        "handoff",
+        "--id",
+        chat.id,
+      );
+      await owner.cli("terminal", "close", "--id", terminalId);
+      await owner.cli("conversation", "reclaim", "--id", chat.id);
+      expect((await inspect()).nativeId).toBe(original.nativeId);
+      expect(await owner.prompts()).toHaveLength(3);
+      await send("After handoff");
+      await expect(pane()).toContainText("DONE After handoff");
+      expect(await owner.prompts()).toHaveLength(4);
+      await expect.poll(async () => (await inspect()).status).toBe("ready");
+      const reply = await owner.cli(
+        "conversation",
+        "send-tool-result",
+        "--id",
+        chat.id,
+        "--name",
+        "file_check",
+        "--output",
+        "Invented report",
+      );
+      expect(reply).toMatchObject({
+        id: chat.id,
+        status: "accepted",
+        nativeTurnId: expect.any(String),
+      });
+      await expect(pane()).toContainText("Tool result received.");
+      expect((await inspect()).turns?.at(-1)?.messengerOutput).toBeUndefined();
       expect(JSON.stringify(await owner.records())).not.toContain(
         "cod_messenger",
       );
