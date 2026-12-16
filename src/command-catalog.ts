@@ -234,7 +234,6 @@ export const trustedReviewOperations = [
   "review.comment-edit",
   "review.comment-delete",
   "review.comment-reanchor",
-  "review.changes",
   "review.changed",
 ] as const;
 export type OperationName =

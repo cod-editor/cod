@@ -199,8 +199,6 @@ export class ReviewApplicationService {
           ? undefined
           : requiredString(request, "roundId"),
       );
-    if (request.op === "review.changes")
-      return this.reviews.documentChanges(id);
     if (request.op === "review.deliver")
       return this.deliverReview(
         id,

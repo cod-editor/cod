@@ -233,7 +233,7 @@ test("JSON review preserves line and exact source comments in their original rou
     );
   }));
 
-test("R2 refresh retains outdated anchors and reanchor history with exact saved-text changes", () =>
+test("R2 refresh retains outdated anchors, reanchor history and both snapshots", () =>
   fixture(async ({ file, make }) => {
     const service = make();
     let review = await service.openDocument({
@@ -276,15 +276,13 @@ test("R2 refresh retains outdated anchors and reanchor history with exact saved-
       original.rounds[0].comments[0].anchor,
     );
     assert.deepEqual(final.rounds[0], original.rounds[0]);
-    const changes = await service.documentChanges(review.id);
-    assert.equal(changes.before, "first\nselected line\nlast\n");
-    assert.equal(changes.after, "inserted\nfirst\nselected line\nlast\n");
-    assert(
-      changes.changes.some(
-        (change) =>
-          change.type === "insert" &&
-          change.lines.join("").includes("inserted"),
-      ),
+    assert.equal(
+      final.snapshots[review.snapshotId].text,
+      "first\nselected line\nlast\n",
+    );
+    assert.equal(
+      final.snapshots[refreshed.snapshotId].text,
+      "inserted\nfirst\nselected line\nlast\n",
     );
     await assert.rejects(() =>
       service.refresh({
