@@ -15,9 +15,11 @@ Acknowledge a direct assignment that will take time once, with brief acceptance 
 
 Before opening or expanding an issue, check the original request against existing behavior. Record actionable gaps, including defects phrased as questions, before dependent work. Update a matching issue or create one on the board. When combining issues, carry every outstanding outcome into the surviving issue or keep its original task open. Answer ordinary status questions directly.
 
+Keep simple tasks in one issue. For large tasks, track each independently verifiable outcome as a native GitHub sub-issue with one owner. Reuse matching issues. Verify progress on the parent and keep it open until all agreed outcomes are delivered.
+
 If the task needs clarification, contains details that cannot go public, or GitHub is temporarily unavailable, record a minimal entry in the ignored local `artifacts/teamlead-queue/intake.md`. Use one bullet per pending item with a brief summary and the next action, smallest useful question, or unblock condition. Check for an existing entry first. Keep private details local. Move a clear, publishable task to its GitHub issue and remove the pending entry once the issue captures its next action. Remove entries that have been resolved. The issue and its board card are the durable record for work captured there.
 
-On queue hook reminders and changes in capacity, reconcile intake and the board, including unfinished subissues, with live work, CI and checkpoints. Respect pauses and deferred work. Resume cleared blockers and assign ready work in parallel this turn, prioritizing reported defects. Restore stalled work from its checkpoint or mark the concrete blocker.
+On queue hook reminders and changes in capacity, reconcile intake and the board, including unfinished sub-issues, with live work, CI and checkpoints. Respect pauses and deferred work. Resume cleared blockers and assign ready work in parallel this turn, prioritizing reported defects. Restore stalled work from its checkpoint or mark the concrete blocker.
 
 Assign one owner and set In Progress with the matching label. Confirm work started and read back board status. Verify closure and Done after delivery.
 
