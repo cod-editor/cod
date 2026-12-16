@@ -380,10 +380,23 @@ test("Paired Linux folder picker and Save As preserve the draft through cancel, 
     await editor.press(`${modifier}+s`);
     await expect(name).toHaveValue("Untitled 1");
     await save.screenshot({ path: info.outputPath("save-picker.png") });
+    // Escape returns focus before the next frame dispatches the close event.
+    const dismissed = await save.elementHandle();
+    await dismissed!.evaluate((dialog) =>
+      dialog.addEventListener(
+        "close",
+        (event) => event.stopImmediatePropagation(),
+        { capture: true, once: true },
+      ),
+    );
     await name.press("Escape");
     await expect(editor).toBeFocused();
     await expect(editor).toHaveValue(text);
     await editor.press(`${modifier}+s`);
+    await expect(name).toBeFocused();
+    await dismissed!.evaluate((dialog) =>
+      dialog.dispatchEvent(new Event("close")),
+    );
     await save.getByRole("button", { name: "example.txt" }).click();
     await name.press("Enter");
     await expect(replace.getByRole("button", { name: "Cancel" })).toBeFocused();
@@ -394,17 +407,33 @@ test("Paired Linux folder picker and Save As preserve the draft through cancel, 
     await expect(replace).toBeVisible();
     await writeFile(file, "External edit");
     await replace.getByRole("button", { name: "Replace", exact: true }).click();
-    await expect(
-      page.getByText(/Conflict: the destination changed/),
-    ).toBeVisible();
+    await expect(replace).toBeHidden();
     expect(await readFile(file, "utf8")).toBe("External edit");
     await expect(editor).toHaveValue(text);
+    const conflict = page.getByText(/Conflict: the destination changed/);
+    await expect(conflict).toBeVisible();
+    await editor.evaluate((element) => {
+      element.addEventListener(
+        "cod:file-ready",
+        () => element.setAttribute("data-refreshed", "yes"),
+        { once: true },
+      );
+    });
+    const revised = "My revised draft";
+    await editor.fill(revised);
+    await expect(editor).toHaveAttribute("data-refreshed", "yes");
+    expect(await readFile(file, "utf8")).toBe("External edit");
+    await expect(editor).toHaveValue(revised);
+    await expect(conflict).toBeVisible();
+    await page.screenshot({ path: info.outputPath("save-conflict.png") });
     await editor.press(`${modifier}+s`);
     await expect(name).toHaveValue("Untitled 1");
     await name.fill("example.txt");
     await name.press("Enter");
     await replace.getByRole("button", { name: "Replace", exact: true }).click();
-    await expect.poll(() => readFile(file, "utf8")).toBe(text);
+    await expect.poll(() => readFile(file, "utf8")).toBe(revised);
+    await expect(conflict).toBeHidden();
+    await expect(editor).toHaveValue(revised);
     await expect
       .poll(async () =>
         (await linux.workspace(workspace)).panes.some(
@@ -8738,6 +8767,21 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
 
     const review = await openReview();
     const reviewPane = desktop.pane(review.paneId);
+    const oldLine = reviewPane.getByRole("button", {
+      name: `Old line 2 ${source}`,
+      exact: true,
+    });
+    await oldLine.press("Alt+Enter");
+    const editor = desktop.page.locator(".file-editor:visible");
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveJSProperty("selectionStart", "header\n".length);
+    await editor.press(`${modifier}+w`);
+    await expect(editor).toHaveCount(0);
+    // Two snapshots share the same title. Return to this Review explicitly.
+    await desktop.page
+      .locator(`[role=tab][data-tab-id="${review.paneId}"]`)
+      .click();
+    await expect(oldLine).toBeVisible();
     const addComment = async () => {
       await reviewPane
         .getByRole("button", { name: `Old line 2 ${source}`, exact: true })
@@ -8791,6 +8835,17 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       reviewPane.getByLabel("Draft comment", { exact: true }),
     ).toContainText(message);
 
+    const external = "header\nlater unreviewed edit\nend\n";
+    await writeFile(source, external);
+    const warning = reviewPane.getByRole("status", {
+      name: "Revision warning",
+    });
+    await expect(warning).toContainText(
+      "Approval applies only to the revision shown here.",
+    );
+    await expect(
+      reviewPane.getByRole("region", { name: "Review content", exact: true }),
+    ).toContainText("new anchor");
     await writeFile(dropReply, "review.submit");
     await reviewPane
       .getByRole("button", { name: "Send feedback", exact: true })
@@ -8806,6 +8861,8 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     await expect(
       reviewPane.getByRole("button", { name: "Send feedback", exact: true }),
     ).toHaveCount(0);
+    await expect(warning).toBeHidden();
+    expect(await readFile(source, "utf8")).toBe(external);
     await expect.poll(async () => (await linux.prompts()).length).toBe(3);
     expect(
       (await linux.inspect(chat.id)).messages.filter(

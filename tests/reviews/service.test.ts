@@ -117,7 +117,123 @@ test("R1 immutable document snapshots, private drafts, version checks and restar
     );
   }));
 
-test("R2 refresh retains outdated anchors and reanchor history with exact saved-text changes", () =>
+for (const kind of ["document", "diff"] as const)
+  test(`${kind} checks the displayed revision and approves it without changing newer edits`, () =>
+    fixture(async ({ root, make }) => {
+      const file = join(root, "settings.json");
+      const save = (value: number) =>
+        writeFile(file, JSON.stringify({ retries: value }) + "\n");
+      if (kind === "diff") {
+        git(root, "init", "-b", "main");
+        await save(0);
+        git(root, "add", "settings.json");
+        git(root, "commit", "-m", "baseline");
+      }
+      const service = make();
+      const workspaceId = "workspace";
+      await save(1);
+      const first =
+        kind === "document"
+          ? await service.openDocument({ workspaceId, path: file })
+          : await service.openDiff({ workspaceId, repoRoot: root });
+      const { id } = first;
+      await save(2);
+      const second = await service.refresh({
+        id,
+        expectedRoundId: first.currentRoundId,
+        expectedVersion: first.version,
+      });
+      const check = async (round: typeof first, changed: boolean) =>
+        assert.deepEqual(await service.changed(id, round.currentRoundId), {
+          changed,
+          unavailable: false,
+        });
+      await check(first, true);
+      await check(second, false);
+      await save(1);
+      await check(first, false);
+      await check(second, true);
+      await save(2);
+      await check(second, false);
+      await assert.rejects(
+        service.changed(id, "unknown"),
+        /Unknown review round/,
+      );
+      const approval = {
+        id,
+        expectedVersion: second.version,
+        conversationId: "target",
+        requestId: "approve",
+      };
+      await assert.rejects(
+        service.submit({ ...approval, roundId: first.currentRoundId }),
+        /current draft/,
+      );
+      const saved = (await service.detail(id)).snapshots[second.snapshotId];
+      await save(3);
+      await check(second, true);
+      const submitted = await service.submit({
+        ...approval,
+        roundId: second.currentRoundId,
+      });
+      const envelope = JSON.parse(submitted.envelope);
+      assert.equal(envelope.roundId, second.currentRoundId);
+      assert.equal(envelope.snapshot.id, saved.id);
+      assert.equal(envelope.snapshot.hash, saved.hash);
+      assert.deepEqual(envelope.comments, []);
+      assert.equal(await readFile(file, "utf8"), '{"retries":3}\n');
+      assert.deepEqual(
+        (await make().detail(id)).snapshots[second.snapshotId],
+        saved,
+      );
+    }));
+
+test("JSON review preserves line and exact source comments in their original round", () =>
+  fixture(async ({ root, make }) => {
+    const path = join(root, "settings.json");
+    const source = '{\n  "retries": 2\n}\n';
+    await writeFile(path, source);
+    const service = make();
+    let review = await service.openDocument({ workspaceId: "workspace", path });
+    const start = source.indexOf("retries");
+    const range = { startLine: 2, endLine: 2 };
+    for (const fragment of [
+      undefined,
+      { view: "source" as const, start, end: start + 7 },
+    ]) {
+      review = await service.addComment({
+        id: review.id,
+        roundId: review.currentRoundId,
+        expectedVersion: review.version,
+        body: fragment ? "Selection" : "Line",
+        range: { ...range, fragment },
+      });
+    }
+    await writeFile(path, "{}\n");
+    await service.refresh({
+      id: review.id,
+      expectedRoundId: review.currentRoundId,
+      expectedVersion: review.version,
+    });
+    const detail = await make().detail(review.id);
+    assert.deepEqual(
+      detail.rounds[0].comments.map(({ quote, anchor }) => [
+        quote,
+        anchor.snapshotId,
+        anchor.fragment,
+      ]),
+      [
+        ['  "retries": 2', review.snapshotId, undefined],
+        [
+          "retries",
+          review.snapshotId,
+          { view: "source", start, end: start + 7 },
+        ],
+      ],
+    );
+  }));
+
+test("R2 refresh retains outdated anchors, reanchor history and both snapshots", () =>
   fixture(async ({ file, make }) => {
     const service = make();
     let review = await service.openDocument({
@@ -160,15 +276,13 @@ test("R2 refresh retains outdated anchors and reanchor history with exact saved-
       original.rounds[0].comments[0].anchor,
     );
     assert.deepEqual(final.rounds[0], original.rounds[0]);
-    const changes = await service.documentChanges(review.id);
-    assert.equal(changes.before, "first\nselected line\nlast\n");
-    assert.equal(changes.after, "inserted\nfirst\nselected line\nlast\n");
-    assert(
-      changes.changes.some(
-        (change) =>
-          change.type === "insert" &&
-          change.lines.join("").includes("inserted"),
-      ),
+    assert.equal(
+      final.snapshots[review.snapshotId].text,
+      "first\nselected line\nlast\n",
+    );
+    assert.equal(
+      final.snapshots[refreshed.snapshotId].text,
+      "inserted\nfirst\nselected line\nlast\n",
     );
     await assert.rejects(() =>
       service.refresh({

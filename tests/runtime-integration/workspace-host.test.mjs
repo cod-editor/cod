@@ -303,8 +303,8 @@ esac
 );
 
 test(
-  "Linux workspace host retains files, layout and a native PTY across independent CLI clients",
-  { skip: process.platform !== "linux", timeout: 15000 },
+  "Linux workspace host retains files, layout and a native PTY across independent CLI clients and a slow desktop",
+  { skip: process.platform !== "linux", timeout: 20000 },
   async () => {
     const fixture = await mkdtemp(path.join(os.tmpdir(), "cod-host-"));
     const profile = path.join(fixture, "profile");
@@ -601,20 +601,103 @@ test(
       const saved = readWorkspaceState(profile);
       assert.deepEqual(saved.workspaces[0].groups, current.groups);
 
-      const socket = connect(socketPath);
-      socket.setEncoding("utf8");
-      socket.write(
-        JSON.stringify({
-          op: "review.detail",
-          id: "fixture",
-          trustedUi: true,
-        }) + "\n",
-      );
-      let reply = "";
-      for await (const chunk of socket) reply += chunk;
-      const response = JSON.parse(reply);
+      const request = async (operation) => {
+        const socket = connect(socketPath);
+        socket.setEncoding("utf8");
+        socket.write(JSON.stringify(operation) + "\n");
+        let reply = "";
+        for await (const chunk of socket) reply += chunk;
+        return JSON.parse(reply);
+      };
+      const response = await request({
+        op: "review.detail",
+        id: "fixture",
+        trustedUi: true,
+      });
       assert.equal(response.ok, false);
       assert.match(response.error, /trusted desktop UI/);
+
+      // Make each snapshot >1.3 MB, then exceed the 32 MiB queue limit
+      // while one desktop is stopped and the other keeps reading.
+      const { paneId: draft } = await cli(
+        "conversation",
+        "draft",
+        "--workspace",
+        workspace,
+      );
+      const save = await request({
+        op: "conversation.composer",
+        workspace,
+        paneId: draft,
+        text: "ab\n".repeat(330_000),
+      });
+      assert(save.ok, save.error);
+      const subscribe = () => {
+        const socket = connect({
+          path: socketPath,
+          signal: AbortSignal.timeout(10_000),
+        });
+        socket.write('{"op":"workspace.watch"}\n');
+        return socket;
+      };
+      const readWatch = (socket) => {
+        const frames = createInterface({ input: socket })[
+          Symbol.asyncIterator
+        ]();
+        const sequences = [];
+        return {
+          sequences,
+          async nextName() {
+            for (;;) {
+              const { value } = await frames.next();
+              assert(value, "watch closed before the latest state arrived");
+              const frame = JSON.parse(value);
+              if (frame.type === "state") return frame.value.workspaces[0].name;
+              if (frame.type === "terminal" && frame.value.type === "data")
+                sequences.push(frame.value.sequence);
+            }
+          },
+        };
+      };
+      const fast = subscribe(),
+        slow = subscribe();
+      try {
+        const live = readWatch(fast);
+        await Promise.all([once(slow, "readable"), live.nextName()]);
+        const rename = async (name) => {
+          const result = await request({
+            op: "workspace.rename",
+            id: workspace,
+            name,
+          });
+          assert(result.ok, result.error);
+          while ((await live.nextName()) !== name) {
+            // Terminal writes can also trigger a snapshot before the rename.
+          }
+        };
+        for (let i = 0; i < 30; i++) {
+          if (i === 5 || i === 15)
+            await cli(
+              "terminal",
+              "write",
+              "--id",
+              terminal.id,
+              "--data",
+              "echo STREAM_" + i + "\n",
+            );
+          await rename("Revision " + i);
+        }
+        const delayed = readWatch(slow);
+        assert.equal(await delayed.nextName(), current.name);
+        assert.equal(await delayed.nextName(), "Revision 29");
+        assert(live.sequences.length >= 2);
+        assert.deepEqual(delayed.sequences, live.sequences);
+        await rename("After recovery");
+        assert.equal(await delayed.nextName(), "After recovery");
+      } finally {
+        fast.destroy();
+        slow.destroy();
+      }
     } finally {
       if (host.exitCode === null) host.kill("SIGTERM");
       await exited;

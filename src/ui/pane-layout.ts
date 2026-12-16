@@ -11,6 +11,8 @@ import { createNavigationWidths } from "./navigation-widths";
 import { conversationLabel } from "../message-label";
 import {
   conversationAttention,
+  reviewLabel,
+  renderReviewLabel,
   describeNavigationStatus,
 } from "./navigation-model";
 import { browserLabel } from "./browser-label";
@@ -312,14 +314,7 @@ export function createPaneLayout(
     if (pane.kind === "terminal") return "Terminal";
     if (pane.kind === "diff")
       return `Changes · ${pane.repoRoot.split("/").pop()}`;
-    if (pane.kind === "review") {
-      const review = getState().reviews?.find((r) => r.id === pane.reviewId);
-      return review?.target.kind === "document"
-        ? review.target.path.split("/").pop() || "Review"
-        : review?.target.kind === "diff"
-          ? `Changes · ${review.target.repoRoot.split("/").pop()}`
-          : "Review";
-    }
+    if (pane.kind === "review") return "Review";
     if (pane.kind === "preview")
       return pane.filePath.split("/").pop() || "Preview";
     if (pane.kind === "empty") return pane.launcher ? "New tab" : "Empty pane";
@@ -454,10 +449,13 @@ export function createPaneLayout(
       tab.id = `tab-${id}`;
       tabIds.push(tab.id);
       tab.setAttribute("role", "tab");
-      const title = paneLabel(pane);
-      const accessibleName =
-        pane.kind === "review" ? `${title} - Review snapshot` : title;
-      tab.setAttribute("aria-label", accessibleName);
+      const review =
+        pane.kind === "review" &&
+        state.reviews?.find((r) => r.id === pane.reviewId);
+      const { label: title, reviewOrigin } = review
+        ? reviewLabel(state, review)
+        : { label: paneLabel(pane), reviewOrigin: undefined };
+      tab.setAttribute("aria-label", title);
       const conversation =
         pane.kind === "conversation"
           ? state.conversations.find(({ id }) => id === pane.conversationId)
@@ -470,7 +468,8 @@ export function createPaneLayout(
         tab.setAttribute("aria-description", describeNavigationStatus(status));
       } else {
         delete tab.dataset.status;
-        tab.removeAttribute("aria-description");
+        if (review) tab.setAttribute("aria-description", "Review snapshot");
+        else tab.removeAttribute("aria-description");
       }
       tab.setAttribute("aria-controls", panel.id);
       const selected = id === group.activePaneId;
@@ -478,8 +477,7 @@ export function createPaneLayout(
       tab.tabIndex = selected ? 0 : -1;
       if (tab.parentElement !== item) item.prepend(tab);
       tab.dataset.tabId = id;
-      tab.dataset.baseTitle =
-        accessibleName + (pane.pinned ? " - Pinned tab" : "");
+      tab.dataset.baseTitle = title + (pane.pinned ? " - Pinned tab" : "");
       if (isTextDocument(pane)) tab.dataset.documentKey = documentKey(pane);
       else delete tab.dataset.documentKey;
       tab.dataset.pinned = String(!!pane.pinned);
@@ -513,24 +511,19 @@ export function createPaneLayout(
       const label =
         tab.querySelector<HTMLElement>(".tab-label") ??
         document.createElement("span");
-      label.className = "tab-label";
-      if (label.textContent !== title) label.textContent = title;
+      if (label.textContent !== title || !label.className) {
+        label.className = "tab-label";
+        if (review) renderReviewLabel(label, title, reviewOrigin);
+        else label.textContent = title;
+      }
       if (label.parentNode !== tab) tab.append(label);
-      const kind =
-        tab.querySelector<HTMLElement>(".tab-kind") ??
-        document.createElement("small");
-      kind.className = "tab-kind";
-      kind.textContent = "Review";
-      kind.hidden = pane.kind !== "review";
-      kind.setAttribute("aria-hidden", "true");
-      if (label.nextSibling !== kind) label.after(kind);
       const modified =
         tab.querySelector<HTMLElement>(".tab-modified") ??
         document.createElement("span");
       modified.className = "tab-modified";
       modified.title = "Unsaved changes";
       modified.setAttribute("aria-hidden", "true");
-      if (kind.nextSibling !== modified) kind.after(modified);
+      if (label.nextSibling !== modified) label.after(modified);
       setTabModified(tab, isDocumentModified(pane));
       const close =
         item.querySelector<HTMLButtonElement>(".tab-close") ??
@@ -539,7 +532,7 @@ export function createPaneLayout(
       close.tabIndex = selected ? 0 : -1;
       close.setAttribute(
         "aria-label",
-        `${pane.pinned ? "Unpin" : "Close"} ${accessibleName}`,
+        `${pane.pinned ? "Unpin" : "Close"} ${title}`,
       );
       close.classList.add("compact", "embedded", "tab-close");
       close.classList.toggle("tab-pin", !!pane.pinned);

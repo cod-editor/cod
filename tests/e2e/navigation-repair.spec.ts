@@ -600,7 +600,7 @@ test("A pending review opens through Overview by keyboard and mouse after closin
   expect((await shell.workspace(workspace)).activePaneId).toBe(chat.paneId);
   const overview = await shell.overview();
   const search = overview.getByRole("combobox");
-  await search.fill("Review: spec.md");
+  await search.fill("Codex: spec.md");
   await expect(search).toBeFocused();
   const row = overviewRow("review", review.reviewId);
   const resultCount = await overview.locator(".overview-item:visible").count();
@@ -808,4 +808,58 @@ test("Commands never retargets a removed conversation to another active chat", a
   ).toHaveCount(0);
   expect((await shell.inspect(other.id)).nativeId).toBe(other.nativeId);
   expect((await shell.state()).activeWorkspaceId).toBe(second);
+});
+
+test("Review labels prioritize the target and distinguish chats in tabs and Overview", async ({}, info) => {
+  const workspace = await shell.create("Review origins");
+  await shell.cli(
+    "workspace",
+    "add-folder",
+    "--id",
+    workspace,
+    "--path",
+    shell.folders[0],
+  );
+  const reviews = [];
+  for (const prefix of ["Transport", "Storage"]) {
+    const chat = await shell.newChat(workspace, "codex");
+    const name =
+      prefix +
+      ": review the retry policy across all available modes for this workspace";
+    await shell.cli("conversation", "rename", "--id", chat.id, "--name", name);
+    const review = await shell.cli<{ reviewId: string; paneId: string }>(
+      "review",
+      "open-document",
+      "--workspace",
+      workspace,
+      "--path",
+      shell.file,
+      "--conversation",
+      chat.id,
+    );
+    const tab = shell.page.locator(
+      `[role="tab"][data-tab-id="${review.paneId}"]`,
+    );
+    const title = name + ": spec.md";
+    await expect(tab).toHaveAttribute("title", title);
+    await expect(tab).toHaveAccessibleName(title);
+    const parts = tab.locator(".tab-label span");
+    expect(
+      await parts.evaluateAll((nodes) =>
+        nodes.map((n) => n.scrollWidth > n.clientWidth),
+      ),
+    ).toEqual([true, false]);
+    reviews.push({ id: review.reviewId, title });
+  }
+  await shell.page.screenshot({ path: info.outputPath("review-tabs.png") });
+  await shell.overview();
+  for (const { id, title } of reviews) {
+    const row = overviewRow("review", id);
+    await expect(row).toHaveAttribute("title", title);
+    await expect(row.locator(".overview-label")).toHaveText(title);
+    await expect(row.locator(".overview-label span").last()).toHaveText(
+      ": spec.md",
+    );
+  }
+  await shell.page.screenshot({ path: info.outputPath("review-overview.png") });
 });

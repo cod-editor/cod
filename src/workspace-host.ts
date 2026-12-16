@@ -143,16 +143,15 @@ async function main(): Promise<void> {
   process.env.COD_DATA_DIR = directory;
   process.env.COD_SOCKET_PATH = socketPath;
   const runtime = new ApplicationOperations(directory);
-  const watchers = new Map<
-    Socket,
-    {
-      browserTabCommands: boolean;
-      artifactPresentation: boolean;
-      boundArtifactPresentation: boolean;
-      reviewEditor?: ReviewEditorChecks;
-      review?: ReturnType<typeof serveWorkspaceReview>;
-    }
-  >();
+  type Watcher = {
+    browserTabCommands: boolean;
+    artifactPresentation: boolean;
+    boundArtifactPresentation: boolean;
+    reviewEditor?: ReviewEditorChecks;
+    review?: ReturnType<typeof serveWorkspaceReview>;
+    statePending?: boolean;
+  };
+  const watchers = new Map<Socket, Watcher>();
   const browserRequests = new Map<
     string,
     {
@@ -164,14 +163,26 @@ async function main(): Promise<void> {
       complete(error?: Error, result?: unknown): void;
     }
   >();
-  const send = (connection: Socket, frame: string) => {
-    if (
-      connection.writableLength + Buffer.byteLength(frame) >
-      maximumWorkspaceFrameBytes
-    )
+  const send = (connection: Socket, frame: string | Buffer) => {
+    if (!connection.writable) return;
+    const bytes = typeof frame === "string" ? Buffer.from(frame) : frame;
+    if (connection.writableLength + bytes.length > maximumWorkspaceFrameBytes) {
+      console.warn("Workspace watch closed: write limit exceeded", {
+        queuedBytes: connection.writableLength,
+        frameBytes: bytes.length,
+      });
       connection.destroy();
-    else connection.write(frame);
+      return;
+    }
+    connection.write(bytes);
   };
+  const stateFrame = (state: AppState) =>
+    Buffer.from(
+      JSON.stringify({
+        type: "state",
+        value: watchState(state),
+      } satisfies WorkspaceHostFrame) + "\n",
+    );
   const broadcast = (update: WorkspaceHostFrame) => {
     if (!watchers.size) return;
     const frame = JSON.stringify(update) + "\n";
@@ -184,7 +195,14 @@ async function main(): Promise<void> {
     newestState = value;
     stateTimer ??= setTimeout(() => {
       stateTimer = undefined;
-      broadcast({ type: "state", value: watchState(newestState) });
+      // Only periodic snapshots are replaceable. Terminal events, commands,
+      // replies and state with focus or follow instructions stay ordered.
+      let frame: Buffer | undefined;
+      for (const [connection, watcher] of watchers) {
+        watcher.statePending = connection.writableNeedDrain;
+        if (!watcher.statePending)
+          send(connection, (frame ??= stateFrame(newestState)));
+      }
     }, 50);
     stateTimer.unref();
   };
@@ -513,18 +531,19 @@ async function main(): Promise<void> {
         ),
       );
       if (connection.destroyed) return;
-      const capabilities: {
-        browserTabCommands: boolean;
-        artifactPresentation: boolean;
-        boundArtifactPresentation: boolean;
-        reviewEditor?: ReviewEditorChecks;
-        review?: ReturnType<typeof serveWorkspaceReview>;
-      } = {
+      const capabilities: Watcher = {
         browserTabCommands: request.browserTabCommands === true,
         artifactPresentation: request.artifactPresentation === true,
         boundArtifactPresentation: request.boundArtifactPresentation === true,
       };
       watchers.set(connection, capabilities);
+      connection.on("drain", () => {
+        if (!capabilities.statePending) return;
+        capabilities.statePending = false;
+        // A scheduled broadcast will already include newer changes.
+        if (!stateTimer && connection.writable)
+          send(connection, stateFrame(runtime.snapshot(true)));
+      });
       connection.once("close", () => {
         watchers.delete(connection);
         capabilities.reviewEditor?.disconnect();

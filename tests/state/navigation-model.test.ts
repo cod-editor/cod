@@ -327,4 +327,5 @@ test("Overview hides only cancelled reviews without an open tab or pending deliv
     ["past", "open", "pending", "draft"],
   );
   assert.equal(reviews(true)[0].closed, undefined);
+  assert.equal(reviews(true)[0].label, "review.md");
 });

@@ -157,6 +157,43 @@ test("Untitled Save As cancellation and a changed destination retain the buffer"
   expect(result).toEqual({ saved: false, conflict: true });
   expect(await readFile(target, "utf8")).toBe("External text");
   await expect(editor(id)).toHaveValue("Keep this buffer");
+  await app.app!.evaluate(({ dialog, ipcMain }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+    const channel = "cod:choose-save-file";
+    const choose = (ipcMain as any)._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args) => {
+      const choice = await choose(event, ...args);
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, choose);
+      await process
+        .getBuiltinModule("node:fs/promises")!
+        .writeFile(target, "Later external edit");
+      return choice;
+    });
+  }, target);
+  await editor(id).press(`${modifier}+s`);
+  const warning = app.pane(id).getByText(/Conflict: the destination changed/);
+  await expect(warning).toBeVisible();
+  await editor(id).evaluate((element) => {
+    element.addEventListener(
+      "cod:file-ready",
+      () => element.setAttribute("data-refreshed", "yes"),
+      { once: true },
+    );
+  });
+  await editor(id).fill("My revised draft");
+  await expect(editor(id)).toHaveAttribute("data-refreshed", "yes");
+  expect(await readFile(target, "utf8")).toBe("Later external edit");
+  await expect(editor(id)).toHaveValue("My revised draft");
+  await expect(warning).toBeVisible();
+  await app
+    .pane(id)
+    .getByRole("button", { name: "Save as...", exact: true })
+    .click();
+  await expect.poll(() => readFile(target, "utf8")).toBe("My revised draft");
+  await expect(warning).toBeHidden();
+  await expect(editor(id)).toHaveValue("My revised draft");
 });
 
 test("New typing during an untitled save becomes a normal unsaved file revision", async () => {
@@ -1647,7 +1684,7 @@ test("Tabs keep review identity and unsaved state visible beside truncated filen
   const reviewTab = app.page.locator(
     `[role="tab"][data-tab-id="${review.paneId}"]`,
   );
-  const reviewName = `${path.basename(file)} - Review snapshot`;
+  const reviewName = `Codex: ${path.basename(file)}`;
   await expect(sourceTab).toHaveAccessibleName(path.basename(file));
   await expect(reviewTab).toHaveAccessibleName(reviewName);
   await expect(reviewTab.getByRole("button")).toHaveCount(0);
@@ -1656,13 +1693,12 @@ test("Tabs keep review identity and unsaved state visible beside truncated filen
     exact: true,
   });
   await expect(reviewAction).toHaveAccessibleName(`Close ${reviewName}`);
-  await expect(reviewTab.locator(".tab-kind")).toHaveText("Review");
-  await expect(reviewTab.locator(".tab-kind")).toBeVisible();
-  await expect(sourceTab.locator(".tab-kind")).toBeHidden();
-  await expect(reviewTab).toHaveAttribute("title", /Review snapshot/);
+  await expect(reviewTab.locator(".icon")).toBeVisible();
+  await expect(reviewTab).toHaveAttribute("title", reviewName);
   expect(
     await reviewTab
-      .locator(".tab-label")
+      .locator(".tab-label span")
+      .last()
       .evaluate((e) => e.scrollWidth > e.clientWidth),
   ).toBe(true);
   await app.page.screenshot({
@@ -1723,14 +1759,14 @@ test("Tabs keep review identity and unsaved state visible beside truncated filen
   const inspectBounds = () =>
     reviewTab.evaluate((tab) => {
       const outer = tab.parentElement!.getBoundingClientRect(),
-        badge = tab.querySelector(".tab-kind")!.getBoundingClientRect();
+        glyph = tab.querySelector(".icon")!.getBoundingClientRect();
       return {
         inside:
-          badge.left >= outer.left &&
-          badge.right <= outer.right &&
-          badge.top >= outer.top &&
-          badge.bottom <= outer.bottom,
-        visible: badge.width > 0,
+          glyph.left >= outer.left &&
+          glyph.right <= outer.right &&
+          glyph.top >= outer.top &&
+          glyph.bottom <= outer.bottom,
+        visible: glyph.width > 0,
         height: outer.height,
       };
     });
@@ -1777,8 +1813,8 @@ test("Tabs keep review identity and unsaved state visible beside truncated filen
   await expect(restoredSource.locator(".tab-modified")).toBeVisible();
   await expect(restoredSource.locator("..").locator(".tab-pin")).toBeVisible();
   await expect(
-    app.page.locator(`[role="tab"][data-tab-id="${review.paneId}"] .tab-kind`),
-  ).toHaveText("Review");
+    app.page.locator(`[role="tab"][data-tab-id="${review.paneId}"]`),
+  ).toHaveAccessibleName(reviewName);
 });
 
 test("Saving a short source tab does not move a held Close target", async () => {

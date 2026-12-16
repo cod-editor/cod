@@ -4,6 +4,7 @@
 
 **Before sending to Claude Code, check the account and gateway on each machine that runs Claude.** Cod now uses that machine’s Claude Code sign-in or gateway configuration. The API URL and token fields have been removed from Settings. Previously saved credentials stay on disk, unused. Cod does not transfer or migrate them.
 
+- Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar.
 - Markdown Preview centers text in an 800 px column by default. Change the maximum width or turn off the limit in Settings → Markdown Preview.
 - Find now highlights matching text in Markdown Preview. Use Enter and Shift+Enter to move between matches and Escape to return to the preview.
 - Review feedback sent while an idle Claude Code chat is reopening now arrives once the chat is ready, without a second click.
@@ -12,6 +13,8 @@
 - Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.
 - When a chat draft can’t be saved, retry beside the message without sending it. If two versions conflict, choose which to keep there. The workspace selector stays visible.
 - Sending or retrying Review feedback in an idle local Claude Code chat now uses the permission mode you selected, even after restarting Cod.
+- Linux workspaces stay connected when updates arrive faster than the desktop can read them. Cod skips intermediate snapshots and shows the latest state as the connection catches up.
+- If the Save As destination changes, the warning and retry button stay visible while you edit the untitled draft. You can reopen the Linux picker immediately after pressing Escape.
 
 ## 0.1.22
 

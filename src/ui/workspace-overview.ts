@@ -4,6 +4,7 @@ import type { createFocusManager } from "./focus";
 import type { createWorkspaceNavigation } from "./workspace-navigation";
 import {
   visibleNavigation,
+  renderReviewLabel,
   describeNavigationStatus,
   type NavigationItem,
 } from "./navigation-model";
@@ -602,8 +603,12 @@ export function createWorkspaceOverview(
         button.onclick = () => open(item);
         const label = document.createElement("span");
         label.className = "overview-label";
-        label.textContent =
-          item.kind === "browser" ? item.label.slice(0, 160) : item.label;
+        if (item.kind === "review") {
+          button.title = item.label;
+          renderReviewLabel(label, item.label, item.reviewOrigin);
+        } else
+          label.textContent =
+            item.kind === "browser" ? item.label.slice(0, 160) : item.label;
         if (host) label.textContent += " (" + host + ")";
         button.append(label);
         if (item.pinned) button.append(icon("pin"));

@@ -519,6 +519,34 @@ test("browser reload uses the primary modifier and only owns the page and its br
   }
 });
 
+test("Open File is local to Git Review and respects existing Alt+Enter overrides", () => {
+  for (const platform of ["darwin", "linux"] as const) {
+    const command = () =>
+      resolveKeybinding(
+        input("Enter", { altKey: true }),
+        platform,
+        "git-review",
+      )?.command;
+    try {
+      configureKeymap({}, platform);
+      assert.equal(command(), "review.openFile");
+      configureKeymap(personal, platform);
+      assert.equal(command(), "pane.zoom");
+      assert.equal(formatShortcut("review.openFile", platform), "");
+      assert.throws(
+        () =>
+          configureKeymap(
+            { ...personal, "review.openFile": ["Alt+Enter"] },
+            platform,
+          ),
+        /conflict/,
+      );
+    } finally {
+      configureKeymap({}, platform);
+    }
+  }
+});
+
 test("Git change shortcuts use arrows only in Git Review and allow overrides", () => {
   for (const [arrow, command] of [
     ["ArrowDown", "review.nextChange"],

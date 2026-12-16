@@ -524,11 +524,13 @@ export class ReviewService {
       return this.summary(review);
     });
   }
-  async changed(id: string) {
+  async changed(id: string, roundId?: string) {
     const state = await this.read(),
       review = this.review(state, id),
       saved =
-        state.snapshots[this.round(review, review.currentRoundId).snapshotId];
+        state.snapshots[
+          this.round(review, roundId ?? review.currentRoundId).snapshotId
+        ];
     try {
       const current = await capture(
         review.target,
@@ -546,77 +548,6 @@ export class ReviewService {
     } catch {
       return { changed: true, unavailable: true };
     }
-  }
-  async documentChanges(id: string) {
-    const state = await this.read(),
-      review = this.review(state, id);
-    if (review.target.kind !== "document" || review.rounds.length < 2)
-      throw new Error("Two document rounds are required");
-    const previous = state.snapshots[review.rounds.at(-2)!.snapshotId],
-      current = state.snapshots[review.rounds.at(-1)!.snapshotId];
-    const old = previous.text.match(/[^\n]*\n|[^\n]+$/g) ?? [],
-      next = current.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-    const changes: Array<{
-      type: "equal" | "delete" | "insert";
-      lines: string[];
-    }> = [];
-    const add = (type: "equal" | "delete" | "insert", line: string) => {
-      const last = changes.at(-1);
-      if (last?.type === type) last.lines.push(line);
-      else changes.push({ type, lines: [line] });
-    };
-    if ((old.length + 1) * (next.length + 1) <= 1_000_000) {
-      const width = next.length + 1,
-        table = new Uint32Array((old.length + 1) * width);
-      for (let i = old.length - 1; i >= 0; i--)
-        for (let j = next.length - 1; j >= 0; j--)
-          table[i * width + j] =
-            old[i] === next[j]
-              ? 1 + table[(i + 1) * width + j + 1]
-              : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
-      let i = 0,
-        j = 0;
-      while (i < old.length || j < next.length) {
-        if (i < old.length && j < next.length && old[i] === next[j]) {
-          add("equal", old[i++]);
-          j++;
-        } else if (
-          i < old.length &&
-          (j === next.length ||
-            table[(i + 1) * width + j] >= table[i * width + j + 1])
-        )
-          add("delete", old[i++]);
-        else add("insert", next[j++]);
-      }
-    } else {
-      let prefix = 0,
-        suffix = 0;
-      while (
-        prefix < old.length &&
-        prefix < next.length &&
-        old[prefix] === next[prefix]
-      )
-        prefix++;
-      while (
-        suffix < old.length - prefix &&
-        suffix < next.length - prefix &&
-        old[old.length - 1 - suffix] === next[next.length - 1 - suffix]
-      )
-        suffix++;
-      for (const line of old.slice(0, prefix)) add("equal", line);
-      for (const line of old.slice(prefix, old.length - suffix))
-        add("delete", line);
-      for (const line of next.slice(prefix, next.length - suffix))
-        add("insert", line);
-      if (suffix) for (const line of old.slice(-suffix)) add("equal", line);
-    }
-    return {
-      previousSnapshotId: previous.id,
-      currentSnapshotId: current.id,
-      before: previous.text,
-      after: current.text,
-      changes,
-    };
   }
   cancel(args: Mutation) {
     return this.mutate((state) => {

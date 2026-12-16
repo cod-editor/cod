@@ -2,7 +2,7 @@ import { focusReadyEditor } from "./document-views";
 import { createSearchList } from "./search-list";
 import { readPreference, writePreference } from "./preferences";
 import type { WorkspaceState } from "../types";
-import type { Invoke } from "./contracts";
+import type { Invoke, WhenRendered } from "./contracts";
 import type { createFocusManager } from "./focus";
 import { icon, pickerShortcuts, textField } from "../ui-kit";
 import { menu } from "./controls";
@@ -17,12 +17,33 @@ export interface ReviewFilesSource {
   root: string;
   selected?: string;
   changes: Map<string, string>;
-  changedFolders: ReadonlySet<string>;
+  changedFolders: ReadonlyMap<string, string>;
+  changedOnly?: boolean;
   comments: Map<string, number>;
   list: (directory: string) => Promise<Array<Omit<Entry, "root">>>;
   select: (file: string) => void;
 }
+export function changedFolderStatuses(changes: ReadonlyMap<string, string>) {
+  const folders = new Map<string, string>();
+  for (const [path, status] of changes) {
+    const value =
+      status === "?" || status === "A" ? "A" : status === "D" ? "D" : "M";
+    for (
+      let i = path.lastIndexOf("/");
+      i >= 0;
+      i = path.lastIndexOf("/", i - 1)
+    ) {
+      const parent = path.slice(0, i) || "/";
+      const other = folders.get(parent);
+      if (other === value || other === "M") break;
+      folders.set(parent, other ? "M" : value);
+      if (!i) break;
+    }
+  }
+  return folders;
+}
 interface ProjectTreeActions {
+  whenRendered: WhenRendered;
   addFolder: (workspace: string) => void;
   focus: Pick<ReturnType<typeof createFocusManager>, "capture" | "restore">;
 }
@@ -197,11 +218,12 @@ export class FileTree {
       enterAfterRefresh = false;
     const workspaceId = this.workspace?.id,
       expansionKey = this.review
-        ? `review:${this.review.root}:${path}`
+        ? `review:${this.review.changedOnly ? "changed" : "all"}:${this.review.root}:${path}`
         : `${workspaceId}:${path}`,
       review = this.review,
       generation = this.generation;
     if (review?.changedFolders.has(path)) {
+      row.dataset.change = review.changedFolders.get(path);
       row.setAttribute("data-review-changed", "");
       row.setAttribute("aria-description", "Contains changed files");
     }
@@ -281,10 +303,12 @@ export class FileTree {
           children.querySelector<HTMLElement>('[role="treeitem"]')?.focus();
       }
     };
-    const toggle = async (force?: boolean) => {
+    const toggle = async (force?: boolean, remember = true) => {
       const open = force ?? Boolean(children.hidden);
-      fileExpansion[expansionKey] = open;
-      writePreference("file-expansion", fileExpansion);
+      if (remember) {
+        fileExpansion[expansionKey] = open;
+        writePreference("file-expansion", fileExpansion);
+      }
       children.hidden = !open;
       if (!open) enterAfterRefresh = false;
       row.setAttribute("aria-expanded", String(open));
@@ -299,7 +323,7 @@ export class FileTree {
       refresh,
       path,
       reveal: () => {
-        if (children.hidden) void toggle(true);
+        if (children.hidden) void toggle(true, false);
       },
     });
     row.onclick = () => void toggle();
@@ -381,7 +405,13 @@ export class FileTree {
         context(e.clientX, e.clientY);
       };
     const revealed = review?.selected?.startsWith(path + "/");
-    if ((fileExpansion[expansionKey] ?? root) || revealed) void toggle(true);
+    if (
+      fileExpansion[expansionKey] ??
+      (root ||
+        revealed ||
+        (review?.changedOnly && review.changedFolders.has(path)))
+    )
+      void toggle(true, false);
     return group;
   }
   private file(entry: Entry, depth: number): HTMLElement {
@@ -398,7 +428,7 @@ export class FileTree {
     const label = document.createElement("span");
     label.className = "tree-label";
     label.textContent = entry.name;
-    if (this.review) label.title = entry.name;
+    label.title = entry.path;
     row.append(icon("file"), label);
     this.decorate(row);
     const open = () => {
@@ -443,9 +473,9 @@ export class FileTree {
     return row;
   }
   private revealRow(row: HTMLElement): void {
-    row.firstElementChild?.scrollIntoView({
+    row.scrollIntoView({
       block: "nearest",
-      inline: "center",
+      inline: "nearest",
     });
   }
   private decorate(row: HTMLElement): void {
@@ -453,6 +483,8 @@ export class FileTree {
     const status = this.review
       ? this.review.changes.get(file)
       : this.changes.get(file);
+    if (status) row.dataset.change = status;
+    else delete row.dataset.change;
     row.querySelector(".file-status")?.remove();
     row.querySelector(".review-file-count")?.remove();
     if (status || this.review) {
@@ -522,8 +554,14 @@ export class FileTree {
       }
       if (this.workspace?.id !== workspace.id || this.review) return;
       this.changes = changes;
-      for (const row of this.host.querySelectorAll<HTMLElement>("[data-path]"))
+      const folderStatuses = changedFolderStatuses(changes);
+      for (const row of this.host.querySelectorAll<HTMLElement>(
+        "[data-path]",
+      )) {
         this.decorate(row);
+        const folder = folderStatuses.get(row.dataset.path!);
+        if (folder) row.dataset.change = folder;
+      }
     } catch {
     } finally {
       this.refreshing = false;
@@ -561,12 +599,13 @@ export class FileTree {
             )
     ]?.focus();
   }
-  private async openFile(
+  async openFile(
     path: string,
     line?: number,
     workspace = this.workspace,
+    sourcePane?: string,
   ): Promise<void> {
-    if (!workspace) return;
+    if (!workspace || !this.project) return;
     // Native dialog focus restoration is not a new user navigation intent.
     // A later real key/pointer action is, and must cancel deferred autofocus.
     const intent = new AbortController();
@@ -581,35 +620,36 @@ export class FileTree {
     try {
       const result = await this.invoke<{ paneId: string }>("file.open", {
         workspace: workspace.id,
+        ...(sourcePane ? { sourcePane, focus: true } : {}),
         path,
         ...(line ? { line } : {}),
       });
-      requestAnimationFrame(() => {
-        if (intent.signal.aborted) return;
-        const editor = document.querySelector<HTMLTextAreaElement>(
-          `[data-pane-id="${result.paneId}"] .file-editor`,
-        );
-        if (editor)
-          focusReadyEditor(
-            editor,
-            () =>
-              this.workspace?.id === workspace.id &&
-              this.workspace.activePaneId === result.paneId,
-            intent,
-          );
-        else {
-          const image = document.querySelector<HTMLElement>(
-            `[data-pane-id="${result.paneId}"] .image-preview-pane`,
-          );
-          if (
-            image &&
-            this.workspace?.id === workspace.id &&
-            this.workspace.activePaneId === result.paneId
-          )
-            image.focus({ preventScroll: true });
-          intent.abort();
-        }
-      });
+      const active = () =>
+        this.workspace?.id === workspace.id &&
+        this.workspace.activePaneId === result.paneId;
+      const ready = await this.project.whenRendered(() => {
+        if (
+          this.workspace?.id !== workspace.id ||
+          document.querySelector("dialog[open]")
+        )
+          return false;
+        return active() || undefined;
+      }, intent.signal);
+      if (!ready) {
+        intent.abort();
+        return;
+      }
+      const pane = document.querySelector<HTMLElement>(
+        `[data-pane-id="${result.paneId}"][data-active=true]`,
+      );
+      const editor = pane?.querySelector<HTMLTextAreaElement>(".file-editor");
+      if (editor) focusReadyEditor(editor, active, intent);
+      else {
+        pane
+          ?.querySelector<HTMLElement>(".image-preview-pane")
+          ?.focus({ preventScroll: true });
+        intent.abort();
+      }
     } catch (error) {
       intent.abort();
       throw error;

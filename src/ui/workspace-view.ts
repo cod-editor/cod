@@ -403,6 +403,7 @@ export function createWorkspaceView(
           invoke,
           (document, href) =>
             openMarkdownReference(workspace.id, document, href),
+          (path, line) => projects.openFile(path, line, workspace, pane.id),
         );
     } else if (pane.kind === "preview" || pane.kind === "diff") {
       if (!container.childElementCount)
