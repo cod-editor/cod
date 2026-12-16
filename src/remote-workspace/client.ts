@@ -376,6 +376,7 @@ export async function attachWorkspaceHost(
           JSON.stringify({
             op: "workspace.watch",
             browserPresentation: true,
+            browserTabCommands: true,
             artifactPresentation: true,
             boundArtifactPresentation: true,
             ...(target.publicKey ? { review: true } : {}),
@@ -460,6 +461,14 @@ export async function attachWorkspaceHost(
               else accept();
             }
           } else if (frame?.type === "terminal" && link) update(link, frame);
+          else if (
+            frame?.type === "browser-command" &&
+            link &&
+            link.reviewAccess &&
+            typeof frame.id === "string" &&
+            typeof frame.workspace === "string"
+          )
+            update(link, frame);
           else if (frame?.type === "browser-presentation" && link) {
             if (!link.reviewAccess) continue;
             if (

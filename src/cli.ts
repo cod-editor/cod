@@ -6,6 +6,7 @@ import { runMessengerMcp, runMessengerStop } from "./messenger-mcp";
 import { messengerMcpArgument, messengerStopArgument } from "./messenger";
 import {
   desktopWorkspaceOperations,
+  isBrowserTabCommand,
   help,
   parseArguments,
 } from "./command-catalog";
@@ -47,7 +48,12 @@ async function main(): Promise<void> {
         );
       request.conversation = process.env.COD_CONVERSATION_ID;
     }
-    if (request.op === "browser.open" && process.env.COD_CONVERSATION_ID)
+    if (
+      (request.op === "browser.open" ||
+        isBrowserTabCommand(request.op) ||
+        (request.op === "pane.new" && request.sameAs !== undefined)) &&
+      process.env.COD_CONVERSATION_ID
+    )
       request.conversation = process.env.COD_CONVERSATION_ID;
     if (request.op === "review.wait") {
       const timeout =

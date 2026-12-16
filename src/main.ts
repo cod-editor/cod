@@ -78,6 +78,7 @@ import {
 } from "./application/browser-service";
 import { startCommandSocket } from "./application/command-socket";
 import { ReviewEditorChecks } from "./application/review-editor-checks";
+import { isBrowserTabCommand } from "./command-catalog";
 import { requiredString } from "./application/request";
 import { WorkspaceDatabaseLoadError } from "./application/workspace-database-error";
 import { preserveWorkspaceDatabase } from "./application/workspace-database-recovery";
@@ -88,6 +89,7 @@ import {
 import { defaultDataDirectory, defaultSocketPath } from "./paths";
 import type {
   AppState,
+  BrowserState,
   BrowserLayout,
   BrowserModalCover,
   ShellMenuAnchor,
@@ -456,7 +458,7 @@ async function openRemoteBrowser(
   delivery?: string,
   artifact?: { path: string; conversationId?: string; refresh?: boolean },
 ): Promise<unknown> {
-  const newTab = !delivery && request.url === "about:blank";
+  const newTab = request.url === "about:blank";
   const url =
     artifact?.path ??
     (newTab ? "about:blank" : workspaceBrowserUrl(request.url));
@@ -503,7 +505,13 @@ async function openRemoteBrowser(
             op: delivery
               ? "workspace-host.browser-reply"
               : "workspace-host.browser-place",
-            ...(delivery ? { id: delivery, accepted: true } : {}),
+            ...(delivery
+              ? {
+                  id: delivery,
+                  accepted: true,
+                  browser: artifact ? undefined : pairedBrowserState(record),
+                }
+              : {}),
             url: undefined,
             browserId: record.id,
             paneId: record.paneId,
@@ -523,13 +531,111 @@ async function openRemoteBrowser(
   }
 }
 
+// Only the current tab goes back to Linux. Its desktop profile, saved history,
+// certificate grants and bound response payloads stay on the desktop.
+function pairedBrowserState(record: BrowserState): BrowserState {
+  const {
+    id,
+    paneId,
+    workspaceId,
+    title,
+    loading,
+    visible,
+    canGoBack,
+    canGoForward,
+    error,
+    httpFallback,
+    lastSuccessfulUrl,
+  } = record;
+  return {
+    id,
+    paneId,
+    workspaceId,
+    title,
+    loading,
+    visible,
+    canGoBack,
+    canGoForward,
+    error,
+    url: record.agentPage?.path ?? workspaceBrowserUrl(record.url),
+    lastSuccessfulUrl:
+      lastSuccessfulUrl && !record.agentPage
+        ? workspaceBrowserUrl(lastSuccessfulUrl)
+        : undefined,
+    httpFallback: httpFallback && {
+      id: httpFallback.id,
+      url: workspaceBrowserUrl(httpFallback.url),
+    },
+  };
+}
+
+async function pairedBrowserCommand(
+  link: HostLink,
+  frame: Extract<WorkspaceHostFrame, { type: "browser-command" }>,
+) {
+  const { request, workspace } = frame;
+  if (!link.reviewAccess || !isBrowserTabCommand(request?.op))
+    throw new Error("Unsupported paired browser command");
+  const browser = (await operations.dispatch({
+    op: "browser.inspect",
+    id: request.id,
+  })) as BrowserState;
+  if (
+    remoteWorkspace !== link ||
+    !link.connected ||
+    browser.workspaceId !== workspace ||
+    browser.desktopPresentation?.host !== workspaceHostIdentity(link) ||
+    !link.state.workspaces.some(
+      (item) =>
+        item.id === workspace &&
+        item.panes.some(
+          (pane) =>
+            pane.kind === "browser" &&
+            pane.browserId === browser.id &&
+            pane.id === browser.paneId,
+        ),
+    )
+  )
+    throw new Error(
+      "The browser tab is no longer open in this Linux workspace",
+    );
+  if (request.op === "browser.close") {
+    const result = (await displayCommand(
+      {
+        op: "pane.close",
+        workspace,
+        id: browser.paneId,
+        includePinned: request.includePinned,
+      },
+      "socket",
+    )) as { closed?: boolean };
+    return { id: browser.id, closed: result.closed !== false };
+  }
+  const result = await operations.dispatch(request);
+  if (result && typeof result === "object" && "workspaceId" in result) {
+    const tab = result as BrowserState;
+    if (
+      tab.workspaceId !== workspace ||
+      tab.desktopPresentation?.host !== workspaceHostIdentity(link)
+    )
+      throw new Error("Browser tab belongs to a different workspace");
+    return pairedBrowserState(tab);
+  }
+  return result;
+}
+
 function receiveBrowserPresentation(
   link: HostLink,
   frame: Extract<WorkspaceHostFrame, { type: "browser-presentation" }>,
 ): void {
   void openRemoteBrowser(
     link,
-    { op: "browser.open", workspace: frame.workspace, url: frame.url },
+    {
+      op: "browser.open",
+      workspace: frame.workspace,
+      url: frame.url,
+      focus: frame.focus,
+    },
     frame.id,
     frame.artifact
       ? {
@@ -592,7 +698,23 @@ async function connectRemoteWorkspace(
           mainWindow?.webContents.send("cod:terminal", frame.value);
         else if (frame?.type === "browser-presentation")
           receiveBrowserPresentation(link, frame);
-        else {
+        else if (frame?.type === "browser-command") {
+          const reply = { op: "workspace-host.browser-reply", id: frame.id };
+          void pairedBrowserCommand(link, frame)
+            .then(
+              (result) => link.invoke({ ...reply, accepted: true, result }),
+              (error) =>
+                link.invoke({
+                  ...reply,
+                  accepted: false,
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Browser command failed",
+                }),
+            )
+            .catch(() => undefined);
+        } else {
           if (link.connected && link.reviewAccess)
             operations.refreshRemoteArtifactResponses(
               workspaceHostIdentity(link),

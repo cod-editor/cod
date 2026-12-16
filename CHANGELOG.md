@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In a paired Linux workspace, agents can check the page actually shown after a redirect, navigate the tab and close it using the same browser commands as on the desktop.
 - Keep typing in chat when an agent opens a page beside it or refreshes an HTML tab.
 - After restarting Cod, scrolling back to an earlier Codex message loads its attached image without a reload.
 - Review now uses the same fixed folder indentation as Files. Scroll horizontally to read long names in narrow panels.

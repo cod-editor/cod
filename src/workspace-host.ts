@@ -1,3 +1,4 @@
+import { isBrowserTabCommand } from "./command-catalog";
 import { lstat, mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
@@ -145,6 +146,7 @@ async function main(): Promise<void> {
     Socket,
     {
       browserPresentation: boolean;
+      browserTabCommands: boolean;
       artifactPresentation: boolean;
       boundArtifactPresentation: boolean;
       review?: ReturnType<typeof serveWorkspaceReview>;
@@ -191,220 +193,277 @@ async function main(): Promise<void> {
     if (!ready) throw new Error("The workspace host is starting");
     return ready;
   };
+  const pairedDesktop = async () => {
+    const candidates = [...watchers].filter(
+      ([connection]) => !connection.destroyed,
+    );
+    if (!candidates.length)
+      throw new Error("Connect a Cod desktop to this Linux host");
+    const eligible = (
+      await Promise.all(
+        candidates.map(async ([connection, capabilities]) =>
+          (await capabilities.review?.hasAccess()) ? connection : undefined,
+        ),
+      )
+    ).filter(
+      (connection): connection is Socket =>
+        !!connection && !connection.destroyed,
+    );
+    if (!eligible.length)
+      throw new Error("Pair this Linux workspace with a Cod desktop");
+    if (eligible.length > 1)
+      throw new Error(
+        "More than one paired desktop is connected. Disconnect the other desktop before continuing",
+      );
+    return eligible[0];
+  };
+  const dispatch = async (request: OperationRequest): Promise<unknown> => {
+    await requireReady();
+    if (request?.op === hostEndpointOperation)
+      return { socketPath, build: __COD_HOST_BUILD__ };
+    const tabCommand = isBrowserTabCommand(request?.op);
+    if (
+      tabCommand ||
+      request?.op === "browser.open" ||
+      request?.op === "page.open"
+    ) {
+      const bound = request.op === "page.open";
+      const conversation = bound
+        ? requiredString(request, "conversation")
+        : undefined;
+      const refresh =
+        bound && (request.refresh === true || request.refresh === "true");
+      if (
+        bound &&
+        request.refresh !== undefined &&
+        ![true, false, "true", "false"].includes(request.refresh as boolean)
+      )
+        throw new Error("refresh must be true or false");
+      if (typeof request.url === "string" && request.url.length > 16_384)
+        throw new Error("Browser address is too long");
+      const fileUrl =
+        !tabCommand &&
+        typeof request.url === "string" &&
+        /^file:/i.test(request.url)
+          ? new URL(request.url)
+          : undefined;
+      if (fileUrl && (fileUrl.host || fileUrl.search || fileUrl.hash))
+        throw new Error("Choose a host-local HTML artifact");
+      const url =
+        tabCommand || bound || fileUrl
+          ? undefined
+          : workspaceBrowserUrl(request.url);
+      const workspace = runtime
+        .snapshot(true)
+        .workspaces.find((item) =>
+          tabCommand
+            ? item.panes.some(
+                (pane) =>
+                  pane.kind === "browser" && pane.browserId === request.id,
+              )
+            : item.id === request.workspace,
+        );
+      if (tabCommand && !workspace)
+        throw new Error(`Unknown browser: ${request.id}`);
+      if (!workspace)
+        throw new Error("Choose an open Linux workspace for this page");
+      if (typeof request.conversation === "string") {
+        const origin = (await runtime.dispatch({
+          op: "context",
+          conversation: request.conversation,
+        })) as { workspace: { id: string } };
+        if (origin.workspace.id !== workspace.id)
+          throw new Error(
+            "Open the page in the conversation’s Linux workspace",
+          );
+      }
+      const desktop = await pairedDesktop();
+      const capabilities = watchers.get(desktop);
+      if (
+        !(bound
+          ? capabilities?.boundArtifactPresentation
+          : fileUrl
+            ? capabilities?.artifactPresentation
+            : capabilities?.browserTabCommands)
+      )
+        throw new Error(
+          "Update and reconnect the paired Cod desktop to use browser commands",
+        );
+      const artifactPath = bound
+        ? requiredString(request, "path")
+        : fileUrl
+          ? fileURLToPath(fileUrl)
+          : undefined;
+      const artifact = artifactPath
+        ? await resolveWorkspaceArtifact(workspace.folders, artifactPath)
+        : undefined;
+      if (browserRequests.size >= 16)
+        throw new Error(
+          "The paired desktop has too many pending browser requests",
+        );
+      if (
+        request.focus !== undefined &&
+        ![true, false, "true", "false"].includes(request.focus as boolean)
+      )
+        throw new Error("focus must be true or false");
+      const id = randomUUID();
+      return new Promise((resolve, reject) => {
+        const complete = (error?: Error, result?: unknown) => {
+          clearTimeout(timer);
+          browserRequests.delete(id);
+          if (error) reject(error);
+          else resolve(result);
+        };
+        const timer = setTimeout(
+          () =>
+            complete(
+              new Error("The paired desktop did not confirm the browser tab"),
+            ),
+          29_000,
+        );
+        browserRequests.set(id, {
+          workspace: workspace.id,
+          desktop,
+          request,
+          formPath: bound ? artifact : undefined,
+          complete,
+        });
+        send(
+          desktop,
+          JSON.stringify(
+            tabCommand
+              ? ({
+                  type: "browser-command",
+                  id,
+                  workspace: workspace.id,
+                  request,
+                } satisfies WorkspaceHostFrame)
+              : ({
+                  type: "browser-presentation",
+                  focus:
+                    request.focus === true || request.focus === "true"
+                      ? true
+                      : request.focus === undefined &&
+                          request.besideConversation === undefined
+                        ? undefined
+                        : false,
+                  id,
+                  workspace: workspace.id,
+                  ...(artifact
+                    ? { artifact, conversation, refresh: refresh || undefined }
+                    : { url: url! }),
+                } satisfies WorkspaceHostFrame),
+          ) + "\n",
+        );
+      });
+    }
+    if (request?.op === "workspace-host.browser-reply") {
+      const pending = browserRequests.get(String(request.id));
+      if (!pending || pending.desktop.destroyed || pending.claimed)
+        throw new Error("The desktop browser request has expired");
+      pending.claimed = true;
+      if (!(await watchers.get(pending.desktop)?.review?.hasAccess())) {
+        const error = new Error("Browser presentation pairing was revoked");
+        pending.complete(error);
+        throw error;
+      }
+      if (request.accepted !== true) {
+        pending.complete(
+          new Error(
+            typeof request.error === "string"
+              ? request.error
+              : "The paired desktop could not open the browser tab",
+          ),
+        );
+        return null;
+      }
+      if (isBrowserTabCommand(pending.request.op)) {
+        pending.complete(undefined, request.result);
+        return null;
+      }
+      try {
+        const result = await runtime.placeDesktopBrowser(
+          {
+            ...pending.request,
+            browserId: request.browserId,
+            paneId: request.paneId,
+            workspace: pending.workspace,
+            focus:
+              request.focus === true &&
+              (pending.request.focus === undefined
+                ? pending.request.besideConversation === undefined
+                : pending.request.focus === true ||
+                  pending.request.focus === "true"),
+          },
+          pending.formPath,
+        );
+        // The next command can inspect or close the tab immediately. Send the
+        // new ownership snapshot first on the same watch stream.
+        send(
+          pending.desktop,
+          JSON.stringify({
+            type: "state",
+            value: watchState(runtime.snapshot(true)),
+          } satisfies WorkspaceHostFrame) + "\n",
+        );
+        pending.complete(undefined, {
+          ...(request.browser as object),
+          ...result,
+        });
+        return result;
+      } catch (error) {
+        pending.complete(
+          error instanceof Error
+            ? error
+            : new Error("Could not attach the browser tab"),
+        );
+        throw error;
+      }
+    }
+    if (request?.op === "workspace-host.browser-place")
+      return runtime.placeDesktopBrowser(request);
+    if (request?.op !== "workspace.prepare") return runtime.dispatch(request);
+    const task = workspacePreparation(request, "linux");
+    if (task.location !== "linux")
+      throw new Error("This command runs on the Linux workspace host");
+
+    const origin = task.conversation
+      ? (
+          (await runtime.dispatch({
+            op: "context",
+            conversation: task.conversation,
+          })) as { workspace: { id: string } }
+        ).workspace.id
+      : undefined;
+    const prepared = (await runtime.dispatch({
+      op: "workspace.prepare",
+      ...task,
+    })) as PreparedWorkspace;
+    if (origin && task.conversation) {
+      await runtime.dispatch({
+        op: "conversation.move",
+        id: task.conversation,
+        workspace: prepared.id,
+        follow: true,
+      });
+      broadcast({
+        type: "state",
+        value: watchState(runtime.snapshot(true)),
+        follow: {
+          fromWorkspace: origin,
+          workspace: prepared.id,
+          conversation: task.conversation,
+        },
+      });
+    } else {
+      await runtime.dispatch({ op: "workspace.focus", id: prepared.id });
+    }
+    return { ...prepared, location: task.location };
+  };
+  runtime.openDesktopBrowser = dispatch;
   const server = await startCommandSocket(
     socketPath,
-    async (request) => {
-      await requireReady();
-      if (request?.op === hostEndpointOperation)
-        return { socketPath, build: __COD_HOST_BUILD__ };
-      if (request?.op === "browser.open" || request?.op === "page.open") {
-        const bound = request.op === "page.open";
-        const conversation = bound
-          ? requiredString(request, "conversation")
-          : undefined;
-        const refresh =
-          bound && (request.refresh === true || request.refresh === "true");
-        if (
-          bound &&
-          request.refresh !== undefined &&
-          ![true, false, "true", "false"].includes(request.refresh as boolean)
-        )
-          throw new Error("refresh must be true or false");
-        if (typeof request.url === "string" && request.url.length > 16_384)
-          throw new Error("Browser address is too long");
-        const fileUrl =
-          typeof request.url === "string" && /^file:/i.test(request.url)
-            ? new URL(request.url)
-            : undefined;
-        if (fileUrl && (fileUrl.host || fileUrl.search || fileUrl.hash))
-          throw new Error("Choose a host-local HTML artifact");
-        const url =
-          bound || fileUrl ? undefined : workspaceBrowserUrl(request.url);
-        const workspace = runtime
-          .snapshot(true)
-          .workspaces.find((item) => item.id === request.workspace);
-        if (!workspace)
-          throw new Error("Choose an open Linux workspace for this page");
-        if (typeof request.conversation === "string") {
-          const origin = (await runtime.dispatch({
-            op: "context",
-            conversation: request.conversation,
-          })) as { workspace: { id: string } };
-          if (origin.workspace.id !== workspace.id)
-            throw new Error(
-              "Open the page in the conversation’s Linux workspace",
-            );
-        }
-        const candidates = [...watchers].filter(
-          ([connection]) => !connection.destroyed,
-        );
-        if (!candidates.length)
-          throw new Error(
-            "Connect a Cod desktop to this Linux host to open the page",
-          );
-        const eligible = (
-          await Promise.all(
-            candidates.map(async ([connection, capabilities]) =>
-              (await capabilities.review?.hasAccess()) ? connection : undefined,
-            ),
-          )
-        ).filter(
-          (connection): connection is Socket =>
-            !!connection && !connection.destroyed,
-        );
-        if (!eligible.length)
-          throw new Error(
-            "Pair this Linux workspace with a Cod desktop to open the page",
-          );
-        const desktops = eligible.filter((connection) =>
-          bound
-            ? watchers.get(connection)?.boundArtifactPresentation
-            : fileUrl
-              ? watchers.get(connection)?.artifactPresentation
-              : watchers.get(connection)?.browserPresentation,
-        );
-        if (!desktops.length)
-          throw new Error("Update the paired Cod desktop to open the page");
-        if (desktops.length > 1)
-          throw new Error(
-            "More than one paired desktop is connected. Disconnect the other desktop before opening the page",
-          );
-        const [desktop] = desktops;
-        const artifactPath = bound
-          ? requiredString(request, "path")
-          : fileUrl
-            ? fileURLToPath(fileUrl)
-            : undefined;
-        const artifact = artifactPath
-          ? await resolveWorkspaceArtifact(workspace.folders, artifactPath)
-          : undefined;
-        if (browserRequests.size >= 16)
-          throw new Error(
-            "The paired desktop has too many pending browser requests",
-          );
-        if (
-          request.focus !== undefined &&
-          ![true, false, "true", "false"].includes(request.focus as boolean)
-        )
-          throw new Error("focus must be true or false");
-        const id = randomUUID();
-        return new Promise((resolve, reject) => {
-          const complete = (error?: Error, result?: unknown) => {
-            clearTimeout(timer);
-            browserRequests.delete(id);
-            if (error) reject(error);
-            else resolve(result);
-          };
-          const timer = setTimeout(
-            () =>
-              complete(
-                new Error("The paired desktop did not confirm the browser tab"),
-              ),
-            10_000,
-          );
-          browserRequests.set(id, {
-            workspace: workspace.id,
-            desktop,
-            request,
-            formPath: bound ? artifact : undefined,
-            complete,
-          });
-          send(
-            desktop,
-            JSON.stringify({
-              type: "browser-presentation",
-              id,
-              workspace: workspace.id,
-              ...(artifact
-                ? { artifact, conversation, refresh: refresh || undefined }
-                : { url: url! }),
-            } satisfies WorkspaceHostFrame) + "\n",
-          );
-        });
-      }
-      if (request?.op === "workspace-host.browser-reply") {
-        const pending = browserRequests.get(String(request.id));
-        if (!pending || pending.desktop.destroyed || pending.claimed)
-          throw new Error("The desktop browser request has expired");
-        pending.claimed = true;
-        if (!(await watchers.get(pending.desktop)?.review?.hasAccess())) {
-          const error = new Error("Browser presentation pairing was revoked");
-          pending.complete(error);
-          throw error;
-        }
-        if (request.accepted !== true) {
-          pending.complete(
-            new Error("The paired desktop could not open the browser tab"),
-          );
-          return null;
-        }
-        try {
-          const result = await runtime.placeDesktopBrowser(
-            {
-              ...pending.request,
-              browserId: request.browserId,
-              paneId: request.paneId,
-              workspace: pending.workspace,
-              focus:
-                request.focus === true &&
-                (pending.request.focus === undefined
-                  ? pending.request.besideConversation === undefined
-                  : pending.request.focus === true ||
-                    pending.request.focus === "true"),
-            },
-            pending.formPath,
-          );
-          pending.complete(undefined, result);
-          return result;
-        } catch (error) {
-          pending.complete(
-            error instanceof Error
-              ? error
-              : new Error("Could not attach the browser tab"),
-          );
-          throw error;
-        }
-      }
-      if (request?.op === "workspace-host.browser-place")
-        return runtime.placeDesktopBrowser(request);
-      if (request?.op !== "workspace.prepare") return runtime.dispatch(request);
-      const task = workspacePreparation(request, "linux");
-      if (task.location !== "linux")
-        throw new Error("This command runs on the Linux workspace host");
-
-      const origin = task.conversation
-        ? (
-            (await runtime.dispatch({
-              op: "context",
-              conversation: task.conversation,
-            })) as { workspace: { id: string } }
-          ).workspace.id
-        : undefined;
-      const prepared = (await runtime.dispatch({
-        op: "workspace.prepare",
-        ...task,
-      })) as PreparedWorkspace;
-      if (origin && task.conversation) {
-        await runtime.dispatch({
-          op: "conversation.move",
-          id: task.conversation,
-          workspace: prepared.id,
-          follow: true,
-        });
-        broadcast({
-          type: "state",
-          value: watchState(runtime.snapshot(true)),
-          follow: {
-            fromWorkspace: origin,
-            workspace: prepared.id,
-            conversation: task.conversation,
-          },
-        });
-      } else {
-        await runtime.dispatch({ op: "workspace.focus", id: prepared.id });
-      }
-      return { ...prepared, location: task.location };
-    },
+    dispatch,
     async (connection, request) => {
       await requireReady();
       if (connection.destroyed) return;
@@ -418,11 +477,13 @@ async function main(): Promise<void> {
       if (connection.destroyed) return;
       const capabilities: {
         browserPresentation: boolean;
+        browserTabCommands: boolean;
         artifactPresentation: boolean;
         boundArtifactPresentation: boolean;
         review?: ReturnType<typeof serveWorkspaceReview>;
       } = {
         browserPresentation: request.browserPresentation === true,
+        browserTabCommands: request.browserTabCommands === true,
         artifactPresentation: request.artifactPresentation === true,
         boundArtifactPresentation: request.boundArtifactPresentation === true,
       };

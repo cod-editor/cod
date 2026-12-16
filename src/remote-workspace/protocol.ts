@@ -48,7 +48,18 @@ export type WorkspaceHostFrame =
       workspacePins?: true;
     }
   | { type: "terminal"; value: TerminalUiEvent }
-  | ({ type: "browser-presentation"; id: string; workspace: string } & (
+  | {
+      type: "browser-command";
+      id: string;
+      workspace: string;
+      request: OperationRequest;
+    }
+  | ({
+      type: "browser-presentation";
+      id: string;
+      workspace: string;
+      focus?: boolean;
+    } & (
       | { url: string; artifact?: never; conversation?: never; refresh?: never }
       | {
           artifact: string;
@@ -64,11 +75,16 @@ export type WorkspaceHostFrame =
 export function workspaceBrowserUrl(value: unknown): string {
   if (typeof value !== "string" || value.length > 16_384)
     throw new Error("Choose an HTTP or HTTPS page for desktop presentation");
+  if (value === "about:blank") return value;
+  let url: URL;
   try {
-    return webUrl(value);
+    url = new URL(webUrl(value));
   } catch {
     throw new Error("Choose an HTTP or HTTPS page for desktop presentation");
   }
+  if (url.username || url.password)
+    throw new Error("Remove credentials from the browser address");
+  return url.href;
 }
 
 const pairedDesktopOperations = new Set<string>([

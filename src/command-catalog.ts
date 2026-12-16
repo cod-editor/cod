@@ -1,5 +1,21 @@
 import type { OperationRequest } from "./types";
 
+export const browserTabCommands = {
+  "browser.diagnostics": ["id", "action"],
+  "browser.open-link": ["id", "url"],
+  "browser.navigate": ["id", "url"],
+  "browser.zoom": ["id", "action"],
+  "browser.back": ["id"],
+  "browser.forward": ["id"],
+  "browser.reload": ["id"],
+  "browser.recover": ["id"],
+  "browser.http-fallback": ["id", "offer"],
+  "browser.inspect": ["id"],
+  "browser.close": ["id", "include-pinned?"],
+} satisfies Record<string, string[]>;
+export const isBrowserTabCommand = (op: string) =>
+  Object.hasOwn(browserTabCommands, op);
+
 // One catalog supplies CLI validation, help and advertised application operations.
 export const commands = {
   "settings.get": [],
@@ -167,10 +183,9 @@ export const commands = {
   "conversation.native-inspect": ["id", "section"],
   "conversation.move": ["id", "workspace", "follow?"],
   "browser.blocking-retry": ["id"],
-  "browser.diagnostics": ["id", "action"],
   "browser.blocking": ["id", "enabled"],
   "browser.open-external": ["url"],
-  "browser.open-link": ["id", "url"],
+  ...browserTabCommands,
   "browser.open": [
     "workspace",
     "url",
@@ -180,8 +195,6 @@ export const commands = {
     "beside-conversation?",
     "focus?",
   ],
-  "browser.navigate": ["id", "url"],
-  "browser.zoom": ["id", "action"],
   "browser.bookmarks": ["query?"],
   "browser.bookmark": ["url", "title?", "id?"],
   "browser.bookmark-delete": ["id"],
@@ -197,13 +210,6 @@ export const commands = {
   "browser.suggest": ["query"],
   "browser.pin": ["url", "title?"],
   "browser.unpin": ["url"],
-  "browser.back": ["id"],
-  "browser.forward": ["id"],
-  "browser.reload": ["id"],
-  "browser.recover": ["id"],
-  "browser.http-fallback": ["id", "offer"],
-  "browser.inspect": ["id"],
-  "browser.close": ["id", "include-pinned?"],
   "terminal.quick-open": ["workspace"],
   "terminal.open": [
     "workspace",
