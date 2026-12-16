@@ -4653,13 +4653,7 @@ test("File search covers the native browser with the Cod surface and restores it
   const cover = shell
     .pane(browser.paneId)
     .getByRole("region", { name: "Browser content", exact: true });
-  const colors = await cover.evaluate((node) => ({
-    cover: getComputedStyle(node).backgroundColor,
-    panel: getComputedStyle(document.documentElement)
-      .getPropertyValue("--panel")
-      .trim(),
-  }));
-  expect(colors.cover).toBe("rgb(47, 52, 62)");
+  await expect(cover).toHaveCSS("background-color", "rgb(47, 52, 62)");
   await shell.page.keyboard.press("Escape");
   await expect.poll(async () => (await nativeView("/one"))?.visible).toBe(true);
   expect(await remote("/one", "window.identity")).toBe(identity);
