@@ -9657,22 +9657,56 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     ).toContainText("new anchor");
     await desktop.app!.evaluate(({ ipcMain }) => {
       const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+      const attempts: string[] = [];
       ipcMain.removeHandler("cod:invoke");
       ipcMain.handle("cod:invoke", async (event, request) => {
+        if (request.op === "review.submit") attempts.push(request.requestId);
         const result = await original(event, request);
         if (request.op === "review.submit")
           (globalThis as any).reviewReceipt = {
-            requested: request.requestId,
+            requested: attempts,
             received: result.requestId,
             submission: result.id,
           };
         return result;
       });
     });
+    const sendFeedback = reviewPane.getByRole("button", {
+      name: "Send feedback",
+      exact: true,
+    });
+    // Lose the request before admission. Recovery must keep the draft and
+    // require a deliberate retry with the same request ID.
+    const holdSubmit = dropReply + ".hold";
+    await writeFile(holdSubmit, "review.submit");
+    await sendFeedback.press("Enter");
+    await expect
+      .poll(() =>
+        access(holdSubmit + ".seen").then(
+          () => true,
+          () => false,
+        ),
+      )
+      .toBe(true);
+    await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
+    await expect(reviewPane).toContainText(
+      "The host did not confirm this operation",
+    );
+    await expect(overview).toHaveText("Remote review fixture (invented-linux)");
+    await unlink(holdSubmit);
+    await unlink(holdSubmit + ".seen");
+    await expect(
+      reviewPane.getByLabel("Draft comment", { exact: true }),
+    ).toContainText(message);
+    expect(
+      (
+        await linux.cli<ReviewSummary>("review", "inspect", "--id", review.id)
+      ).rounds.at(-1)?.submission,
+    ).toBeUndefined();
+    expect(await linux.prompts()).toHaveLength(2);
+    // The explicit retry reaches the host but its receipt is lost.
     await writeFile(dropReply, "review.submit");
-    await reviewPane
-      .getByRole("button", { name: "Send feedback", exact: true })
-      .press("Enter");
+    await sendFeedback.press("Enter");
     await expect(
       reviewPane.getByLabel("Sent comment", { exact: true }),
     ).toContainText(message);
@@ -9686,7 +9720,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
         desktop.app!.evaluate(() => (globalThis as any).reviewReceipt),
       )
       .toEqual({
-        requested: submitted!.requestId,
+        requested: [submitted!.requestId, submitted!.requestId],
         received: submitted!.requestId,
         submission: submitted!.id,
       });
