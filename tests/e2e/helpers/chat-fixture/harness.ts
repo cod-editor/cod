@@ -51,7 +51,7 @@ export class ChatApp extends WorkspaceApp {
   inspect(id: string) {
     return this.cli<Chat>("conversation", "inspect", "--id", id);
   }
-  newChat(workspace: string, provider: Provider) {
+  newChat(workspace: string, provider: Provider | "claude") {
     return this.cli<{ id: string; paneId: string; nativeId: string }>(
       "conversation",
       "create",

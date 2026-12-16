@@ -9699,3 +9699,157 @@ async function checkInstalledHostUpdate(
     await Promise.all([desktop.cleanup(), linux.cleanup()]);
   }
 }
+
+for (const paired of [false, true])
+  for (const delivered of [true, false]) {
+    test(`Recheck stopped Claude follow-up (${paired ? "paired Linux" : "local"}, ${delivered ? "found" : "absent"})`, async ({}, info) => {
+      test.skip(process.platform !== "linux", "Uses isolated native Claude");
+      const owner = new ChatApp(),
+        desktop = paired ? new ChatApp() : owner;
+      let host: ChildProcess | undefined;
+      await owner.prepare();
+      if (paired) await desktop.prepare();
+      try {
+        const profile = path.join(owner.temporary, "native-follow-up");
+        await mkdir(profile);
+        Object.assign(owner.environment, {
+          COD_CLAUDE_EXECUTABLE: path.resolve(
+            "tests/e2e/helpers/claude-follow-up.mjs",
+          ),
+          CLAUDE_CONFIG_DIR: profile,
+        });
+        await owner.start();
+        const workspace = await owner.create("Invented receipt recovery");
+        const chat = await owner.newChat(workspace, "claude");
+        const current = () =>
+          owner.cli<ConversationState>(
+            "conversation",
+            "inspect",
+            "--id",
+            chat.id,
+          );
+        const text = "Invented interrupted late follow-up";
+        const received = async () =>
+          (await readFile(path.join(profile, "follow-ups.jsonl"), "utf8"))
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+            .filter((row) => row.text === text);
+        await owner.send(chat.id, "Invented foreground request");
+        await owner.send(chat.id, text);
+        await expect.poll(received).toHaveLength(1);
+        await owner.page
+          .getByRole("button", { name: "Stop", exact: true })
+          .click();
+        await expect(owner.page.getByText("Turn interrupted.")).toBeVisible();
+        await expect(
+          owner.page.getByRole("button", { name: "Check delivery" }),
+        ).toHaveCount(0);
+        await owner.quitWithChoice("Stop");
+        const file = path.join(
+          profile,
+          "projects",
+          owner.folders[0].replace(/[^a-zA-Z0-9-]/g, "-"),
+          chat.nativeId + ".jsonl",
+        );
+        const history = await readFile(file, "utf8");
+        await unlink(file);
+        if (paired) {
+          owner.socket = path.join(owner.data, "cod.sock");
+          owner.environment.COD_SOCKET_PATH = owner.socket;
+          const key = path.join(desktop.temporary, "invented-key");
+          execFileSync("/usr/bin/ssh-keygen", [
+            "-q",
+            "-N",
+            "",
+            "-t",
+            "ed25519",
+            "-f",
+            key,
+          ]);
+          await writeFile(
+            path.join(owner.data, "desktop-signers"),
+            'cod-desktop namespaces="cod-review" ' +
+              (await readFile(key + ".pub", "utf8")),
+            { mode: 0o600 },
+          );
+          host = spawn(
+            process.execPath,
+            ["dist/workspace-host.cjs", owner.data],
+            { env: owner.environment, stdio: "ignore" },
+          );
+          await expect
+            .poll(async () => (await owner.raw("capabilities")).code)
+            .toBe(0);
+          await desktop.start();
+          await installWorkspaceRelay(desktop);
+          await connectWorkspace(desktop, owner.socket);
+          await expect(
+            desktop.page.getByText(
+              "Delivery hasn’t been confirmed. Your message is saved.",
+            ),
+          ).toBeVisible();
+          await expect(
+            desktop.page.getByRole("button", { name: "Check delivery" }),
+          ).toHaveCount(0);
+          await connectWorkspace(desktop, owner.socket, key + ".pub");
+        } else await desktop.start();
+        const button = (name: string) =>
+          desktop.page.getByRole("button", { name, exact: true });
+        const check = button("Check delivery");
+        const resume = button("Continue queue");
+        if (paired)
+          await desktop.page.setViewportSize({ width: 390, height: 650 });
+        await expect(check).toBeVisible();
+        await check.press("Enter");
+        await expect(check).toBeFocused();
+        await expect(resume).toHaveCount(0);
+        expect((await current()).queuedMessages?.[0]?.status).toBe("uncertain");
+        await desktop.page.screenshot({
+          path: info.outputPath("check-delivery.png"),
+        });
+        const first = JSON.parse(history.trim().split("\n").at(-1)!);
+        const restored = {
+          ...first,
+          parentUuid: first.uuid,
+          uuid: (await received())[0].id,
+          message: { role: "user", content: [{ type: "text", text }] },
+        };
+        await writeFile(
+          file,
+          history + (delivered ? JSON.stringify(restored) + "\n" : ""),
+        );
+        await check.press("Enter");
+        await expect(check).toHaveCount(0);
+        expect(await received()).toHaveLength(1);
+        if (delivered) {
+          const composer = desktop.page.getByRole("textbox", {
+            name: "Message",
+            exact: true,
+          });
+          await expect(composer).toBeFocused();
+          await desktop.page.keyboard.type("Keep my next draft");
+          await expect(composer).toHaveValue("Keep my next draft");
+        } else {
+          await expect(resume).toBeVisible();
+          await resume.press("Enter");
+          await expect.poll(received).toHaveLength(2);
+        }
+        await expect
+          .poll(async () =>
+            (await current()).messages.filter((m) => m.text === text),
+          )
+          .toHaveLength(1);
+        expect((await current()).nativeId).toBe(chat.nativeId);
+        expect(await received()).toHaveLength(delivered ? 1 : 2);
+      } finally {
+        if (paired) await desktop.cleanup();
+        if (host?.exitCode === null) {
+          const exited = once(host, "exit");
+          host.kill("SIGTERM");
+          await exited;
+        }
+        await owner.cleanup();
+      }
+    });
+  }

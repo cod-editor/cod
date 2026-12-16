@@ -22,7 +22,11 @@ import {
   dismissBackgroundActivity,
   isRunningActivity,
 } from "./background-activity";
-import { canStopResponse, maximumMessageLength } from "../conversation-actions";
+import {
+  canCheckFollowup,
+  canStopResponse,
+  maximumMessageLength,
+} from "../conversation-actions";
 import { isPlainEscape } from "../keyboard";
 import { shortcutTitle } from "./keyboard-ui";
 import { webLinkMenu } from "./web-links";
@@ -3060,6 +3064,8 @@ export function createConversationViews({
     if (setup && !conversation.messages.length && !conversation.error)
       transcript.append(setup);
     body.append(transcript);
+    const privateActions =
+      !remote || (remoteHost?.connected && remoteHost.reviewAccess);
     for (const permission of conversation.pendingPermissions) {
       const card = document.createElement("div");
       card.className = "permission-card";
@@ -3069,16 +3075,14 @@ export function createConversationViews({
       title.textContent = "Approval requested";
       card.append(title);
       card.append(permissionContent(permission.details));
-      const available =
-        !remote || (remoteHost?.connected && remoteHost.reviewAccess);
-      if (!available) {
+      if (!privateActions) {
         const note = document.createElement("p");
         note.textContent = remoteHost?.connected
           ? "Pair this desktop to respond to the approval."
           : "Reconnect to respond to the approval.";
         card.append(note);
       }
-      for (const option of available ? permission.options : []) {
+      for (const option of privateActions ? permission.options : []) {
         const permissionButton = paneButton(option.label, () =>
           invoke("conversation.permission", {
             id: conversation.id,
@@ -3348,19 +3352,17 @@ export function createConversationViews({
             continue;
           }
           row.append(status);
-          if (message.status === "uncertain" && !claudeQueue) {
+          if (privateActions && canCheckFollowup(conversation, message)) {
             const checkDelivery = () =>
               invoke("conversation.check-steer", {
                 id: conversation.id,
                 messageId: message.id,
               });
-            const check = inline
-              ? postRecoveryButton(
-                  "Check delivery",
-                  `check-post:${message.id}`,
-                  checkDelivery,
-                )
-              : paneButton("Check delivery", checkDelivery);
+            const check = postRecoveryButton(
+              "Check delivery",
+              `check-post:${message.id}`,
+              checkDelivery,
+            );
             row.append(actionRow(check));
           }
           target.append(row);
