@@ -443,6 +443,11 @@ export interface AppState {
   >;
   /** Desktop connection status. Never written to workspace data. */
   remoteWorkspace?: import("./remote-workspace/protocol").RemoteWorkspaceView;
+  /** Saved host status for Overview before attachment. Never persisted. */
+  workspaceHostRecovery?: {
+    alias: string;
+    status: "saved" | "connecting" | "offline";
+  };
   /** Local authentication generation for draft catalogs. Never persisted. */
   localClaudeOptionsRevision?: number;
   /** Owner-validated display choices for the prospective visible draft. Never persisted. */

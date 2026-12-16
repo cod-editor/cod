@@ -6751,9 +6751,15 @@ for (const interruption of [
     } else if (interruption === "admission refusal") {
       await expect(pane()).toContainText("Invented admission refusal");
     } else {
-      await expect(shell.page.locator("#status")).toHaveText(
-        "Could not save the image draft. Your message was not sent.",
-      );
+      const retry = pane().getByRole("button", { name: "Retry save" });
+      await expect(retry).toBeVisible();
+      await expect(shell.page.locator("#status")).toBeEmpty();
+      await retry.click();
+      await expect(retry).not.toBeVisible();
+      await expect(
+        pane().getByRole("region", { name: "Draft conflict" }),
+      ).toHaveCount(0);
+      await expect(composer()).toBeFocused();
     }
     await expect(composer()).toHaveValue(message);
     await expect(images()).toHaveCount(1);

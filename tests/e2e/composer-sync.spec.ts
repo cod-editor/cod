@@ -272,6 +272,12 @@ for (const choice of ["Keep my message", "Use saved version"])
     );
     await expect(input).toHaveValue("My revised local edits [Image 2]");
     await input.press("Enter");
+    await expect(input).toBeFocused();
+    await expect(shell.page.locator("#status")).toBeEmpty();
+    await expect(conflict()).toBeVisible();
+    await expect(
+      shell.page.getByRole("button", { name: "Retry save" }),
+    ).toHaveCount(0);
     expect((await shell.inspect(chat.id)).messages).toHaveLength(0);
     await shell.stop();
     await shell.start();
@@ -1259,10 +1265,7 @@ for (const mode of ["uncommitted", "other writer", "failed write"] as const) {
         await release();
         if (mode === "failed write") {
           await expect(
-            shell.page.getByText(
-              "Resolve or save this unsent message before sending.",
-              { exact: true },
-            ),
+            shell.pane(chat.paneId).getByRole("button", { name: "Retry save" }),
           ).toBeVisible();
           await expect(input).toHaveValue(text);
           expect(await shell.prompts()).toHaveLength(0);
