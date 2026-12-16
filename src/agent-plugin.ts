@@ -261,9 +261,7 @@ export async function inspectIntegration(
   return (await planIntegration(options)).preview;
 }
 
-async function planIntegration(
-  options: IntegrationOptions,
-): Promise<IntegrationPlan> {
+async function integrationProfile(options: IntegrationOptions) {
   if (!["codex", "claude", "kimi"].includes(options.provider))
     throw new Error("Unsupported provider");
   if (!path.isAbsolute(options.profilePath))
@@ -299,6 +297,161 @@ async function planIntegration(
   const expectedLink = options.expectedLinkedTargetHash;
   if (expectedLink !== undefined && link?.identity !== expectedLink)
     throw new Error("Linked Claude settings changed. Review the target again.");
+  return {
+    profilePath,
+    configPath,
+    snapshot,
+    link,
+    regularClaude,
+    directory,
+    expectedLink,
+  };
+}
+
+async function integrationReceipt(
+  directory: string,
+  provider: IntegrationProvider,
+) {
+  await safeAncestors(directory);
+  const manifestPath = path.join(directory, "manifest.json");
+  const previousText = await read(manifestPath);
+  let previous: Manifest | undefined;
+  try {
+    previous = previousText ? JSON.parse(previousText) : undefined;
+  } catch (error) {
+    if (provider === "kimi") throw error;
+    if (provider === "codex")
+      throw new Error(
+        "Codex integration manifest.json contains invalid JSON. Restore the manifest and preview again.",
+      );
+    throw new Error(
+      "Claude integration manifest.json contains invalid JSON. Restore the manifest and preview again.",
+    );
+  }
+  return { previous, previousText, manifestPath };
+}
+
+async function readProfileConfig(configPath: string, link?: LinkedSettings) {
+  const linkedContents = link ? await readLinkedSettings(link) : undefined;
+  const before = linkedContents?.toString("utf8") ?? (await read(configPath));
+  if (linkedContents && !linkedContents.equals(Buffer.from(before!)))
+    throw new Error("Linked Claude settings must contain valid UTF-8");
+  return { before, linkedContents };
+}
+
+function parseHookConfig(
+  before: string | null,
+  regularClaude: boolean,
+  link?: LinkedSettings,
+) {
+  let config;
+  try {
+    config = before ? JSON.parse(before) : {};
+  } catch {
+    if (link) throw new Error("Linked Claude settings must contain valid JSON");
+    if (regularClaude)
+      throw new Error(
+        "Claude settings.json contains invalid JSON. Fix the file and preview again.",
+      );
+    throw new Error(
+      "Codex hooks.json contains invalid JSON. Fix the file and preview again.",
+    );
+  }
+  if (!config || typeof config !== "object" || Array.isArray(config))
+    throw new Error(
+      regularClaude
+        ? "Claude settings.json must contain a JSON object. Fix the file and preview again."
+        : "Provider config must be an object",
+    );
+  const hooks = config.hooks ?? {};
+  if (!hooks || typeof hooks !== "object" || Array.isArray(hooks))
+    throw new Error(
+      regularClaude
+        ? "The hooks in Claude settings.json must be a JSON object. Fix the file and preview again."
+        : "Provider hooks must be an object",
+    );
+  return { config, hooks };
+}
+
+// Internal preview only. A missing receipt is never evidence of a workflow choice.
+export async function inspectIntegrationRemoval(options: IntegrationOptions) {
+  if (options.provider === "kimi") throw new Error("Unsupported provider");
+  const { configPath, link, regularClaude, directory, expectedLink } =
+    await integrationProfile(options);
+  if (link && !expectedLink) return { linkedSettings: link };
+  const { previous, previousText } = await integrationReceipt(
+    directory,
+    options.provider,
+  );
+  const runnerPath = path.join(directory, "status-hook.mjs");
+  // The executable may have moved since setup. Verify the old command against
+  // this profile's runner without trusting or executing a manifest command.
+  const executable = /^ELECTRON_RUN_AS_NODE=1 '((?:[^']|'\\'')+)' /
+    .exec(previous?.command ?? "")?.[1]
+    .replaceAll("'\\''", "'");
+  if (
+    !previous ||
+    !executable ||
+    !path.isAbsolute(executable) ||
+    previous.command !==
+      runnerCommand(options.provider, executable, runnerPath) ||
+    (previous.stopCommand !== undefined &&
+      (options.provider !== "codex" ||
+        previous.stopCommand !== managedStopCommand(previous.command)))
+  )
+    throw new Error("Cannot verify the managed hook receipt");
+  for (const name of ["status-hook.mjs", "SKILL.md"]) {
+    const contents = await read(path.join(directory, name));
+    if (contents === null || previous.hashes?.[name] !== hash(contents))
+      throw new Error("Managed integration file missing or edited: " + name);
+  }
+  const { before } = await readProfileConfig(configPath, link);
+  const { hooks } = parseHookConfig(before, regularClaude, link);
+  const changes: HookChanges = { add: {}, remove: {} };
+  for (const event of events) {
+    const owned = managedHook(
+      event === "Stop"
+        ? (previous.stopCommand ?? previous.command)
+        : previous.command,
+    );
+    const entries: unknown[] = hooks[event] ?? [];
+    if (!Array.isArray(entries)) throw new Error("Invalid hook list: " + event);
+    const candidates = entries.filter((entry) => {
+      const list = (entry as { hooks?: unknown } | null)?.hooks;
+      return (
+        Array.isArray(list) &&
+        list.some(
+          (hook) =>
+            hook?.command === previous.command ||
+            hook?.command === managedStopCommand(previous.command),
+        )
+      );
+    });
+    if (candidates.length !== 1 || !isDeepStrictEqual(candidates[0], owned))
+      throw new Error("Missing, edited or ambiguous managed hook: " + event);
+    changes.remove[event] = [owned];
+  }
+  return {
+    linkedSettings: link,
+    changes,
+    previewHash: hash(
+      JSON.stringify([configPath, link?.identity, previousText, before]),
+    ),
+  };
+}
+
+async function planIntegration(
+  options: IntegrationOptions,
+): Promise<IntegrationPlan> {
+  const {
+    profilePath,
+    configPath,
+    snapshot,
+    link,
+    regularClaude,
+    directory,
+    expectedLink,
+  } = await integrationProfile(options);
   const trustInstructions =
     options.provider === "codex"
       ? "Open Codex with this CODEX_HOME, run /hooks, and review and trust the Cod hooks. Cod never grants hook trust itself. Restart the Cod conversation after approval."
@@ -317,18 +470,10 @@ async function planIntegration(
       writes: [],
     };
 
-  await safeAncestors(directory);
-  const manifestPath = path.join(directory, "manifest.json");
-  const previousText = await read(manifestPath);
-  let previous: Manifest | undefined;
-  try {
-    previous = previousText ? JSON.parse(previousText) : undefined;
-  } catch (error) {
-    if (options.provider !== "claude") throw error;
-    throw new Error(
-      "Claude integration manifest.json contains invalid JSON. Restore the manifest and preview again.",
-    );
-  }
+  const { manifestPath, previousText, previous } = await integrationReceipt(
+    directory,
+    options.provider,
+  );
   const runnerPath = path.join(directory, "status-hook.mjs");
   const command = runnerCommand(
     options.provider,
@@ -364,10 +509,7 @@ async function planIntegration(
       );
     if (before !== after) writes.push({ path: file, before, after });
   }
-  const linkedContents = link ? await readLinkedSettings(link) : undefined;
-  const before = linkedContents?.toString("utf8") ?? (await read(configPath));
-  if (linkedContents && !linkedContents.equals(Buffer.from(before!)))
-    throw new Error("Linked Claude settings must contain valid UTF-8");
+  const { before, linkedContents } = await readProfileConfig(configPath, link);
   let linkedWrite: LinkedWrite | undefined;
   let claudeSettingsChange: ClaudeSettingsChange | undefined;
   let after = "",
@@ -386,31 +528,7 @@ async function planIntegration(
     block = `${begin}\n${events.map((event) => `[[hooks]]\nevent = ${JSON.stringify(event)}\ncommand = ${JSON.stringify(command)}\ntimeout = 5\n`).join("\n")}${end}\n`;
     after = remainder.replace(/\n*$/, "") + "\n\n" + block;
   } else {
-    let config;
-    try {
-      config = before ? JSON.parse(before) : {};
-    } catch (error) {
-      if (link)
-        throw new Error("Linked Claude settings must contain valid JSON");
-      if (regularClaude)
-        throw new Error(
-          "Claude settings.json contains invalid JSON. Fix the file and preview again.",
-        );
-      throw error;
-    }
-    if (!config || typeof config !== "object" || Array.isArray(config))
-      throw new Error(
-        regularClaude
-          ? "Claude settings.json must contain a JSON object. Fix the file and preview again."
-          : "Provider config must be an object",
-      );
-    const hooks = config.hooks ?? {};
-    if (!hooks || typeof hooks !== "object" || Array.isArray(hooks))
-      throw new Error(
-        regularClaude
-          ? "The hooks in Claude settings.json must be a JSON object. Fix the file and preview again."
-          : "Provider hooks must be an object",
-      );
+    const { config, hooks } = parseHookConfig(before, regularClaude, link);
     const reviewed: HookChanges = {
       add: {},
       remove: {},

@@ -22,6 +22,7 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import {
   inspectIntegration,
+  inspectIntegrationRemoval,
   installIntegration,
   discoverIntegrationProfiles,
 } from "../src/agent-plugin.ts";
@@ -48,6 +49,105 @@ test("temporary macOS bundles cannot install ephemeral managed hooks", async () 
     await rm(profilePath, { recursive: true, force: true });
   }
 });
+
+for (const provider of ["codex", "claude"] as const) {
+  test(`${provider}: removal preview lists exactly the owned hooks and never changes the profile`, async (t) => {
+    const profilePath = await realpath(
+      await mkdtemp(path.join(os.tmpdir(), "cod-detach-")),
+    );
+    t.after(() => rm(profilePath, { recursive: true, force: true }));
+    const options = { provider, profilePath, bundleRoot: process.cwd() };
+    const config = path.join(
+      profilePath,
+      provider === "claude" ? "settings.json" : "hooks.json",
+    );
+    const directory = path.join(profilePath, "cod-integration");
+    const receipt = path.join(directory, "manifest.json");
+    const personal = {
+      hooks: [{ type: "command", command: "echo invented-private" }],
+    };
+    await writeFile(
+      config,
+      JSON.stringify({
+        hooks: { Stop: [personal] },
+        env: { EXAMPLE: "invented-private" },
+      }),
+    );
+    await assert.rejects(inspectIntegrationRemoval(options), /receipt/);
+    const setup = { ...options, nodePath: "/fixture/Morgan's Cod" };
+    const { previewHash } = await inspectIntegration(setup);
+    await installIntegration({ ...setup, expectedPreviewHash: previewHash });
+    const initial = await readFile(config, "utf8");
+    const listing = await readdir(profilePath);
+    const manifest = JSON.parse(await readFile(receipt, "utf8"));
+    const preview = await inspectIntegrationRemoval(options);
+    assert.doesNotMatch(JSON.stringify(preview), /invented-private|EXAMPLE/);
+    assert.deepEqual(preview.changes?.add, {});
+    assert.equal(Object.keys(preview.changes!.remove).length, 5);
+    assert.equal(
+      preview.changes!.remove.Stop[0].hooks[0].command,
+      manifest.stopCommand ?? manifest.command,
+    );
+    assert.deepEqual(await readdir(profilePath), listing);
+    assert.equal(await readFile(config, "utf8"), initial);
+    for (const file of [config, receipt]) {
+      const original = await readFile(file, "utf8");
+      await writeFile(file, '{"example":invented-private}');
+      await assert.rejects(
+        inspectIntegrationRemoval(options),
+        (error: Error) => {
+          assert.match(error.message, /invalid JSON/);
+          assert.doesNotMatch(error.message, /invented-private/);
+          return true;
+        },
+      );
+      await writeFile(file, original);
+    }
+    const updated = JSON.parse(initial);
+    updated.env.EXAMPLE = "another private value";
+    await writeFile(config, JSON.stringify(updated));
+    assert.notEqual(
+      (await inspectIntegrationRemoval(options)).previewHash,
+      preview.previewHash,
+    );
+    for (const replacement of [
+      [],
+      [updated.hooks.Stop[1], updated.hooks.Stop[1]],
+      [{ ...updated.hooks.Stop[1], matcher: "changed" }],
+    ]) {
+      const modified = JSON.stringify({
+        ...updated,
+        hooks: { ...updated.hooks, Stop: [personal, ...replacement] },
+      });
+      await writeFile(config, modified);
+      await assert.rejects(
+        inspectIntegrationRemoval(options),
+        /managed hook: Stop/,
+      );
+      assert.equal(await readFile(config, "utf8"), modified);
+    }
+    await writeFile(config, initial);
+    await writeFile(
+      receipt,
+      JSON.stringify({ ...manifest, command: personal.hooks[0].command }),
+    );
+    await assert.rejects(inspectIntegrationRemoval(options), /receipt/);
+    await writeFile(receipt, JSON.stringify(manifest));
+    const runner = path.join(directory, "status-hook.mjs");
+    await writeFile(runner, "edited");
+    await assert.rejects(
+      inspectIntegrationRemoval(options),
+      /missing or edited/,
+    );
+    await rm(runner);
+    await assert.rejects(
+      inspectIntegrationRemoval(options),
+      /missing or edited/,
+    );
+    await symlink(config, runner);
+    await assert.rejects(inspectIntegrationRemoval(options), /symlink/);
+  });
+}
 
 for (const provider of ["codex", "claude", "kimi"] as const) {
   test(`${provider}: explicit preview, preserving settings, backups, idempotence and edited-hook rejection`, async () => {
@@ -263,6 +363,10 @@ test("Codex upgrades only the managed Stop declaration and preserves native hook
     };
     const legacyText = JSON.stringify(legacy, null, 2) + "\n";
     await writeFile(configPath, legacyText);
+    assert.deepEqual(
+      (await inspectIntegrationRemoval(options)).changes?.remove.Stop,
+      [installedHook(oldReceipt.command)],
+    );
     const upgrade = await inspectIntegration(options);
     assert.equal(await readFile(configPath, "utf8"), legacyText);
     assert.equal(await readFile(runner, "utf8"), oldRunner);
@@ -560,6 +664,26 @@ test("linked Claude settings show a private diff and apply the reviewed hooks an
     nodePath: "/fixture/Cod-New",
     expectedLinkedTargetHash: final.linkedSettings!.identity,
   };
+  const targetPreview = await inspectIntegrationRemoval(options);
+  assert.deepEqual(targetPreview, {
+    linkedSettings: final.linkedSettings && {
+      path: alias,
+      target,
+      identity: final.linkedSettings.identity,
+    },
+  });
+  await assert.rejects(
+    inspectIntegrationRemoval(reviewOptions),
+    /settings changed/,
+  );
+  const removal = await inspectIntegrationRemoval(upgrade);
+  assert.deepEqual(removal.changes, {
+    add: {},
+    remove: reviewed.linkedSettings!.review!.add,
+  });
+  assert.doesNotMatch(JSON.stringify(removal), /invented-private-setting/);
+  assert.equal((await lstat(alias)).ino, originalLink);
+  assert.deepEqual(JSON.parse(await readFile(target, "utf8")), updated);
   const upgradePreview = await inspectIntegration(upgrade);
   const replacement = upgradePreview.linkedSettings!.review!;
   assert.deepEqual(replacement.remove, reviewed.linkedSettings!.review!.add);
