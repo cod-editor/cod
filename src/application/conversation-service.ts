@@ -8,7 +8,9 @@ import { normalizeGroups } from "../workspace-layout";
 import {
   backgroundWithUnknownState,
   conversationHandoffReason,
+  hasOnlyCodexPosts,
   hasRunningBackground,
+  isPausedCodexPost,
   isNativeClaudeApprovalReport,
   maximumMessageLength,
 } from "../conversation-actions";
@@ -160,37 +162,9 @@ export class ConversationApplicationService {
   >();
   private pendingToolResults = new Map<string, number>();
   private drainingQueues = new Set<string>();
-  private hasOnlyCodexPosts(conversation: ConversationState): boolean {
-    const queue = conversation.queuedMessages;
-    return (
-      conversation.provider === "codex" &&
-      !!queue?.length &&
-      queue.every(
-        ({ id, post, presentPost, pageId }) =>
-          !pageId && presentPost !== undefined && post?.id === id,
-      )
-    );
-  }
-
-  private isPausedCodexPost(
-    conversation: ConversationState,
-    message: QueuedMessage,
-  ): boolean {
-    return (
-      conversation.provider === "codex" &&
-      conversation.queuePaused === true &&
-      message.status === "queued" &&
-      message.presentPost === true &&
-      message.post?.id === message.id &&
-      !message.pageId &&
-      !message.steering &&
-      !message.codexSubmission
-    );
-  }
-
   private canRecoverCodexPosts(conversation: ConversationState): boolean {
     return (
-      this.hasOnlyCodexPosts(conversation) &&
+      hasOnlyCodexPosts(conversation) &&
       !this.store.closing &&
       !conversation.queuePaused &&
       !conversation.queueStopped &&
@@ -428,7 +402,7 @@ export class ConversationApplicationService {
         ? retryMessageId === message.id &&
           ((message.status === "uncertain" &&
             message.codexSubmission?.absent === true) ||
-            (!automaticRetry && this.isPausedCodexPost(conversation, message)))
+            (!automaticRetry && isPausedCodexPost(conversation, message)))
         : message.status === "queued") &&
       !message.editing &&
       (steering
@@ -551,7 +525,7 @@ export class ConversationApplicationService {
           (m) => m !== message,
         );
     }
-    if (pause && !this.hasOnlyCodexPosts(conversation))
+    if (pause && !hasOnlyCodexPosts(conversation))
       conversation.queuePaused = true;
     this.store.notify();
     this.scheduleQueue(conversation.id);
@@ -3096,7 +3070,7 @@ export class ConversationApplicationService {
           directCodexSend &&
           !questionId &&
           conversation.queueStopped &&
-          this.hasOnlyCodexPosts(conversation)
+          hasOnlyCodexPosts(conversation)
         ) {
           delete conversation.queueStopped;
           conversation.queuePaused = false;
@@ -3389,7 +3363,7 @@ export class ConversationApplicationService {
             this.releaseQuestionAnswer(conversation, questionId);
           if (
             outcome.status === "cancelled" &&
-            !this.hasOnlyCodexPosts(conversation)
+            !hasOnlyCodexPosts(conversation)
           )
             conversation.queuePaused = true;
           this.finishQueued(
@@ -4484,7 +4458,7 @@ export class ConversationApplicationService {
       ({ resumeAfterReconnect }) => resumeAfterReconnect,
     );
     const stopCodexPosts =
-      this.hasOnlyCodexPosts(conversation) ||
+      hasOnlyCodexPosts(conversation) ||
       (conversation.provider === "codex" &&
         this.messengerToolStatus(conversation) === "ready");
     if (parked?.length || stopCodexPosts)
@@ -4918,7 +4892,7 @@ export class ConversationApplicationService {
         this.scheduleCodexReceiptReadback(conversation);
         if (
           event.outcome.status === "cancelled" &&
-          !this.hasOnlyCodexPosts(conversation)
+          !hasOnlyCodexPosts(conversation)
         )
           conversation.queuePaused = true;
         this.scheduleQueue(id);
@@ -4939,8 +4913,7 @@ export class ConversationApplicationService {
       case "error":
         this.markSteerUncertain(conversation);
         this.finishTurn(conversation, "failed", at);
-        if (!this.hasOnlyCodexPosts(conversation))
-          conversation.queuePaused = true;
+        if (!hasOnlyCodexPosts(conversation)) conversation.queuePaused = true;
         if (this.externalTurns.delete(id)) this.activeTurns.delete(id);
         conversation.status = "failed";
         conversation.error = event.message;
@@ -5966,7 +5939,7 @@ export class ConversationApplicationService {
         const message = conversation.queuedMessages?.[0];
         if (
           message?.id === messageId &&
-          this.isPausedCodexPost(conversation, message)
+          isPausedCodexPost(conversation, message)
         ) {
           const nativeId = conversation.nativeId;
           const workspaceId = conversation.workspaceId;
@@ -6148,10 +6121,7 @@ export class ConversationApplicationService {
           ? undefined
           : this.parkedCodexPost(conversation);
         if (conversation.queuedMessages?.length) {
-          if (
-            !this.hasOnlyCodexPosts(conversation) ||
-            conversation.queueStopped
-          )
+          if (!hasOnlyCodexPosts(conversation) || conversation.queueStopped)
             conversation.queuePaused = true;
           for (const message of conversation.queuedMessages)
             if (message.status === "sending") message.status = "uncertain";

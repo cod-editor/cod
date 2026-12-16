@@ -71,6 +71,94 @@ export function canCheckFollowup(
   );
 }
 
+export function isCodexPost(chat: ConversationState, message: QueuedMessage) {
+  return (
+    chat.provider === "codex" &&
+    !message.pageId &&
+    message.presentPost !== undefined &&
+    message.post?.id === message.id
+  );
+}
+
+export function hasOnlyCodexPosts(chat: ConversationState) {
+  return (
+    !!chat.queuedMessages?.length &&
+    chat.queuedMessages.every((message) => isCodexPost(chat, message))
+  );
+}
+
+export function isPausedCodexPost(
+  chat: ConversationState,
+  message: QueuedMessage,
+) {
+  return (
+    isCodexPost(chat, message) &&
+    chat.queuePaused === true &&
+    message.status === "queued" &&
+    message.presentPost === true &&
+    !message.steering &&
+    !message.codexSubmission
+  );
+}
+
+// A saved post can be retried before admission, or after the owner has
+// proved absence. The owner checks the receipt again before dispatch.
+export function queuedDelivery(
+  chat: ConversationState,
+  message: QueuedMessage,
+  privateActions: boolean,
+) {
+  const ordinary = isCodexPost(chat, message) && !message.editing;
+  const submission =
+    chat.provider === "codex" &&
+    !message.steering &&
+    !message.pageId &&
+    message.status === "uncertain"
+      ? message.codexSubmission
+      : undefined;
+  const absent = submission?.absent === true;
+  const paused = isPausedCodexPost(chat, message);
+  const manual = absent && !!(message.autoRetried || chat.queuePaused);
+  const owner = submission ?? message.steering?.receiptOwner;
+  const available =
+    privateActions &&
+    !message.pageId &&
+    !chat.handoffTerminalId &&
+    !chat.transfer &&
+    (!owner ||
+      (owner.nativeId === chat.nativeId &&
+        owner.workspaceId === chat.workspaceId));
+  let action:
+    | "conversation.check-steer"
+    | "conversation.check-delivery"
+    | "conversation.retry-post"
+    | undefined;
+  if (available) {
+    if (!ordinary && canCheckFollowup(chat, message))
+      action = "conversation.check-steer";
+    else if (submission && !absent && !ordinary)
+      action = "conversation.check-delivery";
+    else if (
+      chat.queuedMessages?.[0] === message &&
+      !message.editing &&
+      !chat.pendingPermissions.length &&
+      (paused || (absent && (!ordinary || manual)))
+    )
+      action = "conversation.retry-post";
+  }
+  return {
+    action,
+    paused,
+    absent,
+    submitted: !!submission,
+    recoverPost: ordinary && (paused || manual),
+    showPostStatus:
+      ordinary &&
+      !manual &&
+      !(message.status === "queued" && chat.queueStopped),
+  };
+}
+
 export function canStopResponse(
   conversation?: ConversationState | null,
 ): boolean {

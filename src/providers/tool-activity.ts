@@ -2,6 +2,14 @@ import type { ProviderId } from "./types";
 
 type ToolDetails = Record<string, unknown> | null;
 
+// Only Kimi renders individual ACP tool calls in the transcript.
+export function kimiToolRequestsAnswer(details: unknown): boolean {
+  const info = details as ToolDetails;
+  return /request.?user.?input|ask.?user|question/i.test(
+    String(info?.name ?? info?.toolName ?? ""),
+  );
+}
+
 export function toolFailed(info: ToolDetails): boolean {
   return !!(
     info?.error ||
