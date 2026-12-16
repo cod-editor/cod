@@ -2118,6 +2118,52 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         .toBe(assigned);
       execFileSync("xdotool", ["type", "z"]);
       await expect(page.getByRole("textbox")).toHaveValue("z");
+      const zoom = (action: string) =>
+        target.cli<{ zoomPercent: number }>(
+          ...command("zoom", "--action", action),
+        );
+      expect((await zoom("in")).zoomPercent).toBeGreaterThan(100);
+      expect((await zoom("reset")).zoomPercent).toBe(100);
+      expect(
+        (await target.raw(...command("diagnostics", "--action", "start")))
+          .stderr,
+      ).toContain("Diagnostics require a public Tracker authorization route");
+      const linkedUrl = new URL("/linked-details", url).href;
+      const linked = await target.cli<BrowserState>(
+        ...command("open-link", "--url", linkedUrl),
+      );
+      expect(linked).toMatchObject({ workspaceId, url: linkedUrl });
+      expect(linked.id).not.toBe(opened.id);
+      await expect
+        .poll(() =>
+          desktop
+            .app!.context()
+            .pages()
+            .some((p) => p.url() === linkedUrl),
+        )
+        .toBe(true);
+      const pin = (value: string) =>
+        target.cli(
+          "pane",
+          "pin",
+          "--workspace",
+          workspaceId,
+          "--id",
+          linked.paneId,
+          "--pinned",
+          value,
+        );
+      await pin("true");
+      expect(
+        await target.cli("browser", "close", "--id", linked.id),
+      ).toMatchObject({ id: linked.id, closed: false });
+      expect(
+        await target.cli("browser", "inspect", "--id", linked.id),
+      ).toMatchObject({ url: linkedUrl });
+      await pin("false");
+      expect(
+        await target.cli("browser", "close", "--id", linked.id),
+      ).toMatchObject({ closed: true });
       await target.cli(...command("navigate", "--url", url));
       await expect(page.getByText("Invented desktop page")).toBeVisible();
       await expect
