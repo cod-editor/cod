@@ -481,7 +481,7 @@ test("Review AC2 separate real repositories retain old/new diff anchors and priv
   }
 });
 
-test("Review AC3 refreshed rounds preserve outdated private anchors and compare saved untracked document revisions", async () => {
+test("Review AC3 refreshed rounds preserve outdated private anchors and show each saved document revision", async () => {
   const workspace = await shell.create("Iterative specification");
   const review = await open(workspace);
   await comment(review, "Keep this original anchor");
@@ -489,12 +489,14 @@ test("Review AC3 refreshed rounds preserve outdated private anchors and compare 
     shell.file,
     "inserted revision line\nfirst line\nselected review line\nlast line\n",
   );
-  await pane(review)
-    .getByRole("button", { name: "Review actions", exact: true })
-    .click();
-  await shell.page
-    .getByRole("button", { name: "Refresh round", exact: true })
-    .click();
+  await shell.cli(
+    "review",
+    "refresh",
+    "--id",
+    review.reviewId,
+    "--expected-round",
+    review.roundId,
+  );
   const current = await inspect(review);
   expect(current.currentRoundId).not.toBe(review.roundId);
   expect(current.rounds).toHaveLength(2);
@@ -502,20 +504,12 @@ test("Review AC3 refreshed rounds preserve outdated private anchors and compare 
   await expect(
     pane(review).getByLabel("Draft comment", { exact: true }),
   ).toContainText(/outdated/i);
-  await pane(review)
-    .getByRole("button", { name: "Review actions", exact: true })
-    .click();
-  await shell.page
-    .getByRole("button", {
-      name: "Changes since previous round",
-      exact: true,
-    })
-    .click();
-  const changes = pane(review).getByRole("region", {
-    name: "Document changes",
-    exact: true,
-  });
-  await expect(changes).toContainText("inserted revision line");
+  await expect(source(review)).toContainText("inserted revision line");
+  await expect(
+    pane(review).getByRole("button", {
+      name: /Review actions|Compare|Changes since previous round|Refresh round/,
+    }),
+  ).toHaveCount(0);
   await pane(review)
     .getByRole("combobox", { name: "Round", exact: true })
     .selectOption(review.roundId);
@@ -927,14 +921,6 @@ async function openReviewActions(host: Locator) {
     .getByRole("button", { name: "Review actions", exact: true })
     .click();
   return shell.page.getByRole("dialog", { name: "Actions", exact: true });
-}
-
-async function openReviewDetails(host: Locator) {
-  const actions = await openReviewActions(host);
-  await actions
-    .getByRole("button", { name: "Review details", exact: true })
-    .click();
-  return host.getByRole("dialog", { name: "Review details", exact: true });
 }
 
 async function sendReviewFromKeyboard(review: Opened) {
@@ -1350,11 +1336,9 @@ test("Overview cancels only queued feedback from a closed Git Review and preserv
     review.reviewId,
   );
   const host = pane(reopened);
-  const details = await openReviewDetails(host);
-  const round = details.getByRole("combobox", { name: "Round", exact: true });
+  const round = host.getByRole("combobox", { name: "Round", exact: true });
   await expect(round).toHaveValue(latest.currentRoundId);
   await round.selectOption(review.roundId);
-  await details.getByRole("button", { name: "Done", exact: true }).click();
   await expect(
     host.getByRole("region", { name: "Delivery status", exact: true }),
   ).toContainText("Feedback cancelled before sending");
@@ -1401,9 +1385,9 @@ test("Review keeps one disk poll during state updates and stops on detach", asyn
   expect(await calls()).toBe(1);
   await writeFile(shell.file, "changed externally\n");
   await shell.app!.evaluate(() => (globalThis as any).reviewProbe.release());
-  await expect(pane(review).getByRole("status")).toContainText(
-    "Changed on disk",
-  );
+  await expect(
+    pane(review).getByRole("status", { name: "Revision warning" }),
+  ).toContainText("Approval applies only to the revision shown here.");
   await expect(source(review)).toContainText("first line");
   await expect.poll(calls).toBe(2);
 
@@ -1455,9 +1439,9 @@ test("Review keyboard ranges and comment edits keep immutable quotes and show di
     "first line\nselected review line",
   );
   await writeFile(shell.file, "changed externally\n");
-  await expect(pane(review).getByRole("status")).toContainText(
-    "Changed on disk",
-  );
+  await expect(
+    pane(review).getByRole("status", { name: "Revision warning" }),
+  ).toContainText("Approval applies only to the revision shown here.");
   await expect(source(review)).toContainText("first line");
   await expect(source(review)).toContainText("selected review line");
   await pane(review).screenshot({
@@ -1559,14 +1543,7 @@ test("Review Find retains keyboard focus while typing and navigating matches", a
   const firstLine = host.getByRole("button", { name: /New line 1 .*spec\.md/ });
   await expect(firstLine).toBeVisible();
   await findFrom(firstLine, "inline");
-  await (
-    await openReviewActions(host)
-  )
-    .getByRole("button", {
-      name: "Split",
-      exact: true,
-    })
-    .click();
+  await host.getByRole("radio", { name: "Split", exact: true }).click();
   await expect(
     host.locator('[data-review-side="new"] .review-line').first(),
   ).toBeVisible();
@@ -2727,25 +2704,15 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
   await expect(
     host.getByRole("button", { name: "Next changed file" }),
   ).toBeDisabled();
-  const details = await openReviewDetails(host);
   await expect(
-    details.getByRole("combobox", { name: "Round", exact: true }),
+    host.getByRole("combobox", { name: "Round", exact: true }),
   ).toHaveValue(review.roundId);
-  await expect(details.getByText(/^Feedback to /)).toBeVisible();
-  await shell.page.screenshot({
-    path: info.outputPath("review-details.png"),
-  });
-  await details.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(
-    host.getByRole("button", { name: "Review actions" }),
-  ).toBeFocused();
-  const inlineActions = await openReviewActions(host);
-  await expect(
-    inlineActions.getByRole("button", { name: "Inline", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await inlineActions
-    .getByRole("button", { name: "Split", exact: true })
-    .click();
+  await expect(host.getByText(/^Feedback to /)).toBeVisible();
+  const inline = host.getByRole("radio", { name: "Inline", exact: true });
+  const split = host.getByRole("radio", { name: "Split", exact: true });
+  await expect(inline).toBeChecked();
+  await inline.press("ArrowRight");
+  await expect(split).toBeChecked();
   const old = content.getByRole("button", { name: /Old line 1 .*app\.txt/ });
   const updated = content.getByRole("button", {
     name: /New line 1 .*app\.txt/,
@@ -2846,13 +2813,8 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
   await shell.app!.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(1280, 795),
   );
-  const splitActions = await openReviewActions(host);
-  await expect(
-    splitActions.getByRole("button", { name: "Split", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await splitActions
-    .getByRole("button", { name: "Inline", exact: true })
-    .click();
+  await expect(split).toBeChecked();
+  await inline.click();
   await expect(content.locator(".review-split-source")).toHaveCount(0);
   await expect(
     host
@@ -2909,10 +2871,7 @@ test("Git Review has a snapshot file tree independent from workspace files", asy
         .evaluateAll((groups) => groups.map((group) => group.id)),
     ).size,
   ).toBe(await shell.page.locator('[role="group"][id^="file-group-"]').count());
-  const persistedActions = await openReviewActions(host);
-  await persistedActions
-    .getByRole("button", { name: "Split", exact: true })
-    .click();
+  await split.click();
   await shell.cli(
     "pane",
     "close",
@@ -3557,20 +3516,12 @@ for (const feedback of [false, true])
     await tabTo(shell.page, round());
     await shell.page.keyboard.press("Home");
     await expect(round()).toHaveValue(review.roundId);
-    const more = host().getByRole("button", {
-      name: "Review actions",
-      exact: true,
-    });
-    await tabTo(shell.page, more);
-    await shell.page.keyboard.press("Enter");
     await expect(
-      shell.page
-        .locator(".context-menu")
-        .getByRole("button", { name: "Add comment", exact: true })
-        .locator("kbd"),
-    ).toHaveText(process.platform === "darwin" ? "⌘⇧M" : "Ctrl+Shift+M");
-    await shell.page.keyboard.press("Escape");
-    await expect(more).toBeFocused();
+      host().getByRole("button", { name: "Cancel review", exact: true }),
+    ).toBeVisible();
+    await expect(
+      host().getByRole("button", { name: "Review actions" }),
+    ).toHaveCount(0);
     await tabTo(shell.page, preview());
     await shell.page.keyboard.press("Space");
     await expect(
@@ -4278,12 +4229,8 @@ test("Cancel review leaves history and resolves waiters without delivering to a 
     );
     review.paneId = opened.paneId;
   };
-  const actions = (review: Opened) =>
-    pane(review).getByRole("button", { name: "Review actions", exact: true });
-  const cancelItem = () =>
-    shell.page
-      .getByRole("dialog", { name: "Actions", exact: true })
-      .getByRole("button", { name: "Cancel review", exact: true });
+  const cancelReview = (review: Opened) =>
+    pane(review).getByRole("button", { name: "Cancel review", exact: true });
   const round = (review: Opened) =>
     pane(review).getByRole("combobox", { name: "Round", exact: true });
   const cancelled = (review: Opened) => ({
@@ -4300,8 +4247,7 @@ test("Cancel review leaves history and resolves waiters without delivering to a 
     exact: true,
   });
   await editor.fill("Unfinished separate comment");
-  await actions(document).click();
-  await cancelItem().click();
+  await cancelReview(document).click();
   await expect(editor).toBeFocused();
   await expect(editor).toHaveValue("Unfinished separate comment");
   await expect(pane(document).getByRole("status")).toContainText(
@@ -4312,19 +4258,15 @@ test("Cancel review leaves history and resolves waiters without delivering to a 
     .getByRole("button", { name: "Cancel comment", exact: true })
     .click();
   const waiter = waitProcess(document, document.roundId, 10000);
-  await tabTo(shell.page, actions(document));
+  await tabTo(shell.page, cancelReview(document));
   await shell.page.keyboard.press("Enter");
-  await shell.page.keyboard.press("ArrowDown");
-  await expect(cancelItem()).toBeFocused();
-  await shell.page.keyboard.press("Enter");
-
   const outcome = await waiter.result;
   expect(outcome.code, outcome.stderr).toBe(0);
   expect(JSON.parse(outcome.stdout)).toEqual(cancelled(document));
   await expect(round(document).locator("option:checked")).toHaveText(
     "Round 1 (cancelled)",
   );
-  await expect(actions(document)).toBeFocused();
+  await expect(round(document)).toBeFocused();
   await expect(
     pane(document).getByLabel("Unsent comment", { exact: true }),
   ).toContainText("Saved but never sent");
@@ -4394,15 +4336,10 @@ test("Cancel review leaves history and resolves waiters without delivering to a 
   await expect(
     pane(diff).getByRole("button", { name: "Approve", exact: true }),
   ).toBeEnabled();
-  await actions(diff).click();
-  await cancelItem().click();
-  const diffDetails = await openReviewDetails(pane(diff));
-  await expect(
-    diffDetails
-      .getByRole("combobox", { name: "Round", exact: true })
-      .locator("option:checked"),
-  ).toHaveText("Round 1 (cancelled)");
-  await diffDetails.getByRole("button", { name: "Done", exact: true }).click();
+  await cancelReview(diff).click();
+  await expect(round(diff).locator("option:checked")).toHaveText(
+    "Round 1 (cancelled)",
+  );
   await expect(
     pane(diff).getByRole("button", { name: "Approve", exact: true }),
   ).toBeHidden();
@@ -4569,15 +4506,13 @@ test("Rendered Review guides diagram selections to Source and keeps ordinary com
   const menu = shell.page.getByRole("dialog", { name: "Actions" });
   const add = () =>
     menu.getByRole("button", { name: "Add comment", exact: true }).click();
-  const actions = () =>
-    host.getByRole("button", { name: "Review actions" }).click();
   const plain = preview.getByText("Anchor one plain paragraph.", {
     exact: true,
   });
   await expect(plain).toBeVisible();
   await expect(preview.locator("svg")).toBeVisible();
-  await actions();
-  await add();
+  await preview.focus();
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
   await expect(
     host.getByText("Select a text fragment first", { exact: true }),
   ).toBeVisible();
@@ -4628,10 +4563,6 @@ test("Rendered Review guides diagram selections to Source and keeps ordinary com
     "false",
   );
   await expect(editor).toBeHidden();
-  await actions();
-  await add();
-  await expect(diagramStatus).toBeVisible();
-  await expect(editor).toBeHidden();
   await expect(host.getByRole("button", { name: "Show source" })).toBeVisible();
   await host.screenshot({
     path: info.outputPath("review-diagram-guidance.png"),
@@ -4639,8 +4570,8 @@ test("Rendered Review guides diagram selections to Source and keeps ordinary com
 
   const position = { x: 15, y: 8 };
   await plain.click({ position });
-  await actions();
-  await add();
+  await preview.focus();
+  await shell.page.keyboard.press(`${modifier}+Shift+M`);
   await expect(
     host.getByText("Select a text fragment first", { exact: true }),
   ).toBeVisible();
@@ -4666,11 +4597,6 @@ test("Rendered Review guides diagram selections to Source and keeps ordinary com
         .locator("blockquote"),
     ).toHaveText("Anchor");
   }
-  await selectWord();
-  await actions();
-  await add();
-  await confirmSelection("Toolbar route");
-
   await selectWord();
   await shell.page.keyboard.press(`${modifier}+Shift+M`);
   await confirmSelection("Keyboard route");

@@ -1203,42 +1203,64 @@ a {
   color: #bac1c5;
   padding: 2px 8px;
 }
-/* Review actions stay with their source and draft. */
-.review-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+/* Keep the warning attached to the toolbar even when controls wrap. */
+.review-bar {
   position: sticky;
-  top: 0;
-  left: 0;
-  background: #282c34;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  flex: none;
   z-index: 1;
+  background: var(--surface-base);
+  container-type: inline-size;
+}
+.review-header {
+  flex-wrap: wrap;
   padding: var(--space-1) var(--space-3);
-  min-height: var(--toolbar-height);
   border-bottom: 1px solid var(--line);
 }
-.review-context {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 calc(4 * var(--control-height));
-  min-width: 0;
-  max-width: 100%;
-}
-.review-context .review-origin {
-  flex: 1;
-}
+.review-context,
 .review-controls {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--space-2);
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
+  flex: 1 1 0;
+  min-width: max-content;
+}
+.review-controls {
+  justify-content: flex-end;
   margin-left: auto;
+}
+.review-header > .review-origin {
+  color: var(--text-primary);
+  font-size: inherit;
+  text-align: center;
+}
+.review-origin:empty {
+  display: none;
+}
+.review-revision-warning {
+  padding: 6px var(--space-3);
+  color: #e5c07b;
+  background: #e5c07b0c;
+  border-bottom: 1px solid var(--line);
+}
+@container (max-width: 40em) {
+  .review-header {
+    padding-inline: var(--space-1);
+    gap: var(--space-1);
+  }
+  .review-context,
+  .review-controls {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    gap: var(--space-1);
+  }
+  .review-header > .review-origin {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 .review-source {
   color: var(--text-placeholder);
@@ -2299,9 +2321,6 @@ browser-action-list::part(action):focus-visible {
   max-width: 100%;
   margin-inline-start: auto;
   font-size: var(--font-small);
-}
-.review-header:has(> .review-delivery:not([hidden])) > .review-controls {
-  margin-inline-start: 0;
 }
 .review-delivery:has(.review-delivery-attempt:not(:empty)) {
   flex-basis: 100%;

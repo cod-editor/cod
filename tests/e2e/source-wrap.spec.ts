@@ -310,10 +310,7 @@ test("Editor wrap aligns Git Review Inline and Split and preserves diff anchors"
   await expect.poll(() => horizontalOverflow(viewport)).toBeGreaterThan(0);
   await setting(true);
   const layout = async (name: "Inline" | "Split") => {
-    await host
-      .getByRole("button", { name: "Review actions", exact: true })
-      .click();
-    await app.page.getByRole("button", { name, exact: true }).click();
+    await host.getByRole("radio", { name, exact: true }).click();
   };
   for (const mode of ["inline", "split"]) {
     if (mode === "split") await layout("Split");

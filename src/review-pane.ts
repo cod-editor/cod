@@ -9,8 +9,7 @@ import {
   selectField,
   toolbar,
   iconButton,
-  dialogRegions,
-  dialogSurface,
+  segmentedControl,
   textField,
 } from "./ui-kit";
 import { reviewDocument } from "./ui/review-document";
@@ -20,11 +19,7 @@ import {
   reviewTextPoint,
 } from "./ui/review-source";
 import { formatBinding } from "./keyboard";
-import {
-  isReviewCommentSave,
-  keyboardPlatform,
-  shortcutTitle,
-} from "./ui/keyboard-ui";
+import { isReviewCommentSave, keyboardPlatform } from "./ui/keyboard-ui";
 import { conversationLabel } from "./message-label";
 import { readPreference, writePreference } from "./ui/preferences";
 import {
@@ -158,7 +153,7 @@ export function reviewPane(
   let documentSnapshot = "";
   let previewMode = readPreference<boolean>(`review-preview.${id}`, false);
   let splitView = readPreference<boolean>(`review-split.${id}`, false);
-  let shownError = false;
+  let canComment = false;
   let diskTimer: ReturnType<typeof setTimeout> | undefined;
   let checkingDisk = false;
   let diffAnchors: Array<{ old?: Range; new?: Range }> = [];
@@ -245,7 +240,6 @@ export function reviewPane(
     comments = region("Draft comments"),
     feedback = region("Submitted feedback"),
     delivery = region("Delivery status"),
-    changes = region("Document changes"),
     status = document.createElement("div");
   const workbench = document.createElement("div");
   workbench.className = "review-workbench";
@@ -419,7 +413,6 @@ export function reviewPane(
     forget();
     editing = undefined;
     form.hidden = true;
-    shownError = false;
     status.textContent = "";
     draw();
     if (!focusGitComment(edited)) focusSelection();
@@ -727,42 +720,10 @@ export function reviewPane(
     markGitAnchor(fragments);
   }
   host.addEventListener("cod:add-comment", () => {
-    const round = detail?.rounds.find((r) => r.id === selectedRound);
-    if (
-      round?.status === "draft" &&
-      round.id === detail?.currentRoundId &&
-      !addComment.disabled
-    )
-      openComment();
+    if (canComment) openComment();
   });
   host.addEventListener("cod:submit-review", () => {
     if (!submit.disabled && !submit.hidden) submit.click();
-  });
-  const addComment = button("Add comment", () => openComment());
-  const refresh = button("Refresh round", async () => {
-    if (!detail) return;
-    await invoke("review.refresh", {
-      id,
-      expectedRound: detail.currentRoundId,
-      expectedVersion: detail.version,
-    });
-    presentCurrent = true;
-    await reload();
-  });
-  const compare = button("Changes since previous round", async () => {
-    const value = await invoke<
-      Awaited<ReturnType<ReviewService["documentChanges"]>>
-    >("review.changes", { id });
-    changes.textContent = value.changes
-      .map((c) =>
-        c.lines
-          .map(
-            (line) =>
-              `${c.type === "insert" ? "+" : c.type === "delete" ? "-" : " "}${line}`,
-          )
-          .join(""),
-      )
-      .join("");
   });
   const submit = button("Submit round", async () => {
     if (!detail) return;
@@ -800,7 +761,6 @@ export function reviewPane(
     if (pending?.body.trim()) {
       form.hidden = false;
       draw();
-      shownError = true;
       status.textContent =
         "Save or cancel the unfinished comment before cancelling the review.";
       input.focus();
@@ -818,84 +778,29 @@ export function reviewPane(
     }
     await reload();
     if (document.activeElement === document.body)
-      more.focus({ preventScroll: true });
+      roundSelect.focus({ preventScroll: true });
   }
   header.className = "review-header ui-toolbar";
   form.className = "review-comment-editor review-annotation ui-stack";
   const originLabel = document.createElement("span");
   originLabel.className = "review-origin";
-  const reviewDetails = dialogSurface("Review details");
-  const details = dialogRegions(reviewDetails, "Review details");
-  const completionLabel = document.createElement("p");
+  const cancelRound = button("Cancel", cancelReview);
+  cancelRound.setAttribute("aria-label", "Cancel review");
+  cancelRound.classList.add("quiet");
+  const completionLabel = document.createElement("span");
   completionLabel.className = "review-completion-label";
-  const done = uiButton("Done");
-  done.onclick = () => reviewDetails.close();
-  details.actions.append(done);
-  const more = iconButton("more", "Review actions", () =>
-    menu(more, [
-      {
-        label: "Add comment",
-        command: "review.addComment",
-        surface: "review",
-        disabled: addComment.disabled,
-        run: () => addComment.click(),
-      },
-      ...(selectedRound === detail?.currentRoundId && !addComment.disabled
-        ? [
-            {
-              label: "Cancel review",
-              run: () => void cancelReview().catch(showError),
-            },
-          ]
-        : []),
-      { label: "Refresh round", run: () => refresh.click() },
-      ...(detail?.target.kind === "diff"
-        ? ([
-            {
-              label: "Review details",
-              run: () => reviewDetails.showModal(),
-            },
-            {
-              label: "Inline",
-              selected: !splitView,
-              run: () => pickDiffLayout(false),
-            },
-            {
-              label: "Split",
-              selected: splitView,
-              run: () => pickDiffLayout(true),
-            },
-            {
-              label: "First change",
-              disabled: !navigation.some((point) => point.file === gitPath),
-              run: () => {
-                if (gitPath) showGitFile(gitPath);
-              },
-            },
-            {
-              label: "Previous change",
-              command: "review.previousChange",
-              surface: "git-review",
-              disabled: !adjacentChange(-1),
-              run: () => stepChange(-1),
-            },
-            {
-              label: "Next change",
-              command: "review.nextChange",
-              surface: "git-review",
-              disabled: !adjacentChange(1),
-              run: () => stepChange(1),
-            },
-          ] as const)
-        : []),
-      {
-        label: "Changes since previous round",
-        disabled: compare.disabled,
-        run: () => compare.click(),
-      },
-    ]),
+  const layout = segmentedControl(
+    "Diff layout",
+    [
+      ["inline", "Inline"],
+      ["split", "Split"],
+    ],
+    splitView ? "split" : "inline",
   );
-  reviewDetails.onclose = () => more.focus({ preventScroll: true });
+  layout.onchange = (event) => {
+    if (event.target instanceof HTMLInputElement)
+      pickDiffLayout(event.target.value === "split");
+  };
   const previewButton = iconButton("eye", "Preview Markdown", () => {
     if (!documentView) return;
     previewMode = documentView.toggle();
@@ -910,11 +815,11 @@ export function reviewPane(
   });
   const context = document.createElement("div");
   context.className = "review-context";
-  context.append(selectField(roundSelect), originLabel);
+
   const controls = document.createElement("div");
   controls.className = "review-controls";
   submit.classList.add("primary");
-  controls.append(more, previewButton, submit);
+  controls.append(cancelRound, submit, completionLabel);
   const gitControls = document.createElement("div");
   gitControls.className = "review-change-controls";
   const toggleReviewFiles = iconButton("folder", "Review files", () => {
@@ -941,18 +846,23 @@ export function reviewPane(
   host.addEventListener("cod:next-change", (event) =>
     stepChange(1, (event as CustomEvent<AbortSignal>).detail),
   );
-  function updateShortcutTitles() {
-    addComment.title = shortcutTitle("review.addComment", "Add comment");
-  }
-  updateShortcutTitles();
-  document.addEventListener("cod:keymap-changed", updateShortcutTitles);
   const position = document.createElement("span");
   position.setAttribute("role", "status");
   gitControls.append(toggleReviewFiles, previousFile, position, nextFile);
-  header.append(context, gitControls, controls, delivery);
-  sourceArea.append(status, content, form, comments, feedback, changes);
-  host.append(header, workbench, reviewDetails);
+  context.append(gitControls, selectField(roundSelect), layout, previewButton);
+  header.append(context, originLabel, controls, delivery);
+  const bar = document.createElement("div");
+  bar.className = "review-bar";
+  const warning = document.createElement("div");
+  warning.className = "review-revision-warning";
+  warning.setAttribute("role", "status");
+  warning.setAttribute("aria-label", "Revision warning");
+  warning.hidden = true;
+  bar.append(header, warning);
+  sourceArea.append(status, content, form, comments, feedback);
+  host.append(bar, workbench);
   function chooseRound(roundId: string) {
+    warning.hidden = true;
     selectedRound = roundId;
     selection = end = 0;
     textRange = undefined;
@@ -961,6 +871,7 @@ export function reviewPane(
     presentCurrent = false;
     chooseRound(roundSelect.value);
     draw();
+    pollDisk();
   });
   function draw() {
     if (!detail) return;
@@ -995,10 +906,9 @@ export function reviewPane(
     const snapshot = detail.snapshots[round.snapshotId];
     gitControls.hidden = detail.target.kind !== "diff";
     host.toggleAttribute("data-git-review", !gitControls.hidden);
-    cancel.textContent = gitControls.hidden ? "Cancel comment" : "Cancel";
-    save.textContent = gitControls.hidden ? "Save comment" : "Save";
-    if (!gitControls.hidden && context.parentElement !== details.body)
-      details.body.append(context);
+    cancel.textContent = "Cancel";
+    save.textContent = "Save";
+    layout.hidden = gitControls.hidden;
     showReviewFiles(!gitControls.hidden && filesOpen);
     const gitHunks =
       detail.target.kind === "diff" ? diffHunks(snapshot.text) : [];
@@ -1146,7 +1056,6 @@ export function reviewPane(
         round.status === "cancelled");
     save.disabled = staleEditor;
     if (staleEditor) {
-      shownError = true;
       status.textContent =
         round.status === "cancelled" && round.id === detail.currentRoundId
           ? "Review cancelled. Copy or discard the unfinished comment."
@@ -1154,7 +1063,6 @@ export function reviewPane(
             ? "Your unfinished comment is in the current round. Switch back to continue writing."
             : "Unfinished comment belongs to an older revision. Select lines and choose Add comment to re-anchor it.";
     } else if (wasStale) {
-      shownError = false;
       status.textContent = "";
     }
     const reuseDocument =
@@ -1349,7 +1257,7 @@ export function reviewPane(
             textRange = range;
           },
           (range) => {
-            if (!addComment.disabled) openComment(undefined, "", range);
+            if (canComment) openComment(undefined, "", range);
           },
           (message) => {
             status.textContent = message;
@@ -1665,30 +1573,27 @@ export function reviewPane(
         else comments.after(form);
       }
     }
-    compare.disabled =
-      detail.target.kind !== "document" || detail.rounds.length < 2;
-    addComment.disabled =
-      round.status !== "draft" ||
-      round.id !== detail.currentRoundId ||
-      (detail.target.kind === "diff" && !buttons.length);
-    documentView?.setCommenting(!addComment.disabled);
+    const editable =
+      round.status === "draft" && round.id === detail.currentRoundId;
+    canComment =
+      editable && (detail.target.kind === "document" || buttons.length > 0);
+    documentView?.setCommenting(canComment);
     submit.textContent = round.comments.length ? "Send feedback" : "Approve";
-    const headerFocus = gitControls.hidden ? roundSelect : more;
-    if (round.status !== "draft" && focused === submit)
+    const headerFocus = roundSelect;
+    if (!editable && (focused === submit || focused === cancelRound))
       headerFocus.focus({ preventScroll: true });
-    submit.disabled =
-      round.status !== "draft" ||
-      round.id !== detail.currentRoundId ||
-      !!pending?.body.trim();
-    submit.hidden = round.status !== "draft";
-    if (round.completion) {
-      completionLabel.textContent = {
-        "approved-in-chat": "Approved in chat",
-        "committed-from-chat": "Committed from chat",
-        "merged-from-chat": "Merged from chat",
-      }[round.completion.reason];
-      if (!completionLabel.isConnected) details.body.prepend(completionLabel);
-    } else completionLabel.remove();
+    submit.disabled = !editable || !!pending?.body.trim();
+    submit.hidden = cancelRound.hidden = !editable;
+    originLabel.hidden = !editable;
+    if (!editable) warning.hidden = true;
+    completionLabel.textContent = round.completion
+      ? {
+          "approved-in-chat": "Approved in chat",
+          "committed-from-chat": "Committed from chat",
+          "merged-from-chat": "Merged from chat",
+        }[round.completion.reason]
+      : "";
+    controls.hidden = !editable && !round.completion;
     feedback.replaceChildren();
     if (round.submission) {
       const details = document.createElement("details");
@@ -1789,7 +1694,6 @@ export function reviewPane(
     }
     if (followCurrent && selectedRound !== next.currentRoundId)
       chooseRound(next.currentRoundId);
-    shownError = false;
     version = next.version;
     draw();
     pollDisk(true);
@@ -1797,30 +1701,49 @@ export function reviewPane(
   function pollDisk(reportError = false) {
     clearTimeout(diskTimer);
     diskTimer = undefined;
-    if (checkingDisk || !host.isConnected || remoteConnected === false) return;
+    if (
+      checkingDisk ||
+      !host.isConnected ||
+      remoteConnected === false ||
+      !detail ||
+      submit.hidden
+    )
+      return;
     checkingDisk = true;
+    const roundId = selectedRound;
     const generation = loading;
     void invoke<{ changed: boolean; unavailable: boolean }>(
       "review.changed",
-      { id },
+      { id, roundId },
       { reportError },
     )
-      .then((value) => {
+      .then(({ changed, unavailable }) => {
         if (
-          generation === loading &&
-          host.isConnected &&
-          remoteConnected !== false &&
-          !shownError
+          generation !== loading ||
+          roundId !== selectedRound ||
+          !host.isConnected ||
+          remoteConnected === false ||
+          submit.hidden
         )
-          status.textContent = value.changed
-            ? `Changed on disk${value.unavailable ? " (unavailable)" : ""}; saved revision retained`
-            : "";
+          return;
+        const message = unavailable
+          ? "Couldn’t check the current files."
+          : "Files changed since this round began.";
+        if (changed) {
+          const text =
+            message + " Approval applies only to the revision shown here.";
+          if (warning.textContent !== text) warning.textContent = text;
+        }
+        warning.hidden = !changed;
       })
       .catch(() => {})
       .finally(() => {
         checkingDisk = false;
-        if (host.isConnected && remoteConnected !== false)
-          diskTimer = setTimeout(pollDisk, 2000);
+        if (host.isConnected && remoteConnected !== false && !submit.hidden)
+          diskTimer = setTimeout(
+            pollDisk,
+            roundId === selectedRound ? 2000 : 0,
+          );
       });
   }
   function update(next: AppState) {
@@ -1834,6 +1757,7 @@ export function reviewPane(
     if (connected !== remoteConnected) {
       remoteConnected = connected;
       if (connected === true) {
+        status.textContent = "";
         version = -1;
         if (gitError) gitRequest = "";
       }
@@ -1849,7 +1773,8 @@ export function reviewPane(
       ? `Feedback to ${conversationLabel(origin, state)}`
       : "";
     originLabel.title = originLabel.textContent ?? "";
-    if (!diskTimer && !checkingDisk) diskTimer = setTimeout(pollDisk, 2000);
+    if (!diskTimer && !checkingDisk && !submit.hidden)
+      diskTimer = setTimeout(pollDisk, 2000);
     const summary: ReviewSummary | undefined = state.reviews?.find(
       (r) => r.id === id,
     );
@@ -1867,11 +1792,11 @@ export function reviewPane(
       if (selectedRound !== detail.currentRoundId) {
         chooseRound(detail.currentRoundId);
         draw();
+        pollDisk();
       }
     }
   }
   function showError(error: unknown) {
-    shownError = true;
     status.textContent = error instanceof Error ? error.message : String(error);
   }
   function button(label: string, action: () => unknown) {
@@ -1892,7 +1817,6 @@ export function reviewPane(
       filesTree.dispose();
       resizeReview.disconnect();
       reviewWidth.dispose();
-      document.removeEventListener("cod:keymap-changed", updateShortcutTitles);
       updates.delete(host);
     },
     { once: true },

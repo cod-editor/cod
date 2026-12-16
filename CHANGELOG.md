@@ -4,6 +4,7 @@
 
 **Before sending to Claude Code, check the account and gateway on each machine that runs Claude.** Cod now uses that machine’s Claude Code sign-in or gateway configuration. The API URL and token fields have been removed from Settings. Previously saved credentials stay on disk, unused. Cod does not transfer or migrate them.
 
+- Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar.
 - Markdown Preview centers text in an 800 px column by default. Change the maximum width or turn off the limit in Settings → Markdown Preview.
 - Find now highlights matching text in Markdown Preview. Use Enter and Shift+Enter to move between matches and Escape to return to the preview.
 - Review feedback sent while an idle Claude Code chat is reopening now arrives once the chat is ready, without a second click.
