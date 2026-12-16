@@ -340,13 +340,6 @@ async function main(): Promise<void> {
                 } satisfies WorkspaceHostFrame)
               : ({
                   type: "browser-presentation",
-                  focus:
-                    request.focus === true || request.focus === "true"
-                      ? true
-                      : request.focus === undefined &&
-                          request.besideConversation === undefined
-                        ? undefined
-                        : false,
                   id,
                   workspace: workspace.id,
                   ...(artifact
@@ -404,6 +397,12 @@ async function main(): Promise<void> {
           JSON.stringify({
             type: "state",
             value: watchState(runtime.snapshot(true)),
+            focusBrowser:
+              request.focus === true &&
+              (pending.request.focus === true ||
+                pending.request.focus === "true")
+                ? result.id
+                : undefined,
           } satisfies WorkspaceHostFrame) + "\n",
         );
         pending.complete(undefined, {

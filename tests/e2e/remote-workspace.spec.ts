@@ -1895,8 +1895,9 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     const exerciseBrowser = async (
       target: ChatApp,
       workspaceId: string,
-      conversation: string,
+      source: Pick<Chat, "id" | "paneId">,
     ) => {
+      const conversation = source.id;
       await focus(workspaceId);
       const { operations } = await target.cli<{ operations: string[] }>(
         "capabilities",
@@ -1907,6 +1908,34 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
           ...Object.keys(browserTabCommands),
         ]),
       );
+      const composer = desktop.pane(source.paneId).getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      await expect(composer).toBeVisible();
+      const bounds = await desktop.app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].getContentBounds(),
+      );
+      const box = (await composer.boundingBox())!;
+      execFileSync("xdotool", [
+        "mousemove",
+        String(Math.round(bounds.x + box.x + 10)),
+        String(Math.round(bounds.y + box.y + 10)),
+        "click",
+        "1",
+      ]);
+      await expect(composer).toBeFocused();
+      execFileSync("xdotool", ["type", "a"]);
+      await expect(composer).toHaveValue("a");
+      const passive = await target.cli<BrowserState>(
+        ...browserOpen(workspaceId, new URL("/passive", url).href),
+        "--beside-conversation",
+        conversation,
+      );
+      await expect(desktop.pane(passive.paneId)).toBeVisible();
+      execFileSync("xdotool", ["type", "p"]);
+      await expect(composer).toHaveValue("ap");
+      await target.cli("browser", "close", "--id", passive.id);
       const requested = new URL("/redirect", url).href;
       const assigned = new URL("/assigned", url).href;
       const opened = await target.cli<BrowserState>(
@@ -1948,15 +1977,16 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         visible: true,
         title: "Assigned",
       });
+      await expect(
+        desktop.pane(opened.paneId).getByLabel("Address", { exact: true }),
+      ).toHaveValue(assigned);
       await expect
         .poll(() =>
-          desktop.page
-            .locator("input")
-            .evaluateAll((nodes) =>
-              nodes.map((node) => (node as HTMLInputElement).value),
-            ),
+          desktop.app!.evaluate(({ webContents }) =>
+            webContents.getFocusedWebContents()?.getURL(),
+          ),
         )
-        .toContain(assigned);
+        .toBe(assigned);
       execFileSync("xdotool", ["type", "z"]);
       await expect(page.getByRole("textbox")).toHaveValue("z");
       await target.cli(...command("navigate", "--url", url));
@@ -1998,8 +2028,8 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       );
     };
     const localChat = await desktop.newChat(local, "codex");
-    await exerciseBrowser(desktop, local, localChat.id);
-    await exerciseBrowser(linux, workspace, chat.id);
+    await exerciseBrowser(desktop, local, localChat);
+    await exerciseBrowser(linux, workspace, chat);
     const otherTab = (await state()).browsers.find(
       (tab) => tab.workspaceId === other,
     )!;

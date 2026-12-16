@@ -634,7 +634,6 @@ function receiveBrowserPresentation(
       op: "browser.open",
       workspace: frame.workspace,
       url: frame.url,
-      focus: frame.focus,
     },
     frame.id,
     frame.artifact
@@ -744,6 +743,24 @@ async function connectRemoteWorkspace(
           if (frame?.type === "state") reconcileQuickTerminalCompanions(link);
           followPreparedWorkspace(link);
           showWorkspaceState();
+          if (
+            frame?.type === "state" &&
+            frame.focusBrowser &&
+            link.reviewAccess &&
+            remoteView
+          ) {
+            const workspace = link.state.workspaces.find(
+              (item) => item.id === remoteView,
+            );
+            const active = workspace?.panes.find(
+              (item) => item.id === workspace.activePaneId,
+            );
+            if (
+              active?.kind === "browser" &&
+              active.browserId === frame.focusBrowser
+            )
+              operations.browserFocus(active.browserId);
+          }
         }
       },
       attempt.signal,

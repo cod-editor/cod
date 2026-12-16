@@ -42,6 +42,7 @@ export type WorkspaceHostFrame =
       type: "state";
       value: AppState;
       follow?: WorkspaceFollow;
+      focusBrowser?: string;
       providers?: HostProviders;
       explicitChatTurns?: true;
       replaceBrowserLauncher?: true;
@@ -58,7 +59,6 @@ export type WorkspaceHostFrame =
       type: "browser-presentation";
       id: string;
       workspace: string;
-      focus?: boolean;
     } & (
       | { url: string; artifact?: never; conversation?: never; refresh?: never }
       | {
