@@ -344,10 +344,11 @@ export async function attachWorkspaceHost(
                 clearTimeout(deadline);
                 pendingReview = undefined;
                 reject(
-                  new Error(
+                  new CommandSocketError(
                     request.op === "conversation.send"
                       ? unconfirmedRemoteSend
                       : "The host did not confirm this operation. Check the host state before retrying.",
+                    true,
                   ),
                 );
               };

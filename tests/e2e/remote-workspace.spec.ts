@@ -9655,18 +9655,41 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     await expect(
       reviewPane.getByRole("region", { name: "Review content", exact: true }),
     ).toContainText("new anchor");
+    await desktop.app!.evaluate(({ ipcMain }) => {
+      const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+      ipcMain.removeHandler("cod:invoke");
+      ipcMain.handle("cod:invoke", async (event, request) => {
+        const result = await original(event, request);
+        if (request.op === "review.submit")
+          (globalThis as any).reviewReceipt = {
+            requested: request.requestId,
+            received: result.requestId,
+            submission: result.id,
+          };
+        return result;
+      });
+    });
     await writeFile(dropReply, "review.submit");
     await reviewPane
       .getByRole("button", { name: "Send feedback", exact: true })
-      .click();
-    await expect(overview).toHaveText(
-      "Remote review fixture (invented-linux, disconnected)",
-    );
-    await desktop.command("Reconnect to Linux workspace");
-    await expect(overview).toHaveText("Remote review fixture (invented-linux)");
+      .press("Enter");
     await expect(
       reviewPane.getByLabel("Sent comment", { exact: true }),
     ).toContainText(message);
+    await expect(overview).toHaveText("Remote review fixture (invented-linux)");
+    const submitted = (
+      await linux.cli<ReviewSummary>("review", "inspect", "--id", review.id)
+    ).rounds.find((r) => r.id === review.currentRoundId)?.submission;
+    expect(submitted?.id).toBeTruthy();
+    await expect
+      .poll(() =>
+        desktop.app!.evaluate(() => (globalThis as any).reviewReceipt),
+      )
+      .toEqual({
+        requested: submitted!.requestId,
+        received: submitted!.requestId,
+        submission: submitted!.id,
+      });
     await expect(
       reviewPane.getByRole("button", { name: "Send feedback", exact: true }),
     ).toHaveCount(0);
