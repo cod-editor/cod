@@ -4446,9 +4446,19 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     );
 
     await desktop.stop();
+    // A previous release saved the destination but no connection state.
+    await unlink(path.join(desktop.data, "workspace-host.resume"));
     await desktop.start();
-    await installWorkspaceRelay(desktop, undefined, linux.socket);
     await expect(title()).toHaveText("Desktop source");
+    const overview = await desktop.overview();
+    await expect(
+      overview.getByRole("button", {
+        name: "Connect to invented-linux",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(desktop.row("Linux fixture")).toHaveCount(0);
+    await overview.getByRole("combobox").press("Escape");
     await desktop.command("Reconnect to Linux workspace");
     await expect(title()).toHaveText(
       "Remote task from non-General (invented-linux)",
@@ -7968,8 +7978,13 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
       imageBytes,
     );
     await desktop.start();
-    await installWorkspaceRelay(desktop, replyFile);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    const overview = await desktop.overview();
+    const restored = overview.locator(
+      `button[data-navigation-key="workspace:${workspace}"]`,
+    );
+    await expect(restored).toBeVisible();
+    await expect(overview.getByRole("combobox")).toBeFocused();
+    await restored.click();
     const reopened = desktop.pane(chat.paneId);
     await expect(reopened.getByRole("form", { name: title })).toContainText(
       `Your answer — ${answerText}`,
