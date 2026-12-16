@@ -12,6 +12,7 @@ test.beforeEach(async () => {
 test.afterEach(async () => shell?.cleanup());
 
 test("Chat tab icons match Overview and keyboard acknowledgement clears the completion color", async ({}, info) => {
+  await shell.startManagedCodex({ options: true });
   const workspace = await shell.create("Inventory workspace");
   const cases = [
     { name: "Import", status: "working", description: "Working" },

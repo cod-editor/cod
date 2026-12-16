@@ -55,36 +55,49 @@ async function main(): Promise<void> {
       process.env.COD_CONVERSATION_ID
     )
       request.conversation = process.env.COD_CONVERSATION_ID;
-    if (request.op === "review.wait") {
+    if (
+      request.op === "review.wait" ||
+      (request.op === "conversation.events" && request.after !== undefined)
+    ) {
       const timeout =
         request.timeoutMs === undefined ? 30000 : Number(request.timeoutMs);
       if (!Number.isInteger(timeout) || timeout < 1 || timeout > 86400000)
         throw new Error("timeout-ms must be 1..86400000");
       const deadline = Date.now() + timeout;
       do {
-        const summary = (await invoke({
-          op: "review.inspect",
-          id: request.id,
-        })) as ReviewSummary;
-        const round = summary.rounds.find((r) => r.id === request.round);
-        if (!round) throw new Error("Unknown review round");
-        if (round.status === "cancelled") {
-          process.stdout.write(
-            JSON.stringify({
-              status: "cancelled",
-              reviewId: request.id,
-              roundId: round.id,
-            }) + "\n",
-          );
-          return;
-        }
-        if (round.submission) {
-          process.stdout.write(JSON.stringify(round.submission) + "\n");
-          return;
-        }
-        if (round.completion) {
-          process.stdout.write(JSON.stringify(round.completion) + "\n");
-          return;
+        if (request.op === "conversation.events") {
+          const facts = (await invoke({ op: request.op, id: request.id })) as {
+            revision: string;
+          };
+          if (facts.revision !== request.after) {
+            process.stdout.write(JSON.stringify(facts) + "\n");
+            return;
+          }
+        } else {
+          const summary = (await invoke({
+            op: "review.inspect",
+            id: request.id,
+          })) as ReviewSummary;
+          const round = summary.rounds.find((r) => r.id === request.round);
+          if (!round) throw new Error("Unknown review round");
+          if (round.status === "cancelled") {
+            process.stdout.write(
+              JSON.stringify({
+                status: "cancelled",
+                reviewId: request.id,
+                roundId: round.id,
+              }) + "\n",
+            );
+            return;
+          }
+          if (round.submission) {
+            process.stdout.write(JSON.stringify(round.submission) + "\n");
+            return;
+          }
+          if (round.completion) {
+            process.stdout.write(JSON.stringify(round.completion) + "\n");
+            return;
+          }
         }
         if (Date.now() >= deadline) {
           process.exitCode = 2;

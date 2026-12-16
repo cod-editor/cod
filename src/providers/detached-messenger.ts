@@ -1,3 +1,4 @@
+import { messengerStop } from "../../plugins/cod/messenger.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readFile, readdir, stat, unlink } from "node:fs/promises";
@@ -388,11 +389,9 @@ export class DetachedMessenger {
       typeof source.stop_hook_active !== "boolean"
     )
       return {};
-    if (
+    const finalDelivered =
       this.receipt?.inputId === input.inputId &&
-      this.receipt.nativeTurnId === nativeTurnId
-    )
-      return {};
+      this.receipt.nativeTurnId === nativeTurnId;
     const previous = this.stopInput;
     const sameTurn = previous?.nativeTurnId === nativeTurnId;
     const repeated = sameTurn && previous.inputId === input.inputId;
@@ -405,18 +404,18 @@ export class DetachedMessenger {
       this.receipt?.nativeTurnId === nativeTurnId &&
       this.receipt.inputId === previous.inputId &&
       this.plainPosts.has(this.receipt.callId);
-    const remind = !repeated && (!source.stop_hook_active || progressed);
-    this.stopInput = {
-      ...input,
-      nativeTurnId,
-      reminded: remind || (repeated && previous.reminded),
-    };
-    if (!remind) return {};
-    return {
-      decision: "block",
-      reason:
-        "Send the conclusion for the latest user message with send_message(final=true).",
-    };
+    const result =
+      !repeated && (!source.stop_hook_active || progressed)
+        ? messengerStop({ finalDelivered })
+        : {};
+    if (!finalDelivered)
+      this.stopInput = {
+        ...input,
+        nativeTurnId,
+        reminded:
+          result.decision === "block" || (repeated && previous.reminded),
+      };
+    return result;
   }
 
   completeStop(event: ProviderEvent): DetachedStopReceipt | undefined {

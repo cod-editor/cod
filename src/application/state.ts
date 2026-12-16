@@ -1,3 +1,4 @@
+import { conversationIcon } from "./conversation-icons.ts";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type {
@@ -44,6 +45,15 @@ import {
 
 /** Single owner of application state, transaction ordering and durable snapshots. */
 export class ApplicationStateStore {
+  readonly bundledProviders = new Set<ConversationState["provider"]>();
+  iconColor(chat: ConversationState, request?: OperationRequest) {
+    return conversationIcon(
+      this.data,
+      chat,
+      this.bundledProviders.has(chat.provider),
+      request,
+    );
+  }
   readonly data: AppState = {
     workspaces: [],
     activeWorkspaceId: null,
@@ -395,6 +405,7 @@ export class ApplicationStateStore {
         )
           return {
             ...conversation,
+            iconColor: this.iconColor(conversation),
             queuedMessages,
             messages: conversation.messages.map((message) =>
               message.images?.length
@@ -415,6 +426,7 @@ export class ApplicationStateStore {
         );
         return {
           ...conversation,
+          iconColor: this.iconColor(conversation),
           queuedMessages,
           messages: first
             ? [

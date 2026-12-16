@@ -233,3 +233,52 @@ test("Claude replay keeps a quoted timeout but hides direct and queued task noti
   );
   assert.notEqual(staged.messages[1]?.turnId, staged.messages[2]?.turnId);
 });
+
+test("Claude keeps explicit interruption quotes with their input and reply identities", () => {
+  const nativeId = "fixture";
+  const staged = emptyHistory();
+  const marker = "[Request interrupted by user]";
+  const tool = "[Request interrupted by user for tool use]";
+  const block = (text: string) => [{ type: "text", text }];
+  const row = (uuid: string, content: unknown, role = "user") => ({
+    session_id: nativeId,
+    uuid,
+    message: { role, content },
+  });
+  const known = "claude/live/fixture/known";
+  stageClaudeHistory(
+    staged,
+    [
+      row("cli", marker),
+      row("stop", block(marker)),
+      row("reply", "Reply", "assistant"),
+      row("cli-tool", tool),
+      row("known", block(tool)),
+      row("stop-tool", block(tool)),
+      row("reply-tool", "Result", "assistant"),
+      row("accepted", block(marker)),
+    ],
+    nativeId,
+    {
+      messages: [{ role: "user", id: known, text: tool, order: 0 }],
+      turns: [
+        {
+          id: "owner",
+          acceptedInputId: "accepted",
+          startedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    },
+  );
+  assert.deepEqual(
+    staged.messages.map(({ id, turnId, text }) => [id, turnId, text]),
+    [
+      ["claude/live/fixture/cli", "claude/fixture/cli", marker],
+      ["claude/live/fixture/reply", "claude/fixture/cli", "Reply"],
+      ["claude/live/fixture/cli-tool", "claude/fixture/cli-tool", tool],
+      [known, "claude/fixture/known", tool],
+      ["claude/live/fixture/reply-tool", "claude/fixture/known", "Result"],
+      ["claude/live/fixture/accepted", "claude/fixture/accepted", marker],
+    ],
+  );
+});

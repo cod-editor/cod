@@ -3,6 +3,7 @@ import {
   questionAnswers,
   questionHistory,
 } from "../codex-questions";
+import { conversationEvents } from "./conversation-icons";
 import { normalizeGroups } from "../workspace-layout";
 import {
   backgroundWithUnknownState,
@@ -1051,7 +1052,12 @@ export class ConversationApplicationService {
         );
       else if (conversation.provider === "kimi") stageKimiEvent(history, event);
       else if (conversation.provider === "claude" && event.type === "history")
-        stageClaudeHistory(history, event.details, conversation.nativeId);
+        stageClaudeHistory(
+          history,
+          event.details,
+          conversation.nativeId,
+          conversation,
+        );
     });
     this.replays.add(replay);
     try {
@@ -4614,7 +4620,12 @@ export class ConversationApplicationService {
         conversation.provider === "claude" &&
         event.type === "history"
       ) {
-        stageClaudeHistory(resume, event.details, conversation.nativeId);
+        stageClaudeHistory(
+          resume,
+          event.details,
+          conversation.nativeId,
+          conversation,
+        );
       }
       this.store.notify(true);
       return;
@@ -5761,6 +5772,22 @@ export class ConversationApplicationService {
         return this.store.acknowledgeConversation(
           requiredString(request, "id"),
         );
+
+      case "conversation.events":
+        return conversationEvents(
+          this.store.data,
+          this.store.conversation(requiredString(request, "id")),
+        );
+      case "conversation.icon": {
+        const chat = this.store.conversation(requiredString(request, "id"));
+        const result = {
+          id: chat.id,
+          color: this.store.iconColor(chat, request),
+        };
+        if (request.color !== undefined || request.clear !== undefined)
+          this.store.notify();
+        return result;
+      }
 
       case "conversation.report-status":
         return this.store.change(() => {

@@ -1,3 +1,4 @@
+import { messengerGuidance } from "../../plugins/cod/messenger.ts";
 import { LocalProviderOwner } from "../../src/providers/local-owner-client";
 import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
 import { accentIcon } from "./helpers/accent-icon";
@@ -17,7 +18,13 @@ import {
 } from "./helpers/chat-fixture/claude-model";
 import { expect, test, type TestInfo } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  spawn,
+  type ChildProcess,
+} from "node:child_process";
+import { promisify } from "node:util";
 import { once } from "node:events";
 import { connect } from "node:net";
 import { createServer } from "node:http";
@@ -51,7 +58,6 @@ import type {
   ConversationState,
   ReviewSummary,
 } from "../../src/types";
-import { messengerGuidance } from "../../src/messenger";
 import { questionAnswers } from "../../src/codex-questions";
 import { invokeCommand } from "../../src/command-client";
 import { signWorkspaceReview } from "../../src/remote-workspace/review-signature";
@@ -3166,6 +3172,15 @@ for (const paired of [false, true]) {
           async () => (await owner.inspect(chat.id)).pendingPermissions.length,
         )
         .toBe(1);
+      expect(await owner.cli("conversation", "icon", "--id", chat.id)).toEqual({
+        id: chat.id,
+        color: null,
+      });
+      await expect(
+        desktop.page.locator(
+          `[data-tab-id="${chat.paneId}"] .navigation-item-icon`,
+        ),
+      ).not.toHaveCSS("color", "rgb(217, 189, 133)");
       const restore = await select("bundled");
       await expect(select("bundled", restore.previewHash)).rejects.toThrow(
         /Finish active work/,
@@ -3222,7 +3237,9 @@ async function withChat(
     owner: ChatApp,
     workspace: string,
     dropReply: string,
+    restartOwner: () => Promise<void>,
   ) => Promise<void>,
+  configureOwner?: (owner: ChatApp) => Promise<void>,
 ) {
   test.skip(
     paired && process.platform !== "linux",
@@ -3233,19 +3250,40 @@ async function withChat(
   await desktop.prepare();
   const dropReply = path.join(desktop.temporary, "drop-composer-reply");
   let host: ChildProcess | undefined;
-  try {
+  async function startHost() {
+    host = spawn(process.execPath, ["dist/workspace-host.cjs", owner.data], {
+      env: owner.environment,
+      stdio: "ignore",
+    });
+    await expect
+      .poll(async () => (await owner.raw("capabilities")).code)
+      .toBe(0);
+  }
+  async function stopHost() {
+    if (host && host.exitCode === null && !host.signalCode) {
+      const exited = once(host, "exit");
+      host.kill("SIGTERM");
+      await exited;
+    }
+  }
+  async function restartOwner() {
     if (paired) {
-      await owner.prepare();
+      await stopHost();
+      await startHost();
+      await desktop.command("Reconnect to Linux workspace");
+    } else {
+      await desktop.stop();
+      await desktop.start();
+    }
+  }
+  try {
+    if (paired) await owner.prepare();
+    await configureOwner?.(owner);
+    if (paired) {
       owner.socket = path.join(owner.data, "cod.sock");
       owner.environment.COD_SOCKET_PATH = owner.socket;
       await prepareHostedCodex(owner, { options: true });
-      host = spawn(process.execPath, ["dist/workspace-host.cjs", owner.data], {
-        env: owner.environment,
-        stdio: "ignore",
-      });
-      await expect
-        .poll(async () => (await owner.raw("capabilities")).code)
-        .toBe(0);
+      await startHost();
       await installHostedCodex(owner);
     } else await desktop.startManagedCodex({ options: true });
     const { id: workspace } = await owner.cli<{ id: string }>(
@@ -3285,14 +3323,10 @@ async function withChat(
       await installWorkspaceRelay(desktop, dropReply);
       await connectWorkspace(desktop, owner.socket, key + ".pub");
     }
-    await run(desktop, owner, workspace, dropReply);
+    await run(desktop, owner, workspace, dropReply, restartOwner);
   } finally {
     await desktop.cleanup();
-    if (host && host.exitCode === null) {
-      const exited = once(host, "exit");
-      host.kill("SIGTERM");
-      await exited;
-    }
+    await stopHost();
     if (paired) await owner.cleanup();
   }
 }
@@ -3375,6 +3409,121 @@ for (const replace of [false, true])
   });
 
 for (const paired of [false, true]) {
+  test(`Claude replays literal interruption prompts (${paired ? "paired Linux" : "local"})`, async () => {
+    test.setTimeout(75_000);
+    const model = await loopbackModel();
+    const nativeId = randomUUID();
+    const literal = "[Request interrupted by user]";
+    const tool = "[Request interrupted by user for tool use]";
+    try {
+      await withChat(
+        paired,
+        async (desktop, owner, workspace, _relay, restartOwner) => {
+          const chat = await owner.cli<Chat>(
+            "conversation",
+            "resume",
+            "--workspace",
+            workspace,
+            "--provider",
+            "claude",
+            "--native-id",
+            nativeId,
+            "--cwd",
+            owner.folders[0],
+          );
+          const pane = () => desktop.pane(chat.paneId);
+          const userMessages = async () =>
+            (await owner.inspect(chat.id)).messages
+              .filter(({ role }) => role === "user")
+              .map(({ id, text }) => ({ id, text }));
+          await expect(pane()).toContainText(literal);
+          expect(model.requests).toBe(2);
+          const send = async (text: string) => {
+            const input = pane().getByRole("textbox", {
+              name: "Message",
+              exact: true,
+            });
+            const before = model.requests;
+            await input.fill(text);
+            await input.press("Enter");
+            await expect(pane()).toContainText(text);
+            await expect.poll(() => model.requests).toBe(before + 1);
+            await expect
+              .poll(async () => (await owner.inspect(chat.id)).status)
+              .toBe("ready");
+          };
+          await send(tool);
+          const original = await userMessages();
+          expect(original.map(({ text }) => text)).toEqual([
+            "Initial question",
+            literal,
+            tool,
+          ]);
+          await restartOwner();
+          if (paired)
+            await expect
+              .poll(() =>
+                desktop.page.evaluate(
+                  async () =>
+                    ((await window.cod.invoke({ op: "state" })) as AppState)
+                      .remoteWorkspace,
+                ),
+              )
+              .toMatchObject({
+                connected: true,
+                reviewAccess: true,
+                providers: { claude: "ready" },
+              });
+          await expect(pane()).toContainText(tool);
+          expect(model.requests).toBe(3);
+          await send(followUp);
+          await expect(pane()).toContainText(followUpReply);
+          expect((await owner.inspect(chat.id)).nativeId).toBe(nativeId);
+          expect((await userMessages()).slice(0, 3)).toEqual(original);
+          expect(model.requests).toBe(4);
+        },
+        async (owner) => {
+          const profile = path.join(owner.temporary, "literal-claude");
+          const directory = path.join(profile, "cod-integration");
+          await mkdir(directory, { recursive: true, mode: 0o700 });
+          await writeFile(path.join(directory, "claude-native"), "native\n", {
+            mode: 0o600,
+          });
+          const executable = path.resolve(
+            "node_modules",
+            "@anthropic-ai",
+            `claude-agent-sdk-${process.platform}-${process.arch}`,
+            "claude",
+          );
+          Object.assign(owner.environment, {
+            COD_CLAUDE_EXECUTABLE: executable,
+            CLAUDE_CONFIG_DIR: profile,
+            ANTHROPIC_AUTH_TOKEN: "invented-loopback-token",
+            ANTHROPIC_BASE_URL: model.endpoint,
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+          });
+          const options = {
+            cwd: owner.folders[0],
+            env: owner.environment,
+            timeout: 15_000,
+          };
+          await promisify(execFile)(
+            executable,
+            ["--print", "--session-id", nativeId, "Initial question"],
+            options,
+          );
+          await promisify(execFile)(
+            executable,
+            ["--print", "--resume", nativeId, literal],
+            options,
+          );
+        },
+      );
+    } finally {
+      await model.close();
+    }
+  });
+
   test(`Busy Review feedback follows normal completion once (${paired ? "paired Linux" : "local"})`, async () => {
     await withChat(paired, async (desktop, owner, workspace) => {
       const chat = await owner.newChat(workspace, "codex");
@@ -10631,6 +10780,17 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       await expect
         .poll(async () => (await inspect()).turns?.at(-1)?.outcome)
         .toBe("cancelled");
+      const composer = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      await composer().fill("Resume sampl");
+      await expect
+        .poll(
+          async () =>
+            (await owner.cli<AppState>("state")).workspaces.find(
+              (item) => item.id === workspace,
+            )?.chatDrafts?.[chat.paneId]?.text,
+        )
+        .toBe("Resume sampl");
       await selectNative();
       if (paired) {
         await desktop.command("Disconnect Linux workspace");
@@ -10641,7 +10801,10 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       }
       await expect(pane()).toContainText("ALLOWED Check sample");
       expect(await owner.prompts()).toHaveLength(2);
-      await send("Resume sample");
+      await expect(composer()).toHaveValue("Resume sampl");
+      await composer().press("End");
+      await composer().press("e");
+      await composer().press("Enter");
       await expect(pane()).toContainText("DONE Resume sample");
       const resumed = await inspect();
       expect(resumed.nativeId).toBe(original.nativeId);
@@ -10667,6 +10830,10 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       expect(await owner.prompts()).toHaveLength(3);
       await send("After handoff");
       await expect(pane()).toContainText("DONE After handoff");
+      expect(await owner.cli("conversation", "icon", "--id", chat.id)).toEqual({
+        id: chat.id,
+        color: null,
+      });
       expect(await owner.prompts()).toHaveLength(4);
       await expect.poll(async () => (await inspect()).status).toBe("ready");
       const reply = await owner.cli(
@@ -10686,9 +10853,10 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       });
       await expect(pane()).toContainText("Tool result received.");
       expect((await inspect()).turns?.at(-1)?.messengerOutput).toBeUndefined();
-      expect(JSON.stringify(await owner.records())).not.toContain(
-        "cod_messenger",
-      );
+      const records = JSON.stringify(await owner.records());
+      expect(records).not.toContain("cod_messenger");
+      expect(records).not.toContain("cod-messenger");
+      expect(records).not.toContain(messengerGuidance);
     } finally {
       await desktop.stop();
       await detached?.stop();
@@ -10858,3 +11026,200 @@ for (const paired of [false, true])
       await pane.getByRole("button", { name: "Stop", exact: true }).click();
     });
   });
+
+for (const paired of [false, true]) {
+  test(`Conversation icon public approval script (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(
+      paired,
+      async (desktop, owner, workspace, _relay, restartOwner) => {
+        const chat = await owner.newChat(workspace, "codex");
+        await owner.send(chat.id, "Synthetic text [approve]");
+        await expect
+          .poll(
+            async () =>
+              (await owner.inspect(chat.id)).pendingPermissions.length,
+          )
+          .toBe(1);
+        const page = desktop.page;
+        const events = () =>
+          owner.cli<{ id: string; revision: string; pendingApprovals: number }>(
+            "conversation",
+            "events",
+            "--id",
+            chat.id,
+          );
+        const sync = async () => {
+          const { id, revision, pendingApprovals } = await events();
+          return owner.cli(
+            "conversation",
+            "icon",
+            "--id",
+            id,
+            "--if-revision",
+            revision,
+            ...(pendingApprovals
+              ? ["--color", "#ff8800"]
+              : ["--clear", "true"]),
+          );
+        };
+        const pending = await events();
+        expect(pending).toEqual({
+          id: chat.id,
+          revision: expect.any(String),
+          pendingApprovals: 1,
+          state: "waiting",
+          failed: false,
+          reviewRequested: false,
+          backgroundRunning: false,
+          completionUnseen: false,
+          report: null,
+        });
+        expect(
+          await owner.cli("conversation", "icon", "--id", chat.id),
+        ).toEqual({
+          id: chat.id,
+          color: "#d9bd85",
+        });
+        expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+        const icon = page.locator(
+          `[data-tab-id="${chat.paneId}"] .navigation-item-icon`,
+        );
+        await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
+        expect(
+          await desktop.cli("conversation", "icon", "--id", chat.id),
+        ).toEqual({ id: chat.id, color: "#ff8800" });
+        await page
+          .getByRole("button", { name: "Overview", exact: true })
+          .click();
+        const overviewIcon = page.locator(
+          `button[data-navigation-key="conversation:${chat.id}"] .navigation-item-icon`,
+        );
+        await expect(overviewIcon).toHaveCSS("color", "rgb(255, 136, 0)");
+        await page.screenshot({ path: info.outputPath("approval-icon.png") });
+        await page.keyboard.press("Escape");
+        const held = await events();
+        const resolved = owner.cli<{ pendingApprovals: number }>(
+          "conversation",
+          "events",
+          "--id",
+          chat.id,
+          "--after",
+          held.revision,
+          "--timeout-ms",
+          "5000",
+        );
+        await desktop
+          .pane(chat.paneId)
+          .getByRole("button", { name: "Deny", exact: true })
+          .click();
+        expect((await resolved).pendingApprovals).toBe(0);
+        await expect
+          .poll(async () => (await owner.inspect(chat.id)).status)
+          .toBe("ready");
+        await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
+        expect(
+          (
+            await owner.raw(
+              "conversation",
+              "icon",
+              "--id",
+              chat.id,
+              "--if-revision",
+              held.revision,
+              "--color",
+              "#ff8800",
+            )
+          ).code,
+        ).toBe(1);
+        expect(await sync()).toEqual({ id: chat.id, color: null });
+        await expect(icon).not.toHaveCSS("color", "rgb(255, 136, 0)");
+        const stable = await events();
+        expect(
+          (
+            await owner.raw(
+              "conversation",
+              "events",
+              "--id",
+              chat.id,
+              "--after",
+              stable.revision,
+              "--timeout-ms",
+              "120",
+            )
+          ).code,
+        ).toBe(2);
+        await owner.send(chat.id, "Next [overlap] [approve]");
+        await expect
+          .poll(async () => (await events()).pendingApprovals)
+          .toBe(2);
+        await expect(icon).not.toHaveCSS("color", "rgb(217, 189, 133)");
+        expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+        const denies = desktop
+          .pane(chat.paneId)
+          .getByRole("button", { name: "Deny", exact: true });
+        await expect(denies).toHaveCount(2);
+        await denies.first().press("Enter");
+        await expect
+          .poll(async () => (await events()).pendingApprovals)
+          .toBe(1);
+        expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+        await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
+        await expect(denies).toHaveCount(1);
+        await desktop
+          .pane(chat.paneId)
+          .getByRole("button", { name: "Allow once", exact: true })
+          .click();
+        await expect
+          .poll(async () => (await events()).pendingApprovals)
+          .toBe(0);
+        await expect
+          .poll(async () => (await owner.inspect(chat.id)).status)
+          .toBe("ready");
+        expect(await sync()).toEqual({ id: chat.id, color: null });
+        await owner.send(chat.id, "Cancellation [approve]");
+        await expect
+          .poll(async () => (await events()).pendingApprovals)
+          .toBe(1);
+        expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+        if (paired) {
+          await desktop.app!.evaluate(() =>
+            process.emit("cod-test-stop-forward"),
+          );
+          await expect(
+            page.getByRole("button", { name: "Overview", exact: true }),
+          ).toContainText("disconnected");
+        }
+        await owner.cli("conversation", "interrupt", "--id", chat.id);
+        await expect
+          .poll(async () => (await events()).pendingApprovals)
+          .toBe(0);
+        if (paired) await desktop.command("Reconnect to Linux workspace");
+        await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
+        expect(await sync()).toEqual({ id: chat.id, color: null });
+        await expect(icon).not.toHaveCSS("color", "rgb(255, 136, 0)");
+        const prior = await events();
+        await restartOwner();
+        expect((await events()).revision).not.toBe(prior.revision);
+        await owner.send(chat.id, "Recompute [approve]");
+        await expect
+          .poll(async () => (await events()).pendingApprovals)
+          .toBe(1);
+        expect(
+          await owner.cli("conversation", "icon", "--id", chat.id),
+        ).toEqual({
+          id: chat.id,
+          color: "#d9bd85",
+        });
+        expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+        const deny = desktop
+          .pane(chat.paneId)
+          .getByRole("button", { name: "Deny", exact: true });
+        await deny.press("Enter");
+        await expect
+          .poll(async () => (await events()).pendingApprovals)
+          .toBe(0);
+        expect(await sync()).toEqual({ id: chat.id, color: null });
+      },
+    );
+  });
+}

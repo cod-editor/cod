@@ -1,3 +1,4 @@
+import { messengerGuidance } from "../../plugins/cod/messenger.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
@@ -11,7 +12,6 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 
 import {
-  messengerGuidance,
   messengerServerName,
   messengerToolName,
   type MessengerMcpConfig,

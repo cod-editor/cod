@@ -485,7 +485,13 @@ export function createWorkspaceOverview(
             const item = items.find(
               (item) => item.key === row.dataset.navigationKey,
             );
-            if (item) row.dataset.status = item.status;
+            if (item) {
+              row.dataset.status = item.status;
+              const glyph = row.querySelector<SVGElement>(
+                ".navigation-item-icon",
+              );
+              if (glyph) glyph.style.color = item.iconColor ?? "";
+            }
           }
           return;
         }
@@ -585,6 +591,7 @@ export function createWorkspaceOverview(
         );
         const leading = icon(item.kind);
         leading.classList.add("navigation-item-icon");
+        if (item.iconColor) leading.style.color = item.iconColor;
         const button = uiButton("", "quiet", leading);
         button.classList.add("overview-item", "ui-picker-row-main");
         button.dataset.navigationKey = item.key;

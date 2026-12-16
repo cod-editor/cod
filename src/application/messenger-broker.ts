@@ -1,3 +1,4 @@
+import { messengerStop } from "../../plugins/cod/messenger.ts";
 import { randomUUID } from "node:crypto";
 import type {
   MessengerAnswerValue,
@@ -94,24 +95,28 @@ export class MessengerBroker {
         save("unconfirmed");
         return {};
       }
-      if (this.ledger.hasFinal(conversationId, turn.id, inputId)) {
-        save("covered");
-        return {};
-      }
+      const finalDelivered = this.ledger.hasFinal(
+        conversationId,
+        turn.id,
+        inputId,
+      );
       if (
         event.stop_hook_active === true ||
         (turn.messengerCompletion?.inputId === inputId &&
           ["reminded", "missing"].includes(turn.messengerCompletion.state))
       ) {
-        save("missing");
+        save(finalDelivered ? "covered" : "missing");
         return {};
       }
-      save("reminded");
-      return {
-        decision: "block",
-        reason:
-          "Send the conclusion for the latest user message with send_message(final=true).",
-      };
+      const result = messengerStop({ finalDelivered });
+      save(
+        finalDelivered
+          ? "covered"
+          : result.decision === "block"
+            ? "reminded"
+            : "missing",
+      );
+      return result;
     });
   }
 

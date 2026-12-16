@@ -265,6 +265,7 @@ export interface ConversationState {
   claudeSubmission?: { messageId: string; draftVersion?: string };
   displayName?: string;
   handoffTerminalId?: string;
+  iconColor?: string | null;
   taskStatus?: "working" | "waiting" | "review" | "ready" | "failed";
   taskStatusContext?: string;
   taskStatusSource?: "hook" | "explicit";

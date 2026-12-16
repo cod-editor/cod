@@ -98,6 +98,8 @@ export const commands = {
     "provider?",
   ],
   "conversation.acknowledge": ["id"],
+  "conversation.events": ["id", "after?", "timeout-ms?"],
+  "conversation.icon": ["id", "color?", "clear?", "if-revision?"],
   "conversation.report-status": ["id", "status", "context?", "source?"],
   "conversation.codex-readiness": ["workspace", "pane-id"],
   "conversation.draft-options": ["workspace", "pane-id"],

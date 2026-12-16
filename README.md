@@ -42,12 +42,31 @@ Bitwarden setup is optional. Linux needs Electron's system libraries and a graph
 
 Open **Commands → Manage agent integration...** from a Codex or Claude Code chat. Check the machine, provider and profile before you preview changes. For a Linux chat, pair the desktop with the host that runs the session. A change to that profile applies to all its chats on that machine.
 
-- **Cod workflow** uses the bundled hooks and Messenger. Review the installation and any trust prompts in the provider. Dismissing a setup offer with **Not now** leaves this choice unchanged.
-- **Provider only** uses native replies. You can use your provider’s own approved hooks and plugins or run without them. Preview the Cod registrations that will be removed, then confirm **Use provider only**. Cod keeps unrelated hooks, settings, trust entries and native history.
+- **Cod workflow** uses the bundled hooks and Messenger. The [bundled plugin](plugins/cod/messenger.ts) supplies reply guidance and can request one reminder when the latest input has no final reply. Review the installation and any trust prompts in the provider. Dismissing a setup offer with **Not now** leaves this choice unchanged.
+- **Provider only** uses native replies. You can use your provider’s own approved hooks and plugins or run without them. Your Stop hook can ask the agent to continue without a competing reminder from Cod. Preview the Cod registrations that will be removed, then confirm **Use provider only**. Cod keeps unrelated hooks, settings, trust entries and native history.
 
 Finish active work and resolve pending deliveries before switching. If Claude settings are linked, review the destination first. Cod backs up files it changes and rejects a stale preview. If a change was interrupted, reopen the dialog and review the current profile before applying it again.
 
-New chats use your selection. Existing chats keep their native ID and pick it up the next time their idle controller starts. Earlier instructions can remain in native history. Start a new chat for a clean context. To switch back, choose **Cod workflow**, preview the proposed changes and confirm **Restore Cod workflow**.
+New chats use your selection immediately. An existing chat keeps its native ID and starts using the new workflow when its idle controller restarts. A running controller can still use the previous instructions, even for its first message. Earlier instructions can remain in native history. Start a new chat for a clean context. To switch back, choose **Cod workflow**, preview the proposed changes and confirm **Restore Cod workflow**.
+
+### Chat icon scripts
+
+Run a script yourself or from a hook you trust. Cod does not discover or launch custom scripts. The [bundled plugin](plugins/cod/attention.ts) chooses colors when installed. Switching to **Provider only** immediately makes unassigned chat icons neutral, even while an existing controller finishes using the previous workflow. A script can set a six-digit RGB color or clear it in either workflow. This affects the chat tab and Overview. Approval controls, error messages and existing `report-status` calls continue to work independently.
+
+Read the current facts on the machine that owns the chat. The commands below use the environment provided to hooks. From a checkout, use `npm run --silent codctl --` and supply the chat ID explicitly.
+
+```sh
+cod_chat() { ELECTRON_RUN_AS_NODE=1 "$COD_NODE_PATH" "$COD_CLI_PATH" conversation "$@"; }
+id="$COD_CONVERSATION_ID"
+cod_chat events --id "$id"
+cod_chat icon --id "$id" --color '#ff8800'
+cod_chat icon --id "$id"
+cod_chat icon --id "$id" --clear true
+```
+
+For orange during approval, read `events` and set orange when `pendingApprovals` is positive. Clear when it reaches zero. Pass `--if-revision "$revision"` on each write using the returned revision. If it changed, read again before deciding. The snapshot includes activity and completion facts without messages, permission arguments or authority to answer.
+
+An independent script can wait for one changed snapshot with `cod_chat events --id "$id" --after "$revision" --timeout-ms 30000`. Timeout exits 2. Keep waits outside synchronous provider hooks. After a disconnect, read the current snapshot again. A set or clear takes priority until the owner restarts or the chat is replaced. Colors are held in memory. Reapply custom choices after restart.
 
 ### Claude Code authentication
 

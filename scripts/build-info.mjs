@@ -11,6 +11,11 @@ export const agentIntegrationAssets = [
   "plugins/cod/hooks/status-hook.mjs",
   "plugins/cod/skills/cod/SKILL.md",
 ];
+export const agentIntegrationSources = [
+  ...agentIntegrationAssets,
+  "plugins/cod/attention.ts",
+  "plugins/cod/messenger.ts",
+];
 export const buildOutputs = [
   "main.cjs",
   "preload.cjs",
@@ -116,7 +121,7 @@ export async function sourceHash(root) {
           "tsconfig.json",
           "scripts/build.mjs",
           "scripts/build-info.mjs",
-          ...agentIntegrationAssets,
+          ...agentIntegrationSources,
         ],
         32 * 1024 * 1024,
       ),

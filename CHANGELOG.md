@@ -4,9 +4,11 @@
 
 **Before sending to Claude Code, check the account and gateway on each machine that runs Claude.** Cod now uses that machine’s Claude Code sign-in or gateway configuration. The API URL and token fields have been removed from Settings. Previously saved credentials stay on disk, unused. Cod does not transfer or migrate them.
 
+- Claude history now keeps literal interruption messages entered through the CLI or sent from Cod when you reopen the chat.
 - If Claude Code stops before confirming a follow-up, use Check delivery after reopening the chat. Cod checks the saved session and keeps the queue paused when the message was not delivered.
 - Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar.
 - When Linux loses the reply to Send feedback, Cod reconnects and checks the original Review round without submitting again.
+- Scripts can set or clear a chat icon color in tabs and Overview and check pending approval counts. Provider only leaves chat icons neutral. Reapply custom colors after restarting the machine’s Cod app or workspace host.
 - Markdown Preview centers text in an 800 px column by default. Change the maximum width or turn off the limit in Settings → Markdown Preview.
 - In Bookmarks and History, use the arrows to select a result while you keep typing. Enter opens the selected page. Site protection now shows retry next to a failed filter update.
 - Overview no longer lists closed browser tabs in Linux workspaces. Reopening a tab brings it back to the list.
@@ -16,7 +18,7 @@
 - Find now highlights matching text in Markdown Preview. Use Enter and Shift+Enter to move between matches and Escape to return to the preview.
 - Feedback submitted during a busy chat now goes to that chat when its turn finishes normally. Stopping the turn leaves the feedback queued.
 - Review feedback sent while an idle Claude Code chat is reopening now arrives once the chat is ready, without a second click.
-- Cod now asks agents to briefly explain their approach before starting substantial work, raise concerns early and answer quick questions directly.
+- The bundled Cod workflow asks agents to explain their approach before substantial work, raise concerns early and answer quick questions directly. Choose **Provider only** to use your own instructions and Stop hooks without Cod’s reply reminders.
 - Expand Review feedback in chat to read comments in order, with file names, line numbers, quoted text and outdated markers.
 - Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.
 - Press Enter in an open local or paired Linux chat to see a pending text message and start the next draft immediately. If another writer changes the draft before sending, look for the unsent message in the paused queue.

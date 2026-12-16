@@ -1,3 +1,4 @@
+import { messengerGuidance } from "../../plugins/cod/messenger.ts";
 import { accentIcon } from "./helpers/accent-icon";
 import { checkAgentReviewClose } from "./helpers/review-close";
 import { readWorkspaceChatDraftBody } from "./helpers/workspace-state";
@@ -51,7 +52,6 @@ import { kimiChatPaused } from "../../src/providers/types";
 import { questionAnswers } from "../../src/codex-questions";
 import {
   messengerAnswerPrompt,
-  messengerGuidance,
   messengerSavedAnswerPrompt,
 } from "../../src/messenger";
 import {
@@ -12372,6 +12372,11 @@ for (const mode of [
     await expect
       .poll(() => status(chat.id))
       .toBe(mode === "accepted" ? "waiting" : "working");
+    // Enter checks that no new permission arrives while the draft is saved.
+    if (mode === "accepted")
+      await expect(
+        pane().getByRole("button", { name: "Allow once" }),
+      ).toBeVisible();
     if (mode === "uncertain") {
       await expectHiddenNativeReply(chat, streamed);
       await expect.poll(holdTranscript).toEqual(displayedOrder.slice(0, -1));
