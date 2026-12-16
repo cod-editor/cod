@@ -5618,10 +5618,20 @@ export class ConversationApplicationService {
                   : { images }),
               },
             };
-            if (following)
+            // A reloaded renderer can edit the second draft before the
+            // original request arrives. Keep only the existing owner binding.
+            const priorWriter =
+              previous.localDraft &&
+              this.followingDrafts.get(previous.localDraft);
+            if (
+              following ||
+              (priorWriter &&
+                priorWriter === request.followingWriter &&
+                previous.version === request.expectedVersion)
+            )
               this.followingDrafts.set(
                 workspace.chatDrafts[pane.id].localDraft!,
-                request.writer as string,
+                following ? (request.writer as string) : priorWriter!,
               );
             return {
               paneId: pane.id,

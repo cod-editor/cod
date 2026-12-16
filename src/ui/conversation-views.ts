@@ -632,6 +632,7 @@ export function createConversationViews({
         entry.textOnly = true;
         const preview = pendingTexts.get(key);
         const following = !composerConflicts.has(key) && preview?.version;
+        const restored = composerConflicts.has(key) && remoteSend(key);
         const request = {
           workspace: workspace.id,
           paneId,
@@ -642,6 +643,10 @@ export function createConversationViews({
             : {}),
           expectedVersion: versions.get(key) ?? "",
           saveConflict: composerConflicts.has(key),
+          ...(restored &&
+            restored.version === versions.get(key) && {
+              followingWriter: restored.writer,
+            }),
           ...(entry.displaced && {
             parkSubmitted: entry.displaced.text,
             submittedId: entry.displaced.id,
@@ -4238,7 +4243,7 @@ export function createConversationViews({
           draft.clearedFromVersion &&
           draft.clearedFromVersion === restored.version &&
           draft.writer === restored.writer &&
-          draft.text === restored.localDraft.text &&
+          draft.text === composerDrafts.get(key) &&
           !dirtyComposers.has(key) &&
           !loadingImages.has(key)
         ) {

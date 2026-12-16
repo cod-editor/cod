@@ -3304,13 +3304,23 @@ for (const paired of [false, true]) {
         await page.reload();
         await expect(input).toHaveValue("Next draft");
         await expect(conflict).toBeVisible();
+        await input.press("End");
+        await input.press("z");
+        await expect
+          .poll(
+            async () =>
+              (await owner.cli<AppState>("state")).workspaces.find(
+                (w) => w.id === workspace,
+              )?.chatDrafts?.[paneId]?.localDraft?.text,
+          )
+          .toBe("Next draftz");
         await unlink(hold);
-        await expect.poll(saved).toBe("Next draft");
+        await expect.poll(saved).toBe("Next draftz");
         await expect.poll(() => owner.prompts()).toHaveLength(6);
         await expect(conflict).toHaveCount(0);
         await input.press("End");
         await input.press("x");
-        await expect.poll(saved).toBe("Next draftx");
+        await expect.poll(saved).toBe("Next draftzx");
       }
     } finally {
       await desktop.cleanup();
