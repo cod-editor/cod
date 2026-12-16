@@ -373,9 +373,8 @@ body {
   text-align: center;
 }
 .pane-message {
-  padding: 8px 12px;
-  color: var(--text-warning);
-  background: #3b3530;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border-subtle);
 }
 #visibility-controls,
 #pane-visibility {
@@ -1172,10 +1171,6 @@ a {
   min-width: 50px;
   width: 100px;
   flex: 1;
-  background: #242830;
-  color: var(--text-primary);
-  border: 1px solid #454b57;
-  padding: 5px;
 }
 .repository-diff pre {
   flex: 1;
@@ -1196,9 +1191,6 @@ a {
   vertical-align: top;
 }
 
-.project-search button {
-  white-space: nowrap;
-}
 .review-body {
   overflow: auto;
   padding: 0;
@@ -1265,8 +1257,6 @@ a {
 }
 .review-revision-warning {
   padding: 6px var(--space-3);
-  color: var(--text-warning);
-  background: #e5c07b0c;
   border-bottom: 1px solid var(--border-subtle);
 }
 @container (max-width: 860px) {

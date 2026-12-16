@@ -410,7 +410,9 @@ test("Paired Linux folder picker and Save As preserve the draft through cancel, 
     await expect(replace).toBeHidden();
     expect(await readFile(file, "utf8")).toBe("External edit");
     await expect(editor).toHaveValue(text);
-    const conflict = page.getByText(/Conflict: the destination changed/);
+    const conflict = page
+      .getByRole("status")
+      .filter({ hasText: "The destination changed" });
     await expect(conflict).toBeVisible();
     await editor.evaluate((element) => {
       element.addEventListener(

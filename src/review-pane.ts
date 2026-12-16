@@ -4,6 +4,7 @@ import { isMarkdownDocument } from "./markdown-document";
 import type { MarkdownImage } from "./markdown-view";
 import {
   uiButton,
+  notice,
   actionRow,
   selectField,
   toolbar,
@@ -895,10 +896,9 @@ export function reviewPane(
   header.append(context, originLabel, controls, delivery);
   const bar = document.createElement("div");
   bar.className = "review-bar";
-  const warning = document.createElement("div");
-  warning.className = "review-revision-warning";
-  warning.setAttribute("role", "status");
-  warning.setAttribute("aria-label", "Revision warning");
+  const { element: warning, message: warningText } = notice("", "warning");
+  warning.classList.add("review-revision-warning");
+  warningText.setAttribute("aria-label", "Revision warning");
   warning.hidden = true;
   bar.append(header, warning);
   sourceArea.append(status, content, form, comments, feedback);
@@ -1747,7 +1747,7 @@ export function reviewPane(
         if (changed) {
           const text =
             message + " Approval applies only to the revision shown here.";
-          if (warning.textContent !== text) warning.textContent = text;
+          if (warningText.textContent !== text) warningText.textContent = text;
         }
         warning.hidden = !changed;
       })

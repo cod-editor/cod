@@ -1,4 +1,4 @@
-import { uiButton } from "../ui-kit";
+import { notice, uiButton } from "../ui-kit";
 import { chooseHostPath } from "./host-file-picker";
 import { confirmAction } from "./dialogs";
 import {
@@ -79,12 +79,16 @@ export function createDocumentViews(
   const drafts = new Map<string, string>();
   const originals = new Map<string, string>();
   const versions = new Map<string, string>();
-  const messages = new Map<string, string>();
-  const destinationConflict =
-    "Conflict: the destination changed. Your untitled text is retained; choose its destination again.";
+  const problems = {
+    unavailable: "This file is unavailable. Its location is still saved.",
+    missing: "File missing or unreadable. Your draft is still here.",
+    changed: "The file changed on disk. Your draft is still here.",
+    destination: "The destination changed. Your draft is still here.",
+    save: "Save did not complete. Your draft is still here. Check the destination before retrying.",
+  };
+  const messages = new Map<string, keyof typeof problems>();
   const loading = new Set<string>();
   const pendingLoads = new Map<string, Promise<void>>();
-  const failedLoads = new Set<string>();
   const lineCache = new Map<string, number[]>();
   const lineLoading = new Set<string>();
   const revealedLines = new Map<string, string | number>();
@@ -128,7 +132,6 @@ export function createDocumentViews(
         messages.delete(id);
         lineCache.delete(id);
         revealedLines.delete(id);
-        failedLoads.delete(id);
       }
   }
   function persistDraft(key: string, values: Record<string, unknown>): void {
@@ -254,23 +257,16 @@ export function createDocumentViews(
       }
       const local = drafts.get(key);
       const dirty = local !== undefined && local !== originals.get(key);
-      failedLoads.delete(paneId);
       // An untitled draft refresh cannot recheck its separate Save As destination.
       if (
         !key.startsWith("untitled:") ||
-        messages.get(paneId) !== destinationConflict
+        messages.get(paneId) !== "destination"
       )
         messages.delete(paneId);
       if (result.unavailable) {
-        messages.set(
-          paneId,
-          "Conflict: file missing or unreadable on disk; local draft retained.",
-        );
+        messages.set(paneId, "missing");
       } else if (dirty && result.content !== originals.get(key)) {
-        messages.set(
-          paneId,
-          "Conflict: the file changed on disk. Your unsaved text is retained.",
-        );
+        messages.set(paneId, "changed");
       } else if (!dirty) {
         originals.set(key, result.content);
         drafts.delete(key);
@@ -290,11 +286,7 @@ export function createDocumentViews(
       }
       lineCache.delete(paneId);
     } catch {
-      failedLoads.add(paneId);
-      messages.set(
-        paneId,
-        "This file is unavailable. Its saved location remains in the workspace.",
-      );
+      messages.set(paneId, "unavailable");
     } finally {
       loading.delete(paneId);
       invalidate();
@@ -346,7 +338,7 @@ export function createDocumentViews(
         });
         if (result.conflict) {
           saveAs.delete(paneId);
-          messages.set(paneId, destinationConflict);
+          messages.set(paneId, "destination");
           setStatus("Destination changed; untitled text retained");
         } else {
           const pending = saveAs.get(paneId)!;
@@ -375,10 +367,7 @@ export function createDocumentViews(
         },
       );
       if (result.conflict) {
-        messages.set(
-          paneId,
-          "Conflict: the file changed on disk. Your unsaved text and the external change were both retained.",
-        );
+        messages.set(paneId, "changed");
         setStatus("External change detected; local draft retained");
       } else {
         for (const workspace of getState().workspaces)
@@ -406,10 +395,7 @@ export function createDocumentViews(
       invalidate();
     } catch {
       saveAs.delete(paneId);
-      messages.set(
-        paneId,
-        "Save did not complete. Your draft is retained; check the destination before retrying.",
-      );
+      messages.set(paneId, "save");
       invalidate();
     } finally {
       savingFiles.delete(key);
@@ -422,6 +408,7 @@ export function createDocumentViews(
   ): HTMLElement {
     const body = document.createElement("div");
     body.className = "pane-body";
+    const problem = messages.get(pane.id);
     if (isTextDocument(pane)) {
       const editor = document.createElement("textarea");
       editor.className = "file-editor";
@@ -432,11 +419,11 @@ export function createDocumentViews(
       editor.disabled = !originals.has(key);
       editor.setAttribute(
         "aria-busy",
-        String(!originals.has(key) && !failedLoads.has(pane.id)),
+        String(!originals.has(key) && problem !== "unavailable"),
       );
       editor.placeholder = originals.has(key)
         ? ""
-        : failedLoads.has(pane.id)
+        : problem === "unavailable"
           ? "File unavailable"
           : "Loading file...";
       editor.value = drafts.get(key) ?? originals.get(key) ?? "";
@@ -453,8 +440,7 @@ export function createDocumentViews(
         const modified = value !== original;
         if (modified !== wasModified) modifiedChanged(currentKey, modified);
         syncDocumentViews(currentKey, value, editor);
-        if (!messages.get(pane.id)?.startsWith("Conflict"))
-          messages.delete(pane.id);
+        if (messages.get(pane.id) === "save") messages.delete(pane.id);
         const expectedContent =
           originals.get(currentKey) ??
           (currentKey.startsWith("untitled:") ? "" : undefined);
@@ -500,7 +486,7 @@ export function createDocumentViews(
       if (
         !originals.has(key) &&
         !loading.has(pane.id) &&
-        !failedLoads.has(pane.id)
+        problem !== "unavailable"
       ) {
         void loadFile(workspace.id, pane.id);
       }
@@ -515,16 +501,13 @@ export function createDocumentViews(
       empty.append(title, text);
       body.append(empty);
     }
-    if (messages.has(pane.id)) {
-      const message = document.createElement("div");
-      message.className = "pane-message";
-      message.setAttribute("role", "status");
-      message.textContent = messages.get(pane.id)!;
-      if (
-        pane.kind === "document" &&
-        messages.get(pane.id)?.startsWith("Conflict") &&
-        !failedLoads.has(pane.id)
-      ) {
+    if (problem) {
+      const { element } = notice(
+        problems[problem],
+        problem === "unavailable" || problem === "save" ? "error" : "warning",
+      );
+      element.classList.add("pane-message");
+      if (problem === "changed" || problem === "missing") {
         const reload = uiButton("Reload from disk");
         reload.onclick = () => {
           const confirmation = confirmAction(
@@ -579,27 +562,20 @@ export function createDocumentViews(
             },
           );
         };
-        message.append(" ", reload);
-      }
-      if (
-        pane.kind === "untitled" &&
-        messages.get(pane.id)?.startsWith("Conflict")
-      ) {
+        element.append(reload);
+      } else if (problem === "destination") {
         const retry = uiButton("Save as...");
         retry.onclick = () => void saveFile(workspace.id, pane.id);
-        message.append(" ", retry);
-      }
-      if (failedLoads.has(pane.id)) {
-        const retry = document.createElement("button");
-        retry.type = "button";
-        retry.textContent = "Retry loading file";
-        retry.addEventListener("click", () => {
-          failedLoads.delete(pane.id);
+        element.append(retry);
+      } else if (problem === "unavailable") {
+        const retry = uiButton("Retry loading file");
+        retry.onclick = () => {
+          messages.delete(pane.id);
           void loadFile(workspace.id, pane.id);
-        });
-        message.append(" ", retry);
+        };
+        element.append(retry);
       }
-      body.append(message);
+      body.append(element);
     }
     return body;
   }

@@ -1,4 +1,4 @@
-import { textField } from "./ui-kit";
+import { textField, uiButton } from "./ui-kit";
 import { imagePreviewPane } from "./ui/image-preview";
 import { appearanceSettings } from "./ui/appearance";
 import type { DiffPane, PreviewPane, WorkspaceState } from "./types";
@@ -140,9 +140,8 @@ export function diffPane(
   head.setAttribute("aria-label", "Head");
   head.value = pane.head ?? "";
   head.placeholder = "Head";
-  const button = document.createElement("button");
+  const button = uiButton("Compare branches");
   button.type = "submit";
-  button.textContent = "Compare branches";
   form.append(base, head, button);
   const patch = document.createElement("pre");
   patch.textContent = "Loading diff";

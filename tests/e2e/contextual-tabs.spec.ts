@@ -173,7 +173,10 @@ test("Untitled Save As cancellation and a changed destination retain the buffer"
     });
   }, target);
   await editor(id).press(`${modifier}+s`);
-  const warning = app.pane(id).getByText(/Conflict: the destination changed/);
+  const warning = app
+    .pane(id)
+    .getByRole("status")
+    .filter({ hasText: "The destination changed" });
   await expect(warning).toBeVisible();
   await editor(id).evaluate((element) => {
     element.addEventListener(

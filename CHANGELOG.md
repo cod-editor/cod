@@ -15,7 +15,7 @@
 - Sending or retrying Review feedback in an idle local Claude Code chat now uses the permission mode you selected, even after restarting Cod.
 - Linux workspaces stay connected when updates arrive faster than the desktop can read them. Cod skips intermediate snapshots and shows the latest state as the connection catches up.
 - If the Save As destination changes, the warning and retry button stay visible while you edit the untitled draft. You can reopen the Linux picker immediately after pressing Escape.
-- Files and Review show more of long filenames in narrow trees and announce Git changes on files and folders.
+- Files and Review show more of long filenames in narrow trees and announce Git changes on files and folders. File errors and Review warnings use the same layout, with recovery actions beside the message.
 
 ## 0.1.22
 
