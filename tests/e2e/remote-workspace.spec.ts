@@ -7413,10 +7413,6 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
       const followup = "Invented exact paired follow-up";
       await writeFile(relay, "conversation.send");
       await submit(followup);
-      await expect(status()).toContainText(
-        "The Linux host did not confirm this message.",
-      );
-      await composer().press("Enter");
       await expect
         .poll(async () => (await current()).queuedMessages?.[0]?.status)
         .toBe("sending");
@@ -7432,7 +7428,6 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
           clientUserMessageId: pending?.id,
         },
       ]);
-      await desktop.command("Reconnect to Linux workspace");
       await expect(composer()).toHaveValue("");
       await expect(status()).toHaveCount(0);
       expect((await current()).queuedMessages?.[0]?.status).toBe("sending");
@@ -8535,6 +8530,22 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       { mode: 0o600 },
     );
     await connectWorkspace(desktop, linux.socket, key + ".pub");
+    // Keep the connection down until the desktop has attempted recovery.
+    await desktop.app!.evaluate(({ ipcMain }) => {
+      const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+      const resume = new Promise<void>((resolve) =>
+        ipcMain.once("resume-receipt", () => resolve()),
+      );
+      let attempts = 0;
+      ipcMain.removeHandler("cod:invoke");
+      ipcMain.handle("cod:invoke", async (event, request) => {
+        if (request.op === "remote.reconnect-current") {
+          await resume;
+          if (!attempts++) throw new Error("Invented temporary outage");
+        }
+        return original(event, request);
+      });
+    });
     const late = "Invented paired follow-up after the reply drops";
     await writeFile(reply, "conversation.send");
     await enter(late);
@@ -8554,10 +8565,24 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       (await nativePrompts("turn/steer"))[0].message?.params
         ?.clientUserMessageId,
     ).toBe(hostPost!.id);
-    await desktop.command("Reconnect to Linux workspace");
-    await expect(composer()).toHaveValue("");
+    const nextDraft = "Unsent next message";
+    await composer().fill(nextDraft);
+    await desktop.app!.evaluate(({ ipcMain }) =>
+      ipcMain.emit("resume-receipt"),
+    );
+    await expect(composer()).toHaveValue(nextDraft);
+    await expect(composer()).toBeFocused();
     await expect(status()).toHaveCount(0);
     await expect(bubble(late)).toHaveCount(1);
+    await expect(composer()).toHaveValue(nextDraft);
+    await expect
+      .poll(
+        async () =>
+          (await linux.cli<AppState>("state")).workspaces.find(
+            ({ id }) => id === workspace,
+          )?.chatDrafts?.[chat.paneId]?.text,
+      )
+      .toBe(nextDraft);
     await expect(bubble(late)).toHaveAttribute("data-message-id", hostPost!.id);
     await expect(bubble(late).locator("time")).toHaveAttribute(
       "datetime",
@@ -8850,15 +8875,6 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       name: "Overview",
       exact: true,
     });
-    await expect(overview).toHaveText(
-      "Remote review fixture (invented-linux, disconnected)",
-    );
-    await expect(
-      chatPane.getByRole("status", { name: "Conversation status" }),
-    ).toContainText("The Linux host did not confirm this message.");
-    await expect(composer).toHaveValue(liveFollowUp);
-    await composer.press("Enter");
-    await desktop.command("Reconnect to Linux workspace");
     await expect(composer).toHaveValue("");
     await expect
       .poll(

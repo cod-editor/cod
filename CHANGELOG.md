@@ -15,6 +15,7 @@
 - Cod now asks agents to briefly explain their approach before starting substantial work, raise concerns early and answer quick questions directly.
 - Expand Review feedback in chat to read comments in order, with file names, line numbers, quoted text and outdated markers.
 - Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.
+- If a paired Linux chat accepts a message but its reply gets lost, Cod reconnects to check delivery without resending the message.
 - Press Enter once to send. Cod retries a failed draft save and reconnects to the same Linux workspace if needed. Cancel send keeps the draft. If two versions conflict, choose which to keep.
 - Sending or retrying Review feedback in an idle local Claude Code chat now uses the permission mode you selected, even after restarting Cod.
 - Linux workspaces stay connected when updates arrive faster than the desktop can read them. Cod skips intermediate snapshots and shows the latest state as the connection catches up.

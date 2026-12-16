@@ -377,6 +377,36 @@ export function createConversationViews({
     failedComposerSaves.delete(key);
     composerConflicts.delete(key);
   }
+  // Recover the existing transport only. Receipt checks and draft saves
+  // share this operation, but neither can repeat conversation.send.
+  async function reconnectForSend(
+    workspace: string,
+    alias: string,
+    pending: () => boolean,
+  ) {
+    let delay = 500;
+    while (pending()) {
+      const host = getState().remoteWorkspace;
+      if (
+        !host?.ids.includes(workspace) ||
+        host.alias !== alias ||
+        host.connected
+      )
+        return;
+      try {
+        await invoke(
+          "remote.reconnect-current",
+          { workspace, alias },
+          { reportError: false },
+        );
+        return;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        delay = Math.min(delay * 2, 5000);
+      }
+    }
+  }
+
   // A retry here can only save a draft. Provider admission stays on the
   // ordinary send path, after the original target and draft are rechecked.
   const recoveringSends = new Map<string, () => boolean>();
@@ -449,15 +479,7 @@ export function createConversationViews({
       while (pending()) {
         const host = hostForSend();
         if (host && !host.connected) {
-          try {
-            await invoke(
-              "remote.reconnect-current",
-              { workspace, alias: host.alias },
-              { reportError: false },
-            );
-          } catch {
-            // A network outage can last longer than one reconnect attempt.
-          }
+          await reconnectForSend(workspace, host.alias, pending);
           if (!pending()) return false;
         }
         const connected = hostForSend();
@@ -3877,6 +3899,15 @@ export function createConversationViews({
       const message = error instanceof Error ? error.message : String(error);
       if (remote && !message.includes(unconfirmedRemoteSend))
         rememberRemoteSend(id, null);
+      else if (remote && owner && host?.reviewAccess) {
+        const receipt = remoteSend(id);
+        if (receipt)
+          void reconnectForSend(
+            owner,
+            host.alias,
+            () => remoteSend(id) === receipt && openComposers.has(id),
+          );
+      }
       sendErrors.set(
         id,
         message.endsWith(gatewayChoiceChanged) ? gatewayChoiceChanged : message,
