@@ -220,6 +220,38 @@ export class BrowserApplicationService {
       throw error;
     }
   }
+  // A pending close still has a visible pane. Destroying its view early lets
+  // a late layout recreate it. Only a confirmed removal ends the native view.
+  closeRemovedRemoteArtifacts(
+    host: string,
+    current: AppState,
+    previous?: AppState,
+  ) {
+    if (!this.agentPages) return;
+    for (const browser of this.store.data.browsers) {
+      if (
+        browser.desktopPresentation?.host !== host ||
+        !browser.agentPage ||
+        !this.agentPages.has(browser.id)
+      )
+        continue;
+      const present = (state: AppState) =>
+        state.workspaces
+          .find((w) => w.id === browser.workspaceId)
+          ?.panes.some(
+            (pane) =>
+              pane.kind === "browser" &&
+              pane.browserId === browser.id &&
+              pane.id === browser.paneId,
+          );
+      // A fresh connection starts with the complete host state. Later frames
+      // must skip new views whose initial placement has not been acknowledged.
+      if ((!previous || present(previous)) && !present(current)) {
+        this.agentPages.close(browser.id);
+        browser.visible = false;
+      }
+    }
+  }
   async requestRemoteBrowserClose(
     workspace: string,
     id: string,
@@ -230,12 +262,7 @@ export class BrowserApplicationService {
         browser.workspaceId === workspace &&
         browser.desktopPresentation,
     );
-    if (!record) return true;
-    if (record.agentPage) {
-      this.agentPages?.close(id);
-      record.visible = false;
-      return true;
-    }
+    if (!record || record.agentPage) return true;
     this.closingRemoteTabs.add(id);
     try {
       return await this.requestClose(record);

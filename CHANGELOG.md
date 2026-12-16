@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Closing an HTML preview in a paired Linux workspace no longer leaves a hidden copy running when the window resizes.
 - Open PDFs larger than 8 MiB from paired Linux workspaces.
 - The Linux CLI now explains that moving a saved Codex chat to Linux starts on the desktop.
 - In a paired Linux workspace, agents can check the page actually shown after a redirect, navigate the tab and close it using the same browser commands as on the desktop.

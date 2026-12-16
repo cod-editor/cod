@@ -4705,11 +4705,43 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
       .getByRole("tab", { name: "report.html", exact: true })
       .click();
     await expect(desktop.pane(ordinary.paneId)).toBeVisible();
-    await desktop.page.evaluate(
-      ({ workspace, id }) =>
-        window.cod.invoke({ op: "pane.close", workspace, id }),
-      { workspace, id: ordinary.paneId },
-    );
+    const closeReport = () =>
+      desktop.page.evaluate(
+        ({ workspace, id }) =>
+          window.cod.invoke({ op: "pane.close", workspace, id }),
+        { workspace, id: ordinary.paneId },
+      );
+    const pinReport = (pinned: boolean) =>
+      desktop.page.evaluate(
+        ({ workspace, id, pinned }) =>
+          window.cod.invoke({ op: "pane.pin", workspace, id, pinned }),
+        { workspace, id: ordinary.paneId, pinned },
+      );
+    const original = artifact()!;
+    await pinReport(true);
+    await expect(closeReport()).resolves.toMatchObject({ closed: false });
+    expect(artifact()).toBe(original);
+    await pinReport(false);
+    await desktop.page
+      .getByRole("tab", { name: "report.html", exact: true })
+      .click();
+    // A real resize can report the old pane's bounds while a host frame is in flight.
+    await beforeNextWorkspaceSnapshot(dropReply, async () => {
+      await closeReport();
+      await desktop.app!.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        const [width, height] = window.getSize();
+        window.setSize(width - 72, height - 32);
+      });
+      await desktop.page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      expect(artifact()).toBe(original);
+    });
+    await expect(desktop.pane(ordinary.paneId)).not.toBeVisible();
     await expect.poll(() => !!artifact()).toBe(false);
     const opened = await openForm();
     expect(opened.code, opened.stderr).toBe(0);
@@ -4756,6 +4788,39 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
     await expect(form.locator("output")).toContainText(
       "Submit the form using its controls",
     );
+    await desktop.page.evaluate(
+      (workspace) => window.cod.invoke({ op: "pane.reopen", workspace }),
+      workspace,
+    );
+    await expect(desktop.pane(ordinary.paneId)).toBeVisible();
+    const reopened = () =>
+      desktop
+        .app!.context()
+        .pages()
+        .find(
+          (page) => page !== form && page.url().startsWith("cod-artifact://"),
+        );
+    await expect.poll(() => !!reopened()).toBe(true);
+    await expect(reopened()!.locator("output")).toHaveText(
+      "No form controls for this page",
+    );
+    // The host can close the ordinary tab while the desktop is offline.
+    await desktop.command("Disconnect Linux workspace");
+    await linux.cli(
+      "pane",
+      "close",
+      "--workspace",
+      workspace,
+      "--id",
+      ordinary.paneId,
+    );
+    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await expect.poll(() => !!reopened()).toBe(false);
+    expect(artifact()).toBe(form);
+    await desktop.page
+      .getByRole("tab", { name: "report.html", exact: true })
+      .click();
+    await expect(desktop.pane(tab.paneId)).toBeVisible();
     await form.getByRole("link", { name: "Open appendix" }).click();
     await expect(form.getByRole("heading")).toHaveText("Invented appendix");
     expect(await form.evaluate(() => typeof (window as any).codPage)).toBe(

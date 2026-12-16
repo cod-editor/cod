@@ -257,6 +257,13 @@ export class ApplicationOperations {
   }): void {
     this.browsers.showRemoteWorkspace(presentation);
   }
+  closeRemovedRemoteArtifacts(
+    host: string,
+    current: AppState,
+    previous?: AppState,
+  ) {
+    this.browsers.closeRemovedRemoteArtifacts(host, current, previous);
+  }
   requestRemoteBrowserClose(workspace: string, browser: string) {
     return this.browsers.requestRemoteBrowserClose(workspace, browser);
   }

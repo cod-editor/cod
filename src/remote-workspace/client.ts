@@ -192,7 +192,11 @@ export interface HostLink {
 
 export async function attachWorkspaceHost(
   selection: WorkspaceHostSelection,
-  update: (link: HostLink, frame?: WorkspaceHostFrame) => void,
+  update: (
+    link: HostLink,
+    frame?: WorkspaceHostFrame,
+    previous?: AppState,
+  ) => void,
   signal?: AbortSignal,
 ): Promise<HostLink> {
   signal?.throwIfAborted();
@@ -411,8 +415,9 @@ export async function attachWorkspaceHost(
             Array.isArray(frame.value?.workspaces)
           ) {
             if (link) {
+              const previous = link.state;
               link.state = frame.value;
-              update(link, frame);
+              update(link, frame, previous);
             } else {
               clearTimeout(timeout);
               const explicitChatTurns = frame.explicitChatTurns === true;

@@ -707,8 +707,14 @@ async function connectRemoteWorkspace(
   try {
     const link = await attachWorkspaceHost(
       selection,
-      (link, frame) => {
+      (link, frame, previous) => {
         if (remoteWorkspace !== link) return;
+        if (previous)
+          operations.closeRemovedRemoteArtifacts(
+            workspaceHostIdentity(link),
+            link.state,
+            previous,
+          );
         if (frame?.type === "terminal")
           mainWindow?.webContents.send("cod:terminal", frame.value);
         else if (frame?.type === "browser-presentation")
@@ -822,6 +828,10 @@ async function connectRemoteWorkspace(
     pendingWorkspace = undefined;
     previousRemoteView = undefined;
     remoteWorkspace = link;
+    operations.closeRemovedRemoteArtifacts(
+      workspaceHostIdentity(link),
+      link.state,
+    );
     if (link.reviewAccess)
       operations.refreshRemoteArtifactResponses(workspaceHostIdentity(link));
     reconcileQuickTerminalCompanions(link);
