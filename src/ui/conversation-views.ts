@@ -62,7 +62,7 @@ import { createIntegrationSetup } from "./integration";
 import { reconcileView } from "./view-reconcile";
 import { chatMarkdown, visualizationStart } from "./chat-markdown";
 import DOMPurify from "dompurify";
-import { structuredMessageLabel } from "../message-label";
+import { structuredMessage } from "../message-label";
 import { menu } from "./controls";
 import { codexItemsCursor } from "../conversation-history-cursor";
 import { unconfirmedRemoteSend } from "../remote-workspace/protocol";
@@ -97,6 +97,64 @@ import type {
   NativeChoice,
   ProviderOptions,
 } from "../providers/types";
+
+function structuredPayload({
+  value,
+  target,
+}: NonNullable<ReturnType<typeof structuredMessage>>) {
+  const { comments } = value;
+  if (
+    target &&
+    Array.isArray(comments) &&
+    comments.every(
+      (comment) =>
+        typeof comment?.body === "string" &&
+        typeof comment.quote === "string" &&
+        typeof comment.anchor?.path === "string" &&
+        Number.isInteger(comment.anchor.startLine) &&
+        Number.isInteger(comment.anchor.endLine),
+    )
+  ) {
+    if (!comments.length) {
+      const approval = document.createElement("div");
+      approval.textContent = "Approved without comments.";
+      return approval;
+    }
+    const list = document.createElement("ol");
+    list.className = "review-feedback";
+    for (const { anchor, body, quote, outdated } of comments) {
+      const row = document.createElement("li");
+      const location = document.createElement("div");
+      const { path, startLine, endLine, side } = anchor;
+      const root = target.kind === "diff" ? target.repoRoot + "/" : "";
+      const file =
+        root && path.startsWith(root)
+          ? path.slice(root.length)
+          : path.split("/").pop();
+      const lines =
+        startLine === endLine ? startLine : `${startLine}–${endLine}`;
+      location.textContent = [
+        `${file}:${lines}`,
+        side === "old" ? "Old" : side === "new" ? "New" : "",
+        outdated && "Outdated",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      row.append(location);
+      if (quote) {
+        const excerpt = document.createElement("blockquote");
+        excerpt.textContent = quote;
+        row.append(excerpt);
+      }
+      row.append(body);
+      list.append(row);
+    }
+    return list;
+  }
+  const payload = document.createElement("pre");
+  payload.textContent = JSON.stringify(value, null, 2);
+  return payload;
+}
 
 function optionLabel(
   option: DraftOptionChange["option"],
@@ -2605,7 +2663,7 @@ export function createConversationViews({
             : [];
         const structured = answers.length
           ? undefined
-          : structuredMessageLabel(source, getState());
+          : structuredMessage(source, getState());
         const prior = old?.contents.get(messageId);
         const existing = oldText.get(messageId);
         const images = entry.message.images;
@@ -2619,12 +2677,16 @@ export function createConversationViews({
                   readAttachment,
                 )
             : undefined;
-        contents.set(messageId, { source, label: structured, imageGallery });
+        contents.set(messageId, {
+          source,
+          label: structured?.label,
+          imageGallery,
+        });
         if (imageGallery) text.dataset.focusKey = imageGallery.key + ":caption";
         if (
           existing &&
           prior?.source === source &&
-          prior.label === structured &&
+          prior.label === structured?.label &&
           prior.imageGallery === imageGallery
         ) {
           // Grouping inspects whether an assistant row contains visible text.
@@ -2635,10 +2697,8 @@ export function createConversationViews({
           const details = document.createElement("details");
           details.className = "structured-message";
           const label = document.createElement("summary");
-          label.textContent = structured;
-          const payload = document.createElement("pre");
-          payload.textContent = JSON.stringify(JSON.parse(source), null, 2);
-          details.append(label, payload);
+          label.textContent = structured.label;
+          details.append(label, structuredPayload(structured));
           text.append(details);
         } else if (answers.length) {
           for (const answer of answers) {
@@ -2988,7 +3048,8 @@ export function createConversationViews({
         row.dataset.focusKey = `queued:${message.id}`;
         if (message.pageId) {
           row.textContent =
-            structuredMessageLabel(message.text, getState()) ?? "Page response";
+            structuredMessage(message.text, getState())?.label ??
+            "Page response";
           target.append(row);
           continue;
         }

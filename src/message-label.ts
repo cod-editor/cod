@@ -1,9 +1,6 @@
 import type { ImageAttachment } from "./providers/types";
 import type { AppState, ConversationState } from "./types";
-export function structuredMessageLabel(
-  text: string,
-  state: AppState,
-): string | undefined {
+export function structuredMessage(text: string, state: AppState) {
   if (!text.trimStart().startsWith("{")) return;
   try {
     const value = JSON.parse(text) as Record<string, unknown>;
@@ -13,7 +10,10 @@ export function structuredMessageLabel(
         (b) => b.id === value.pageId && b.agentPage,
       );
       if (page)
-        return `Response to ${page.title || page.agentPage!.path.split("/").pop() || "agent page"}`;
+        return {
+          value,
+          label: `Response to ${page.title || page.agentPage!.path.split("/").pop() || "agent page"}`,
+        };
     }
     if (typeof value.reviewId === "string" && Array.isArray(value.comments)) {
       const review = state.reviews?.find((r) => r.id === value.reviewId);
@@ -22,9 +22,14 @@ export function structuredMessageLabel(
           review.target.kind === "document"
             ? review.target.path.split("/").pop()
             : review.target.repoRoot.split("/").pop();
-        return value.comments.length
-          ? `Review feedback: ${name} (${value.comments.length} comments)`
-          : `Approved: ${name}`;
+        const count = value.comments.length;
+        return {
+          value,
+          target: review.target,
+          label: count
+            ? `Review feedback: ${name} (${count} ${count === 1 ? "comment" : "comments"})`
+            : `Approved: ${name}`,
+        };
       }
     }
   } catch {
@@ -75,7 +80,7 @@ export function conversationLabel(
       : first.text);
   return (
     (first &&
-      (structuredMessageLabel(first.text, state) ||
+      (structuredMessage(first.text, state)?.label ||
         text?.trim().split("\n")[0] ||
         first.images?.[0]?.name)) ||
     (conversation.provider === "codex"

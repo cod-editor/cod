@@ -8339,7 +8339,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
   }
 });
 
-test("Paired Linux review and approval preserve privacy, draft and exactly-once native feedback", async ({}) => {
+test("Paired Linux review and approval preserve privacy, draft and exactly-once native feedback", async ({}, info) => {
   test.skip(
     process.platform !== "linux",
     "The production workspace host runs on Linux",
@@ -8600,6 +8600,21 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     await expect
       .poll(async () => (await linux.inspect(chat.id)).status)
       .toBe("ready");
+    await linux.cli("conversation", "show", "--id", chat.id);
+    const feedback = desktop
+      .pane(chat.paneId)
+      .locator("details.structured-message");
+    await feedback.locator("summary").press("Enter");
+    await expect(feedback.getByRole("listitem")).toContainText(
+      "unified.txt:2 · Old",
+    );
+    await expect(feedback.locator("blockquote")).toHaveText("old anchor");
+    await expect(feedback).toContainText(message);
+    await expect(feedback).not.toContainText(review.id);
+    await desktop.page.screenshot({
+      path: info.outputPath("feedback-paired.png"),
+    });
+    await feedback.locator("summary").press("Space");
     await checkAgentReviewClose(
       linux,
       desktop,
