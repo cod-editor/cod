@@ -1093,6 +1093,13 @@ export class BrowserApplicationService {
         item.id === id && item.workspaceId === this.presentedWorkspaceId,
     );
     if (!browser) return;
+    if (
+      !browser.visible &&
+      this.presentedWorkspace?.activePaneId === browser.paneId
+    ) {
+      this.focusOnShow = browser.paneId;
+      return;
+    }
     try {
       if (browser.agentPage) this.agentPages?.focus(id);
       else this.browserService?.focus(id);
@@ -1356,7 +1363,7 @@ export class BrowserApplicationService {
       if (item.visible !== visible) itemService.setVisible(item.id, visible);
       if (visible && this.focusOnShow === record.paneId) {
         this.focusOnShow = undefined;
-        this.browserFocus(item.id);
+        itemService.focus(item.id);
       }
     }
     const validOwner =
@@ -1559,7 +1566,7 @@ export class BrowserApplicationService {
       (request.focus === true || request.focus === "true") &&
       this.presentedWorkspace?.activePaneId === record.paneId
     )
-      this.focusOnShow = record.paneId;
+      this.browserFocus(record.id);
     const ready = this.loadBrowser(record, url, { certificate });
     // Home's address exists once the pane is admitted. Keep native loading
     // independent so only that foreground intent can focus the address.
