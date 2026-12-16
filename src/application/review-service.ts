@@ -13,6 +13,7 @@ const queuedFeedbackError = "Feedback remains queued: ";
 type ReviewConversationPort = Pick<
   ConversationApplicationService,
   | "isActive"
+  | "reviewTurn"
   | "isResumingIdleClaude"
   | "reserve"
   | "release"
@@ -225,23 +226,28 @@ export class ReviewApplicationService {
         request.conversation !== summary.originConversationId
       )
         throw new Error("Feedback must return to originating conversation");
-      result = await this.reviews.submit({
+      const conversationId =
+        summary.originConversationId ?? requiredString(request, "conversation");
+      const roundId = requiredString(request, "round");
+      const busyTurn = this.conversations.reviewTurn(conversationId);
+      const submission = await this.reviews.submit({
         id,
-        roundId: requiredString(request, "round"),
+        roundId,
         expectedVersion,
-        conversationId:
-          summary.originConversationId ??
-          requiredString(request, "conversation"),
+        conversationId,
         requestId: requiredString(request, "requestId"),
       });
       await this.refreshReviews(summary.originConversationId);
       // Submission is durable before delivery starts; waiters never wait for a model turn.
-      void this.deliverReview(
-        id,
-        requiredString(request, "round"),
-        explicitLocalSend,
-      ).catch(() => undefined);
-      return result;
+      if (!summary.rounds.find((round) => round.id === roundId)?.submission) {
+        const dispatch = (eligible?: () => boolean) =>
+          this.deliverReview(id, roundId, explicitLocalSend, eligible).catch(
+            () => undefined,
+          );
+        if (busyTurn) busyTurn(dispatch);
+        else void dispatch();
+      }
+      return submission;
     } else {
       if (!trusted || !privateOps.includes(request.op))
         throw new Error("Unknown review operation");
@@ -302,8 +308,14 @@ export class ReviewApplicationService {
     id: string,
     roundId: string,
     explicitLocalSend: boolean,
+    eligible?: () => boolean,
   ): Promise<unknown> {
-    const job = this.performReviewDelivery(id, roundId, explicitLocalSend);
+    const job = this.performReviewDelivery(
+      id,
+      roundId,
+      explicitLocalSend,
+      eligible,
+    );
     this.reviewJobs.add(job);
     void job.finally(() => this.reviewJobs.delete(job)).catch(() => undefined);
     return job;
@@ -312,6 +324,7 @@ export class ReviewApplicationService {
     id: string,
     roundId: string,
     explicitLocalSend: boolean,
+    eligible?: () => boolean,
   ): Promise<unknown> {
     if (this.store.closing)
       throw new Error("Cod is shutting down; feedback remains queued");
@@ -319,6 +332,7 @@ export class ReviewApplicationService {
     const submission = summary.rounds.find((r) => r.id === roundId)?.submission;
     if (!submission) throw new Error("Round is not submitted");
     if (
+      (eligible && (submission.delivery.status !== "queued" || !eligible())) ||
       !isReviewFeedbackPending(submission.delivery.status) ||
       this.reviewDispatches.has(submission.id)
     )
@@ -365,6 +379,7 @@ export class ReviewApplicationService {
           );
       } else if (submission.delivery.status === "queued") {
         await this.conversations.ensureReady(conversation, explicitLocalSend);
+        if (eligible && !eligible()) return submission;
         try {
           const sent = await this.conversations.sendReserved(
             conversation,

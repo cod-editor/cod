@@ -754,6 +754,47 @@ for (const provider of interactiveProviders)
     ).not.toBe(0);
   });
 
+test("A busy turn releases multiple Review submissions in order and once only", async () => {
+  await shell.startManagedCodex({ finalDelayMs: 2300 });
+  const workspace = await shell.create("Feedback order");
+  const chat = await shell.newChat(workspace, "codex");
+  const first = await open(workspace);
+  const second = await open(workspace);
+  await shell.send(chat.id, "Finish the current task");
+  await expect
+    .poll(async () => (await shell.inspect(chat.id)).status)
+    .toBe("working");
+  const a = await submit(first, chat.id);
+  const b = await submit(second, chat.id);
+  expect(await shell.prompts()).toHaveLength(1);
+  await expect
+    .poll(
+      async () => (await inspect(first)).rounds[0].submission?.delivery.status,
+    )
+    .toBe("dispatching");
+  const deliver = () =>
+    shell.cli(
+      "review",
+      "deliver",
+      "--id",
+      first.reviewId,
+      "--round",
+      first.roundId,
+    );
+  await Promise.all([deliver(), deliver()]);
+  await expect
+    .poll(
+      async () => (await inspect(second)).rounds[0].submission?.delivery.status,
+      { timeout: 15000 },
+    )
+    .toBe("acknowledged");
+  expect(
+    (await shell.prompts())
+      .slice(1)
+      .map((record) => JSON.stringify(record.message?.params)),
+  ).toEqual([expect.stringContaining(a.id), expect.stringContaining(b.id)]);
+});
+
 test("Review AC5 busy destinations remain queued and accepted-disconnected feedback never automatically resends", async () => {
   await shell.startManagedCodex();
   const workspace = await shell.create("Review dispatch recovery");
@@ -771,6 +812,10 @@ test("Review AC5 busy destinations remain queued and accepted-disconnected feedb
   await expect
     .poll(async () => (await shell.inspect(chat.id)).status)
     .toBe("ready");
+  expect((await inspect(review)).rounds[0].submission?.delivery.status).toBe(
+    "queued",
+  );
+  expect(await feedbackPrompts(submission.id)).toHaveLength(0);
   await shell.raw(
     "review",
     "deliver",

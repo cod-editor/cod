@@ -512,11 +512,12 @@ for (const provider of interactiveProviders) {
 
 test("Agent integration installation previews explicit temporary profile before writing", async ({}, info) => {
   const profile = path.join(shell.temporary, "invented-codex-profile");
-  await shell.command("Install agent integration...");
+  await shell.command("Manage agent integration...");
   const dialog = shell.page.getByRole("dialog", {
-    name: "Install agent integration",
+    name: "Agent integration",
     exact: true,
   });
+  await dialog.getByRole("button", { name: "Other profile…" }).click();
   await dialog
     .getByRole("textbox", { name: "Agent profile directory" })
     .fill(profile);
@@ -540,7 +541,8 @@ test("Agent integration installation previews explicit temporary profile before 
   );
   expect(hooks.hooks.SessionStart).toHaveLength(1);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
-  await shell.command("Install agent integration...");
+  await shell.command("Manage agent integration...");
+  await dialog.getByRole("button", { name: "Other profile…" }).click();
   await dialog
     .getByRole("textbox", { name: "Agent profile directory" })
     .fill(profile);

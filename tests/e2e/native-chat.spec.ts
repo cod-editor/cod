@@ -372,7 +372,7 @@ test("Default managed Codex first run recovers the draft after reviewed setup", 
   });
   await review().press("Enter");
   const dialog = shell.page.getByRole("dialog", {
-    name: "Install agent integration",
+    name: "Agent integration",
   });
   await expect(
     dialog.getByRole("textbox", { name: "Agent profile directory" }),
@@ -694,7 +694,7 @@ test("An upgraded Codex profile retains its draft and history until exact native
   });
   await review().press("Enter");
   const dialog = shell.page.getByRole("dialog", {
-    name: "Install agent integration",
+    name: "Agent integration",
   });
   await expect(
     dialog.getByRole("textbox", { name: "Agent profile directory" }),
@@ -857,7 +857,7 @@ test("Managed Codex Messenger requires the owned native Stop before admitting a 
   });
   await review.press("Enter");
   const dialog = shell.page.getByRole("dialog", {
-    name: "Install agent integration",
+    name: "Agent integration",
   });
   await expect(
     dialog.getByRole("textbox", { name: "Agent profile directory" }),

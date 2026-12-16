@@ -17,7 +17,10 @@ import { parseProviderCommand } from "../provider-commands";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
-import { inspectManagedCodexMessaging } from "../agent-plugin-receipt";
+import {
+  inspectManagedCodexMessaging,
+  readAgentWorkflow,
+} from "../agent-plugin-receipt";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NativeAdapter } from "../providers/adapter";
 import {
@@ -372,14 +375,21 @@ export class ConversationApplicationService {
     automaticRetry = false,
   ): Promise<boolean | undefined> {
     const conversation = this.store.data.conversations.find((c) => c.id === id);
-    const message = conversation?.queuedMessages?.[0];
-    if (
-      this.store.closing ||
-      !conversation ||
-      !message ||
-      this.drainingQueues.has(id)
-    )
+    if (this.store.closing || !conversation || this.drainingQueues.has(id))
       return;
+    const feedback = this.turnClocks.get(id)?.feedback;
+    if (!retryMessageId && feedback?.length && !this.isActive(id)) {
+      this.drainingQueues.add(id);
+      try {
+        await feedback.shift()!();
+      } finally {
+        this.drainingQueues.delete(id);
+        this.scheduleQueue(id);
+      }
+      return;
+    }
+    const message = conversation.queuedMessages?.[0];
+    if (!message) return;
     const adapter = this.controllers.get(id);
     const nativeTurnId =
       conversation.provider === "claude" && !message.pageId && !retryMessageId
@@ -548,7 +558,14 @@ export class ConversationApplicationService {
 
   private turnClocks = new Map<
     string,
-    { id: string; start: number; workingStart?: number; worked: number }
+    {
+      id: string;
+      start: number;
+      workingStart?: number;
+      worked: number;
+      interrupted?: boolean;
+      feedback?: Array<() => Promise<unknown>>;
+    }
   >();
   private resumeContexts = new Map<string, StagedHistory>();
   private readonly replays = new Set<ProviderAdapter>();
@@ -708,6 +725,38 @@ export class ConversationApplicationService {
       ? this.turnClocks.get(conversation.id)?.id
       : undefined;
   }
+  // Only the live turn can release feedback submitted while it was working.
+  // Recovery, later turns and a reopened session never inherit that intent.
+  reviewTurn(id: string) {
+    const clock = this.turnClocks.get(id);
+    if (!clock || !this.activeTurns.has(id)) return;
+    const chat = this.store.conversation(id);
+    const { nativeId, workspaceId } = chat;
+    const feedback = (clock.feedback ??= []);
+    const eligible = () => {
+      const current = this.turnClocks.get(id);
+      return (
+        !this.store.closing &&
+        current?.feedback === feedback &&
+        !current.interrupted &&
+        chat.turns?.find((turn) => turn.id === current.id)?.outcome ===
+          "completed" &&
+        this.isCurrent(chat) &&
+        chat.nativeId === nativeId &&
+        chat.workspaceId === workspaceId &&
+        chat.status === "ready" &&
+        !chat.queuePaused &&
+        !chat.queueStopped &&
+        !chat.handoffTerminalId &&
+        !chat.transfer &&
+        !chat.pendingPermissions.length
+      );
+    };
+    return (dispatch: (eligible: () => boolean) => Promise<unknown>) => {
+      feedback.push(() => dispatch(eligible));
+      this.scheduleQueue(id);
+    };
+  }
   isActive(id: string): boolean {
     return (
       this.activeTurns.has(id) ||
@@ -823,6 +872,7 @@ export class ConversationApplicationService {
       if (
         this.runtime !== undefined &&
         current.provider !== "kimi" &&
+        !current.nativeWorkflow &&
         current.messengerToolStatus !== "ready"
       )
         throw new Error(
@@ -922,11 +972,15 @@ export class ConversationApplicationService {
     const detachedSubmission =
       adapter instanceof DetachedProviderAdapter &&
       conversation.provider === "codex";
+    // Only feedback turns carry forward other submissions waiting on the same chat.
+    const previous = this.turnClocks.get(conversation.id);
     const turnId = this.beginTurn(
       conversation,
       messageId,
       adapter.messengerToolStatus === "ready",
     );
+    if (previous?.feedback && !previous.interrupted)
+      this.turnClocks.get(conversation.id)!.feedback = previous.feedback;
     conversation.messages.push({
       id: messageId,
       turnId,
@@ -1968,11 +2022,16 @@ export class ConversationApplicationService {
     const env: NodeJS.ProcessEnv = { ...resolved.env, ...codEnvironment };
     let adapter: ProviderAdapter;
     const provider = conversation.provider;
+    const direct = this.runtime !== undefined && !onEvent;
+    const nativeWorkflow =
+      direct &&
+      provider !== "kimi" &&
+      (await readAgentWorkflow(provider)) === "native";
     const directClaudeMessenger =
-      this.runtime !== undefined && !onEvent && provider === "claude";
+      direct && !nativeWorkflow && provider === "claude";
     const profilePath = env.CODEX_HOME || path.join(os.homedir(), ".codex");
     const inspectDirectCodex =
-      this.runtime !== undefined && !onEvent && provider === "codex"
+      direct && !nativeWorkflow && provider === "codex"
         ? () =>
             inspectManagedCodexMessaging({
               profilePath: path.resolve(profilePath),
@@ -1983,6 +2042,7 @@ export class ConversationApplicationService {
       directMessenger || process.env.COD_TEST_MESSENGER_FINAL === "1";
     const messengerMcp =
       provider !== "kimi" &&
+      !nativeWorkflow &&
       (directMessenger || (!onEvent && process.env.COD_TEST_MESSENGER === "1"))
         ? this.messengerConfig(
             conversation.id,
@@ -2020,6 +2080,7 @@ export class ConversationApplicationService {
           ? codexMessengerArguments(resolved.args, messengerMcp)
           : resolved.args,
       messengerMcp,
+      nativeWorkflow,
       directClaudeMessenger,
       ...(inspectDirectCodex && {
         readCodexStop: async () => (await inspectDirectCodex()).stop,
@@ -2243,6 +2304,7 @@ export class ConversationApplicationService {
       this.runtime === "desktop" &&
       adapter.provider === "codex" &&
       adapter instanceof DetachedProviderAdapter &&
+      !adapter.nativeWorkflow &&
       !adapter.managedMessaging
     );
   }
@@ -4354,16 +4416,13 @@ export class ConversationApplicationService {
       // Preserve transactions already admitted before this result arrived.
       await this.store.serialize(() => undefined);
       this.assertCurrent(conversation);
-      const managedIdleResult =
+      const idleResult =
         this.runtime !== undefined && !this.activeTurns.has(id);
-      let adapter = await this.ensureController(
-        conversation,
-        managedIdleResult,
-      );
+      let adapter = await this.ensureController(conversation, idleResult);
       this.assertCurrent(conversation);
       const result = { name, namespace, output };
       const active = this.activeTurns.has(id);
-      if (managedIdleResult && !active && !adapter.activeTurnIdentity()) {
+      if (idleResult && !active && !adapter.activeTurnIdentity()) {
         adapter = await this.ensureMessengerReady(conversation, adapter);
         this.assertCurrent(conversation);
         if (
@@ -4374,8 +4433,8 @@ export class ConversationApplicationService {
           throw new Error(
             "The conversation changed while preparing the tool result",
           );
-        const inputId = randomUUID();
-        if (adapter instanceof DetachedProviderAdapter) {
+        const inputId = adapter.nativeWorkflow ? undefined : randomUUID();
+        if (inputId && adapter instanceof DetachedProviderAdapter) {
           // A native tool result has no user message. Use its preflight ID for
           // both the application turn and the root-authorized owner input.
           this.beginTurn(conversation, inputId, true, inputId);
@@ -4413,6 +4472,8 @@ export class ConversationApplicationService {
     const adapter = this.controllers.get(id);
     if (!adapter)
       throw new Error("Conversation has no running provider controller");
+    const clock = this.turnClocks.get(id);
+    if (clock) clock.interrupted = true;
     const parked = conversation.queuedMessages?.filter(
       ({ resumeAfterReconnect }) => resumeAfterReconnect,
     );
@@ -5803,12 +5864,33 @@ export class ConversationApplicationService {
       case "conversation.resume":
         return this.createConversation(request, true);
 
-      case "conversation.send":
-        return this.sendConversation(
+      case "conversation.send": {
+        const result = await this.sendConversation(
           request,
           false,
           localDesktopSocket ? "local-desktop-socket" : trustedUi,
         );
+        // Admission can promote a following draft before its snapshot reaches
+        // the desktop. Return only this writer's exact version transition.
+        if (
+          typeof request.writer !== "string" ||
+          typeof request.draftVersion !== "string"
+        )
+          return result;
+        const chat = this.store.data.conversations.find(
+          (c) => c.id === result.id,
+        );
+        const draft =
+          chat &&
+          this.store.data.workspaces.find((w) => w.id === chat.workspaceId)
+            ?.chatDrafts?.[chat.paneId];
+        return draft?.writer === request.writer &&
+          draft.clearedFromVersion === request.draftVersion &&
+          draft.text &&
+          !draft.localDraft
+          ? { ...result, promotedDraftVersion: draft.version }
+          : result;
+      }
 
       case "conversation.send-tool-result":
         return this.sendToolResult(request);

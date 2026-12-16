@@ -1,4 +1,5 @@
 import { actionButton, showActionError } from "./action-feedback";
+import { retryWorkspaceConnection } from "../remote-workspace/recovery-error";
 import type { Invoke } from "./contracts";
 import { formField } from "./form-field";
 import type { WorkspaceHostSelection } from "../remote-workspace/protocol";
@@ -120,4 +121,25 @@ export function remoteWorkspaceDialog(
   document.body.append(dialog);
   dialog.showModal();
   alias.focus();
+}
+
+// Recover only the existing link. The caller owns cancellation and rechecks
+// the original destination and receipt before repeating any operation.
+export async function reconnectWhilePending(
+  invoke: Invoke,
+  workspace: string,
+  alias: string,
+  pending: () => boolean,
+  retry: (error: unknown) => boolean = () => true,
+) {
+  await retryWorkspaceConnection(
+    () =>
+      invoke(
+        "remote.reconnect-current",
+        { workspace, alias },
+        { reportError: false },
+      ),
+    pending,
+    retry,
+  );
 }

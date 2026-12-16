@@ -4592,3 +4592,89 @@ test("Claude restores slash prompts and the generated tab title after reopening"
     }
   }
 });
+
+test("Explicit native Claude shows replies without Cod messaging on fresh and resumed turns", async () => {
+  const app = new ChatApp();
+  const bundledPrompt = "Verify restored messaging";
+  const bundledReply = "A restored Messenger final";
+  const model = await loopbackModel(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    new Map([[bundledPrompt, { text: bundledReply, final: true }]]),
+  );
+  try {
+    await prepareOrdinaryClaude(app, model.endpoint);
+    const profile = app.environment.CLAUDE_CONFIG_DIR;
+    const directory = path.join(profile, "cod-integration");
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(directory, "claude-native"), "native\n", {
+      mode: 0o600,
+    });
+    const cwd = await realpath(app.folders[0]);
+    const hook = path.join(app.temporary, "custom-stop");
+    await writeFile(
+      path.join(profile, ".claude.json"),
+      JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } } }),
+    );
+    await writeFile(
+      path.join(profile, "settings.json"),
+      JSON.stringify({
+        hooks: {
+          Stop: [
+            { hooks: [{ type: "command", command: `printf x >> "${hook}"` }] },
+          ],
+        },
+      }),
+    );
+    await app.start();
+    const workspace = await app.create("Native Claude");
+    await app.cli("workspace", "add-folder", "--id", workspace, "--path", cwd);
+    const chat = await app.cli<{ id: string; paneId: string }>(
+      "conversation",
+      "create",
+      "--workspace",
+      workspace,
+      "--provider",
+      "claude",
+      "--cwd",
+      cwd,
+    );
+    const pane = () => app.pane(chat.paneId);
+    const send = async (prompt: string, answer: string) => {
+      const input = pane().getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      await input.fill(prompt);
+      await input.press("Enter");
+      await expect(pane()).toContainText(answer);
+      await expect
+        .poll(async () => (await app.inspect(chat.id)).status)
+        .toBe("ready");
+    };
+    await send(firstPrompt, imageReply);
+    const initial = await app.inspect(chat.id);
+    await app.stop();
+    await app.start();
+    await expect(pane()).toContainText(imageReply);
+    await send(followUp, followUpReply);
+    expect((await app.inspect(chat.id)).nativeId).toBe(initial.nativeId);
+    expect(model.receivedMessengerGuidance).toBe(false);
+    expect(model.toolOffers.flat()).not.toContain(
+      "mcp__cod_messenger__send_message",
+    );
+    await expect.poll(() => readFile(hook, "utf8")).toBe("xx");
+    await app.stop();
+    await rm(path.join(directory, "claude-native"));
+    await app.start();
+    await send(bundledPrompt, bundledReply);
+    expect(model.receivedMessengerGuidance).toBe(true);
+    await expect(pane()).toContainText(followUpReply);
+    expect((await app.inspect(chat.id)).nativeId).toBe(initial.nativeId);
+  } finally {
+    await app.cleanup();
+    await model.close();
+  }
+});

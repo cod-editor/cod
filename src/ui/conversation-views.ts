@@ -1,3 +1,4 @@
+import { reconnectWhilePending } from "./remote-workspace";
 import { parseProviderCommand } from "../provider-commands";
 import {
   claudeDraftAuthorityChanged,
@@ -347,7 +348,11 @@ export function createConversationViews({
     }
     invalidate();
   }
-  const integration = createIntegrationSetup(invoke, invalidate);
+  const integration = createIntegrationSetup(
+    invoke,
+    invalidate,
+    () => getState().remoteWorkspace,
+  );
   function providerLabel(provider: string): string {
     return isProviderId(provider)
       ? providerLabels[provider]
@@ -399,27 +404,15 @@ export function createConversationViews({
     alias: string,
     pending: () => boolean,
   ) {
-    let delay = 500;
-    while (pending()) {
+    await reconnectWhilePending(invoke, workspace, alias, () => {
       const host = getState().remoteWorkspace;
-      if (
-        !host?.ids.includes(workspace) ||
-        host.alias !== alias ||
-        host.connected
-      )
-        return;
-      try {
-        await invoke(
-          "remote.reconnect-current",
-          { workspace, alias },
-          { reportError: false },
-        );
-        return;
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        delay = Math.min(delay * 2, 5000);
-      }
-    }
+      return !!(
+        pending() &&
+        host?.ids.includes(workspace) &&
+        host.alias === alias &&
+        !host.connected
+      );
+    });
   }
 
   // A retry here can only save a draft. Provider admission stays on the
@@ -438,10 +431,12 @@ export function createConversationViews({
       text.length > maximumMessageLength
     )
       return false;
+    const original = getState().conversations.find((item) => item.id === key);
     const queuedPermissions = queuedAfter
-      ? getState().conversations.find((item) => item.id === key)
-          ?.pendingPermissions
+      ? original?.pendingPermissions
       : undefined;
+    const starting = original?.status === "starting";
+    let nativeId = original?.nativeId;
     const target = () => {
       const state = getState();
       const host = state.remoteWorkspace;
@@ -450,11 +445,15 @@ export function createConversationViews({
       if (!pane) return;
       const chat = state.conversations.find((item) => item.id === key);
       if (chat && (chat.handoffTerminalId || chat.transfer)) return;
+      // The pane can arrive before the first provider ID. Pin that first
+      // assignment across retries, even when it arrives on reconnect.
+      if (starting && nativeId === "" && chat?.nativeId)
+        nativeId = chat.nativeId;
+      if (chat?.nativeId !== nativeId) return;
       return JSON.stringify([
         host?.ids.includes(workspace) ? host.alias : null,
         pane.kind,
         pane.kind === "conversation" && pane.conversationId,
-        chat?.nativeId,
         chat?.provider ?? draftProviders.get(paneId) ?? "codex",
         chat?.claudePermissionMode,
         // Answering an earlier queued post's permission leaves the same
@@ -4097,7 +4096,7 @@ export function createConversationViews({
             conversation.claudePermissionMode ?? null,
         }),
       };
-      await invoke(
+      const receipt = await invoke<{ promotedDraftVersion?: string }>(
         "conversation.send",
         {
           id,
@@ -4115,7 +4114,15 @@ export function createConversationViews({
         },
         { reportError: false },
       );
-      if (preview) preview.accepted = true;
+      if (preview) {
+        preview.accepted = true;
+        // A newer save or snapshot already has authority over the next draft.
+        if (
+          receipt?.promotedDraftVersion &&
+          versions.get(id) === submittedVersion
+        )
+          versions.set(id, receipt.promotedDraftVersion);
+      }
       if (remote) rememberRemoteSend(id, null);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -4380,7 +4387,11 @@ export function createConversationViews({
       });
       return view;
     },
-    integration: integration.open,
+    integration: (provider?: string, paneId?: string, linux?: boolean) =>
+      integration.open(
+        provider ?? (paneId && draftProviders.get(paneId)),
+        linux,
+      ),
     send: sendMessage,
     async waitForDraftSave(id: string) {
       await saves.get(id)?.promise;
@@ -4391,6 +4402,7 @@ export function createConversationViews({
     dismissBackground: dismissBackgroundActivity,
     dispose: () => activityEvents.abort(),
     reconcile() {
+      integration.reconcile();
       reconcile();
       if (
         expandedActivity &&

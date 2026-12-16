@@ -102,6 +102,8 @@ export function requestBelongsToHost(
   state: AppState,
   request: OperationRequest,
 ): boolean {
+  if (request.op === "agent-integration.workflow")
+    return request.location === "linux";
   if (request.op === "workspace.reopen")
     return (
       state.closedWorkspaces?.some(

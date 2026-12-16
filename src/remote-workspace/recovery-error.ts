@@ -1,4 +1,8 @@
-export type WorkspaceHostFailure = { message: string; details?: string };
+export type WorkspaceHostFailure = {
+  message: string;
+  details?: string;
+  retryable?: boolean;
+};
 export type WorkspaceHostFailureResult = {
   workspaceHostFailure: WorkspaceHostFailure;
 };
@@ -7,8 +11,28 @@ export class WorkspaceHostError extends Error {
   constructor(
     message: string,
     readonly details?: string,
+    readonly retryable = false,
   ) {
     super(message);
+  }
+}
+
+// Only connection attempts are repeated. The caller owns cancellation,
+// destination checks and any readback needed before a write.
+export async function retryWorkspaceConnection<T>(
+  connect: () => Promise<T>,
+  pending: () => boolean,
+  retry: (error: unknown) => boolean,
+): Promise<T | undefined> {
+  let delay = 500;
+  while (pending()) {
+    try {
+      return await connect();
+    } catch (error) {
+      if (!retry(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 5000);
+    }
   }
 }
 
@@ -30,8 +54,8 @@ export function workspaceSshError(
     .slice(-2048);
   const diagnostic = details ?? "";
   const sshFailure = code === 255 || stage === "tunnel";
-  const error = (text: string) =>
-    new WorkspaceHostError(text, details || undefined);
+  const error = (text: string, retryable = false) =>
+    new WorkspaceHostError(text, details || undefined, retryable);
   if (code === "ENOENT")
     return error(
       "OpenSSH is unavailable on this computer. Install or restore OpenSSH, then try again.",
@@ -73,15 +97,17 @@ export function workspaceSshError(
       stage === "update-restart"
         ? "The host restart could not be confirmed. Check the update status before restarting again."
         : "The Linux host did not respond in time. Check the connection and try again.",
+      true,
     );
   if (
     sshFailure &&
-    /connection refused|network is unreachable|no route to host/i.test(
+    /connection refused|network is unreachable|no route to host|connection reset|connection closed|broken pipe/i.test(
       diagnostic,
     )
   )
     return error(
       "OpenSSH could not reach the Linux host. Check that it is online and SSH is available, then try again.",
+      true,
     );
   if (stage === "update-restart") {
     if (diagnostic.includes("The staged host build changed."))
@@ -98,5 +124,6 @@ export function workspaceSshError(
     );
   return error(
     "Cod could not establish the SSH connection. Check the host and try again.",
+    !diagnostic,
   );
 }

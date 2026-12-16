@@ -22,9 +22,17 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import {
   inspectIntegration,
+  type IntegrationOptions,
   installIntegration,
   discoverIntegrationProfiles,
 } from "../src/agent-plugin.ts";
+
+import {
+  readAgentWorkflow,
+  nativeMarker,
+} from "../src/agent-plugin-receipt.ts";
+const inspectIntegrationRemoval = (options: IntegrationOptions) =>
+  inspectIntegration({ ...options, workflow: "native" });
 
 test("temporary macOS bundles cannot install ephemeral managed hooks", async () => {
   const profilePath = await realpath(
@@ -48,6 +56,108 @@ test("temporary macOS bundles cannot install ephemeral managed hooks", async () 
     await rm(profilePath, { recursive: true, force: true });
   }
 });
+
+for (const provider of ["codex", "claude"] as const) {
+  test(`${provider}: removal preview lists exactly the owned hooks and never changes the profile`, async (t) => {
+    const profilePath = await realpath(
+      await mkdtemp(path.join(os.tmpdir(), "cod-detach-")),
+    );
+    t.after(() => rm(profilePath, { recursive: true, force: true }));
+    const options = { provider, profilePath, bundleRoot: process.cwd() };
+    const config = path.join(
+      profilePath,
+      provider === "claude" ? "settings.json" : "hooks.json",
+    );
+    const directory = path.join(profilePath, "cod-integration");
+    const receipt = path.join(directory, "manifest.json");
+    const personal = {
+      hooks: [{ type: "command", command: "echo invented-private" }],
+    };
+    await writeFile(
+      config,
+      JSON.stringify({
+        hooks: { Stop: [personal] },
+        env: { EXAMPLE: "invented-private" },
+      }),
+    );
+    assert.deepEqual((await inspectIntegrationRemoval(options)).hooks, {
+      add: {},
+      remove: {},
+    });
+    const setup = { ...options, nodePath: "/fixture/Morgan's Cod" };
+    const { previewHash } = await inspectIntegration(setup);
+    await installIntegration({ ...setup, expectedPreviewHash: previewHash });
+    const initial = await readFile(config, "utf8");
+    const listing = await readdir(profilePath);
+    const manifest = JSON.parse(await readFile(receipt, "utf8"));
+    const preview = await inspectIntegrationRemoval(options);
+    assert.doesNotMatch(JSON.stringify(preview), /invented-private|EXAMPLE/);
+    assert.deepEqual(preview.hooks?.add, {});
+    assert.equal(Object.keys(preview.hooks!.remove).length, 5);
+    assert.equal(
+      preview.hooks!.remove.Stop[0].hooks[0].command,
+      manifest.stopCommand ?? manifest.command,
+    );
+    assert.deepEqual(await readdir(profilePath), listing);
+    assert.equal(await readFile(config, "utf8"), initial);
+    for (const file of [config, receipt]) {
+      const original = await readFile(file, "utf8");
+      await writeFile(file, '{"example":invented-private}');
+      await assert.rejects(
+        inspectIntegrationRemoval(options),
+        (error: Error) => {
+          assert.match(error.message, /invalid JSON/);
+          assert.doesNotMatch(error.message, /invented-private/);
+          return true;
+        },
+      );
+      await writeFile(file, original);
+    }
+    const updated = JSON.parse(initial);
+    updated.env.EXAMPLE = "another private value";
+    await writeFile(config, JSON.stringify(updated));
+    assert.notEqual(
+      (await inspectIntegrationRemoval(options)).previewHash,
+      preview.previewHash,
+    );
+    for (const replacement of [
+      [],
+      [updated.hooks.Stop[1], updated.hooks.Stop[1]],
+      [{ ...updated.hooks.Stop[1], matcher: "changed" }],
+    ]) {
+      const modified = JSON.stringify({
+        ...updated,
+        hooks: { ...updated.hooks, Stop: [personal, ...replacement] },
+      });
+      await writeFile(config, modified);
+      await assert.rejects(
+        inspectIntegrationRemoval(options),
+        /managed hook: Stop|Incomplete managed hook group/,
+      );
+      assert.equal(await readFile(config, "utf8"), modified);
+    }
+    await writeFile(config, initial);
+    await writeFile(
+      receipt,
+      JSON.stringify({ ...manifest, command: personal.hooks[0].command }),
+    );
+    await assert.rejects(inspectIntegrationRemoval(options), /receipt/);
+    await writeFile(receipt, JSON.stringify(manifest));
+    const runner = path.join(directory, "status-hook.mjs");
+    await writeFile(runner, "edited");
+    await assert.rejects(
+      inspectIntegrationRemoval(options),
+      /missing or edited/,
+    );
+    await rm(runner);
+    await assert.rejects(
+      inspectIntegrationRemoval(options),
+      /missing or edited/,
+    );
+    await symlink(config, runner);
+    await assert.rejects(inspectIntegrationRemoval(options), /symlink/);
+  });
+}
 
 for (const provider of ["codex", "claude", "kimi"] as const) {
   test(`${provider}: explicit preview, preserving settings, backups, idempotence and edited-hook rejection`, async () => {
@@ -263,6 +373,10 @@ test("Codex upgrades only the managed Stop declaration and preserves native hook
     };
     const legacyText = JSON.stringify(legacy, null, 2) + "\n";
     await writeFile(configPath, legacyText);
+    assert.deepEqual(
+      (await inspectIntegrationRemoval(options)).hooks?.remove.Stop,
+      [installedHook(oldReceipt.command)],
+    );
     const upgrade = await inspectIntegration(options);
     assert.equal(await readFile(configPath, "utf8"), legacyText);
     assert.equal(await readFile(runner, "utf8"), oldRunner);
@@ -560,6 +674,24 @@ test("linked Claude settings show a private diff and apply the reviewed hooks an
     nodePath: "/fixture/Cod-New",
     expectedLinkedTargetHash: final.linkedSettings!.identity,
   };
+  const targetPreview = await inspectIntegrationRemoval(options);
+  assert.deepEqual(targetPreview.linkedSettings, {
+    path: alias,
+    target,
+    identity: final.linkedSettings!.identity,
+  });
+  await assert.rejects(
+    inspectIntegrationRemoval(reviewOptions),
+    /settings changed/,
+  );
+  const removal = await inspectIntegrationRemoval(upgrade);
+  assert.deepEqual(removal.hooks, {
+    add: {},
+    remove: reviewed.linkedSettings!.review!.add,
+  });
+  assert.doesNotMatch(JSON.stringify(removal), /invented-private-setting/);
+  assert.equal((await lstat(alias)).ino, originalLink);
+  assert.deepEqual(JSON.parse(await readFile(target, "utf8")), updated);
   const upgradePreview = await inspectIntegration(upgrade);
   const replacement = upgradePreview.linkedSettings!.review!;
   assert.deepEqual(replacement.remove, reviewed.linkedSettings!.review!.add);
@@ -1106,3 +1238,112 @@ test("profile discovery respects native homes without creating or exposing confi
     await rm(home, { recursive: true, force: true });
   }
 });
+
+for (const provider of ["codex", "claude"] as const) {
+  for (const linked of provider === "claude" ? [false, true] : [false]) {
+    test(`${provider} reviewed native switch and restore${linked ? " through linked settings" : ""}`, async (t) => {
+      const root = await realpath(
+        await mkdtemp(path.join(os.tmpdir(), "cod-workflow-")),
+      );
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const profilePath = path.join(root, "profile");
+      await mkdir(profilePath);
+      const marker = nativeMarker(provider, profilePath);
+      const settings = path.join(
+        profilePath,
+        provider === "claude" ? "settings.json" : "hooks.json",
+      );
+      const config = linked ? path.join(root, "target.json") : settings;
+      const personal = {
+        hooks: [{ type: "command", command: "echo invented-private" }],
+      };
+      const initial = JSON.stringify({
+        hooks: { Stop: [personal] },
+        env: { EXAMPLE: "invented-private" },
+      });
+      await writeFile(config, initial);
+      if (linked) await symlink(config, settings);
+      const pathIdentity = (await lstat(settings)).ino;
+      const opts = { provider, profilePath, bundleRoot: process.cwd() };
+      const preview = async (workflow: "bundled" | "native") => {
+        const target = await inspectIntegration({ ...opts, workflow });
+        if (linked) {
+          assert.equal(target.previewHash, "");
+          assert.equal(target.linkedSettings?.review, undefined);
+        }
+        const options = {
+          ...opts,
+          workflow,
+          expectedLinkedTargetHash: target.linkedSettings?.identity,
+        };
+        const plan = await inspectIntegration(options);
+        assert.doesNotMatch(JSON.stringify(plan), /invented-private/);
+        return {
+          plan,
+          apply: () =>
+            installIntegration({
+              ...options,
+              expectedPreviewHash: plan.previewHash,
+            }),
+        };
+      };
+      assert.equal(await readAgentWorkflow(provider, profilePath), "bundled");
+      const first = await preview("native");
+      assert.equal(first.plan.installed, false);
+      await first.apply();
+      assert.equal(await readFile(config, "utf8"), initial);
+      assert.equal(await readAgentWorkflow(provider, profilePath), "native");
+      assert.equal((await lstat(marker)).mode & 0o777, 0o600);
+      await assert.rejects(inspectIntegration(opts), /native workflow/);
+      const bundled = await preview("bundled");
+      assert.equal(Object.keys(bundled.plan.hooks!.add).length, 5);
+      await bundled.apply();
+      assert.equal(await readAgentWorkflow(provider, profilePath), "bundled");
+      const enabled = await readFile(config, "utf8");
+      const stale = await preview("native");
+      const modified = JSON.parse(enabled);
+      modified.env.EXAMPLE = "changed outside";
+      const changed = JSON.stringify(modified);
+      await writeFile(config, changed);
+      await assert.rejects(stale.apply(), /changed/);
+      assert.equal(await readFile(config, "utf8"), changed);
+      const detach = await preview("native");
+      assert.equal(Object.keys(detach.plan.hooks!.remove).length, 5);
+      const result = await detach.apply();
+      assert.equal(await readFile(result.backups[0], "utf8"), changed);
+      assert.equal(await readAgentWorkflow(provider, profilePath), "native");
+      const detached = JSON.parse(await readFile(config, "utf8"));
+      assert.deepEqual(detached.hooks.Stop, [personal]);
+      assert.equal(detached.env.EXAMPLE, "changed outside");
+      assert.equal((await preview("native")).plan.installed, true);
+      // Crash after removing the registrations and before writing the preference.
+      await rm(marker);
+      assert.equal(await readAgentWorkflow(provider, profilePath), "bundled");
+      await (await preview("native")).apply();
+      assert.equal(await readAgentWorkflow(provider, profilePath), "native");
+      await (await preview("bundled")).apply();
+      assert.equal(await readAgentWorkflow(provider, profilePath), "bundled");
+      assert.deepEqual(JSON.parse(await readFile(config, "utf8")), modified);
+      if (linked) assert.equal((await lstat(settings)).ino, pathIdentity);
+      // Crash just before clearing the preference during restoration.
+      await writeFile(marker, "native\n", { mode: 0o600 });
+      await (await preview("bundled")).apply();
+      assert.equal(await readAgentWorkflow(provider, profilePath), "bundled");
+      assert.deepEqual(JSON.parse(await readFile(config, "utf8")), modified);
+      await writeFile(marker, "native\n", { mode: 0o644 });
+      await assert.rejects(
+        readAgentWorkflow(provider, profilePath),
+        /private owner/,
+      );
+      await chmod(marker, 0o600);
+      await writeFile(marker, "edited\n");
+      await assert.rejects(
+        readAgentWorkflow(provider, profilePath),
+        /private owner/,
+      );
+      await rm(marker);
+      await symlink(config, marker);
+      await assert.rejects(readAgentWorkflow(provider, profilePath), /symlink/);
+    });
+  }
+}

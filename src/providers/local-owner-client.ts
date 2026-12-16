@@ -518,6 +518,9 @@ export class DetachedProviderAdapter implements ProviderAdapter {
       ? this.call("ensureMessengerReady")
       : Promise.resolve();
   }
+  get nativeWorkflow() {
+    return this.state.nativeWorkflow;
+  }
   get nativeId() {
     return this.state.nativeId;
   }

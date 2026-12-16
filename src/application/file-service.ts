@@ -584,6 +584,8 @@ export class FileApplicationService {
     let canonical = pane.canonicalPath ?? path.resolve(pane.filePath!);
     try {
       canonical = await realpath(pane.filePath!);
+      if (request.sourceKey !== undefined && request.sourceKey !== canonical)
+        throw new Error("The file destination changed");
       const version = (await this.fileVersion(request)).version;
       const content = await readTextFile(canonical),
         draft = this.store.data.drafts[canonical];
@@ -606,7 +608,7 @@ export class FileApplicationService {
 
   async savePaneFile(
     request: OperationRequest,
-  ): Promise<{ saved: boolean; conflict: boolean }> {
+  ): Promise<{ saved: boolean; conflict: boolean; version?: string }> {
     const { pane } = this.filePane(request);
     if (pane.kind !== "document") throw new Error("Pane has no open file");
     const content = request.content;
@@ -615,18 +617,41 @@ export class FileApplicationService {
       throw new Error("content and expectedContent must be strings");
     }
     const targetPath = await realpath(pane.filePath!);
+    const conflict = { saved: false, conflict: true };
+    if (request.sourceKey !== undefined && targetPath !== request.sourceKey)
+      return conflict;
+    const { version } = await this.fileVersion(request);
+    if (
+      request.expectedVersion !== undefined &&
+      version !== request.expectedVersion
+    )
+      return conflict;
     const current = await readTextFile(targetPath);
-    if (current !== expectedContent) return { saved: false, conflict: true };
+    if (current !== expectedContent) return conflict;
     const mode = (await stat(targetPath)).mode;
     const temporary = `${targetPath}.cod-${randomUUID()}.tmp`;
-    await writeFile(temporary, content, "utf8");
-    await chmod(temporary, mode);
-    await rename(temporary, targetPath);
+    let replaced = false;
+    try {
+      await writeFile(temporary, content, "utf8");
+      await chmod(temporary, mode);
+      if (
+        (await this.fileVersion(request)).version !== version ||
+        (await realpath(pane.filePath!)) !== targetPath
+      )
+        return conflict;
+      await rename(temporary, targetPath);
+      replaced = true;
+    } finally {
+      if (!replaced) await unlink(temporary).catch(() => undefined);
+    }
+    // Only the editor supplies a source key and needs the new version for recovery.
+    const saved =
+      request.sourceKey === undefined ? {} : await this.fileVersion(request);
     const draft = this.store.data.drafts[targetPath];
     if (draft?.content === content && draft.expectedContent === expectedContent)
       delete this.store.data.drafts[targetPath];
     await this.store.persist();
-    return { saved: true, conflict: false };
+    return { saved: true, conflict: false, ...saved };
   }
 
   async saveUntitled(

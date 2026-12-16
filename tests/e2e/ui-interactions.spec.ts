@@ -132,7 +132,7 @@ test("First-run controls, menus, pending work and failure recovery remain usable
     await app.page.keyboard.press("Escape");
     await expect(search).toBeFocused();
     await search.press("Escape");
-    await app.command("Install agent integration...");
+    await app.command("Manage agent integration...");
     await capture("11-integration-dialog");
   } catch (error) {
     await capture("failure-state").catch(() => undefined);
@@ -174,7 +174,7 @@ test("Integration setup can be deferred, reopened and installed only after previ
     await app.page.screenshot({ path: info.outputPath("setup-offer.png") });
     await setup.click();
     const firstDialog = app.page.getByRole("dialog", {
-      name: "Install agent integration",
+      name: "Agent integration",
       exact: true,
     });
     await expect(
@@ -201,9 +201,9 @@ test("Integration setup can be deferred, reopened and installed only after previ
     await app.page
       .getByRole("textbox", { name: "Message", exact: true })
       .focus();
-    await app.command("Install agent integration...");
+    await app.command("Manage agent integration...");
     const dialog = app.page.getByRole("dialog", {
-      name: "Install agent integration",
+      name: "Agent integration",
     });
     await expect(
       dialog.getByRole("textbox", { name: "Agent profile directory" }),
@@ -216,7 +216,7 @@ test("Integration setup can be deferred, reopened and installed only after previ
     await expect(
       app.page.getByRole("textbox", { name: "Message", exact: true }),
     ).toBeFocused();
-    await app.command("Install agent integration...");
+    await app.command("Manage agent integration...");
     await dialog
       .getByRole("button", { name: "Preview changes", exact: true })
       .click();
@@ -235,7 +235,7 @@ test("Integration setup can be deferred, reopened and installed only after previ
     );
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    await app.command("Install agent integration...");
+    await app.command("Manage agent integration...");
     await dialog
       .getByRole("button", { name: "Preview changes", exact: true })
       .click();
@@ -268,9 +268,9 @@ test("Regular Claude integration keeps unrelated settings out of the preview", a
     await writeFile(file, original);
     app.environment.CLAUDE_CONFIG_DIR = profile;
     await app.start();
-    await app.command("Install agent integration...");
+    await app.command("Manage agent integration...");
     const dialog = app.page.getByRole("dialog", {
-      name: "Install agent integration",
+      name: "Agent integration",
     });
     const button = (name: string) =>
       dialog.getByRole("button", { name, exact: true });
@@ -363,9 +363,9 @@ test("Regular Claude integration reports malformed settings without source text"
     await writeFile(file, malformed);
     app.environment.CLAUDE_CONFIG_DIR = profile;
     await app.start();
-    await app.command("Install agent integration...");
+    await app.command("Manage agent integration...");
     const dialog = app.page.getByRole("dialog", {
-      name: "Install agent integration",
+      name: "Agent integration",
     });
     await dialog
       .getByRole("combobox", { name: "Provider" })
@@ -419,9 +419,9 @@ test("Linked Claude integration reviews the destination and applies only the app
     await app.app!.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0].setContentSize(760, 650);
     });
-    await app.command("Install agent integration...");
+    await app.command("Manage agent integration...");
     const dialog = app.page.getByRole("dialog", {
-      name: "Install agent integration",
+      name: "Agent integration",
     });
     const button = (name: string) =>
       dialog.getByRole("button", { name, exact: true });
@@ -511,9 +511,9 @@ test("Linked Claude integration reviews the destination and applies only the app
     await button("Done").click();
     await app.stop();
     await app.start();
-    await app.command("Install agent integration...");
+    await app.command("Manage agent integration...");
     const reopened = app.page.getByRole("dialog", {
-      name: "Install agent integration",
+      name: "Agent integration",
     });
     await reopened
       .getByRole("combobox", { name: "Provider" })
@@ -1951,6 +1951,95 @@ test("Install and restart uses its own title bar action and keeps an explicit in
     });
     await fallback.press("Enter");
     await expect(status).toHaveText("Quit Cod before replacing it.");
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("Agent workflow reviews the owner selection, keeps hooks and restores Cod messaging", async ({}, info) => {
+  const app = new ChatApp();
+  await app.prepare();
+  try {
+    const profile = path.join(await realpath(app.temporary), "codex-home");
+    await mkdir(profile);
+    app.environment.CODEX_HOME = profile;
+    const hooks = path.join(profile, "hooks.json");
+    const personal = {
+      hooks: [{ type: "command", command: "invented-private-hook" }],
+    };
+    await writeFile(hooks, JSON.stringify({ hooks: { Stop: [personal] } }));
+    await app.start();
+    await app.installManagedCodex(profile);
+    const before = await readFile(hooks, "utf8");
+    const marker = path.join(profile, "cod-integration", "codex-native");
+    const dialog = () =>
+      app.page.getByRole("dialog", {
+        name: "Agent integration",
+        exact: true,
+      });
+    const button = (name: string) =>
+      dialog().getByRole("button", { name, exact: true });
+    const workflow = () =>
+      dialog().getByRole("combobox", {
+        name: "Workflow",
+        exact: true,
+      });
+    await app.page.setViewportSize({ width: 390, height: 540 });
+    await app.command("Manage agent integration...");
+    await expect(workflow()).toHaveValue("bundled");
+    await expect(
+      dialog().getByRole("textbox", { name: "Agent profile directory" }),
+    ).not.toBeEditable();
+    await workflow().selectOption("native");
+    await button("Preview changes").click();
+    await expect(button("Use provider only")).toBeFocused();
+    await expect(dialog()).not.toContainText("invented-private-hook");
+    await dialog().getByText("Remove old Cod entries", { exact: true }).click();
+    await expect(dialog().locator("pre")).toContainText("messenger-stop-v1");
+    await expect(button("Use provider only")).toBeInViewport();
+    await app.page.screenshot({
+      path: info.outputPath("provider-only-narrow.png"),
+    });
+    await workflow().selectOption("bundled");
+    await expect(button("Use provider only")).toHaveCount(0);
+    await expect(dialog().locator("pre")).toHaveCount(0);
+    await workflow().selectOption("native");
+    await button("Preview changes").click();
+    await app.page.keyboard.press("Escape");
+    await expect(dialog()).toHaveCount(0);
+    expect(await readFile(hooks, "utf8")).toBe(before);
+    await expect(lstat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    await app.command("Manage agent integration...");
+    await workflow().selectOption("native");
+    await button("Preview changes").press("Enter");
+    await expect(button("Use provider only")).toBeFocused();
+    await app.page.keyboard.press("Enter");
+    await expect(button("Done")).toBeFocused();
+    expect(await readFile(marker, "utf8")).toBe("native\n");
+    expect(JSON.parse(await readFile(hooks, "utf8")).hooks.Stop).toEqual([
+      personal,
+    ]);
+    await app.page.keyboard.press("Enter");
+    await app.stop();
+    await app.start();
+    await app.command("Manage agent integration...");
+    await expect(workflow()).toHaveValue("native");
+    await expect(
+      app.page.getByRole("button", { name: "Set up integration" }),
+    ).toHaveCount(0);
+    await workflow().selectOption("bundled");
+    await button("Preview changes").click();
+    await expect(dialog().getByText("Add Cod entries")).toBeVisible();
+    await expect(button("Restore Cod workflow")).toBeInViewport();
+    await app.page.screenshot({
+      path: info.outputPath("restore-cod-workflow.png"),
+    });
+    await button("Restore Cod workflow").click();
+    await expect(button("Done")).toBeFocused();
+    await expect(lstat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(JSON.parse(await readFile(hooks, "utf8"))).toEqual(
+      JSON.parse(before),
+    );
   } finally {
     await app.cleanup();
   }

@@ -1,6 +1,7 @@
 import type { OperationName } from "../command-catalog";
 export type DesktopOperationName =
   | OperationName
+  | "agent-integration.workflow"
   | "file.browse"
   | "file.save-choice"
   | "browser.search-suggestions"

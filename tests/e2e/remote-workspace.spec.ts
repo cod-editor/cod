@@ -1,3 +1,4 @@
+import { LocalProviderOwner } from "../../src/providers/local-owner-client";
 import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
 import { accentIcon } from "./helpers/accent-icon";
 import { fixturePdf, rendered, openPdfFromTree } from "./helpers/fixture-pdf";
@@ -262,6 +263,183 @@ async function connectWorkspace(
       .fill(key);
   await connect.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(connect).not.toBeVisible();
+}
+
+for (const paired of [false, true]) {
+  test(`Interrupted Save checks the open file before retrying (${paired ? "paired Linux" : "local"})`, async () => {
+    test.skip(
+      paired && process.platform !== "linux",
+      "The workspace host requires Linux",
+    );
+    const desktop = new ChatApp(),
+      owner = paired ? new ChatApp() : desktop;
+    await desktop.prepare();
+    const relay = path.join(desktop.temporary, "drop-save");
+    let host: ChildProcess | undefined;
+    try {
+      await desktop.start();
+      if (paired) {
+        await owner.prepare();
+        owner.socket = path.join(owner.data, "cod.sock");
+        owner.environment.COD_SOCKET_PATH = owner.socket;
+        host = spawn(
+          process.execPath,
+          ["dist/workspace-host.cjs", owner.data],
+          { env: owner.environment, stdio: "ignore" },
+        );
+        await expect
+          .poll(async () => (await owner.raw("capabilities")).code)
+          .toBe(0);
+        const key = path.join(desktop.temporary, "invented-save-key");
+        execFileSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-N",
+          "",
+          "-t",
+          "ed25519",
+          "-f",
+          key,
+        ]);
+        await writeFile(
+          path.join(owner.data, "desktop-signers"),
+          'cod-desktop namespaces="cod-review" ' +
+            (await readFile(key + ".pub", "utf8")),
+          { mode: 0o600 },
+        );
+      }
+      const { id: workspace } = await owner.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Save recovery",
+        "--focus",
+        "true",
+      );
+      await owner.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        owner.folders[0],
+      );
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "file",
+        "open",
+        "--workspace",
+        workspace,
+        "--path",
+        owner.file,
+      );
+      expect(
+        await owner.cli(
+          "file",
+          "save",
+          "--workspace",
+          workspace,
+          "--pane-id",
+          paneId,
+          "--expected-content",
+          await readFile(owner.file, "utf8"),
+          "--content",
+          "Saved from CLI",
+        ),
+      ).toEqual({ saved: true, conflict: false });
+      if (paired) {
+        await installWorkspaceRelay(desktop, relay);
+        await connectWorkspace(
+          desktop,
+          owner.socket,
+          path.join(desktop.temporary, "invented-save-key.pub"),
+        );
+      }
+      const pane = desktop.pane(paneId),
+        editor = pane.getByRole("textbox", { name: "File contents" });
+      const disk = () => readFile(owner.file, "utf8");
+      await expect(editor).toHaveValue("Saved from CLI");
+      await desktop.app!.evaluate(({ ipcMain }) => {
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        ipcMain.removeHandler("cod:invoke");
+        const attempts = ((globalThis as any).saves = [] as string[]);
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (request.op !== "file.save") return original(event, request);
+          attempts.push(request.content);
+          if (attempts.length === 1 || attempts.length === 5)
+            throw new Error("Interrupted before writing");
+          if (request.content === "Lost reply") await original(event, request);
+          else if (
+            request.content !== "Independent" &&
+            request.content !== "Removed"
+          )
+            return original(event, request);
+          await new Promise((resolve) => ipcMain.once("release-save", resolve));
+          throw new Error("Interrupted Save");
+        });
+      });
+      const saves = () =>
+        desktop.app!.evaluate(() => (globalThis as any).saves as string[]);
+      const release = () =>
+        desktop.app!.evaluate(({ ipcMain }) => ipcMain.emit("release-save"));
+      const save = () => editor.press(`${modifier}+s`);
+      const tab = desktop.page.locator(`[data-tab-id="${paneId}"]`);
+      await editor.fill("Interrupted");
+      await save();
+      await expect.poll(disk).toBe("Interrupted");
+      await expect.poll(saves).toEqual(["Interrupted", "Interrupted"]);
+      // The rename can finish before the desktop receives its acknowledgment.
+      await expect(tab).toHaveAttribute("data-modified", "false");
+      await editor.fill("Lost reply");
+      await save();
+      await expect.poll(disk).toBe("Lost reply");
+      await editor.press("End");
+      await editor.press("x");
+      await editor.press("Shift+ArrowLeft");
+      await release();
+      await expect(desktop.page.locator("#status")).toContainText(
+        "newer edits remain unsaved",
+      );
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue("Lost replyx");
+      await expect(editor).toHaveJSProperty("selectionStart", 10);
+      await expect(editor).toHaveJSProperty("selectionEnd", 11);
+      await expect(pane).not.toContainText("changed on disk");
+      expect(await saves()).toHaveLength(3);
+      if (paired) await writeFile(relay, "file.save");
+      await save();
+      await expect.poll(disk).toBe("Lost replyx");
+      await expect(desktop.page.locator("#status")).toContainText("File saved");
+      await desktop.page.keyboard.press("End");
+      await desktop.page.keyboard.press("y");
+      await save();
+      await expect.poll(disk).toBe("Lost replyxy");
+      await expect(tab).toHaveAttribute("data-modified", "false");
+      await editor.fill("Independent");
+      await save();
+      await expect.poll(saves).toHaveLength(7);
+      await writeFile(owner.file, "Other edit");
+      await release();
+      await expect(pane).toContainText("changed on disk");
+      expect(await disk()).toBe("Other edit");
+      await expect(editor).toHaveValue("Independent");
+      await editor.fill("Removed");
+      await save();
+      await expect.poll(saves).toHaveLength(8);
+      await unlink(owner.file);
+      await release();
+      await expect(pane).toContainText("missing or unreadable");
+      await expect(editor).toHaveValue("Removed");
+      await expect(disk()).rejects.toThrow();
+      expect(await saves()).toHaveLength(8);
+    } finally {
+      if (host && host.exitCode === null && !host.signalCode) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+      }
+      await desktop.cleanup();
+      if (paired) await owner.cleanup();
+    }
+  });
 }
 
 test("Paired Linux folder picker and Save As preserve the draft through cancel, conflict and disconnect", async ({}, info) => {
@@ -2799,7 +2977,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
 });
 
 for (const paired of [false, true]) {
-  test(`One Enter recovers failed draft saves beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+  test(`Workflow selection stays on the trusted owner (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
     test.skip(
       paired && process.platform !== "linux",
       "The workspace host requires Linux",
@@ -2807,11 +2985,20 @@ for (const paired of [false, true]) {
     const desktop = new ChatApp(),
       owner = paired ? new ChatApp() : desktop;
     await desktop.prepare();
-    const dropReply = path.join(desktop.temporary, "drop-composer-reply");
+
     let host: ChildProcess | undefined;
     try {
+      if (paired) await owner.prepare();
+      const claude = path.join(owner.temporary, "reviewed-claude-profile");
+      owner.environment.CLAUDE_CONFIG_DIR = claude;
+      await mkdir(claude);
+      const target = path.join(owner.temporary, "linked-settings.json");
+      const privateSettings = JSON.stringify({
+        env: { SAMPLE_SECRET: "invented-private" },
+      });
+      await writeFile(target, privateSettings);
+      await symlink(target, path.join(claude, "settings.json"));
       if (paired) {
-        await owner.prepare();
         owner.socket = path.join(owner.data, "cod.sock");
         owner.environment.COD_SOCKET_PATH = owner.socket;
         await prepareHostedCodex(owner, { options: true });
@@ -2829,7 +3016,7 @@ for (const paired of [false, true]) {
         "workspace",
         "create",
         "--name",
-        "Draft recovery",
+        "Workflow check",
         "--focus",
         "true",
       );
@@ -2841,12 +3028,7 @@ for (const paired of [false, true]) {
         "--path",
         owner.folders[0],
       );
-      const { paneId } = await owner.cli<{ paneId: string }>(
-        "conversation",
-        "draft",
-        "--workspace",
-        workspace,
-      );
+      const first = await owner.newChat(workspace, "codex");
       if (paired) {
         const key = path.join(desktop.temporary, "invented-composer-key");
         execFileSync("/usr/bin/ssh-keygen", [
@@ -2865,12 +3047,427 @@ for (const paired of [false, true]) {
           { mode: 0o600 },
         );
         await desktop.start();
-        await installWorkspaceRelay(desktop, dropReply);
+        await installWorkspaceRelay(desktop);
+        await connectWorkspace(desktop, owner.socket);
+        await expect(
+          desktop.page.evaluate(() =>
+            window.cod.invoke({
+              op: "agent-integration.workflow",
+              location: "linux",
+              provider: "codex",
+              workflow: "native",
+            }),
+          ),
+        ).rejects.toThrow(/pair/i);
         await connectWorkspace(desktop, owner.socket, key + ".pub");
       }
+      const request = {
+        op: "agent-integration.workflow",
+        location: paired ? "linux" : "local",
+        provider: "codex",
+        workflow: "native",
+      };
+      const select = (workflow: string, expectedPreviewHash?: string) =>
+        desktop.page.evaluate(
+          async (request) =>
+            (await window.cod.invoke(request)) as {
+              previewHash: string;
+              workflow: string;
+              installed: boolean;
+              hooks: { remove: Record<string, unknown[]> };
+            },
+          { ...request, workflow, expectedPreviewHash },
+        );
+      const preview = await select("native");
+      expect(preview.workflow).toBe("bundled");
+      expect(Object.keys(preview.hooks.remove)).toHaveLength(5);
+      const forged = {
+        ...request,
+        expectedPreviewHash: preview.previewHash,
+        trustedUi: true,
+      };
+      await expect(invokeCommand(owner.socket, forged)).rejects.toThrow(
+        /owning machine/,
+      );
+      if (paired)
+        await expect(invokeCommand(desktop.socket, forged)).rejects.toThrow(
+          /in Cod/,
+        );
+      await expect(
+        desktop.page.evaluate(
+          (request) =>
+            window.cod.invoke({ ...request, profilePath: "/invented/foreign" }),
+          forged,
+        ),
+      ).rejects.toThrow(/owner's profile/);
+      const profile = owner.environment.CODEX_HOME!;
+      const marker = path.join(profile, "cod-integration", "codex-native");
+      const config = path.join(profile, "hooks.json");
+      const original = JSON.parse(await readFile(config, "utf8"));
+      await expect(access(marker)).rejects.toThrow();
+      const page = desktop.page;
+      const dialog = page.getByRole("dialog", {
+        name: "Agent integration",
+        exact: true,
+      });
+      const combo = (name: string) =>
+        dialog.getByRole("combobox", { name, exact: true });
+      const action = (name: string) =>
+        dialog.getByRole("button", { name, exact: true });
+      const profileField = dialog.getByRole("textbox", {
+        name: "Agent profile directory",
+      });
+      const open = async (paneId: string) => {
+        const input = desktop
+          .pane(paneId)
+          .getByRole("textbox", { name: "Message", exact: true });
+        await input.focus();
+        await desktop.command("Manage agent integration...");
+        await expect(combo("Provider")).toHaveValue("codex");
+        if (paired)
+          await expect(combo("Machine")).toHaveValue(request.location);
+        await expect(profileField).toHaveValue(profile);
+        return input;
+      };
+      const firstInput = await open(first.paneId);
+      await combo("Workflow").selectOption("native");
+      await action("Preview changes").press("Enter");
+      await expect(action("Use provider only")).toBeEnabled();
+      await page.screenshot({
+        path: info.outputPath("review-owner-hooks.png"),
+      });
+      await combo("Provider").selectOption("claude");
+      await expect(action("Use provider only")).toHaveCount(0);
+      await expect(profileField).toHaveValue(claude);
+      await expect(dialog).toContainText("Workflow · Review linked settings");
+      await combo("Workflow").selectOption("native");
+      await action("Preview changes").press("Enter");
+      await expect(dialog).toContainText(target);
+      await action("Review linked settings").press("Enter");
+      await expect(action("Use provider only")).toBeEnabled();
+      await expect(dialog).not.toContainText("invented-private");
+      await page.keyboard.press("Escape");
+      await expect(firstInput).toBeFocused();
+      expect(await readFile(target, "utf8")).toBe(privateSettings);
+      await expect(access(marker)).rejects.toThrow();
+      await open(first.paneId);
+      await combo("Workflow").selectOption("native");
+      await action("Preview changes").press("Enter");
+      await action("Use provider only").press("Enter");
+      await action("Done").press("Enter");
+      await expect(firstInput).toBeFocused();
+      expect(await readFile(marker, "utf8")).toBe("native\n");
+      expect(JSON.parse(await readFile(config, "utf8")).hooks.Stop).toEqual([]);
+      const chat = await owner.newChat(workspace, "codex");
+      expect(await owner.prompts()).toHaveLength(0);
+      await owner.send(chat.id, "Synthetic approval [approve]");
+      await expect
+        .poll(
+          async () => (await owner.inspect(chat.id)).pendingPermissions.length,
+        )
+        .toBe(1);
+      const restore = await select("bundled");
+      await expect(select("bundled", restore.previewHash)).rejects.toThrow(
+        /Finish active work/,
+      );
+      expect(await readFile(marker, "utf8")).toBe("native\n");
+      await desktop
+        .pane(chat.paneId)
+        .getByRole("button", { name: "Deny", exact: true })
+        .click();
+      await expect
+        .poll(async () => (await owner.inspect(chat.id)).status)
+        .toBe("ready");
+      await expect(desktop.pane(chat.paneId)).toContainText(
+        "DENIED Synthetic approval",
+      );
+      const nextInput = await open(chat.paneId);
+      await expect(combo("Workflow")).toHaveValue("native");
+      await combo("Workflow").selectOption("bundled");
+      await action("Preview changes").press("Enter");
+      await expect(action("Restore Cod workflow")).toBeEnabled();
+      await page.screenshot({
+        path: info.outputPath("restore-owner-hooks.png"),
+      });
+      await action("Restore Cod workflow").press("Enter");
+      await action("Done").press("Enter");
+      await expect(nextInput).toBeFocused();
+      expect(JSON.parse(await readFile(config, "utf8"))).toEqual(original);
+      await expect(access(marker)).rejects.toThrow();
+      expect(await owner.prompts()).toHaveLength(1);
+      if (paired) {
+        const next = await select("native");
+        await rm(path.join(owner.data, "desktop-signers"));
+        await expect(select("native", next.previewHash)).rejects.toThrow(
+          /revoked|pair|reconnect/i,
+        );
+        await expect(access(marker)).rejects.toThrow();
+      }
+    } finally {
+      await desktop.cleanup();
+      if (host && host.exitCode === null) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+      }
+      if (paired) await owner.cleanup();
+    }
+  });
+}
+
+async function withChat(
+  paired: boolean,
+  run: (
+    desktop: ChatApp,
+    owner: ChatApp,
+    workspace: string,
+    dropReply: string,
+  ) => Promise<void>,
+) {
+  test.skip(
+    paired && process.platform !== "linux",
+    "The workspace host requires Linux",
+  );
+  const desktop = new ChatApp(),
+    owner = paired ? new ChatApp() : desktop;
+  await desktop.prepare();
+  const dropReply = path.join(desktop.temporary, "drop-composer-reply");
+  let host: ChildProcess | undefined;
+  try {
+    if (paired) {
+      await owner.prepare();
+      owner.socket = path.join(owner.data, "cod.sock");
+      owner.environment.COD_SOCKET_PATH = owner.socket;
+      await prepareHostedCodex(owner, { options: true });
+      host = spawn(process.execPath, ["dist/workspace-host.cjs", owner.data], {
+        env: owner.environment,
+        stdio: "ignore",
+      });
+      await expect
+        .poll(async () => (await owner.raw("capabilities")).code)
+        .toBe(0);
+      await installHostedCodex(owner);
+    } else await desktop.startManagedCodex({ options: true });
+    const { id: workspace } = await owner.cli<{ id: string }>(
+      "workspace",
+      "create",
+      "--name",
+      "Draft recovery",
+      "--focus",
+      "true",
+    );
+    await owner.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      owner.folders[0],
+    );
+    if (paired) {
+      const key = path.join(desktop.temporary, "invented-composer-key");
+      execFileSync("/usr/bin/ssh-keygen", [
+        "-q",
+        "-N",
+        "",
+        "-t",
+        "ed25519",
+        "-f",
+        key,
+      ]);
+      await writeFile(
+        path.join(owner.data, "desktop-signers"),
+        'cod-desktop namespaces="cod-review" ' +
+          (await readFile(key + ".pub", "utf8")),
+        { mode: 0o600 },
+      );
+      await desktop.start();
+      await installWorkspaceRelay(desktop, dropReply);
+      await connectWorkspace(desktop, owner.socket, key + ".pub");
+    }
+    await run(desktop, owner, workspace, dropReply);
+  } finally {
+    await desktop.cleanup();
+    if (host && host.exitCode === null) {
+      const exited = once(host, "exit");
+      host.kill("SIGTERM");
+      await exited;
+    }
+    if (paired) await owner.cleanup();
+  }
+}
+
+for (const replace of [false, true])
+  test(`Initial chat identity on reconnect (${replace ? "changed owner" : "same owner"})`, async () => {
+    await withChat(true, async (desktop, owner, workspace, relay) => {
+      // Let the host publish the starting pane before it coalesces the ready snapshot.
+      await owner.configureManagedCodex({ initializeDelayMs: 600 });
+      const starting = relay + ".starting";
+      await writeFile(starting, "");
+      const chat = await owner.newChat(workspace, "codex");
+      expect(chat.nativeId).toBeTruthy();
+      await expect
+        .poll(() =>
+          access(starting).then(
+            () => false,
+            () => true,
+          ),
+        )
+        .toBe(true);
+      const pane = desktop.pane(chat.paneId);
+      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      await expect(input).toHaveValue("");
+      await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
+      const overview = desktop.page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      await expect(overview).toContainText("disconnected");
+      if (replace)
+        await desktop.app!.evaluate(({ ipcMain }) => {
+          const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+          const gate = new Promise<void>((resolve) =>
+            ipcMain.once("release-connect", () => resolve()),
+          );
+          ipcMain.removeHandler("cod:invoke");
+          ipcMain.handle("cod:invoke", async (evt, request) => {
+            if (request.op === "remote.reconnect-current") await gate;
+            return original(evt, request);
+          });
+        });
+      const text = "Keep the first message";
+      await input.fill(text);
+      await input.press("Enter");
+      if (replace) {
+        const cancel = pane.getByRole("button", { name: "Cancel send" });
+        await expect(cancel).toBeVisible();
+        await desktop.page.evaluate(
+          async (options) =>
+            window.cod.invoke({
+              op: "workspace.connect",
+              alias: "replacement-linux",
+              ...options,
+            }),
+          {
+            socketPath: owner.socket,
+            publicKey: path.join(
+              desktop.temporary,
+              "invented-composer-key.pub",
+            ),
+          },
+        );
+        await expect(overview).toContainText("replacement-linux");
+        await desktop.app!.evaluate(({ ipcMain }) =>
+          ipcMain.emit("release-connect"),
+        );
+        await expect(cancel).toBeHidden();
+        await expect(input).toHaveValue(text);
+        expect(await owner.prompts()).toHaveLength(0);
+      } else {
+        await expect.poll(() => owner.prompts()).toHaveLength(1);
+        expect((await owner.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+        expect(JSON.stringify(await owner.prompts())).toContain(text);
+        await expect(input).toBeFocused();
+        await desktop.page.keyboard.type("x");
+        await expect(input).toHaveValue("x");
+      }
+    });
+  });
+
+for (const paired of [false, true]) {
+  test(`Busy Review feedback follows normal completion once (${paired ? "paired Linux" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const chat = await owner.newChat(workspace, "codex");
+      const file = path.join(owner.folders[0], "plan.txt");
+      await writeFile(file, "Approval target");
+      const review = await owner.cli<ReviewSummary & { paneId: string }>(
+        "review",
+        "open-document",
+        "--workspace",
+        workspace,
+        "--path",
+        file,
+        "--conversation",
+        chat.id,
+      );
+      const pane = desktop.pane(review.paneId);
+      await pane
+        .getByRole("textbox", { name: "Review source", exact: true })
+        .press(`${modifier}+Shift+M`);
+      const comment = pane.getByRole("textbox", {
+        name: "Comment",
+        exact: true,
+      });
+      await comment.fill("Keep the plan");
+      await comment.press(`${modifier}+Enter`);
+      await expect(
+        pane.getByLabel("Draft comment", { exact: true }),
+      ).toContainText("Keep the plan");
+      await owner.configureManagedCodex({ finalDelayMs: 2400 });
+      await owner.send(chat.id, "Finish an ordinary turn");
+      await expect
+        .poll(async () => (await owner.inspect(chat.id)).status)
+        .toBe("working");
+      await pane
+        .getByRole("button", { name: "Send feedback", exact: true })
+        .click();
+      const status = pane.getByRole("region", { name: "Delivery status" });
+      await expect(status).toContainText("Feedback queued");
+      const submission = async () =>
+        (await owner.cli<ReviewSummary>("review", "inspect", "--id", review.id))
+          .rounds[0].submission!;
+      const frozen = await submission();
+      expect(await owner.prompts()).toHaveLength(1);
+      await owner.cli("conversation", "show", "--id", chat.id);
+      const input = desktop
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+      await input.fill("Another draft");
+      await expect.poll(() => owner.prompts()).toHaveLength(2);
+      // A manual delivery overlapping the automatic native turn must join or return.
+      await owner.cli(
+        "review",
+        "deliver",
+        "--id",
+        review.id,
+        "--round",
+        review.currentRoundId,
+      );
+      await expect
+        .poll(async () => (await submission()).delivery.status)
+        .toBe("acknowledged");
+      expect(await submission()).toMatchObject({
+        id: frozen.id,
+        requestId: frozen.requestId,
+        envelope: frozen.envelope,
+      });
+      expect((await owner.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+      const prompts = await owner.prompts();
+      expect(prompts).toHaveLength(2);
+      expect(JSON.stringify(prompts[1].message?.params)).toContain(
+        JSON.stringify(frozen.envelope),
+      );
+      await expect(input).toBeFocused();
+      await desktop.page.keyboard.type("x");
+      await expect(input).toHaveValue("Another draftx");
+      await owner.cli("review", "show", "--id", review.id);
+      await expect(status).toContainText("Feedback sent");
+    });
+  });
+  test(`One Enter recovers failed draft saves beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace, dropReply) => {
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "conversation",
+        "draft",
+        "--workspace",
+        workspace,
+      );
       const page = desktop.page;
       const pane = desktop.pane(paneId);
-      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      const input = pane.getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
       const retry = pane.getByRole("button", { name: "Retry save" });
       const overview = page.getByRole("button", {
         name: "Overview",
@@ -3260,9 +3857,10 @@ for (const paired of [false, true]) {
         }
         await input.press("End");
         await input.press("x");
-        await expect
-          .poll(draft)
-          .toMatchObject({ text: "Other writer", localDraft: { text: "bx" } });
+        await expect.poll(draft).toMatchObject({
+          text: "Other writer",
+          localDraft: { text: "bx" },
+        });
         if (phase === "refused") {
           await page.reload();
           await expect(queued).toContainText(original);
@@ -3341,15 +3939,7 @@ for (const paired of [false, true]) {
         await input.press("x");
         await expect.poll(saved).toBe("Next draftzx");
       }
-    } finally {
-      await desktop.cleanup();
-      if (host && host.exitCode === null) {
-        const exited = once(host, "exit");
-        host.kill("SIGTERM");
-        await exited;
-      }
-      if (paired) await owner.cleanup();
-    }
+    });
   });
 }
 
@@ -9319,18 +9909,91 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     await expect(
       reviewPane.getByRole("region", { name: "Review content", exact: true }),
     ).toContainText("new anchor");
-    await writeFile(dropReply, "review.submit");
-    await reviewPane
-      .getByRole("button", { name: "Send feedback", exact: true })
-      .click();
-    await expect(overview).toHaveText(
-      "Remote review fixture (invented-linux, disconnected)",
+    await desktop.app!.evaluate(({ ipcMain }) => {
+      const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+      const attempts: string[] = [];
+      ipcMain.removeHandler("cod:invoke");
+      ipcMain.handle("cod:invoke", async (event, request) => {
+        if (request.op === "review.submit") attempts.push(request.requestId);
+        const result = await original(event, request);
+        if (request.op === "review.submit")
+          (globalThis as any).reviewReceipt = {
+            requested: attempts,
+            received: result.requestId,
+            submission: result.id,
+          };
+        return result;
+      });
+    });
+    const sendFeedback = reviewPane.getByRole("button", {
+      name: "Send feedback",
+      exact: true,
+    });
+    // Lose the request before admission. Recovery must keep the draft and
+    // require a deliberate retry with the same request ID.
+    const holdSubmit = dropReply + ".hold";
+    await writeFile(holdSubmit, "review.submit");
+    await sendFeedback.press("Enter");
+    await expect
+      .poll(() =>
+        access(holdSubmit + ".seen").then(
+          () => true,
+          () => false,
+        ),
+      )
+      .toBe(true);
+    await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
+    await expect(reviewPane).toContainText(
+      "The host did not confirm this operation",
     );
-    await desktop.command("Reconnect to Linux workspace");
     await expect(overview).toHaveText("Remote review fixture (invented-linux)");
+    await unlink(holdSubmit);
+    await unlink(holdSubmit + ".seen");
+    await expect(
+      reviewPane.getByLabel("Draft comment", { exact: true }),
+    ).toContainText(message);
+    expect(
+      (
+        await linux.cli<ReviewSummary>("review", "inspect", "--id", review.id)
+      ).rounds.at(-1)?.submission,
+    ).toBeUndefined();
+    expect(await linux.prompts()).toHaveLength(2);
+    // The explicit retry reaches the host but its receipt is lost.
+    await writeFile(dropReply + ".offline", "");
+    await writeFile(dropReply, "review.submit");
+    await sendFeedback.press("Enter");
+    await expect(overview).toContainText("disconnected");
+    await expect
+      .poll(() =>
+        readFile(dropReply + ".failures", "utf8").then(
+          (data) => data.length,
+          () => 0,
+        ),
+      )
+      .toBeGreaterThanOrEqual(4);
+    expect(
+      (
+        await linux.cli<ReviewSummary>("review", "inspect", "--id", review.id)
+      ).rounds.at(-1)?.submission?.id,
+    ).toBeTruthy();
+    await unlink(dropReply + ".offline");
     await expect(
       reviewPane.getByLabel("Sent comment", { exact: true }),
     ).toContainText(message);
+    await expect(overview).toHaveText("Remote review fixture (invented-linux)");
+    const submitted = (
+      await linux.cli<ReviewSummary>("review", "inspect", "--id", review.id)
+    ).rounds.find((r) => r.id === review.currentRoundId)?.submission;
+    expect(submitted?.id).toBeTruthy();
+    await expect
+      .poll(() =>
+        desktop.app!.evaluate(() => (globalThis as any).reviewReceipt),
+      )
+      .toEqual({
+        requested: [submitted!.requestId, submitted!.requestId],
+        received: submitted!.requestId,
+        submission: submitted!.id,
+      });
     await expect(
       reviewPane.getByRole("button", { name: "Send feedback", exact: true }),
     ).toHaveCount(0);
@@ -9853,3 +10516,345 @@ for (const paired of [false, true])
       }
     });
   }
+
+for (const mode of ["direct", "detached", "paired Linux"] as const)
+  test(`Explicit native Codex shows replies and preserves approvals (${mode})`, async () => {
+    const paired = mode === "paired Linux";
+    test.skip(
+      paired && process.platform !== "linux",
+      "The workspace host requires Linux",
+    );
+    const desktop = new ChatApp(),
+      owner = paired ? new ChatApp() : desktop;
+    await desktop.prepare();
+    if (paired) await owner.prepare();
+    const detached =
+      mode === "detached" ? new LocalProviderOwner(owner.data) : undefined;
+    let host: ChildProcess | undefined;
+    try {
+      const profile = path.join(owner.temporary, "native-codex");
+      owner.environment.CODEX_HOME = profile;
+      const directory = path.join(profile, "cod-integration");
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const marker = path.join(directory, "codex-native");
+      const selectNative = () => writeFile(marker, "native\n", { mode: 0o600 });
+      await selectNative();
+      if (paired) {
+        owner.socket = path.join(owner.data, "cod.sock");
+        owner.environment.COD_SOCKET_PATH = owner.socket;
+        host = spawn(
+          process.execPath,
+          ["dist/workspace-host.cjs", owner.data],
+          {
+            env: owner.environment,
+            stdio: "ignore",
+          },
+        );
+        await expect
+          .poll(async () => (await owner.raw("capabilities")).code)
+          .toBe(0);
+      } else await desktop.start();
+      if (detached)
+        await owner.cli(
+          "settings",
+          "update",
+          "--values",
+          '{"chat.detachedSessions":true}',
+        );
+      const { id: workspace } = await owner.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Native owner",
+        "--focus",
+        "true",
+      );
+      await owner.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        owner.folders[0],
+      );
+      const chat = await owner.newChat(workspace, "codex");
+      if (paired) {
+        const key = path.join(desktop.temporary, "invented-key");
+        execFileSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-N",
+          "",
+          "-t",
+          "ed25519",
+          "-f",
+          key,
+        ]);
+        await writeFile(
+          path.join(owner.data, "desktop-signers"),
+          'cod-desktop namespaces="cod-review" ' +
+            (await readFile(key + ".pub", "utf8")),
+          { mode: 0o600 },
+        );
+        await desktop.start();
+        await installWorkspaceRelay(desktop);
+        await connectWorkspace(desktop, owner.socket, key + ".pub");
+      }
+      const inspect = () =>
+        owner.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const original = await inspect();
+      expect(!!original.detachedOwner).toBe(!!detached);
+      const pane = () => desktop.pane(chat.paneId);
+      const send = async (text: string) => {
+        const input = pane().getByRole("textbox", {
+          name: "Message",
+          exact: true,
+        });
+        await input.fill(text);
+        await input.press("Enter");
+      };
+      await send("Check sample [approve]");
+      await pane()
+        .getByRole("button", { name: "Allow once", exact: true })
+        .click();
+      await expect(pane()).toContainText("ALLOWED Check sample");
+      await expect.poll(async () => (await inspect()).status).toBe("ready");
+      // Changing the profile cannot replace the running controller.
+      await unlink(marker);
+      await send("Pause sample [hold]");
+      await expect.poll(async () => (await owner.prompts()).length).toBe(2);
+      await pane().getByRole("button", { name: "Stop", exact: true }).click();
+      await expect
+        .poll(async () => (await inspect()).turns?.at(-1)?.outcome)
+        .toBe("cancelled");
+      await selectNative();
+      if (paired) {
+        await desktop.command("Disconnect Linux workspace");
+        await desktop.command("Reconnect to Linux workspace");
+      } else {
+        await desktop.stop();
+        await desktop.start();
+      }
+      await expect(pane()).toContainText("ALLOWED Check sample");
+      expect(await owner.prompts()).toHaveLength(2);
+      await send("Resume sample");
+      await expect(pane()).toContainText("DONE Resume sample");
+      const resumed = await inspect();
+      expect(resumed.nativeId).toBe(original.nativeId);
+      expect(resumed.turns?.some((turn) => turn.messengerOutput)).toBe(false);
+      expect(await owner.prompts()).toHaveLength(3);
+      await expect.poll(async () => (await inspect()).status).toBe("ready");
+      const { terminalId } = await owner.cli<{ terminalId: string }>(
+        "conversation",
+        "handoff",
+        "--id",
+        chat.id,
+      );
+      await owner.cli("terminal", "close", "--id", terminalId);
+      // The desktop sees CLI changes through a separate state stream.
+      // Wait until it displays the handoff and then the reclaimed chat.
+      await desktop.page
+        .locator(`[role="tab"][data-tab-id="${chat.paneId}"]`)
+        .click();
+      await expect(pane()).toContainText("Open in the CLI terminal");
+      await owner.cli("conversation", "reclaim", "--id", chat.id);
+      await expect(pane()).not.toContainText("Open in the CLI terminal");
+      expect((await inspect()).nativeId).toBe(original.nativeId);
+      expect(await owner.prompts()).toHaveLength(3);
+      await send("After handoff");
+      await expect(pane()).toContainText("DONE After handoff");
+      expect(await owner.prompts()).toHaveLength(4);
+      await expect.poll(async () => (await inspect()).status).toBe("ready");
+      const reply = await owner.cli(
+        "conversation",
+        "send-tool-result",
+        "--id",
+        chat.id,
+        "--name",
+        "file_check",
+        "--output",
+        "Invented report",
+      );
+      expect(reply).toMatchObject({
+        id: chat.id,
+        status: "accepted",
+        nativeTurnId: expect.any(String),
+      });
+      await expect(pane()).toContainText("Tool result received.");
+      expect((await inspect()).turns?.at(-1)?.messengerOutput).toBeUndefined();
+      expect(JSON.stringify(await owner.records())).not.toContain(
+        "cod_messenger",
+      );
+    } finally {
+      await desktop.stop();
+      await detached?.stop();
+      if (host?.exitCode === null) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+      }
+      if (paired) await owner.cleanup();
+      await desktop.cleanup();
+    }
+  });
+
+for (const outcome of [
+  "cancel lost reply",
+  "before write",
+  "lost reply",
+  "cancel",
+  "disconnect",
+])
+  test(`Paired Linux delayed reconnect before Save settles (${outcome})`, async ({}, info) => {
+    await withChat(true, async (desktop, owner, workspace, relay) => {
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "file",
+        "open",
+        "--workspace",
+        workspace,
+        "--path",
+        owner.file,
+      );
+      const pane = desktop.pane(paneId);
+      const input = pane.getByRole("textbox", { name: "File contents" });
+      const disk = () => readFile(owner.file, "utf8");
+      const original = await disk();
+      await expect(input).toHaveValue(original);
+      const committed = outcome.endsWith("lost reply");
+      if (committed) {
+        await writeFile(relay + ".offline", "");
+        await writeFile(relay, "file.save");
+      } else await writeFile(relay + ".interrupt", "file.save");
+      const text = "Invented pending save";
+      await input.fill(text);
+      await input.press(modifier + "+s");
+      const cancel = pane.getByRole("button", { name: "Cancel save" });
+      await expect(cancel).toBeVisible();
+      if (outcome === "disconnect")
+        await desktop.command("Disconnect Linux workspace");
+      else {
+        await input.press("End");
+        await input.press("x");
+        await input.press("Shift+ArrowLeft");
+        await expect(input).toBeFocused();
+        await desktop.page.screenshot({
+          path: info.outputPath("pending-save.png"),
+        });
+        if (outcome.startsWith("cancel")) await cancel.press("Enter");
+        else await desktop.page.waitForTimeout(3600);
+      }
+      expect(await disk()).toBe(committed ? text : original);
+      const inode = (await stat(owner.file)).ino;
+      await unlink(relay + ".offline");
+      if (outcome.startsWith("cancel") || outcome === "disconnect") {
+        await expect(cancel).toHaveCount(0);
+        await desktop.page.waitForTimeout(1800);
+        expect(await disk()).toBe(committed ? text : original);
+        if (outcome === "disconnect") await expect(input).toHaveCount(0);
+        else {
+          await expect(input).toBeFocused();
+          await expect(input).toHaveValue(text + "x");
+          if (committed) await desktop.command("Reconnect to Linux workspace");
+          await desktop.page.keyboard.type("y");
+          await input.press(modifier + "+s");
+          await expect.poll(disk).toBe(text + "y");
+        }
+        return;
+      }
+      await expect(cancel).toHaveCount(0, { timeout: 11000 });
+      await expect.poll(disk).toBe(text);
+      if (committed) expect((await stat(owner.file)).ino).toBe(inode);
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue(text + "x");
+      await expect(input).toHaveJSProperty("selectionStart", text.length);
+      await expect(input).toHaveJSProperty("selectionEnd", text.length + 1);
+      await expect(desktop.page.locator("#status")).toContainText(
+        "newer edits remain unsaved",
+      );
+      await input.press(modifier + "+s");
+      await expect.poll(disk).toBe(text + "x");
+    });
+  });
+
+for (const paired of [false, true])
+  test(`Follow-up admission precedes the promoted draft snapshot (${paired ? "paired Linux" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      await owner.configureManagedCodex({ steering: "unsupported" });
+      const chat = await owner.newChat(workspace, "codex");
+      await owner.send(chat.id, "Invented foreground [hold]");
+      const pane = desktop.pane(chat.paneId);
+      await expect(
+        pane.getByRole("button", { name: "Stop", exact: true }),
+      ).toBeVisible();
+      const composer = pane.getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      const draft = async () =>
+        (await owner.cli<AppState>("state")).workspaces.find(
+          (w) => w.id === workspace,
+        )?.chatDrafts?.[chat.paneId];
+      const backlog = async () =>
+        (
+          await owner.cli<ConversationState>(
+            "conversation",
+            "inspect",
+            "--id",
+            chat.id,
+          )
+        ).queuedMessages?.map((m) => m.text);
+      const first = "Invented follow-up A",
+        second = "Invented follow-up B";
+      await desktop.app!.evaluate(({ BrowserWindow, ipcMain }, first) => {
+        const wc = BrowserWindow.getAllWindows()[0].webContents;
+        const send = wc.send.bind(wc);
+        const snapshots: AppState[] = [];
+        wc.send = (name, ...args) => {
+          if (name === "cod:state") snapshots.push(structuredClone(args[0]));
+          else send(name, ...args);
+        };
+        ipcMain.once("release-state", () => {
+          wc.send = send;
+          for (const state of snapshots) send("cod:state", state);
+        });
+        const gate = new Promise<void>((resolve) =>
+          ipcMain.once("release-first", () => resolve()),
+        );
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (request.op === "conversation.send" && request.text === first)
+            await gate;
+          return original(event, request);
+        });
+      }, first);
+      await composer.fill(first);
+      await composer.press("Enter");
+      await expect(composer).toHaveValue("");
+      await composer.fill(second);
+      await composer.press("Enter");
+      await expect
+        .poll(async () => (await draft())?.localDraft?.text)
+        .toBe(second);
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-first"),
+      );
+      await expect.poll(backlog).toEqual([first, second]);
+      await desktop.app!.evaluate(({ ipcMain }) =>
+        ipcMain.emit("release-state"),
+      );
+      await expect
+        .poll(async () => (await draft())?.text, { timeout: 2000 })
+        .toBe("");
+      await expect(composer).toHaveValue("");
+      await composer.fill(second);
+      await expect.poll(async () => (await draft())?.text).toBe(second);
+      await expect(composer).toHaveValue(second);
+      expect(await backlog()).toEqual([first, second]);
+      await pane.getByRole("button", { name: "Stop", exact: true }).click();
+    });
+  });

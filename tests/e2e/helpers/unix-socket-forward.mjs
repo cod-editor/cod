@@ -6,6 +6,10 @@ const dropReply = process.argv[3];
 const holdRequest = dropReply && dropReply + ".hold";
 const holdState = dropReply && dropReply + ".hold-state";
 let withholding = false;
+if (dropReply && existsSync(dropReply + ".offline")) {
+  writeFileSync(dropReply + ".failures", "x", { flag: "a" });
+  process.exit(1);
+}
 createServer((client) => {
   const host = connect(remote);
   if (dropReply) {
@@ -18,6 +22,15 @@ createServer((client) => {
       watch ||= frame.op === "workspace.watch";
       const request = frame.request ?? frame;
       const operation = request.op;
+      if (
+        dropReply &&
+        existsSync(dropReply + ".interrupt") &&
+        readFileSync(dropReply + ".interrupt", "utf8") === operation
+      ) {
+        unlinkSync(dropReply + ".interrupt");
+        writeFileSync(dropReply + ".offline", "x");
+        process.exit(0);
+      }
       const phase =
         request.cursor && operation === "workspace-host.artifact-read"
           ? "continue"
@@ -56,6 +69,16 @@ createServer((client) => {
         process.exit(0);
       if (!watch || frame.type !== "state") return true;
       if (withholding) return false;
+      // Model a link lost after opening the chat but before the provider responds.
+      if (
+        existsSync(dropReply + ".starting") &&
+        frame.value.conversations?.some(
+          (c) => c.status === "starting" && c.nativeId === "",
+        )
+      ) {
+        withholding = true;
+        unlinkSync(dropReply + ".starting");
+      }
       if (holdState && existsSync(holdState)) {
         pendingState = line;
         if (!releaseState) {

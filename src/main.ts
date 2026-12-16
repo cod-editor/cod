@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { CommandSocketError } from "./command-client";
 import {
   canApproveCodexHook,
   codexHookDisplay,
@@ -91,6 +92,7 @@ import type {
   ShellMenuAppearance,
   ShellMenuItem,
   OperationRequest,
+  ReviewSummary,
 } from "./types";
 import {
   canUsePairedDesktop,
@@ -103,7 +105,10 @@ import {
   workspaceHostUpdate,
   type HostLink,
 } from "./remote-workspace/client";
-import { WorkspaceHostError } from "./remote-workspace/recovery-error";
+import {
+  retryWorkspaceConnection,
+  WorkspaceHostError,
+} from "./remote-workspace/recovery-error";
 import {
   readWorkspaceHostTarget,
   rememberConnectedHost,
@@ -1023,6 +1028,51 @@ async function connectWorkspaceFromCommand(
   };
 }
 
+async function submitRemoteReview(link: HostLink, request: OperationRequest) {
+  const review = link.state.reviews?.find(({ id }) => id === request.id);
+  try {
+    return await link.invoke(request);
+  } catch (error) {
+    // The host may have committed the round before the signed reply was lost.
+    // Reconnect only the original link and ask for its receipt, never resubmit.
+    if (
+      !(error instanceof CommandSocketError) ||
+      !error.sent ||
+      link.connected ||
+      !link.reviewAccess ||
+      remoteWorkspace !== link ||
+      !review ||
+      shutdown ||
+      quitting
+    )
+      throw error;
+    const recovered = await retryWorkspaceConnection(
+      () => connectRemoteWorkspace(link.selection, { select: false }),
+      () =>
+        remoteWorkspace === link && link.reviewAccess && !shutdown && !quitting,
+      (problem) => problem instanceof WorkspaceHostError && problem.retryable,
+    ).catch(() => undefined);
+    if (!recovered?.reviewAccess || recovered !== remoteWorkspace) throw error;
+    const saved = (await recovered.invoke({
+      op: "review.inspect",
+      id: review.id,
+    })) as ReviewSummary;
+    const receipt = saved.rounds.find(
+      ({ id }) => id === request.round,
+    )?.submission;
+    if (
+      recovered !== remoteWorkspace ||
+      saved.id !== review.id ||
+      saved.workspaceId !== review.workspaceId ||
+      !receipt ||
+      receipt.requestId !== request.requestId ||
+      receipt.conversationId !== review.originConversationId
+    )
+      throw error;
+    return receipt;
+  }
+}
+
 async function displayCommand(
   request: OperationRequest,
   caller: "renderer" | "socket" = "renderer",
@@ -1153,6 +1203,12 @@ async function displayCommand(
       )
         throw new Error("The Linux workspace changed.");
       if (link.connected) return;
+      if (attachingWorkspace)
+        throw new WorkspaceHostError(
+          "A Linux workspace connection is in progress",
+          undefined,
+          true,
+        );
     }
     const target =
       link?.selection ?? (await readWorkspaceHostTarget(dataDirectory));
@@ -1223,6 +1279,8 @@ async function displayCommand(
     // The local command socket does not inherit the renderer's paired proof.
     if (!trustedUi && canUsePairedDesktop(request))
       throw new Error("Use the chat or review in Cod for this Linux action");
+    if (request.op === "review.submit")
+      return submitRemoteReview(link, request);
     if (
       canUsePairedDesktop(request) &&
       request.op !== "conversation.send" &&
@@ -2165,6 +2223,7 @@ async function start(): Promise<void> {
             workspaceHostFailure: {
               message: error.message,
               details: error.details,
+              retryable: error.retryable,
             },
           };
         throw error;

@@ -141,6 +141,9 @@ export class NativeAdapter implements ProviderAdapter {
             ],
     };
   }
+  get nativeWorkflow() {
+    return this.options.nativeWorkflow;
+  }
   get nativeId() {
     return this.id;
   }
