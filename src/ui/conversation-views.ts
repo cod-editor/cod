@@ -43,14 +43,14 @@ import {
   showChatImageViewer,
 } from "./chat-images";
 import { permissionContent } from "./permission-content";
+import { toolFailed } from "../providers/tool-activity";
 import {
   commandHistoryList,
   groupTurnActivity,
   toolCaption,
   compactToolCaption,
-  currentWorkCalls,
+  currentKimiCalls,
   currentWorkHistory,
-  toolFailed,
   toolRequestsAnswer,
   turnWorkHistory,
   turnWorkStatus,
@@ -2022,7 +2022,7 @@ export function createConversationViews({
     if (conversation.provider !== "kimi") return { work: [], transcript: [] };
     const tools = visibleToolsFor(conversation);
     const work = canStopResponse(conversation)
-      ? currentWorkCalls(conversation, tools)
+      ? currentKimiCalls(conversation, tools)
       : [];
     if (!work.length) return { work, transcript: tools };
     const workIds = new Set(work.map(({ id }) => id));

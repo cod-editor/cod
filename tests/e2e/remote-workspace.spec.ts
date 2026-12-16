@@ -6306,6 +6306,15 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
     await expect(completedRow).toHaveAttribute("data-status", "");
     await desktop.page.keyboard.press("Escape");
 
+    const commands = desktop.page.getByRole("button", {
+      name: /Codex .*command history/,
+    });
+    await commands.press("Enter");
+    await expect(
+      desktop.page.getByRole("list", { name: /Commands for Codex/ }),
+    ).toContainText("echo invented-tool");
+    await desktop.page.keyboard.press("Escape");
+    await expect(commands).toBeFocused();
     await linux.send(hosted.id, "[hold] Another active Linux turn");
     await expect
       .poll(async () => (await linux.inspect(hosted.id)).status)
