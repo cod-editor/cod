@@ -2826,6 +2826,22 @@ for (const paired of [false, true]) {
           .toBe(0);
         await installHostedCodex(owner);
       } else await desktop.startManagedCodex({ options: true });
+      const { id: workspace } = await owner.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Workflow check",
+        "--focus",
+        "true",
+      );
+      await owner.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        owner.folders[0],
+      );
       if (paired) {
         const key = path.join(desktop.temporary, "invented-composer-key");
         execFileSync("/usr/bin/ssh-keygen", [
@@ -2908,22 +2924,6 @@ for (const paired of [false, true]) {
       });
       expect(await readFile(marker, "utf8")).toBe("native\n");
       expect(JSON.parse(await readFile(config, "utf8")).hooks.Stop).toEqual([]);
-      const { id: workspace } = await owner.cli<{ id: string }>(
-        "workspace",
-        "create",
-        "--name",
-        "Workflow check",
-        "--focus",
-        "true",
-      );
-      await owner.cli(
-        "workspace",
-        "add-folder",
-        "--id",
-        workspace,
-        "--path",
-        owner.folders[0],
-      );
       const chat = await owner.newChat(workspace, "codex");
       expect(await owner.prompts()).toHaveLength(0);
       await owner.send(chat.id, "Synthetic approval [approve]");
