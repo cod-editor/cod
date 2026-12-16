@@ -3038,79 +3038,182 @@ for (const paired of [false, true]) {
   });
 }
 
-for (const paired of [false, true]) {
-  test(`One Enter recovers failed draft saves beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
-    test.skip(
-      paired && process.platform !== "linux",
-      "The workspace host requires Linux",
+async function withChat(
+  paired: boolean,
+  run: (
+    desktop: ChatApp,
+    owner: ChatApp,
+    workspace: string,
+    dropReply: string,
+  ) => Promise<void>,
+) {
+  test.skip(
+    paired && process.platform !== "linux",
+    "The workspace host requires Linux",
+  );
+  const desktop = new ChatApp(),
+    owner = paired ? new ChatApp() : desktop;
+  await desktop.prepare();
+  const dropReply = path.join(desktop.temporary, "drop-composer-reply");
+  let host: ChildProcess | undefined;
+  try {
+    if (paired) {
+      await owner.prepare();
+      owner.socket = path.join(owner.data, "cod.sock");
+      owner.environment.COD_SOCKET_PATH = owner.socket;
+      await prepareHostedCodex(owner, { options: true });
+      host = spawn(process.execPath, ["dist/workspace-host.cjs", owner.data], {
+        env: owner.environment,
+        stdio: "ignore",
+      });
+      await expect
+        .poll(async () => (await owner.raw("capabilities")).code)
+        .toBe(0);
+      await installHostedCodex(owner);
+    } else await desktop.startManagedCodex({ options: true });
+    const { id: workspace } = await owner.cli<{ id: string }>(
+      "workspace",
+      "create",
+      "--name",
+      "Draft recovery",
+      "--focus",
+      "true",
     );
-    const desktop = new ChatApp(),
-      owner = paired ? new ChatApp() : desktop;
-    await desktop.prepare();
-    const dropReply = path.join(desktop.temporary, "drop-composer-reply");
-    let host: ChildProcess | undefined;
-    try {
-      if (paired) {
-        await owner.prepare();
-        owner.socket = path.join(owner.data, "cod.sock");
-        owner.environment.COD_SOCKET_PATH = owner.socket;
-        await prepareHostedCodex(owner, { options: true });
-        host = spawn(
-          process.execPath,
-          ["dist/workspace-host.cjs", owner.data],
-          { env: owner.environment, stdio: "ignore" },
-        );
-        await expect
-          .poll(async () => (await owner.raw("capabilities")).code)
-          .toBe(0);
-        await installHostedCodex(owner);
-      } else await desktop.startManagedCodex({ options: true });
-      const { id: workspace } = await owner.cli<{ id: string }>(
-        "workspace",
-        "create",
-        "--name",
-        "Draft recovery",
-        "--focus",
-        "true",
+    await owner.cli(
+      "workspace",
+      "add-folder",
+      "--id",
+      workspace,
+      "--path",
+      owner.folders[0],
+    );
+    if (paired) {
+      const key = path.join(desktop.temporary, "invented-composer-key");
+      execFileSync("/usr/bin/ssh-keygen", [
+        "-q",
+        "-N",
+        "",
+        "-t",
+        "ed25519",
+        "-f",
+        key,
+      ]);
+      await writeFile(
+        path.join(owner.data, "desktop-signers"),
+        'cod-desktop namespaces="cod-review" ' +
+          (await readFile(key + ".pub", "utf8")),
+        { mode: 0o600 },
       );
-      await owner.cli(
-        "workspace",
-        "add-folder",
-        "--id",
+      await desktop.start();
+      await installWorkspaceRelay(desktop, dropReply);
+      await connectWorkspace(desktop, owner.socket, key + ".pub");
+    }
+    await run(desktop, owner, workspace, dropReply);
+  } finally {
+    await desktop.cleanup();
+    if (host && host.exitCode === null) {
+      const exited = once(host, "exit");
+      host.kill("SIGTERM");
+      await exited;
+    }
+    if (paired) await owner.cleanup();
+  }
+}
+
+for (const paired of [false, true]) {
+  test(`Busy Review feedback follows normal completion once (${paired ? "paired Linux" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const chat = await owner.newChat(workspace, "codex");
+      const file = path.join(owner.folders[0], "plan.txt");
+      await writeFile(file, "Approval target");
+      const review = await owner.cli<ReviewSummary & { paneId: string }>(
+        "review",
+        "open-document",
+        "--workspace",
         workspace,
         "--path",
-        owner.folders[0],
+        file,
+        "--conversation",
+        chat.id,
       );
+      const pane = desktop.pane(review.paneId);
+      await pane
+        .getByRole("textbox", { name: "Review source", exact: true })
+        .press(`${modifier}+Shift+M`);
+      const comment = pane.getByRole("textbox", {
+        name: "Comment",
+        exact: true,
+      });
+      await comment.fill("Keep the plan");
+      await comment.press(`${modifier}+Enter`);
+      await expect(
+        pane.getByLabel("Draft comment", { exact: true }),
+      ).toContainText("Keep the plan");
+      await owner.configureManagedCodex({ finalDelayMs: 2400 });
+      await owner.send(chat.id, "Finish an ordinary turn");
+      await expect
+        .poll(async () => (await owner.inspect(chat.id)).status)
+        .toBe("working");
+      await pane
+        .getByRole("button", { name: "Send feedback", exact: true })
+        .click();
+      const status = pane.getByRole("region", { name: "Delivery status" });
+      await expect(status).toContainText("Feedback queued");
+      const submission = async () =>
+        (await owner.cli<ReviewSummary>("review", "inspect", "--id", review.id))
+          .rounds[0].submission!;
+      const frozen = await submission();
+      expect(await owner.prompts()).toHaveLength(1);
+      await owner.cli("conversation", "show", "--id", chat.id);
+      const input = desktop
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+      await input.fill("Another draft");
+      await expect.poll(() => owner.prompts()).toHaveLength(2);
+      // A manual delivery overlapping the automatic native turn must join or return.
+      await owner.cli(
+        "review",
+        "deliver",
+        "--id",
+        review.id,
+        "--round",
+        review.currentRoundId,
+      );
+      await expect
+        .poll(async () => (await submission()).delivery.status)
+        .toBe("acknowledged");
+      expect(await submission()).toMatchObject({
+        id: frozen.id,
+        requestId: frozen.requestId,
+        envelope: frozen.envelope,
+      });
+      expect((await owner.inspect(chat.id)).nativeId).toBe(chat.nativeId);
+      const prompts = await owner.prompts();
+      expect(prompts).toHaveLength(2);
+      expect(JSON.stringify(prompts[1].message?.params)).toContain(
+        JSON.stringify(frozen.envelope),
+      );
+      await expect(input).toBeFocused();
+      await desktop.page.keyboard.type("x");
+      await expect(input).toHaveValue("Another draftx");
+      await owner.cli("review", "show", "--id", review.id);
+      await expect(status).toContainText("Feedback sent");
+    });
+  });
+  test(`One Enter recovers failed draft saves beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace, dropReply) => {
       const { paneId } = await owner.cli<{ paneId: string }>(
         "conversation",
         "draft",
         "--workspace",
         workspace,
       );
-      if (paired) {
-        const key = path.join(desktop.temporary, "invented-composer-key");
-        execFileSync("/usr/bin/ssh-keygen", [
-          "-q",
-          "-N",
-          "",
-          "-t",
-          "ed25519",
-          "-f",
-          key,
-        ]);
-        await writeFile(
-          path.join(owner.data, "desktop-signers"),
-          'cod-desktop namespaces="cod-review" ' +
-            (await readFile(key + ".pub", "utf8")),
-          { mode: 0o600 },
-        );
-        await desktop.start();
-        await installWorkspaceRelay(desktop, dropReply);
-        await connectWorkspace(desktop, owner.socket, key + ".pub");
-      }
       const page = desktop.page;
       const pane = desktop.pane(paneId);
-      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      const input = pane.getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
       const retry = pane.getByRole("button", { name: "Retry save" });
       const overview = page.getByRole("button", {
         name: "Overview",
@@ -3500,9 +3603,10 @@ for (const paired of [false, true]) {
         }
         await input.press("End");
         await input.press("x");
-        await expect
-          .poll(draft)
-          .toMatchObject({ text: "Other writer", localDraft: { text: "bx" } });
+        await expect.poll(draft).toMatchObject({
+          text: "Other writer",
+          localDraft: { text: "bx" },
+        });
         if (phase === "refused") {
           await page.reload();
           await expect(queued).toContainText(original);
@@ -3581,15 +3685,7 @@ for (const paired of [false, true]) {
         await input.press("x");
         await expect.poll(saved).toBe("Next draftzx");
       }
-    } finally {
-      await desktop.cleanup();
-      if (host && host.exitCode === null) {
-        const exited = once(host, "exit");
-        host.kill("SIGTERM");
-        await exited;
-      }
-      if (paired) await owner.cleanup();
-    }
+    });
   });
 }
 

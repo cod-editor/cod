@@ -375,14 +375,21 @@ export class ConversationApplicationService {
     automaticRetry = false,
   ): Promise<boolean | undefined> {
     const conversation = this.store.data.conversations.find((c) => c.id === id);
-    const message = conversation?.queuedMessages?.[0];
-    if (
-      this.store.closing ||
-      !conversation ||
-      !message ||
-      this.drainingQueues.has(id)
-    )
+    if (this.store.closing || !conversation || this.drainingQueues.has(id))
       return;
+    const feedback = this.turnClocks.get(id)?.feedback;
+    if (!retryMessageId && feedback?.length && !this.isActive(id)) {
+      this.drainingQueues.add(id);
+      try {
+        await feedback.shift()!();
+      } finally {
+        this.drainingQueues.delete(id);
+        this.scheduleQueue(id);
+      }
+      return;
+    }
+    const message = conversation.queuedMessages?.[0];
+    if (!message) return;
     const adapter = this.controllers.get(id);
     const nativeTurnId =
       conversation.provider === "claude" && !message.pageId && !retryMessageId
@@ -551,7 +558,14 @@ export class ConversationApplicationService {
 
   private turnClocks = new Map<
     string,
-    { id: string; start: number; workingStart?: number; worked: number }
+    {
+      id: string;
+      start: number;
+      workingStart?: number;
+      worked: number;
+      interrupted?: boolean;
+      feedback?: Array<() => Promise<unknown>>;
+    }
   >();
   private resumeContexts = new Map<string, StagedHistory>();
   private readonly replays = new Set<ProviderAdapter>();
@@ -710,6 +724,38 @@ export class ConversationApplicationService {
     return this.activeTurns.has(conversation.id)
       ? this.turnClocks.get(conversation.id)?.id
       : undefined;
+  }
+  // Only the live turn can release feedback submitted while it was working.
+  // Recovery, later turns and a reopened session never inherit that intent.
+  reviewTurn(id: string) {
+    const clock = this.turnClocks.get(id);
+    if (!clock || !this.activeTurns.has(id)) return;
+    const chat = this.store.conversation(id);
+    const { nativeId, workspaceId } = chat;
+    const feedback = (clock.feedback ??= []);
+    const eligible = () => {
+      const current = this.turnClocks.get(id);
+      return (
+        !this.store.closing &&
+        current?.feedback === feedback &&
+        !current.interrupted &&
+        chat.turns?.find((turn) => turn.id === current.id)?.outcome ===
+          "completed" &&
+        this.isCurrent(chat) &&
+        chat.nativeId === nativeId &&
+        chat.workspaceId === workspaceId &&
+        chat.status === "ready" &&
+        !chat.queuePaused &&
+        !chat.queueStopped &&
+        !chat.handoffTerminalId &&
+        !chat.transfer &&
+        !chat.pendingPermissions.length
+      );
+    };
+    return (dispatch: (eligible: () => boolean) => Promise<unknown>) => {
+      feedback.push(() => dispatch(eligible));
+      this.scheduleQueue(id);
+    };
   }
   isActive(id: string): boolean {
     return (
@@ -926,11 +972,15 @@ export class ConversationApplicationService {
     const detachedSubmission =
       adapter instanceof DetachedProviderAdapter &&
       conversation.provider === "codex";
+    // Only feedback turns carry forward other submissions waiting on the same chat.
+    const previous = this.turnClocks.get(conversation.id);
     const turnId = this.beginTurn(
       conversation,
       messageId,
       adapter.messengerToolStatus === "ready",
     );
+    if (previous?.feedback && !previous.interrupted)
+      this.turnClocks.get(conversation.id)!.feedback = previous.feedback;
     conversation.messages.push({
       id: messageId,
       turnId,
@@ -4422,6 +4472,8 @@ export class ConversationApplicationService {
     const adapter = this.controllers.get(id);
     if (!adapter)
       throw new Error("Conversation has no running provider controller");
+    const clock = this.turnClocks.get(id);
+    if (clock) clock.interrupted = true;
     const parked = conversation.queuedMessages?.filter(
       ({ resumeAfterReconnect }) => resumeAfterReconnect,
     );

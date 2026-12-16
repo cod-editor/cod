@@ -12,6 +12,7 @@
 - Overview and Quick Terminal show a reconnect action when Linux disconnects. The title bar no longer repeats a connection message after the workspace opens.
 - Closing Keyboard shortcuts no longer moves your cursor back after you start typing or change focus.
 - Find now highlights matching text in Markdown Preview. Use Enter and Shift+Enter to move between matches and Escape to return to the preview.
+- Feedback submitted during a busy chat now goes to that chat when its turn finishes normally. Stopping the turn leaves the feedback queued.
 - Review feedback sent while an idle Claude Code chat is reopening now arrives once the chat is ready, without a second click.
 - Cod now asks agents to briefly explain their approach before starting substantial work, raise concerns early and answer quick questions directly.
 - Expand Review feedback in chat to read comments in order, with file names, line numbers, quoted text and outdated markers.
