@@ -6534,6 +6534,11 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     const retry = desktop.page.getByRole("button", {
       name: "Reconnect to invented-linux",
     });
+    await expect(
+      desktop.page.locator(
+        '.workspace-overview .ui-notice[data-tone="warning"]',
+      ),
+    ).toContainText("invented-linux is disconnected.");
     await expect(retry).toBeVisible({ timeout: 20000 });
     await expect(input).toBeFocused();
     await input.press("Tab");
@@ -6918,6 +6923,10 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
     await expect(dialog.getByRole("status")).toContainText(
       "Disconnected from invented-linux",
+    );
+    await expect(dialog.locator(".ui-notice")).toHaveAttribute(
+      "data-tone",
+      "warning",
     );
     await expect(output).toContainText("SSH_QUICK_OUTPUT");
     await desktop.page.screenshot({

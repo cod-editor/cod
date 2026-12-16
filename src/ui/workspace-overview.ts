@@ -16,6 +16,7 @@ import {
   uiButton,
   icon,
   iconButton,
+  notice,
   textField,
 } from "../ui-kit";
 import { confirmAction } from "./dialogs";
@@ -109,16 +110,17 @@ export function createWorkspaceOverview(
     );
     includeClosed.setAttribute("aria-pressed", String(showClosed));
     header.append(input, includeClosed);
-    const hostStatus = document.createElement("p");
-    hostStatus.className = "picker-empty";
-    hostStatus.hidden = true;
-    const hostLabel = document.createElement("span");
-    hostLabel.setAttribute("role", "status");
     const reconnect = actionButton("Connect", async () => {
       input.focus();
       await invoke("remote.reconnect-current", {}, { reportError: false });
     });
-    hostStatus.append(hostLabel, " ", reconnect);
+    const { element: hostStatus, message: hostLabel } = notice(
+      "",
+      "info",
+      reconnect,
+    );
+    hostStatus.classList.add("picker-empty");
+    hostStatus.hidden = true;
     const list = document.createElement("div");
     list.className = "command-list overview-list";
     list.setAttribute("role", "grid");
@@ -511,6 +513,8 @@ export function createWorkspaceOverview(
       const connecting = saved?.status === "connecting";
       const retry = !!remote || saved?.status === "offline";
       hostStatus.hidden = !alias || (!!remote?.connected && !emptyHost);
+      hostStatus.dataset.tone =
+        retry && !connecting && !emptyHost ? "warning" : "info";
       hostLabel.textContent = emptyHost
         ? `Connected to ${alias}. No open Linux workspaces.`
         : connecting

@@ -1,28 +1,41 @@
 import { WorkspaceHostError } from "../remote-workspace/recovery-error";
-import { uiButton } from "../ui-kit";
+import { iconButton, uiButton } from "../ui-kit";
 export function actionButton(
   label: string,
   action: () => Promise<unknown>,
   leading?: Node,
 ): HTMLButtonElement {
   const button = uiButton(label, "default", leading);
+  button.onclick = () => runAction(button, action);
   button.dataset.focusKey = JSON.stringify(["pane-action", label]);
-  button.onclick = async () => {
-    if (button.disabled) return;
-    button.disabled = true;
-    button.setAttribute("aria-busy", "true");
-    const surface = button.closest("dialog, [data-pane-id]");
-    surface?.querySelector(".action-error")?.remove();
-    try {
-      await action();
-    } catch (error) {
-      showActionError(error, surface);
-    } finally {
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
-    }
-  };
   return button;
+}
+export function actionIcon(
+  name: string,
+  label: string,
+  action: () => Promise<unknown>,
+) {
+  const button = iconButton(name, label, () => runAction(button, action));
+  button.dataset.focusKey = JSON.stringify(["pane-action", label]);
+  return button;
+}
+async function runAction(
+  button: HTMLButtonElement,
+  action: () => Promise<unknown>,
+) {
+  if (button.disabled) return;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  const surface = button.closest("dialog, [data-pane-id]");
+  surface?.querySelector(".action-error")?.remove();
+  try {
+    await action();
+  } catch (error) {
+    showActionError(error, surface);
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
 }
 export function showActionError(error: unknown, surface: Element | null): void {
   if (!surface?.isConnected) return;

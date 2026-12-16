@@ -869,8 +869,7 @@ dialog.quick-terminal {
   height: 90dvh;
   max-height: 1000px;
 }
-.quick-terminal-header,
-.quick-terminal-footer {
+.quick-terminal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -879,12 +878,6 @@ dialog.quick-terminal {
 .quick-terminal-header,
 .quick-terminal-footer {
   padding: var(--space-1) var(--space-3);
-}
-.quick-terminal-footer [role="status"] {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--text-muted);
 }
 .quick-terminal-footer[hidden] {
   display: none;
@@ -2468,7 +2461,7 @@ browser-action-list::part(action):focus-visible {
 }
 .browser-suggestions button[aria-selected="true"] > small,
 .browser-history-link.selected > small,
-.bookmark-link:focus-visible > small {
+.bookmark-link.selected > small {
   color: var(--text-primary);
 }
 .browser-history-row {
@@ -2670,7 +2663,7 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
   border-color: transparent;
   padding: var(--space-1) var(--space-2);
 }
-.bookmark-row .bookmark-link:is(:hover, :focus-visible) {
+.bookmark-row .bookmark-link.selected {
   background: var(--element-selected);
 }
 .bookmark-actions {

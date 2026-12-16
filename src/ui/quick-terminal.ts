@@ -3,6 +3,7 @@ import {
   dismissOnBackdrop,
   dialogSurface,
   iconButton,
+  notice,
   selectField,
   uiButton,
 } from "../ui-kit";
@@ -122,10 +123,6 @@ export function createQuickTerminal(
     header.append(hideButton);
     const body = document.createElement("div");
     body.className = "quick-terminal-body";
-    const footer = document.createElement("footer");
-    footer.className = "ui-dialog-actions quick-terminal-footer";
-    const status = document.createElement("span");
-    status.setAttribute("role", "status");
     const reconnect = uiButton("Reconnect", "quiet");
     reconnect.onclick = async () => {
       const revision = intent;
@@ -142,7 +139,8 @@ export function createQuickTerminal(
         refresh();
       }
     };
-    footer.append(status, reconnect);
+    const { element: footer, message: status } = notice("", "info", reconnect);
+    footer.classList.add("ui-dialog-actions", "quick-terminal-footer");
     dialog.append(header, body, footer);
     let intent = 0;
     let staged: Promise<void>;
@@ -176,6 +174,7 @@ export function createQuickTerminal(
         !wasConnected && attached && workspace.location === "linux";
       wasConnected = attached;
       reconnect.hidden = !lost;
+      footer.dataset.tone = error ? "error" : lost ? "warning" : "info";
       status.textContent =
         error ??
         (lost
