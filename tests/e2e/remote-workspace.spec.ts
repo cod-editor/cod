@@ -3446,6 +3446,7 @@ for (const paired of [false, true]) {
             const before = model.requests;
             await input.fill(text);
             await input.press("Enter");
+            await expect(pane()).toContainText(text);
             await expect.poll(() => model.requests).toBe(before + 1);
             await expect
               .poll(async () => (await owner.inspect(chat.id)).status)
@@ -3459,6 +3460,19 @@ for (const paired of [false, true]) {
             tool,
           ]);
           await restartOwner();
+          if (paired)
+            await expect
+              .poll(() =>
+                desktop.page.evaluate(async () =>
+                  ((await window.cod.invoke({ op: "state" })) as AppState)
+                    .remoteWorkspace,
+                ),
+              )
+              .toMatchObject({
+                connected: true,
+                reviewAccess: true,
+                providers: { claude: "ready" },
+              });
           await expect(pane()).toContainText(tool);
           expect(model.requests).toBe(3);
           await send(followUp);
