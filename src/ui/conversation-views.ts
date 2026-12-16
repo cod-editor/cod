@@ -335,13 +335,13 @@ export function createConversationViews({
         ?.querySelector<HTMLTextAreaElement>(".composer textarea")
         ?.focus({ preventScroll: true });
     if (!composerConflicts.has(key)) {
-      panel.setAttribute("aria-label", "Draft not saved");
+      panel.setAttribute("aria-label", "Draft save problem");
       const offline = () => {
         const host = getState().remoteWorkspace;
         return host?.ids.includes(workspaceId) && !host.connected;
       };
       message.textContent = offline()
-        ? "Draft not saved. Retry to reconnect and save your message."
+        ? "Couldn’t confirm the draft was saved. Retry to reconnect and save it."
         : "Couldn’t confirm the draft was saved. Keep Cod open and retry before sending.";
       const retry = paneButton("Retry save", async () => {
         focusComposer();
