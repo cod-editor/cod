@@ -497,6 +497,7 @@ async function planIntegration(
         provider: options.provider,
         profilePath,
         changes: [],
+        ...(target && { workflow: current }),
         previewHash: "",
         installed: false,
         trustInstructions,
