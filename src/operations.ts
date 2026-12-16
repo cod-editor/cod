@@ -14,6 +14,7 @@ import { defaultSearchEngine } from "./browser/address";
 import { suspendPageResponses } from "./agent-pages/submissions";
 import { conversationHandoffReason } from "./conversation-actions";
 import { SettingsService } from "./application/settings-service";
+import { discoverIntegrationProfiles } from "./agent-plugin";
 import { IntegrationApplicationService } from "./application/integration-service";
 import {
   WorkspaceApplicationService,
@@ -354,10 +355,17 @@ export class ApplicationOperations {
     this.browsers.browserPermissionDenied(contentsId, permission);
   }
 
+  private async refreshBundledProviders() {
+    const profiles = await discoverIntegrationProfiles();
+    this.store.bundledProviders.clear();
+    for (const profile of profiles)
+      if (profile.installed) this.store.bundledProviders.add(profile.provider);
+  }
   async initialize(): Promise<void> {
     await this.settings.load();
     if (this.browserHost) await this.settings.loadClaudePermissions();
     await this.store.load();
+    await this.refreshBundledProviders();
     if (
       !this.store.data.workspaces.length &&
       !this.store.data.closedWorkspaces?.length
@@ -649,8 +657,14 @@ export class ApplicationOperations {
     if (domain === "browser" || domain === "page")
       return this.browsers.handle(request, trustedUi);
     if (domain === "terminal") return this.terminals.handle(request, trustedUi);
-    if (domain === "agent-integration")
-      return this.integration.handle(request, trustedUi);
+    if (domain === "agent-integration") {
+      const result = await this.integration.handle(request, trustedUi);
+      if (request.expectedPreviewHash !== undefined) {
+        await this.refreshBundledProviders();
+        this.store.notify();
+      }
+      return result;
+    }
     switch (request.op) {
       case "capabilities":
         return {

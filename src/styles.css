@@ -116,7 +116,7 @@ body {
 .file-row[data-change] > :is(.tree-label, .file-status, .folder-state) {
   color: var(--change-color);
 }
-:is(.overview-row, .tab-select):is(
+.overview-row:not([data-kind="conversation"]):is(
     [data-status="background"],
     [data-status="working"],
     [data-status="starting"]
@@ -124,17 +124,19 @@ body {
   .navigation-item-icon {
   color: var(--status-working);
 }
-:is(.overview-row, .tab-select):is(
+.overview-row:not([data-kind="conversation"]):is(
     [data-status="waiting"],
     [data-status="review"]
   )
   .navigation-item-icon {
   color: #d9bd85;
 }
-:is(.overview-row, .tab-select)[data-status="ready"] .navigation-item-icon {
+.overview-row:not([data-kind="conversation"])[data-status="ready"]
+  .navigation-item-icon {
   color: var(--text-success);
 }
-:is(.overview-row, .tab-select)[data-status="failed"] .navigation-item-icon {
+.overview-row:not([data-kind="conversation"])[data-status="failed"]
+  .navigation-item-icon {
   color: var(--text-error);
 }
 .file-children {

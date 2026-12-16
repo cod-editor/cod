@@ -508,6 +508,8 @@ export function createPaneLayout(
         tab.prepend(glyph);
         tab.dataset.iconKind = iconKind;
       }
+      const glyph = tab.querySelector<SVGElement>(".navigation-item-icon");
+      if (glyph) glyph.style.color = conversation?.iconColor ?? "";
       const label =
         tab.querySelector<HTMLElement>(".tab-label") ??
         document.createElement("span");

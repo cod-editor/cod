@@ -3,6 +3,7 @@ import {
   questionAnswers,
   questionHistory,
 } from "../codex-questions";
+import { conversationEvents } from "./conversation-icons";
 import { normalizeGroups } from "../workspace-layout";
 import {
   backgroundWithUnknownState,
@@ -5761,6 +5762,22 @@ export class ConversationApplicationService {
         return this.store.acknowledgeConversation(
           requiredString(request, "id"),
         );
+
+      case "conversation.events":
+        return conversationEvents(
+          this.store.data,
+          this.store.conversation(requiredString(request, "id")),
+        );
+      case "conversation.icon": {
+        const chat = this.store.conversation(requiredString(request, "id"));
+        const result = {
+          id: chat.id,
+          color: this.store.iconColor(chat, request),
+        };
+        if (request.color !== undefined || request.clear !== undefined)
+          this.store.notify();
+        return result;
+      }
 
       case "conversation.report-status":
         return this.store.change(() => {

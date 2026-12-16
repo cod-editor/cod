@@ -84,6 +84,8 @@ const chatOperations = new Set([
   "conversation.draft-option",
   "conversation.options",
   "conversation.option",
+  "conversation.icon",
+  "conversation.events",
   "conversation.send",
   "conversation.check-delivery",
   "conversation.retry-post",

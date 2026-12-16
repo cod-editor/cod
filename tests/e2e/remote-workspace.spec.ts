@@ -3166,6 +3166,15 @@ for (const paired of [false, true]) {
           async () => (await owner.inspect(chat.id)).pendingPermissions.length,
         )
         .toBe(1);
+      expect(await owner.cli("conversation", "icon", "--id", chat.id)).toEqual({
+        id: chat.id,
+        color: null,
+      });
+      await expect(
+        desktop.page.locator(
+          `[data-tab-id="${chat.paneId}"] .navigation-item-icon`,
+        ),
+      ).not.toHaveCSS("color", "rgb(217, 189, 133)");
       const restore = await select("bundled");
       await expect(select("bundled", restore.previewHash)).rejects.toThrow(
         /Finish active work/,
@@ -10858,3 +10867,248 @@ for (const paired of [false, true])
       await pane.getByRole("button", { name: "Stop", exact: true }).click();
     });
   });
+
+for (const paired of [false, true]) {
+  test(`Conversation icon public approval script (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    test.skip(
+      paired && process.platform !== "linux",
+      "The workspace host requires Linux",
+    );
+    const desktop = new ChatApp(),
+      owner = paired ? new ChatApp() : desktop;
+    await desktop.prepare();
+    const dropReply = path.join(desktop.temporary, "drop-composer-reply");
+    let host: ChildProcess | undefined;
+    try {
+      if (paired) {
+        await owner.prepare();
+        owner.socket = path.join(owner.data, "cod.sock");
+        owner.environment.COD_SOCKET_PATH = owner.socket;
+        await prepareHostedCodex(owner, { options: true });
+        host = spawn(
+          process.execPath,
+          ["dist/workspace-host.cjs", owner.data],
+          { env: owner.environment, stdio: "ignore" },
+        );
+        await expect
+          .poll(async () => (await owner.raw("capabilities")).code)
+          .toBe(0);
+        await installHostedCodex(owner);
+      } else await desktop.startManagedCodex({ options: true });
+      const { id: workspace } = await owner.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Approval colors",
+        "--focus",
+        "true",
+      );
+      await owner.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        owner.folders[0],
+      );
+      const chat = await owner.newChat(workspace, "codex");
+      await owner.send(chat.id, "Synthetic text [approve]");
+      await expect
+        .poll(
+          async () => (await owner.inspect(chat.id)).pendingPermissions.length,
+        )
+        .toBe(1);
+      if (paired) {
+        const key = path.join(desktop.temporary, "invented-composer-key");
+        execFileSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-N",
+          "",
+          "-t",
+          "ed25519",
+          "-f",
+          key,
+        ]);
+        await writeFile(
+          path.join(owner.data, "desktop-signers"),
+          'cod-desktop namespaces="cod-review" ' +
+            (await readFile(key + ".pub", "utf8")),
+          { mode: 0o600 },
+        );
+        await desktop.start();
+        await installWorkspaceRelay(desktop, dropReply);
+        await connectWorkspace(desktop, owner.socket, key + ".pub");
+      }
+      const page = desktop.page;
+      const events = () =>
+        owner.cli<{ id: string; revision: string; pendingApprovals: number }>(
+          "conversation",
+          "events",
+          "--id",
+          chat.id,
+        );
+      const sync = async () => {
+        const { id, revision, pendingApprovals } = await events();
+        return owner.cli(
+          "conversation",
+          "icon",
+          "--id",
+          id,
+          "--if-revision",
+          revision,
+          ...(pendingApprovals ? ["--color", "#ff8800"] : ["--clear", "true"]),
+        );
+      };
+      const pending = await events();
+      expect(pending).toEqual({
+        id: chat.id,
+        revision: expect.any(String),
+        pendingApprovals: 1,
+        state: "waiting",
+        failed: false,
+        reviewRequested: false,
+        backgroundRunning: false,
+        completionUnseen: false,
+        report: null,
+      });
+      expect(await owner.cli("conversation", "icon", "--id", chat.id)).toEqual({
+        id: chat.id,
+        color: "#d9bd85",
+      });
+      expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+      const icon = page.locator(
+        `[data-tab-id="${chat.paneId}"] .navigation-item-icon`,
+      );
+      await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
+      expect(
+        await desktop.cli("conversation", "icon", "--id", chat.id),
+      ).toEqual({ id: chat.id, color: "#ff8800" });
+      await page.getByRole("button", { name: "Overview", exact: true }).click();
+      const overviewIcon = page.locator(
+        `button[data-navigation-key="conversation:${chat.id}"] .navigation-item-icon`,
+      );
+      await expect(overviewIcon).toHaveCSS("color", "rgb(255, 136, 0)");
+      await page.screenshot({ path: info.outputPath("approval-icon.png") });
+      await page.keyboard.press("Escape");
+      const held = await events();
+      const resolved = owner.cli<{ pendingApprovals: number }>(
+        "conversation",
+        "events",
+        "--id",
+        chat.id,
+        "--after",
+        held.revision,
+        "--timeout-ms",
+        "5000",
+      );
+      await desktop
+        .pane(chat.paneId)
+        .getByRole("button", { name: "Deny", exact: true })
+        .click();
+      expect((await resolved).pendingApprovals).toBe(0);
+      await expect
+        .poll(async () => (await owner.inspect(chat.id)).status)
+        .toBe("ready");
+      await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
+      expect(
+        (
+          await owner.raw(
+            "conversation",
+            "icon",
+            "--id",
+            chat.id,
+            "--if-revision",
+            held.revision,
+            "--color",
+            "#ff8800",
+          )
+        ).code,
+      ).toBe(1);
+      expect(await sync()).toEqual({ id: chat.id, color: null });
+      await expect(icon).not.toHaveCSS("color", "rgb(255, 136, 0)");
+      const stable = await events();
+      expect(
+        (
+          await owner.raw(
+            "conversation",
+            "events",
+            "--id",
+            chat.id,
+            "--after",
+            stable.revision,
+            "--timeout-ms",
+            "120",
+          )
+        ).code,
+      ).toBe(2);
+      await owner.send(chat.id, "Next [approve]");
+      await expect.poll(async () => (await events()).pendingApprovals).toBe(1);
+      await expect(icon).not.toHaveCSS("color", "rgb(217, 189, 133)");
+      await desktop
+        .pane(chat.paneId)
+        .getByRole("button", { name: "Allow once", exact: true })
+        .click();
+      await expect.poll(async () => (await events()).pendingApprovals).toBe(0);
+      await expect
+        .poll(async () => (await owner.inspect(chat.id)).status)
+        .toBe("ready");
+      await owner.send(chat.id, "Cancellation [approve]");
+      await expect.poll(async () => (await events()).pendingApprovals).toBe(1);
+      expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+      if (paired) {
+        await desktop.app!.evaluate(() =>
+          process.emit("cod-test-stop-forward"),
+        );
+        await expect(
+          page.getByRole("button", { name: "Overview", exact: true }),
+        ).toContainText("disconnected");
+      }
+      await owner.cli("conversation", "interrupt", "--id", chat.id);
+      await expect.poll(async () => (await events()).pendingApprovals).toBe(0);
+      if (paired) await desktop.command("Reconnect to Linux workspace");
+      await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
+      expect(await sync()).toEqual({ id: chat.id, color: null });
+      await expect(icon).not.toHaveCSS("color", "rgb(255, 136, 0)");
+      const prior = await events();
+      if (paired && host) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+        host = spawn(
+          process.execPath,
+          ["dist/workspace-host.cjs", owner.data],
+          { env: owner.environment, stdio: "ignore" },
+        );
+        await expect
+          .poll(async () => (await owner.raw("capabilities")).code)
+          .toBe(0);
+        await desktop.command("Reconnect to Linux workspace");
+      } else {
+        await desktop.stop();
+        await desktop.start();
+      }
+      expect((await events()).revision).not.toBe(prior.revision);
+      await owner.send(chat.id, "Recompute [approve]");
+      await expect.poll(async () => (await events()).pendingApprovals).toBe(1);
+      expect(await owner.cli("conversation", "icon", "--id", chat.id)).toEqual({
+        id: chat.id,
+        color: "#d9bd85",
+      });
+      expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
+      const deny = desktop
+        .pane(chat.paneId)
+        .getByRole("button", { name: "Deny", exact: true });
+      await deny.press("Enter");
+      await expect.poll(async () => (await events()).pendingApprovals).toBe(0);
+      expect(await sync()).toEqual({ id: chat.id, color: null });
+    } finally {
+      await desktop.cleanup();
+      if (host && host.exitCode === null) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+      }
+      if (paired) await owner.cleanup();
+    }
+  });
+}

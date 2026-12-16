@@ -7,6 +7,7 @@
 - If Claude Code stops before confirming a follow-up, use Check delivery after reopening the chat. Cod checks the saved session and keeps the queue paused when the message was not delivered.
 - Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar.
 - When Linux loses the reply to Send feedback, Cod reconnects and checks the original Review round without submitting again.
+- Scripts can set or clear a chat icon color in tabs and Overview and check pending approval counts. Provider only leaves chat icons neutral. Reapply custom colors after restarting the machine’s Cod app or workspace host.
 - Markdown Preview centers text in an 800 px column by default. Change the maximum width or turn off the limit in Settings → Markdown Preview.
 - In Bookmarks and History, use the arrows to select a result while you keep typing. Enter opens the selected page. Site protection now shows retry next to a failed filter update.
 - Overview no longer lists closed browser tabs in Linux workspaces. Reopening a tab brings it back to the list.

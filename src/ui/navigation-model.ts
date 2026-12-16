@@ -22,6 +22,7 @@ export interface NavigationItem {
   label: string;
   reviewOrigin?: string;
   search: string;
+  iconColor?: string | null;
   status: string;
   context?: string;
   hint?: string;
@@ -274,6 +275,7 @@ export function projectNavigation(
         attention[index].status,
         attention[index].context,
       );
+      row.iconColor = conversation.iconColor;
       result.push(row);
     });
     for (const browser of browsers) {

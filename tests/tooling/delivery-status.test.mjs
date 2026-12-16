@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  agentIntegrationAssets,
+  agentIntegrationSources,
   buildOutputs,
   outputHashes,
   sourceHash,
@@ -51,7 +51,7 @@ async function fixture() {
     "README.md",
   ])
     await writeFile(path.join(repo, name), "invented initial input");
-  for (const asset of agentIntegrationAssets) {
+  for (const asset of agentIntegrationSources) {
     await mkdir(path.join(repo, path.dirname(asset)), { recursive: true });
     await writeFile(
       path.join(repo, asset),
@@ -140,11 +140,11 @@ function payload(tip, head = tip) {
     },
   };
 }
-test("Build identity includes the shipped integration asset bytes", async () => {
+test("Build identity includes the shipped integration sources", async () => {
   const { repo, close } = await fixture();
   try {
     const original = await sourceHash(repo);
-    for (const asset of agentIntegrationAssets) {
+    for (const asset of agentIntegrationSources) {
       const file = path.join(repo, asset);
       const bytes = await readFile(file);
       await writeFile(file, "invented updated integration input");
