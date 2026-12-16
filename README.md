@@ -38,6 +38,17 @@ Bitwarden setup is optional. Linux needs Electron's system libraries and a graph
 
 [Working on Cod](AGENTS.md) · [GPL-3.0-or-later](LICENSE)
 
+### Choose an agent workflow
+
+Open **Commands → Manage agent integration...** from a Codex or Claude Code chat. Check the machine, provider and profile before you preview changes. For a Linux chat, pair the desktop with the host that runs the session. A change to that profile applies to all its chats on that machine.
+
+- **Cod workflow** uses the bundled hooks and Messenger. Review the installation and any trust prompts in the provider. Dismissing a setup offer with **Not now** leaves this choice unchanged.
+- **Provider only** uses native replies. You can use your provider’s own approved hooks and plugins or run without them. Preview the Cod registrations that will be removed, then confirm **Use provider only**. Cod keeps unrelated hooks, settings, trust entries and native history.
+
+Finish active work and resolve pending deliveries before switching. If Claude settings are linked, review the destination first. Cod backs up files it changes and rejects a stale preview. If a change was interrupted, reopen the dialog and review the current profile before applying it again.
+
+New chats use your selection. Existing chats keep their native ID and pick it up the next time their idle controller starts. Earlier instructions can remain in native history. Start a new chat for a clean context. To switch back, choose **Cod workflow**, preview the proposed changes and confirm **Restore Cod workflow**.
+
 ### Claude Code authentication
 
 Before sending a message, configure Claude Code on each machine where you use it and verify the intended account there. Sign in with the Claude Code CLI or use the `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` pair exported by that account’s login shell.

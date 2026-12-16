@@ -23,6 +23,7 @@
 - Linux workspaces stay connected when updates arrive faster than the desktop can read them. Cod skips intermediate snapshots and shows the latest state as the connection catches up.
 - If the Save As destination changes, the warning and retry button stay visible while you edit the untitled draft. You can reopen the Linux picker immediately after pressing Escape.
 - Files and Review show more of long filenames in narrow trees and announce Git changes on files and folders. File errors and Review warnings use the same layout, with recovery actions beside the message.
+- Use **Manage agent integration...** to choose the Cod workflow or native replies for each Codex or Claude Code profile, locally or on a paired Linux host. Preview the hook changes before switching. Your own hooks and chat history stay in place.
 
 ## 0.1.22
 
