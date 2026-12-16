@@ -6,6 +6,7 @@ Start with the original request and what Cod already does. Prefer reusing existi
 
 - Cod is a keyboard-first desktop workspace for directing coding agents and reviewing their work. Use compact shared controls from `src/ui-kit/` and existing interaction helpers in `src/ui/`.
 - Search [project knowledge](.agents/knowledge.md) with `rg` for relevant decisions and exceptions before changing a workflow.
+- Keep existing and new features seamless across local and paired Linux workspaces. Give users and agents the same actions, commands, shortcuts, focus behavior, recovery and results. Route each operation to the desktop or host that owns it. Preserve pairing for private actions.
 - Reuse existing mechanisms and keep one application model. UI and CLI share operations. Inspect adjacent behavior and tests before changing persistence, input, focus or recovery.
 - Keep native provider identity and a single controller per session. Opening or discovering a session must not send a prompt. Preserve drafts, verify uncertain delivery before retrying and never silently overwrite external edits.
 - Keep web content sandboxed and outside the privileged app bridge. Registered response pages bind their origin and recipient. Remote private actions require explicit verified pairing. Product and provider trust stay separate.
@@ -22,6 +23,7 @@ Start with the original request and what Cod already does. Prefer reusing existi
 - Include a user-facing entry under **Unreleased** in `CHANGELOG.md` in the same PR as each user-visible change. For internal-only changes, explicitly mark release notes as **N/A** in the PR handoff.
 - Before tagging a release, rename **Unreleased** to the exact version without the `v` prefix. Start with a short summary, group improvements and fixes when helpful, link to the relevant pull requests, and call out any action required from users.
 - Before pushing, follow the [CI path rule](scripts/check-scope.mjs). Run `npm run check`, `npm run build` and `npm run test:unit` for product inputs or an uncertain comparison. Otherwise verify the changed material directly, including focused tests for queue scripts. When app behavior is affected, verify the changed and neighboring paths in [isolated Electron](.agents/skills/cod-verify/SKILL.md). Never open test windows on the user's active desktop or disable Chromium's sandbox. Run long macOS jobs with `caffeinate -dimsu`.
+- For workspace changes, run the same acceptance scenario locally and on a paired Linux workspace. Verify the visible result and the next action, including where input goes. Cover recovery when the workflow can resume.
 - For visual changes open the candidate screenshot in the reported state and inspect the whole row or column at readable size. Check baselines, icon centers, gaps and focus. Record the visual review separately from geometry assertions.
 - Keep local `master` clean. After a checked merge, fast-forward only a clean `master`. Use `npm run --silent delivery:status` to distinguish source, build and running app.
 
