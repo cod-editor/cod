@@ -1,4 +1,4 @@
-import type { AppState, ConversationState } from "./types";
+import type { AppState, ConversationState, QueuedMessage } from "./types";
 
 export const maximumMessageLength = 1_000_000;
 
@@ -55,6 +55,20 @@ export function conversationAcknowledgement(conversation: ConversationState) {
 
 export function acknowledgeConversation(conversation: ConversationState): void {
   Object.assign(conversation, conversationAcknowledgement(conversation));
+}
+
+export function canCheckFollowup(
+  conversation: ConversationState,
+  message: QueuedMessage,
+): boolean {
+  // A live Claude owner can still consume an interrupted follow-up.
+  return (
+    message.status === "uncertain" &&
+    !!message.steering &&
+    (conversation.provider === "codex" ||
+      (conversation.provider === "claude" &&
+        message.steering.ownerStopped === true))
+  );
 }
 
 export function canStopResponse(
