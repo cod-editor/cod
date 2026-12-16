@@ -2325,9 +2325,51 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         await expect(desktop.pane(passive.paneId)).toBeVisible();
         expect(native.isClosed()).toBe(false);
       });
-      await pinPassive("false");
-      expect(await close()).toEqual({ id: passive.id, closed: true });
+      const currentPane = async () =>
+        (await state()).workspaces
+          .find((item) => item.id === workspaceId)
+          ?.panes.find((item) => item.id === passive.paneId);
+      await expect.poll(async () => (await currentPane())?.pinned).toBe(true);
+      await beforeNextWorkspaceSnapshot(dropReply, async () => {
+        await pinPassive("false");
+        expect(
+          await desktop.cli(
+            "pane",
+            "close",
+            "--workspace",
+            workspaceId,
+            "--id",
+            passive.paneId,
+          ),
+        ).toMatchObject({ paneId: passive.paneId });
+        await desktop.app!.evaluate(({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows()[0];
+          const [width, height] = win.getSize();
+          win.setSize(width - 72, height - 32);
+        });
+        await desktop.page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            ),
+        );
+        expect(
+          (await desktop.raw("browser", "inspect", "--id", passive.id)).stderr,
+        ).toContain("Unknown browser");
+      });
       await expect.poll(() => native.isClosed()).toBe(true);
+      await expect.poll(currentPane).toBeUndefined();
+      expect(
+        await desktop.app!.evaluate(
+          ({ webContents }, address) =>
+            webContents
+              .getAllWebContents()
+              .some((item) => item.getURL() === address),
+          passive.url,
+        ),
+      ).toBe(false);
       expect(
         (await target.workspace(workspaceId)).panes.some(
           (p) => p.id === passive.paneId,
@@ -2472,6 +2514,9 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         closed: true,
       });
       expect((await target.raw(...command("inspect"))).stderr).toContain(
+        "Unknown browser",
+      );
+      expect((await desktop.raw(...command("inspect"))).stderr).toContain(
         "Unknown browser",
       );
     };

@@ -455,9 +455,7 @@ async function main(): Promise<void> {
         .workspaces.find((item) => item.id === request.workspace)
         ?.panes.find((item) => item.id === request.id);
       if (pane?.kind !== "browser" || pane.browserId !== request.browserId)
-        throw new Error(
-          "The browser tab is no longer open in this Linux workspace",
-        );
+        throw new Error(`Unknown browser: ${request.browserId}`);
       return pane;
     }
     if (request?.op === "workspace-host.browser-place")
