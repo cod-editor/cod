@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Before sending to Claude Code, check the account and gateway on each machine that runs Claude.** Cod now uses that machine’s Claude Code sign-in or gateway configuration. The API URL and token fields have been removed from Settings. Previously saved credentials stay on disk, unused. Cod does not transfer or migrate them.
+
 - Cod now asks agents to briefly explain their approach before starting substantial work, raise concerns early and answer quick questions directly.
 - Expand Review feedback in chat to read comments in order, with file names, line numbers, quoted text and outdated markers.
 - Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.

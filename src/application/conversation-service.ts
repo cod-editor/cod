@@ -45,7 +45,6 @@ import {
   resolveProviderExecutable,
 } from "../provider-executables";
 import { kimiChatPaused, providerLabels } from "../providers/types";
-import type { ClaudeApiSettings } from "./claude-api-settings";
 import {
   detachedMessengerFixture,
   readDetachedPlainPosts,
@@ -583,7 +582,6 @@ export class ConversationApplicationService {
     authority: string;
     seed?: ProviderOptions;
   };
-  private readonly claudeRevisions = new WeakMap<ProviderAdapter, number>();
   private readonly messenger: MessengerBroker;
   private readonly detachedMediaImports = new Map<
     string,
@@ -608,7 +606,6 @@ export class ConversationApplicationService {
       owner: LocalProviderOwner;
       enabled: () => boolean;
     },
-    private readonly claudeApi?: ClaudeApiSettings,
     private readonly claudePermissionPreference?: () => ClaudePermissionChoice,
     readMessengerWorkspaceImage?: ConstructorParameters<
       typeof MessengerBroker
@@ -1043,14 +1040,11 @@ export class ConversationApplicationService {
     };
   }
 
-  clearClaudeGatewayCatalog() {
+  async shutdown(leaveRunning = false): Promise<void> {
     this.claudeGateways.clear();
     this.recentClaudeDraft = undefined;
     this.warmClaudeDraft = undefined;
-  }
 
-  async shutdown(leaveRunning = false): Promise<void> {
-    this.clearClaudeGatewayCatalog();
     await Promise.allSettled(
       [...this.controllers].flatMap(([id, adapter]) =>
         adapter.provider === "claude" && this.messenger.hasWaiting(id)
@@ -1185,7 +1179,6 @@ export class ConversationApplicationService {
       selection.reasoning !== saved.reasoning
     )
       return;
-    const revision = this.claudeApi?.revision;
     const deadline = AbortSignal.timeout(150);
     const prepare = async () => {
       const cwd = this.draftCwd(workspace, paneId);
@@ -1197,7 +1190,6 @@ export class ConversationApplicationService {
       if (
         deadline.aborted ||
         this.store.closing ||
-        this.claudeApi?.revision !== revision ||
         this.recentClaudeDraft !== known ||
         scope?.authority !== known.authority
       )
@@ -1316,11 +1308,8 @@ export class ConversationApplicationService {
     cwd: string,
     launch: Awaited<ReturnType<typeof resolveProviderExecutable>>,
   ) {
-    if (this.runtime !== "desktop" || !this.claudeApi) return;
-    const saved = await this.claudeApi.savedEnvironment(launch.env);
-    const env = saved ?? launch.env;
-    const scope = await this.claudeGateways.authority(cwd, launch, env, !saved);
-    if (scope) return { ...scope, env };
+    if (this.runtime !== "desktop") return;
+    return this.claudeGateways.authority(cwd, launch);
   }
 
   private async draftOptions(request: OperationRequest, selecting: boolean) {
@@ -1347,9 +1336,6 @@ export class ConversationApplicationService {
       };
     };
     const original = target();
-    const claudeApi =
-      original.provider === "claude" ? this.claudeApi : undefined;
-    const claudeRevision = claudeApi?.revision;
     if (
       request.expectedProvider !== undefined &&
       request.expectedProvider !== original.provider
@@ -1374,7 +1360,6 @@ export class ConversationApplicationService {
         original.workspace !== current.workspace ||
         original.provider !== current.provider ||
         original.cwd !== current.cwd ||
-        claudeRevision !== claudeApi?.revision ||
         selection.model !== current.draft?.initialSelection?.model ||
         selection.reasoning !== current.draft?.initialSelection?.reasoning ||
         selection.claudeGateway !==
@@ -1444,15 +1429,14 @@ export class ConversationApplicationService {
       return options;
     }
     const resolved = await resolveProviderExecutable(original.provider);
-    // The SDK annotates process.env on import and query. Compare one launch
-    // environment while independently re-reading the current saved route.
+    // The SDK annotates process.env on import and query. Compare one launch environment.
     if (original.provider === "claude") resolved.env = { ...resolved.env };
     let gatewayScope:
       | ReturnType<ConversationApplicationService["claudeGatewayScope"]>
       | undefined;
     if (
       original.provider === "claude" &&
-      claudeApi &&
+      this.runtime === "desktop" &&
       typeof request.claudeCatalogRevision === "string"
     ) {
       gatewayScope = this.claudeGatewayScope(original.cwd, resolved);
@@ -1476,25 +1460,25 @@ export class ConversationApplicationService {
     const adapter = createProviderAdapter(original.provider, {
       cwd: original.cwd,
       ...resolved,
-      ...(claudeApi && {
-        claudeEnvironment: () => claudeApi.environment(resolved.env),
-        claudeGatewayCatalog: async () => {
-          gatewayScope ??= this.claudeGatewayScope(original.cwd, resolved);
-          const scope = await gatewayScope;
-          if (!scope) return;
-          latest();
-          return {
-            baselineEnv: withoutClaudeGatewayDiscovery(scope.env),
-            defaults: scope.defaults,
-            models: this.claudeGateways.read(
-              scope.authority,
-              original.cwd,
-              resolved.executable,
-              scope.env,
-            ),
-          };
-        },
-      }),
+      ...(original.provider === "claude" &&
+        this.runtime === "desktop" && {
+          claudeGatewayCatalog: async () => {
+            gatewayScope ??= this.claudeGatewayScope(original.cwd, resolved);
+            const scope = await gatewayScope;
+            if (!scope) return;
+            latest();
+            return {
+              baselineEnv: withoutClaudeGatewayDiscovery(scope.env),
+              defaults: scope.defaults,
+              models: this.claudeGateways.read(
+                scope.authority,
+                original.cwd,
+                resolved.executable,
+                scope.env,
+              ),
+            };
+          },
+        }),
     });
     const verifyGatewayScope = async (options: ProviderOptions) => {
       const checked = await gatewayScope;
@@ -1507,7 +1491,7 @@ export class ConversationApplicationService {
           "not-ready",
           expectedClaude ? claudeDraftAuthorityChanged : gatewayChoiceChanged,
         );
-      if (claudeApi && this.runtime === "desktop")
+      if (original.provider === "claude" && this.runtime === "desktop")
         options.claudeCatalogRevision = checked?.authority ?? "";
       if (
         checked &&
@@ -2016,9 +2000,6 @@ export class ConversationApplicationService {
             checkMessengerCompletion,
           )
         : undefined;
-    const auth =
-      conversation.provider === "claude" ? this.claudeApi : undefined;
-    const revision = auth?.revision;
     const options = {
       cwd: conversation.cwd,
       executable: resolved.executable,
@@ -2054,7 +2035,6 @@ export class ConversationApplicationService {
                 messengerMcp.env[messengerTokenVariable],
             }
           : env,
-      ...(auth && { claudeEnvironment: () => auth.environment(env) }),
       ...(conversation.provider === "claude" && {
         claudeBypassAllowed: allowClaudeBypass,
         claudeSelection: conversation.claudeSelection,
@@ -2102,7 +2082,6 @@ export class ConversationApplicationService {
         ((event: ProviderEvent) => this.providerEvent(conversation.id, event)),
     };
     adapter = createProviderAdapter(conversation.provider, options);
-    if (revision !== undefined) this.claudeRevisions.set(adapter, revision);
     return adapter;
   }
 
@@ -2440,17 +2419,10 @@ export class ConversationApplicationService {
         throw new Error(
           "Finish the current Codex work before connecting Cod messaging. Your message was not sent.",
         );
-      const credentialsChanged =
-        conversation.provider === "claude" &&
-        !!this.claudeApi &&
-        this.claudeRevisions.get(existing) !== this.claudeApi.revision;
       if (
         !replaceUnmanaged &&
         conversation.status !== "failed" &&
-        replaceForClaudePermission === undefined &&
-        (!credentialsChanged ||
-          conversation.status === "working" ||
-          conversation.status === "waiting")
+        replaceForClaudePermission === undefined
       )
         return existing;
       if (existing.provider !== "claude")

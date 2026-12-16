@@ -1,3 +1,4 @@
+import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
 import { accentIcon } from "./helpers/accent-icon";
 import { fixturePdf, rendered, openPdfFromTree } from "./helpers/fixture-pdf";
 import { checkAgentReviewClose } from "./helpers/review-close";
@@ -951,8 +952,6 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
       "invented-missing-claude",
     ),
     CLAUDE_CONFIG_DIR: path.join(linux.temporary, "fixture-native-history"),
-    ANTHROPIC_AUTH_TOKEN: "invented-host-token",
-    ANTHROPIC_BASE_URL: model.endpoint,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     CLAUDE_CODE_MAX_RETRIES: "0",
   });
@@ -966,6 +965,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     "COD_CLAUDE_ARGS",
   ])
     delete linux.environment[name];
+  await configureClaudeShell(linux, model.endpoint, "invented-host-token");
   desktop.environment.COD_CLAUDE_EXECUTABLE = path.join(
     desktop.temporary,
     "invented-missing-desktop-claude",
@@ -1200,6 +1200,33 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     await expect(hostStatus()).toContainText(
       /invented-linux.*authentication failed/i,
     );
+    await desktop.stop();
+    await stop();
+    await configureClaudeShell(linux, model.endpoint, "invented-rotated-token");
+    startInstalled();
+    await ready();
+    await desktop.start();
+    await installWorkspaceRelay(desktop);
+    await desktop.command("Reconnect to Linux workspace");
+    await waitForClaudeHost();
+    await expect(composer()).toBeVisible();
+    const count = model.requests;
+    expect(
+      JSON.stringify(
+        await desktop.page.evaluate(() => window.cod.invoke({ op: "state" })),
+      ),
+    ).not.toContain("invented-rotated-token");
+    await send(followUp);
+    await expect
+      .poll(() => model.turns.filter(({ text }) => text === followUp).length)
+      .toBe(2);
+    await expect.poll(async () => (await current()).status).toBe("ready");
+    expect((await current()).nativeId).toBe(chat.nativeId);
+    expect(
+      model.turns
+        .slice(count)
+        .some(({ text }) => text.includes("Invented authentication rejection")),
+    ).toBe(false);
   } finally {
     await desktop.cleanup();
     await stop();

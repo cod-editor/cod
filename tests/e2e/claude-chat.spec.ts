@@ -1,3 +1,4 @@
+import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
 import { openWorkspaceState } from "../support/workspace-state";
 import {
   messengerGroupAnswer,
@@ -3239,67 +3240,31 @@ test("Claude composer picks native model and effort without sending, then restor
   }
 });
 
-test("Claude API authentication survives a desktop restart without exposing the token", async ({}, info) => {
-  const linux = process.platform === "linux";
-  test.skip(
-    process.platform !== "darwin" &&
-      !(linux && process.env.COD_VERIFY_LINUX_KEYRING === "1"),
-    "Linux needs a disposable system keyring and a Playwright loader without its mock keyring switches",
-  );
-  test.setTimeout(90_000);
-  const app = new WorkspaceApp();
-  const token = "invented-cod-bearer";
-  const authenticationPrompt = "An invented authentication test";
-  const recoveryDraft = "Continue from the invented saved draft";
+test("Claude uses the host login shell after upgrade and restart without exposing credentials", async () => {
+  test.setTimeout(75_000);
+  const app = new ChatApp();
+  const token = "invented-shell-only";
   const model = await loopbackModel(
     "Bearer " + token,
     new Map(),
     undefined,
     undefined,
     new Map([
-      [authenticationPrompt, { text: imageReply, final: true }],
+      [firstPrompt, { text: imageReply, final: true }],
       [followUp, { text: followUpReply, final: true }],
-      [recoveryDraft, { text: "The invented draft arrived.", final: true }],
     ]),
   );
   try {
-    await app.prepare();
-    const executable = path.resolve(
-      "node_modules",
-      "@anthropic-ai",
-      `claude-agent-sdk-${process.platform}-${process.arch}`,
-      "claude",
-    );
-    await access(executable);
-    for (const name of [
-      "CLAUDECODE",
-      "CLAUDE_CODE_OAUTH_TOKEN",
-      "CLAUDE_CODE_USE_BEDROCK",
-      "CLAUDE_CODE_USE_VERTEX",
-      "CLAUDE_CODE_USE_FOUNDRY",
-      "ANTHROPIC_AUTH_TOKEN",
-      "ANTHROPIC_API_KEY",
-      "COD_CLAUDE_ARGS",
-    ])
-      delete app.environment[name];
-    Object.assign(app.environment, {
-      COD_CLAUDE_EXECUTABLE: executable,
-      CLAUDE_CONFIG_DIR: path.join(app.temporary, "native-claude"),
-      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    });
+    await prepareOrdinaryClaude(app, model.endpoint);
+    await configureClaudeShell(app, model.endpoint, token);
+    await mkdir(app.data, { recursive: true });
+    const old = path.join(app.data, "claude-api.enc");
+    await writeFile(old, "invented-unreadable-ciphertext");
     await app.start();
-    const assertRealKeyring = async () => {
-      if (!linux) return;
-      expect(
-        await app.app!.evaluate(({ app }) => [
-          app.commandLine.hasSwitch("use-mock-keychain"),
-          app.commandLine.getSwitchValue("password-store") === "basic",
-        ]),
-      ).toEqual([false, false]);
-    };
-    await assertRealKeyring();
-    const workspace = await app.create("Invented authentication workspace");
+    expect(
+      await app.page.evaluate(() => "claudeApiSettings" in window.cod),
+    ).toBe(false);
+    const workspace = await app.create("Invented shell login");
     await app.cli(
       "workspace",
       "add-folder",
@@ -3308,303 +3273,45 @@ test("Claude API authentication survives a desktop restart without exposing the 
       "--path",
       app.folders[0],
     );
-    const settings = () =>
-      app.page.getByRole("dialog", {
-        name: "Settings",
-        exact: true,
-      });
-    const openApi = async () => {
-      await app.page.keyboard.press(`${modifier}+Shift+P`);
-      const commands = app.page.getByRole("dialog", {
-        name: "Command palette",
-        exact: true,
-      });
-      const filter = commands.getByRole("textbox", {
-        name: "Filter commands",
-        exact: true,
-      });
-      await filter.fill("Settings...");
-      await filter.press("Enter");
-      await settings()
-        .getByRole("searchbox", { name: "Search settings" })
-        .fill("Claude");
-      await settings().getByText("API authentication", { exact: true }).click();
-    };
-    const url = () =>
-      settings().getByRole("textbox", { name: "API URL", exact: true });
-    const secret = () => settings().getByLabel("API token", { exact: true });
-    await openApi();
-    await expect(url()).toBeEnabled();
-    await url().fill(model.endpoint);
-    await expect(secret()).toHaveAttribute("type", "password");
-    await secret().fill(token);
-    await secret().press("Enter");
-    await expect(
-      settings()
-        .getByRole("status")
-        .filter({ hasText: "Saved for local Claude Code chats." }),
-    ).toBeVisible();
-    await expect(secret()).toHaveValue("");
-    await expect(secret()).toBeFocused();
-    await app.page.screenshot({
-      path: info.outputPath("claude-api-saved.png"),
-    });
-    const routeFile = path.join(app.data, "claude-api.enc");
-    const ciphertext = await readFile(routeFile);
-    expect(ciphertext.includes(token)).toBe(false);
-    if (linux) expect(ciphertext.toString("latin1", 0, 3)).toMatch(/^v1[12]$/);
-    expect(
-      JSON.stringify(await app.cli("settings", "get")).includes(token),
-    ).toBe(false);
-    await settings()
-      .getByRole("button", { name: "Close", exact: true })
-      .click();
-    await app.page
-      .getByRole("button", { name: "Provider", exact: true })
-      .click();
-    await app.page
-      .getByRole("button", { name: "Claude Code", exact: true })
-      .click();
-    const composer = () =>
-      app.page.getByRole("textbox", { name: "Message", exact: true });
-    const transcript = () =>
-      app.page.getByRole("region", {
-        name: "Conversation transcript",
-        exact: true,
-      });
-    await composer().fill(authenticationPrompt);
-    await composer().press(`${modifier}+Enter`);
-    await expect(transcript()).toContainText(imageReply);
-    const current = async () =>
-      (await app.cli<AppState>("state")).conversations.find(
-        (conversation) => conversation.workspaceId === workspace,
-      );
-    await expect.poll(async () => (await current())?.status).toBe("ready");
-    const first = (await current())!;
+    const chat = await app.cli<{ id: string; nativeId: string }>(
+      "conversation",
+      "create",
+      "--workspace",
+      workspace,
+      "--provider",
+      "claude",
+      "--cwd",
+      app.folders[0],
+    );
+    expect(model.requests).toBe(0);
+    await app.send(chat.id, firstPrompt);
+    await expect
+      .poll(async () => (await app.inspect(chat.id)).status)
+      .toBe("ready");
+    expect(model.turns.some(({ text }) => text.includes(firstPrompt))).toBe(
+      true,
+    );
     const calls = model.requests;
     await app.stop();
     await app.start();
-    await assertRealKeyring();
-    await openApi();
-    await expect(url()).toHaveValue(model.endpoint + "/");
-    await expect(secret()).toHaveValue("");
-    await settings()
-      .getByRole("button", { name: "Close", exact: true })
-      .click();
+    await app.cli("conversation", "show", "--id", chat.id);
     expect(model.requests).toBe(calls);
-    await composer().fill(followUp);
-    await composer().press(`${modifier}+Enter`);
-    await expect(transcript()).toContainText(followUpReply);
-    await expect.poll(async () => (await current())?.status).toBe("ready");
-    const latest = (await current())!;
-    expect(latest.nativeId).toBe(first.nativeId);
+    await app.send(chat.id, followUp);
+    await expect
+      .poll(async () => (await app.inspect(chat.id)).status)
+      .toBe("ready");
+    const state = await app.cli<AppState>("state");
+    expect(state.conversations.find(({ id }) => id === chat.id)?.nativeId).toBe(
+      chat.nativeId,
+    );
     expect(
-      latest.messages.filter((message) => message.role === "user"),
-    ).toHaveLength(2);
-    expect(JSON.stringify(latest).includes(token)).toBe(false);
-
-    if (!linux) {
-      await app.stop();
-      await rm(path.join(app.data, "claude-api.key"));
-      await app.start();
-      const callsBeforeRetry = model.requests;
-      await composer().fill(recoveryDraft);
-      await composer().press(`${modifier}+Enter`);
-      await expect(
-        app.page
-          .getByText(/can’t read the saved Claude API authentication/)
-          .first(),
-      ).toBeVisible();
-      await expect(composer()).toHaveValue(recoveryDraft);
-      expect(model.requests).toBe(callsBeforeRetry);
-      await openApi();
-      const replace = settings().getByRole("button", {
-        name: "Replace API authentication",
-        exact: true,
-      });
-      const confirm = app.page.getByRole("dialog", {
-        name: "Replace saved Claude authentication?",
-        exact: true,
-      });
-      const accept = confirm.getByRole("button", {
-        name: "Replace authentication",
-        exact: true,
-      });
-      await url().fill(model.endpoint);
-      await secret().fill("invalid token");
-      await secret().press("Enter");
-      await expect(
-        confirm.getByRole("button", { name: "Cancel", exact: true }),
-      ).toBeFocused();
-      await app.page.screenshot({
-        path: info.outputPath("claude-api-replace-confirmation.png"),
-      });
-      await app.page.keyboard.press("Escape");
-      await expect(confirm).toBeHidden();
-      await expect(secret()).toHaveValue("invalid token");
-      expect(await readFile(routeFile)).toEqual(ciphertext);
-      await replace.click();
-      await accept.click();
-      await expect(
-        settings()
-          .getByRole("status")
-          .filter({ hasText: "Enter a valid API token" }),
-      ).toBeVisible();
-      expect(await readFile(routeFile)).toEqual(ciphertext);
-      await secret().fill(token);
-      await replace.click();
-      await accept.click();
-      await expect(
-        settings()
-          .getByRole("status")
-          .filter({ hasText: "Saved for local Claude Code chats." }),
-      ).toBeVisible();
-      await expect(secret()).toHaveValue("");
-      const backup = (await readdir(app.data)).find((name) =>
-        name.startsWith("claude-api-backup-"),
-      );
-      expect(backup).toBeDefined();
-      expect(
-        await readFile(path.join(app.data, backup!, "claude-api.enc")),
-      ).toEqual(ciphertext);
-      await settings()
-        .getByRole("button", { name: "Close", exact: true })
-        .click();
-      await app.stop();
-      await app.start();
-      await expect(composer()).toHaveValue(recoveryDraft);
-      expect(model.requests).toBe(callsBeforeRetry);
-      await composer().press(`${modifier}+Enter`);
-      await expect(transcript()).toContainText("The invented draft arrived.");
-      await expect.poll(async () => (await current())?.status).toBe("ready");
-      const recovered = (await current())!;
-      expect(recovered.nativeId).toBe(first.nativeId);
-      const sent = recovered.messages.filter(
-        (message) => message.role === "user",
-      );
-      expect(sent).toHaveLength(3);
-      expect(
-        sent.filter((message) => message.text === recoveryDraft),
-      ).toHaveLength(1);
-      expect(
-        model.turns
-          .slice(callsBeforeRetry)
-          .filter(({ text }) => text.split("\n").at(-1) === recoveryDraft),
-      ).toHaveLength(1);
-      await expect(composer()).toHaveValue("");
-      await app.page.screenshot({
-        path: info.outputPath("claude-api-recovered-chat.png"),
-      });
-    }
-
-    if (linux) {
-      const keyringBus = app.environment.DBUS_SESSION_BUS_ADDRESS;
-      expect(keyringBus).toBeTruthy();
-      const missingKeyringBus = `unix:path=${path.join(app.temporary, "missing-keyring-bus")}`;
-      await app.stop();
-      app.environment.DBUS_SESSION_BUS_ADDRESS = missingKeyringBus;
-      await app.start();
-      await assertRealKeyring();
-      // The pinned Electron returns true and encrypts with a known key when
-      // the D-Bus session is missing. Test against the real fallback.
-      const fallback = await app.app!.evaluate(async ({ safeStorage }) => {
-        const available = await safeStorage.isAsyncEncryptionAvailable();
-        const ciphertext =
-          await safeStorage.encryptStringAsync("public fixture");
-        return [available, ciphertext.toString("latin1", 0, 3)];
-      });
-      expect(fallback).toEqual([true, "v10"]);
-      await openApi();
-      await expect(
-        settings()
-          .getByRole("status")
-          .filter({ hasText: "Unlock the system keyring" }),
-      ).toBeVisible();
-      await app.page.screenshot({
-        path: info.outputPath("claude-api-locked.png"),
-      });
-      expect(await readFile(routeFile)).toEqual(ciphertext);
-      await settings()
-        .getByRole("button", { name: "Close", exact: true })
-        .click();
-      const callsBeforeRetry = model.requests;
-      await composer().fill(recoveryDraft);
-      await composer().press(`${modifier}+Enter`);
-      await expect(
-        app.page.getByText(/Unlock the system keyring/).first(),
-      ).toBeVisible();
-      await expect(composer()).toHaveValue(recoveryDraft);
-      expect(model.requests).toBe(callsBeforeRetry);
-      expect(
-        (await current())?.messages.filter(
-          (message) => message.role === "user",
-        ),
-      ).toHaveLength(2);
-      await app.stop();
-      app.environment.DBUS_SESSION_BUS_ADDRESS = keyringBus;
-      await app.start();
-      await expect(composer()).toHaveValue(recoveryDraft);
-      expect(model.requests).toBe(callsBeforeRetry);
-      await composer().press(`${modifier}+Enter`);
-      await expect(transcript()).toContainText("The invented draft arrived.");
-      expect(
-        model.turns
-          .slice(callsBeforeRetry)
-          .filter(({ text }) => text.split("\n").at(-1) === recoveryDraft),
-      ).toHaveLength(1);
-      await expect(composer()).toHaveValue("");
-      await expect.poll(async () => (await current())?.status).toBe("ready");
-      const recovered = (await current())!;
-      expect(recovered.nativeId).toBe(first.nativeId);
-      expect(
-        recovered.messages.filter((message) => message.role === "user"),
-      ).toHaveLength(3);
-
-      await app.stop();
-      app.environment.DBUS_SESSION_BUS_ADDRESS = missingKeyringBus;
-      await app.start();
-      await openApi();
-      await settings()
-        .getByRole("button", { name: "Remove saved authentication" })
-        .click();
-      await expect(
-        settings()
-          .getByRole("status")
-          .filter({ hasText: "A system keyring is unavailable" }),
-      ).toBeVisible();
-      await expect(url()).toBeHidden();
-      await app.page.screenshot({
-        path: info.outputPath("claude-api-unavailable.png"),
-      });
-      expect(
-        await app.page.evaluate(async () => {
-          try {
-            await window.cod.claudeApiSettings({
-              action: "save",
-              endpoint: "https://gateway.example/",
-              token: "invented-fallback-token",
-            });
-            return false;
-          } catch {
-            return true;
-          }
-        }),
-      ).toBe(true);
-      await expect
-        .poll(() =>
-          access(routeFile).then(
-            () => true,
-            () => false,
-          ),
-        )
-        .toBe(false);
-    }
+      model.turns.filter(({ text }) => text.includes(followUp)),
+    ).toHaveLength(1);
+    expect(JSON.stringify(state)).not.toContain(token);
+    expect(await readFile(old, "utf8")).toBe("invented-unreadable-ciphertext");
   } finally {
-    try {
-      await app.cleanup();
-    } finally {
-      await model.close();
-    }
+    await app.cleanup();
+    await model.close();
   }
 });
 
