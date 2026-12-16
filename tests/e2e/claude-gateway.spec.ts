@@ -408,7 +408,6 @@ test("A trusted Claude workspace preserves model-only defaults with a host gatew
         "claude",
       ),
       CLAUDE_CONFIG_DIR: profile,
-
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     });
     await configureClaudeShell(app, route.endpoint, "invented-route-b");

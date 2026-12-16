@@ -917,12 +917,21 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
   const stopped = "Offer the stopped fixture marker";
   const model = await loopbackModel(
     "Bearer invented-host-token",
-    new Map([
-      [first, marker],
-      [stopped, stoppedMarker],
-    ]),
+    new Map([[stopped, stoppedMarker]]),
     undefined,
-    undefined,
+    {
+      trigger: first,
+      tools: [
+        {
+          name: "Bash",
+          input: {
+            command: `test -z "$ANTHROPIC_AUTH_TOKEN" && printf invented > ${marker}`,
+            description:
+              "Check credential isolation and write an invented marker",
+          },
+        },
+      ],
+    },
     new Map([
       [
         "Send the conclusion for the latest user message with send_message(final=true).",

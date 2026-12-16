@@ -81,11 +81,6 @@ export class ClaudeGatewayCatalog {
       )
         return;
       const user = sources.find(({ source }) => source === "user")?.settings;
-      if (
-        user?.env?.[gatewayDiscovery] !== undefined &&
-        user.env[gatewayDiscovery] !== "1"
-      )
-        return;
       if ((user?.env?.[gatewayDiscovery] ?? env[gatewayDiscovery]) !== "1")
         return;
       env = await claudeLaunchEnvironment(cwd, launch.executable, env, trusted);
@@ -101,7 +96,7 @@ export class ClaudeGatewayCatalog {
         env.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
         user?.env?.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
         otherNativeProviders.some((key) =>
-          [env[key], user?.env?.[key]].some(
+          [launch.env[key], user?.env?.[key]].some(
             (value) => value && /^(?:1|true|yes|on)$/i.test(value.trim()),
           ),
         ) ||

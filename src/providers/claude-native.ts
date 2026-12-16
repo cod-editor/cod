@@ -16,6 +16,7 @@ import {
   messengerToolName,
   type MessengerMcpConfig,
 } from "../messenger.ts";
+import { claudeLoginRoute } from "../provider-environment.ts";
 import {
   claudeExecutableOutsideProject,
   claudeProjectGatewayOverrides,
@@ -23,8 +24,6 @@ import {
   claudeProjectTrusted,
 } from "./claude-project-trust.ts";
 import { gatewayChoiceChanged, ProviderOptionError } from "./option-error.ts";
-
-import { claudeLoginRoute } from "../provider-environment.ts";
 
 const sdk = () => import("@anthropic-ai/claude-agent-sdk");
 
@@ -261,7 +260,7 @@ async function configuredClaudeModel(
 
 function nativeAuthentication(env: NodeJS.ProcessEnv) {
   return Object.keys(env).some((key) =>
-    /^(?:ANTHROPIC_(?:BASE_URL|API_KEY|AUTH_TOKEN|CUSTOM_HEADERS)|CLAUDE_CODE_(?:USE_.*|PROVIDER_MANAGED_BY_HOST|HOST_AUTH_ENV_VAR|OAUTH_TOKEN))$/.test(
+    /^(?:ANTHROPIC_(?:BASE_URL|API_KEY|AUTH_TOKEN|CUSTOM_HEADERS|UNIX_SOCKET)|CLAUDE_CODE_(?:USE_.*|PROVIDER_MANAGED_BY_HOST|HOST_AUTH_ENV_VAR|OAUTH_TOKEN|GATEWAY_TOKEN|(?:API_KEY|GATEWAY_TOKEN|OAUTH_TOKEN)_FILE_DESCRIPTOR))$/.test(
       key,
     ),
   );
@@ -293,8 +292,9 @@ export async function claudeLaunchEnvironment(
     )
       return env;
     const route = await claudeLoginRoute();
+    // Claude keeps host-provided credentials out of tools and ignores project route changes.
     if (route)
-      return { ...env, ...route, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" };
+      return { ...env, ...route, CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1" };
   } catch {
     // Unreadable native settings or login startup leave native sign-in unchanged.
   }
