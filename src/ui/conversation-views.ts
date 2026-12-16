@@ -287,6 +287,7 @@ export function createConversationViews({
   const versions = new Map<string, string>();
   const seenVersions = new Map<string, string>();
   const dirtyComposers = new Set<string>();
+  const failedComposerSaves = new Set<string>();
   const composerConflicts = new Map<string, ComposerDraft>();
   let openComposers = new Set<string | undefined>();
   type ComposerSaveResult = {
@@ -315,18 +316,49 @@ export function createConversationViews({
     if (draft.provider) draftProviders.set(paneId, draft.provider);
     else draftProviders.delete(paneId);
     dirtyComposers.delete(key);
+    failedComposerSaves.delete(key);
     composerConflicts.delete(key);
   }
-  function draftConflict(key: string, paneId: string): HTMLElement | undefined {
-    if (!composerConflicts.has(key)) return;
+  function draftRecovery(
+    key: string,
+    paneId: string,
+    workspaceId: string,
+  ): HTMLElement | undefined {
+    if (!composerConflicts.has(key) && !failedComposerSaves.has(key)) return;
     const panel = document.createElement("section");
-    panel.className = "conversation-status";
+    panel.className = "conversation-status conversation-status-with-action";
+    const message = document.createElement("span");
+    message.setAttribute("role", "status");
+    const focusComposer = () =>
+      panel
+        .closest(".chat-body")
+        ?.querySelector<HTMLTextAreaElement>(".composer textarea")
+        ?.focus({ preventScroll: true });
+    if (!composerConflicts.has(key)) {
+      panel.setAttribute("aria-label", "Draft not saved");
+      const offline = () => {
+        const host = getState().remoteWorkspace;
+        return host?.ids.includes(workspaceId) && !host.connected;
+      };
+      message.textContent = offline()
+        ? "Draft not saved. Retry to reconnect and save your message."
+        : "Couldn’t confirm the draft was saved. Keep Cod open and retry before sending.";
+      const retry = paneButton("Retry save", async () => {
+        focusComposer();
+        if (offline())
+          await invoke("remote.reconnect-current", {}, { reportError: false });
+        if (!saves.has(key) && failedComposerSaves.has(key))
+          await persistComposer(key);
+      });
+      panel.append(message, retry);
+      return panel;
+    }
     panel.setAttribute("aria-label", "Draft conflict");
-    const message = document.createElement("p");
     message.textContent =
-      "This unsent message has another saved version. Your text is preserved; choose which version to keep.";
+      "This draft has two versions. Choose which one to keep before sending.";
     const keep = uiButton("Keep my message");
     keep.onclick = async () => {
+      focusComposer();
       await saves.get(key)?.promise;
       const remote = composerConflicts.get(key);
       if (!remote) return;
@@ -336,6 +368,7 @@ export function createConversationViews({
     };
     const use = uiButton("Use saved version");
     use.onclick = async () => {
+      focusComposer();
       await saves.get(key)?.promise;
       const remote = composerConflicts.get(key);
       if (!remote) return;
@@ -343,7 +376,7 @@ export function createConversationViews({
       await persistComposer(key);
       invalidate();
     };
-    panel.append(message, actionRow(keep, use));
+    panel.append(message, keep, use);
     return panel;
   }
   function persistComposer(key: string, textOnly = false): Promise<void> {
@@ -358,7 +391,8 @@ export function createConversationViews({
     const entry: ComposerSave = {
       again: true,
       revision: 0,
-      textOnly,
+      // A failed attachment write must also be retried on the next keystroke.
+      textOnly: textOnly && !failedComposerSaves.has(key),
       promise: Promise.resolve(),
     };
     saves.set(key, entry);
@@ -411,21 +445,35 @@ export function createConversationViews({
           : await writing;
         delete entry.awaitingCommit;
         if (result.conflict && result.draft) {
-          composerConflicts.set(key, result.draft);
-          invalidate();
+          // A lost reply can leave our own last write on disk. A retry can
+          // build on that version, but must still compare against later edits.
+          if (
+            failedComposerSaves.has(key) &&
+            result.draft.writer === writer &&
+            result.draft.version &&
+            !result.draft.localDraft &&
+            result.draft.clearedFromVersion === undefined
+          ) {
+            versions.set(key, result.draft.version);
+          } else {
+            composerConflicts.set(key, result.draft);
+            invalidate();
+          }
           entry.again = true;
           entry.textOnly = false;
           continue;
         }
         if (!composerConflicts.has(key))
           versions.set(key, result.version ?? "");
-        if (!entry.again) dirtyComposers.delete(key);
+        if (!entry.again) {
+          dirtyComposers.delete(key);
+          if (failedComposerSaves.delete(key)) invalidate();
+        }
       }
     })()
       .catch(() => {
-        setStatus(
-          "Could not save this unsent message. Keep Cod open and try again.",
-        );
+        failedComposerSaves.add(key);
+        invalidate();
       })
       .finally(() => {
         saves.delete(key);
@@ -970,10 +1018,7 @@ export function createConversationViews({
       const choiceSave = draftModels.get(pane.id)?.saving;
       if (choiceSave && !(await choiceSave)) return;
       await saves.get(pane.id)?.promise;
-      if (composerConflicts.has(pane.id) || dirtyComposers.has(pane.id)) {
-        setStatus("Resolve or save this unsent message before sending.");
-        return;
-      }
+      if (composerConflicts.has(pane.id) || dirtyComposers.has(pane.id)) return;
       const currentProvider = draftProviders.get(pane.id) ?? "codex";
       const owner = hostForDraft();
       if (!owner && currentProvider === "codex") {
@@ -1112,8 +1157,8 @@ export function createConversationViews({
       actions.append(draftModelChoices(workspace, pane, selected, codex));
     composer.append(input, actions);
     bindImages(composer, input, pane.id, retained);
-    const conflict = draftConflict(pane.id, pane.id);
-    if (conflict) body.append(conflict);
+    const recovery = draftRecovery(pane.id, pane.id, workspace.id);
+    if (recovery) body.append(recovery);
     body.append(composer);
     return body;
   }
@@ -3324,8 +3369,12 @@ export function createConversationViews({
     };
     composer.append(input, actions);
     bindImages(composer, input, conversation.id, retained);
-    const conflict = draftConflict(conversation.id, conversation.paneId);
-    if (conflict) body.append(conflict);
+    const recovery = draftRecovery(
+      conversation.id,
+      conversation.paneId,
+      conversation.workspaceId,
+    );
+    if (recovery) body.append(recovery);
     if (responding || activity) {
       const workRow = document.createElement("div");
       workRow.className = "chat-work-row";
@@ -3579,14 +3628,7 @@ export function createConversationViews({
         return;
       }
     }
-    if (composerConflicts.has(id) || dirtyComposers.has(id)) {
-      setStatus(
-        imagePhase === "saving" && !composerConflicts.has(id)
-          ? "Could not save the image draft. Your message was not sent."
-          : "Resolve or save this unsent message before sending.",
-      );
-      return;
-    }
+    if (composerConflicts.has(id) || dirtyComposers.has(id)) return;
     const submittedVersion = started?.version ?? versions.get(id) ?? "";
     const loadingSavedImages = images.some((image) => image.read);
     sendErrors.delete(id);

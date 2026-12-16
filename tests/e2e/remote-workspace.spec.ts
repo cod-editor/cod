@@ -2712,6 +2712,164 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
   }
 });
 
+for (const paired of [false, true]) {
+  test(`Failed draft recovery beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    test.skip(
+      paired && process.platform !== "linux",
+      "The workspace host requires Linux",
+    );
+    const desktop = new ChatApp(),
+      owner = paired ? new ChatApp() : desktop;
+    await desktop.prepare();
+    const dropReply = path.join(desktop.temporary, "drop-composer-reply");
+    let host: ChildProcess | undefined;
+    try {
+      if (paired) {
+        await owner.prepare();
+        owner.socket = path.join(owner.data, "cod.sock");
+        owner.environment.COD_SOCKET_PATH = owner.socket;
+        await prepareHostedCodex(owner, { options: true });
+        host = spawn(
+          process.execPath,
+          ["dist/workspace-host.cjs", owner.data],
+          { env: owner.environment, stdio: "ignore" },
+        );
+        await expect
+          .poll(async () => (await owner.raw("capabilities")).code)
+          .toBe(0);
+        await installHostedCodex(owner);
+      } else await desktop.startManagedCodex({ options: true });
+      const { id: workspace } = await owner.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Draft recovery",
+        "--focus",
+        "true",
+      );
+      await owner.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        owner.folders[0],
+      );
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "conversation",
+        "draft",
+        "--workspace",
+        workspace,
+      );
+      if (paired) {
+        const key = path.join(desktop.temporary, "invented-composer-key");
+        execFileSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-N",
+          "",
+          "-t",
+          "ed25519",
+          "-f",
+          key,
+        ]);
+        await writeFile(
+          path.join(owner.data, "desktop-signers"),
+          'cod-desktop namespaces="cod-review" ' +
+            (await readFile(key + ".pub", "utf8")),
+          { mode: 0o600 },
+        );
+        await desktop.start();
+        await installWorkspaceRelay(desktop, dropReply);
+        await connectWorkspace(desktop, owner.socket, key + ".pub");
+      }
+      const page = desktop.page;
+      const pane = desktop.pane(paneId);
+      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      const retry = pane.getByRole("button", { name: "Retry save" });
+      const overview = page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      const saved = async () =>
+        (await owner.cli<AppState>("state")).workspaces.find(
+          (w) => w.id === workspace,
+        )?.chatDrafts?.[paneId]?.text;
+      await expect(input).toBeEnabled();
+      await desktop.app!.evaluate(({ ipcMain }, paired) => {
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        const failed = new Set<string>();
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (
+            request.op === "conversation.composer" &&
+            !request.confirmCommittedDraft &&
+            (request.text === "New draft" ||
+              (!paired && request.text === "Existing draft")) &&
+            !failed.has(request.text)
+          ) {
+            failed.add(request.text);
+            if (request.text === "Existing draft")
+              await original(event, request);
+            throw new Error("Invented lost write or reply");
+          }
+          return original(event, request);
+        });
+      }, paired);
+      for (const [sent, text] of ["New draft", "Existing draft"].entries()) {
+        if (sent) {
+          await input.fill("Earlier version");
+          await expect.poll(saved).toBe("Earlier version");
+          if (paired) await writeFile(dropReply, "conversation.composer");
+        }
+        await input.fill(text);
+        await expect(retry).toBeVisible();
+        if (paired && sent)
+          await expect(pane).toContainText("Retry to reconnect");
+        await input.press("Enter");
+        await expect(input).toBeFocused();
+        await expect(input).toHaveValue(text);
+        await expect(overview).toBeVisible();
+        await expect(page.locator("#status")).toBeEmpty();
+        await page.screenshot({
+          path: info.outputPath(`draft-retry-${sent}.png`),
+        });
+        expect(await owner.prompts()).toHaveLength(sent);
+        await retry.press("Enter");
+        await expect(retry).not.toBeVisible();
+        await expect(input).toBeFocused();
+        await expect(input).toHaveValue(text);
+        await expect(
+          pane.getByRole("region", { name: "Draft conflict" }),
+        ).toHaveCount(0);
+        await expect.poll(saved).toBe(text);
+        expect(await owner.prompts()).toHaveLength(sent);
+        await input.press("Enter");
+        await expect(input).toHaveValue("");
+        await expect
+          .poll(async () => (await owner.prompts()).length)
+          .toBe(sent + 1);
+        await expect
+          .poll(
+            async () =>
+              (await owner.cli<AppState>("state")).conversations.find(
+                (c) => c.paneId === paneId,
+              )?.status,
+          )
+          .toBe("ready");
+      }
+      expect(await owner.prompts()).toHaveLength(2);
+    } finally {
+      await desktop.cleanup();
+      if (host && host.exitCode === null) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+      }
+      if (paired) await owner.cleanup();
+    }
+  });
+}
+
 async function prepareHostedCodex(
   linux: ChatApp,
   options: Record<string, unknown> = {},
