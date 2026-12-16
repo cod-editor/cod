@@ -4628,7 +4628,8 @@ test("Explicit native Claude shows replies without Cod messaging on fresh and re
               hooks: [
                 {
                   type: "command",
-                  command: `if [ ! -f "${hook}" ]; then printf '%s' '{"decision":"block","reason":"${reason}"}'; fi; printf x >> "${hook}"`,
+                  command: `ELECTRON_RUN_AS_NODE=1 "$COD_NODE_PATH" "$COD_CLI_PATH" conversation icon --id "$COD_CONVERSATION_ID" --color '#39a6f5' >/dev/null
+if [ ! -f "${hook}" ]; then printf '%s' '{"decision":"block","reason":"${reason}"}'; fi; printf x >> "${hook}"`,
                 },
               ],
             },
@@ -4662,12 +4663,22 @@ test("Explicit native Claude shows replies without Cod messaging on fresh and re
         .poll(async () => (await app.inspect(chat.id)).status)
         .toBe("ready");
     };
+    const icon = () =>
+      app.cli<{ color: string | null }>(
+        "conversation",
+        "icon",
+        "--id",
+        chat.id,
+      );
     await send(firstPrompt, imageReply);
+    expect((await icon()).color).toBe("#39a6f5");
     const initial = await app.inspect(chat.id);
     await app.stop();
     await app.start();
     await expect(pane()).toContainText(imageReply);
+    expect((await icon()).color).toBeNull();
     await send(followUp, followUpReply);
+    expect((await icon()).color).toBe("#39a6f5");
     expect((await app.inspect(chat.id)).nativeId).toBe(initial.nativeId);
     expect(model.messengerInstructions).toEqual([false, false, false]);
     expect(model.turns[1].text).toContain(reason);

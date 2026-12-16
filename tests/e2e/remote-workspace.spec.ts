@@ -10657,6 +10657,17 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       await expect
         .poll(async () => (await inspect()).turns?.at(-1)?.outcome)
         .toBe("cancelled");
+      const composer = () =>
+        pane().getByRole("textbox", { name: "Message", exact: true });
+      await composer().fill("Resume sampl");
+      await expect
+        .poll(
+          async () =>
+            (await owner.cli<AppState>("state")).workspaces.find(
+              (item) => item.id === workspace,
+            )?.chatDrafts?.[chat.paneId]?.text,
+        )
+        .toBe("Resume sampl");
       await selectNative();
       if (paired) {
         await desktop.command("Disconnect Linux workspace");
@@ -10667,7 +10678,10 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       }
       await expect(pane()).toContainText("ALLOWED Check sample");
       expect(await owner.prompts()).toHaveLength(2);
-      await send("Resume sample");
+      await expect(composer()).toHaveValue("Resume sampl");
+      await composer().press("End");
+      await composer().press("e");
+      await composer().press("Enter");
       await expect(pane()).toContainText("DONE Resume sample");
       const resumed = await inspect();
       expect(resumed.nativeId).toBe(original.nativeId);
@@ -10693,6 +10707,10 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       expect(await owner.prompts()).toHaveLength(3);
       await send("After handoff");
       await expect(pane()).toContainText("DONE After handoff");
+      expect(await owner.cli("conversation", "icon", "--id", chat.id)).toEqual({
+        id: chat.id,
+        color: null,
+      });
       expect(await owner.prompts()).toHaveLength(4);
       await expect.poll(async () => (await inspect()).status).toBe("ready");
       const reply = await owner.cli(
