@@ -1365,7 +1365,7 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
       "data:text/html,invented",
     );
     expect(invalid.code).not.toBe(0);
-    // Host-agent web presentation still cannot use the desktop-only blank path.
+    // A host agent needs pairing even for a blank tab.
     const hostBlank = await linux.raw(
       "browser",
       "open",
@@ -1374,7 +1374,7 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
       "--url",
       "about:blank",
     );
-    expect(hostBlank.stderr).toContain("HTTP or HTTPS");
+    expect(hostBlank.stderr).toContain("Pair this Linux workspace");
 
     const launcher = await desktop.cli<{ paneId: string }>(
       "pane",
@@ -2180,6 +2180,11 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       await expect(page).toHaveURL(url);
       await target.cli(...command("reload"));
       await expect.poll(inspect).toMatchObject({ url, loading: false });
+      const home = await target.cli<BrowserState>(
+        ...browserOpen(workspaceId, "about:blank"),
+      );
+      expect(home).toMatchObject({ workspaceId, url: "about:blank" });
+      await target.cli("browser", "close", "--id", home.id);
       const blank = await target.cli<BrowserState>(
         "pane",
         "new",
