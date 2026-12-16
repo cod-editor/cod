@@ -90,6 +90,7 @@ import { defaultDataDirectory, defaultSocketPath } from "./paths";
 import type {
   AppState,
   BrowserState,
+  PaneState,
   BrowserLayout,
   BrowserModalCover,
   ShellMenuAnchor,
@@ -569,6 +570,25 @@ function pairedBrowserState(record: BrowserState): BrowserState {
   };
 }
 
+async function closeRemotePane(
+  link: HostLink,
+  request: OperationRequest,
+  pane?: PaneState,
+) {
+  const closesPinned =
+    request.includePinned === true || request.includePinned === "true";
+  if (
+    pane?.kind === "browser" &&
+    (!pane.pinned || closesPinned) &&
+    !(await operations.requestRemoteBrowserClose(
+      String(request.workspace),
+      pane.browserId,
+    ))
+  )
+    return { paneId: pane.id, closed: false };
+  return link.invoke(request);
+}
+
 async function closeRemoteBrowser(
   browser: BrowserState,
   request: OperationRequest,
@@ -579,14 +599,28 @@ async function closeRemoteBrowser(
     browser.desktopPresentation?.host !== workspaceHostIdentity(link)
   )
     throw new Error("Reconnect to the browser tab’s Linux workspace first");
-  const result = (await displayCommand(
-    {
-      op: "pane.close",
-      workspace: browser.workspaceId,
-      id: browser.paneId,
-      includePinned: request.includePinned,
-    },
-    "socket",
+  // Pin updates can still be in transit on the workspace watch stream.
+  // Read only this tab before asking Chromium to destroy its native view.
+  const target = { workspace: browser.workspaceId, id: browser.paneId };
+  const pane = (await link.invoke({
+    op: "workspace-host.browser-pane",
+    ...target,
+    browserId: browser.id,
+  })) as PaneState;
+  if (
+    remoteWorkspace !== link ||
+    !link.connected ||
+    pane?.kind !== "browser" ||
+    pane.browserId !== browser.id ||
+    pane.id !== browser.paneId
+  )
+    throw new Error(
+      "The browser tab is no longer open in this Linux workspace",
+    );
+  const result = (await closeRemotePane(
+    link,
+    { op: "pane.close", ...target, includePinned: request.includePinned },
+    pane,
   )) as { closed?: boolean };
   return { id: browser.id, closed: result.closed !== false };
 }
@@ -1209,18 +1243,7 @@ async function displayCommand(
         (item) => item.id === request.workspace,
       );
       const pane = workspace?.panes.find((item) => item.id === request.id);
-      const closesPinned =
-        request.includePinned === true || request.includePinned === "true";
-      if (
-        workspace &&
-        pane?.kind === "browser" &&
-        (!pane.pinned || closesPinned) &&
-        !(await operations.requestRemoteBrowserClose(
-          workspace.id,
-          pane.browserId,
-        ))
-      )
-        return { paneId: pane.id, closed: false };
+      return closeRemotePane(link, request, pane);
     }
     if (request.op === "workspace.focus") {
       const navigation = ++workspaceNavigation;

@@ -2305,7 +2305,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       });
       const close = () => desktop.cli("browser", "close", "--id", passive.id);
       const pinPassive = (value: string) =>
-        desktop.cli(
+        target.cli(
           "pane",
           "pin",
           "--workspace",
@@ -2319,10 +2319,12 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         .app!.context()
         .pages()
         .find((page) => page.url() === passive.url)!;
-      await pinPassive("true");
-      expect(await close()).toEqual({ id: passive.id, closed: false });
-      await expect(desktop.pane(passive.paneId)).toBeVisible();
-      expect(native.isClosed()).toBe(false);
+      await beforeNextWorkspaceSnapshot(dropReply, async () => {
+        await pinPassive("true");
+        expect(await close()).toEqual({ id: passive.id, closed: false });
+        await expect(desktop.pane(passive.paneId)).toBeVisible();
+        expect(native.isClosed()).toBe(false);
+      });
       await pinPassive("false");
       expect(await close()).toEqual({ id: passive.id, closed: true });
       await expect.poll(() => native.isClosed()).toBe(true);
