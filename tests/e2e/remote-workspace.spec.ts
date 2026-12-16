@@ -11164,6 +11164,7 @@ for (const paired of [false, true]) {
           .toBe(1);
         expect(await sync()).toEqual({ id: chat.id, color: "#ff8800" });
         await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
+        await expect(denies).toHaveCount(1);
         await desktop
           .pane(chat.paneId)
           .getByRole("button", { name: "Allow once", exact: true })
