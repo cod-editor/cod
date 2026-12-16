@@ -8791,6 +8791,17 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       reviewPane.getByLabel("Draft comment", { exact: true }),
     ).toContainText(message);
 
+    const external = "header\nlater unreviewed edit\nend\n";
+    await writeFile(source, external);
+    const warning = reviewPane.getByRole("status", {
+      name: "Revision warning",
+    });
+    await expect(warning).toContainText(
+      "Approval applies only to the revision shown here.",
+    );
+    await expect(
+      reviewPane.getByRole("region", { name: "Review content", exact: true }),
+    ).toContainText("new anchor");
     await writeFile(dropReply, "review.submit");
     await reviewPane
       .getByRole("button", { name: "Send feedback", exact: true })
@@ -8806,6 +8817,8 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     await expect(
       reviewPane.getByRole("button", { name: "Send feedback", exact: true }),
     ).toHaveCount(0);
+    await expect(warning).toBeHidden();
+    expect(await readFile(source, "utf8")).toBe(external);
     await expect.poll(async () => (await linux.prompts()).length).toBe(3);
     expect(
       (await linux.inspect(chat.id)).messages.filter(

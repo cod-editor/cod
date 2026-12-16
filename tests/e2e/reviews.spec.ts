@@ -1350,6 +1350,121 @@ test("Overview cancels only queued feedback from a closed Git Review and preserv
   ).toHaveCount(0);
 });
 
+for (const git of [false, true])
+  test(`Review approves only the displayed ${git ? "Git" : "document"} revision after an external edit`, async ({}, info) => {
+    await shell.startManagedCodex();
+    const workspace = await shell.create("Saved revision");
+    const chat = await shell.newChat(workspace, "codex");
+    const folder = shell.folders[0];
+    const file = path.join(folder, "policy.txt");
+    if (git) {
+      await writeFile(file, "Initial policy\n");
+      execFileSync("git", ["add", "policy.txt"], { cwd: folder });
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=fixture@example.invalid",
+          "commit",
+          "-qm",
+          "Baseline",
+        ],
+        { cwd: folder },
+      );
+      await shell.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        folder,
+      );
+    }
+    await writeFile(file, "First revision\n");
+    const review = git
+      ? await shell.cli<Opened>(
+          "review",
+          "open-diff",
+          "--workspace",
+          workspace,
+          "--repo-root",
+          folder,
+          "--conversation",
+          chat.id,
+        )
+      : await open(workspace, file);
+    const host = pane(review);
+    const round = host.getByRole("combobox", { name: "Round", exact: true });
+    await expect(round).toHaveValue(review.roundId);
+    const text = Array.from(
+      { length: 90 },
+      (_, i) => `Saved revision line ${i + 1}\n`,
+    ).join("");
+    await writeFile(file, text);
+    const next = await shell.cli<Summary & { snapshotId: string }>(
+      "review",
+      "refresh",
+      "--id",
+      review.reviewId,
+      "--expected-round",
+      review.roundId,
+    );
+    await expect(round).toHaveValue(next.currentRoundId);
+    await expect(
+      host.getByRole("button", {
+        name: /Review actions|Compare|Changes since previous round|Refresh round/,
+      }),
+    ).toHaveCount(0);
+    const content = host.getByRole("region", {
+      name: "Review content",
+      exact: true,
+    });
+    await expect(content).toContainText("Saved revision line 90");
+    const approve = host.getByRole("button", { name: "Approve", exact: true });
+    const warning = host.getByRole("status", { name: "Revision warning" });
+    const newer = "Later work on disk\n";
+    await approve.focus();
+    await writeFile(file, newer);
+    await expect(warning).toContainText(
+      "Approval applies only to the revision shown here.",
+    );
+    await expect(approve).toBeFocused();
+    await writeFile(file, text);
+    await expect(warning).toBeHidden();
+    await writeFile(file, newer);
+    await expect(warning).toBeVisible();
+    const viewport = host.locator(git ? ".review-source-area" : ".review-body");
+    const top = (await warning.boundingBox())!.y;
+    await viewport.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    expect(await viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect((await warning.boundingBox())!.y).toBe(top);
+    await expect(content).not.toContainText(newer.trim());
+    await expect(approve).toBeEnabled();
+    await shell.page.screenshot({
+      path: info.outputPath(git ? "git-revision.png" : "document-revision.png"),
+    });
+    await approve.press("Enter");
+    await expect(warning).toBeHidden();
+    await expect
+      .poll(
+        async () =>
+          (await inspect(review)).rounds[1].submission?.delivery.status,
+      )
+      .toBe("acknowledged");
+    expect(
+      JSON.parse((await inspect(review)).rounds[1].submission!.envelope),
+    ).toMatchObject({
+      roundId: next.currentRoundId,
+      snapshot: { id: next.snapshotId },
+      comments: [],
+    });
+    expect(await readFile(file, "utf8")).toBe(newer);
+  });
+
 test("Review keeps one disk poll during state updates and stops on detach", async () => {
   const workspace = await shell.create("Polling");
   const review = await open(workspace);

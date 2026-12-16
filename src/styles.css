@@ -1223,7 +1223,6 @@ a {
   container-type: inline-size;
 }
 .review-header {
-  flex-wrap: wrap;
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--line);
 }
@@ -1245,7 +1244,11 @@ a {
   font-size: inherit;
   text-align: center;
 }
-.review-origin:empty {
+.review-header:has(> .review-delivery:not([hidden])) {
+  flex-wrap: wrap;
+}
+.review-origin:empty,
+.review-completion-label:empty {
   display: none;
 }
 .review-revision-warning {
@@ -1254,8 +1257,18 @@ a {
   background: #e5c07b0c;
   border-bottom: 1px solid var(--line);
 }
+@container (max-width: 860px) {
+  .review-body[data-git-review] .review-header {
+    flex-wrap: wrap;
+  }
+  .review-body[data-git-review] .review-origin {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
 @container (max-width: 40em) {
   .review-header {
+    flex-wrap: wrap;
     padding-inline: var(--space-1);
     gap: var(--space-1);
   }
