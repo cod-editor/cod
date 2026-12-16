@@ -6,6 +6,7 @@
 
 - Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar.
 - Markdown Preview centers text in an 800 px column by default. Change the maximum width or turn off the limit in Settings → Markdown Preview.
+- Closing Keyboard shortcuts no longer moves your cursor back after you start typing or change focus.
 - Find now highlights matching text in Markdown Preview. Use Enter and Shift+Enter to move between matches and Escape to return to the preview.
 - Review feedback sent while an idle Claude Code chat is reopening now arrives once the chat is ready, without a second click.
 - Cod now asks agents to briefly explain their approach before starting substantial work, raise concerns early and answer quick questions directly.

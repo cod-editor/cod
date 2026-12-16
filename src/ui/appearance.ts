@@ -1,3 +1,4 @@
+import { bindDialogDismissal } from "./dialogs";
 import {
   searchEngines,
   defaultSearchEngine,
@@ -206,60 +207,16 @@ function fontChoice(
 }
 
 export function appearanceDialog(
-  shortcuts?: () => void,
-  initialQuery = "",
-  restoreNativeOrigin?: () => void,
+  shortcuts: () => void,
+  initialQuery: string,
+  restoreOrigin: () => void,
 ): void {
   if (document.querySelector("dialog[open]")) return;
-  const origin = document.activeElement as HTMLElement | null;
   const dialog = dialogSurface("Settings");
   dialog.className = "appearance-settings";
   const { header, body, actions } = dialogRegions(dialog, "Settings");
-  const selection =
-    origin instanceof HTMLInputElement || origin instanceof HTMLTextAreaElement
-      ? {
-          start: origin.selectionStart,
-          end: origin.selectionEnd,
-          direction: origin.selectionDirection,
-          top: origin.scrollTop,
-          left: origin.scrollLeft,
-        }
-      : undefined;
-  const restore = () => {
-    if (document.querySelector("dialog[open]")) return;
-    if (restoreNativeOrigin) {
-      restoreNativeOrigin();
-      return;
-    }
-    if (!origin?.isConnected) return;
-    origin.focus({ preventScroll: true });
-    if (
-      selection &&
-      (origin instanceof HTMLInputElement ||
-        origin instanceof HTMLTextAreaElement) &&
-      selection.start !== null &&
-      selection.end !== null
-    ) {
-      origin.setSelectionRange(
-        selection.start,
-        selection.end,
-        selection.direction ?? undefined,
-      );
-      origin.scrollTop = selection.top;
-      origin.scrollLeft = selection.left;
-    }
-  };
-  let closing = false;
-  const close = () => {
-    closing = true;
-    dialog.close();
-    restore();
-  };
+  const close = bindDialogDismissal(dialog, restoreOrigin);
   dismissOnBackdrop(dialog, close);
-  dialog.oncancel = (event) => {
-    event.preventDefault();
-    close();
-  };
   const search = textField("search");
   search.onkeydown = (event) => {
     if (event.key !== "Escape" || event.isComposing) return;
@@ -552,15 +509,12 @@ export function appearanceDialog(
     });
   };
   utilities.append(file);
-  if (shortcuts) {
-    const button = uiButton("Keyboard shortcuts", "quiet");
-    button.onclick = () => {
-      closing = true;
-      dialog.close();
-      shortcuts();
-    };
-    utilities.append(button);
-  }
+  const button = uiButton("Keyboard shortcuts", "quiet");
+  button.onclick = () => {
+    dialog.close();
+    shortcuts();
+  };
+  utilities.append(button);
   const resetAll = uiButton("Reset defaults", "quiet");
   resetAll.onclick = () => {
     resetAll.disabled = true;
@@ -597,11 +551,6 @@ export function appearanceDialog(
   refresh();
   dialog.onclose = () => {
     document.removeEventListener("cod:settings-changed", refresh);
-    const abandoned =
-      dialog.contains(document.activeElement) ||
-      document.activeElement === document.body;
-    dialog.remove();
-    if (!closing && abandoned) restore();
   };
   document.body.append(dialog);
   dialog.showModal();

@@ -1,10 +1,11 @@
+import { bindDialogDismissal } from "./dialogs";
 import { focusReadyEditor } from "./document-views";
 import { createSearchList } from "./search-list";
 import { readPreference, writePreference } from "./preferences";
 import type { WorkspaceState } from "../types";
 import type { Invoke, WhenRendered } from "./contracts";
 import type { createFocusManager } from "./focus";
-import { icon, pickerShortcuts, textField } from "../ui-kit";
+import { dialogSurface, icon, pickerShortcuts, textField } from "../ui-kit";
 import { menu } from "./controls";
 interface Entry {
   name: string;
@@ -672,10 +673,9 @@ export class FileTree {
     const focus = this.project?.focus;
     if (!workspace || !focus) return;
     const previous = focus.capture();
-    let performed = false;
-    const dialog = document.createElement("dialog");
+    const dialog = dialogSurface(files ? "Open file" : "Search workspace");
     dialog.className = "picker search-picker";
-    dialog.setAttribute("aria-label", files ? "Open file" : "Search workspace");
+    bindDialogDismissal(dialog, () => focus.restore(previous));
     const input = textField();
     input.placeholder = files ? "Open file..." : "Search in files...";
     input.setAttribute("aria-label", files ? "Open file" : "Workspace search");
@@ -690,19 +690,6 @@ export class FileTree {
     const footer = pickerShortcuts("Open");
     dialog.append(input, results, notice, footer);
     document.body.append(dialog);
-    const restore = () => focus.restore(previous);
-    dialog.oncancel = (event) => {
-      event.preventDefault();
-      dialog.close();
-      restore();
-    };
-    dialog.onclose = () => {
-      const abandoned =
-        dialog.contains(document.activeElement) ||
-        document.activeElement === document.body;
-      dialog.remove();
-      if (!performed && abandoned) restore();
-    };
     const selection = createSearchList(input, results, {
       onSelect: (row) => footer.toggleAttribute("data-no-results", !row),
     });
@@ -720,23 +707,20 @@ export class FileTree {
       for (const match of matches.slice(0, 100)) {
         const button = document.createElement("button");
         button.type = "button";
+        const root = workspace.folders.find((root) =>
+          match.path.startsWith(root + "/"),
+        );
+        const relative = root ? match.path.slice(root.length + 1) : match.path;
+        const prefix =
+          root && workspace.folders.length > 1
+            ? root.split("/").pop() + "/"
+            : "";
         button.textContent =
-          match.path.replace(
-            (workspace.folders.find((root) =>
-              match.path.startsWith(root + "/"),
-            ) || "") + "/",
-            "",
-          ) + (match.line ? `:${match.line}  ${match.text || ""}` : "");
-        if (workspace.folders.length > 1) {
-          const root = workspace.folders.find((root) =>
-            match.path.startsWith(root + "/"),
-          );
-          if (root)
-            button.textContent = `${root.split("/").pop()}/${button.textContent}`;
-        }
+          prefix +
+          relative +
+          (match.line ? `:${match.line}  ${match.text || ""}` : "");
         button.title = match.path;
         button.onclick = () => {
-          performed = true;
           dialog.close();
           // A failed open must report on a live surface, not this closing dialog.
           dialog.remove();

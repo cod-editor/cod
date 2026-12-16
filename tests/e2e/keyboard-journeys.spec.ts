@@ -1875,6 +1875,21 @@ test("Keyboard reference and unavailable commands are discoverable without losin
       .poll(() => referenceList.evaluate((node) => node.scrollTop))
       .toBeGreaterThan(0);
 
+    // A delayed close must not undo the user's next caret movement.
+    const reference = (await dialog.elementHandle())!;
+    await reference.evaluate((element) =>
+      element.addEventListener(
+        "close",
+        (event) => {
+          event.stopImmediatePropagation();
+          element.setAttribute("data-close-held", "");
+        },
+        {
+          capture: true,
+          once: true,
+        },
+      ),
+    );
     await app.page.keyboard.press("Escape");
     await expect(composer).toBeFocused();
     expect(
@@ -1882,6 +1897,18 @@ test("Keyboard reference and unavailable commands are discoverable without losin
         (node) => (node as HTMLTextAreaElement).selectionStart,
       ),
     ).toBe(1);
+    await app.page.keyboard.press("ArrowRight");
+    await expect
+      .poll(() =>
+        reference.evaluate((element) =>
+          element.hasAttribute("data-close-held"),
+        ),
+      )
+      .toBe(true);
+    await reference.evaluate((element) =>
+      element.dispatchEvent(new Event("close")),
+    );
+    await expect(composer).toHaveJSProperty("selectionStart", 2);
     await app.page.keyboard.press(`${modifier}+Shift+P`);
     const palette = app.page.getByRole("dialog", { name: "Command palette" });
     const query = palette.getByRole("textbox", { name: "Filter commands" });
