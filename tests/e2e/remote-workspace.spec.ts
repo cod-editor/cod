@@ -350,7 +350,7 @@ for (const paired of [false, true]) {
         ipcMain.handle("cod:invoke", async (event, request) => {
           if (request.op !== "file.save") return original(event, request);
           attempts.push(request.content);
-          if (attempts.length === 1)
+          if (attempts.length === 1 || attempts.length === 5)
             throw new Error("Interrupted before writing");
           if (request.content === "Lost reply") await original(event, request);
           else if (
@@ -397,7 +397,7 @@ for (const paired of [false, true]) {
       await expect.poll(disk).toBe("Lost replyxy");
       await editor.fill("Independent");
       await save();
-      await expect.poll(saves).toHaveLength(6);
+      await expect.poll(saves).toHaveLength(7);
       await writeFile(owner.file, "Other edit");
       await release();
       await expect(pane).toContainText("changed on disk");
@@ -405,13 +405,13 @@ for (const paired of [false, true]) {
       await expect(editor).toHaveValue("Independent");
       await editor.fill("Removed");
       await save();
-      await expect.poll(saves).toHaveLength(7);
+      await expect.poll(saves).toHaveLength(8);
       await unlink(owner.file);
       await release();
       await expect(pane).toContainText("missing or unreadable");
       await expect(editor).toHaveValue("Removed");
       await expect(disk()).rejects.toThrow();
-      expect(await saves()).toHaveLength(7);
+      expect(await saves()).toHaveLength(8);
     } finally {
       if (host && host.exitCode === null && !host.signalCode) {
         const exited = once(host, "exit");

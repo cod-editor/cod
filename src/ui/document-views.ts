@@ -366,7 +366,7 @@ export function createDocumentViews(
       const alias = host?.ids.includes(workspaceId) ? host.alias : undefined;
       const quiet = { reportError: false };
       const write = (expectedVersion?: string) =>
-        invoke<{ conflict: boolean }>(
+        invoke<{ conflict: boolean; version?: string }>(
           "file.save",
           {
             ...target,
@@ -392,7 +392,8 @@ export function createDocumentViews(
           unavailable?: boolean;
         }>("file.read", target, quiet);
         if (disk.unavailable) return { conflict: false, missing: true };
-        if (disk.content === content) return { conflict: false };
+        if (disk.content === content)
+          return { conflict: false, version: disk.version };
         if (
           !version ||
           disk.version !== version ||
@@ -416,6 +417,8 @@ export function createDocumentViews(
               messages.delete(pane.id);
             }
         originals.set(key, content);
+        if ("version" in result && result.version)
+          versions.set(key, result.version);
         const newer = drafts.get(key);
         if (newer === undefined || newer === content) {
           drafts.delete(key);
@@ -645,7 +648,7 @@ export function createDocumentViews(
             { workspace: workspace.id, paneId },
             { reportError: false },
           );
-          if (versions.get(key) !== result.version) {
+          if (!savingFiles.has(key) && versions.get(key) !== result.version) {
             versions.set(key, result.version);
             await loadFile(workspace.id, paneId);
           }

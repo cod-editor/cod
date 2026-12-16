@@ -608,7 +608,7 @@ export class FileApplicationService {
 
   async savePaneFile(
     request: OperationRequest,
-  ): Promise<{ saved: boolean; conflict: boolean }> {
+  ): Promise<{ saved: boolean; conflict: boolean; version?: string }> {
     const { pane } = this.filePane(request);
     if (pane.kind !== "document") throw new Error("Pane has no open file");
     const content = request.content;
@@ -630,8 +630,9 @@ export class FileApplicationService {
     if (current !== expectedContent) return conflict;
     const mode = (await stat(targetPath)).mode;
     const temporary = `${targetPath}.cod-${randomUUID()}.tmp`;
-    await writeFile(temporary, content, "utf8");
+    let replaced = false;
     try {
+      await writeFile(temporary, content, "utf8");
       await chmod(temporary, mode);
       if (
         (await this.fileVersion(request)).version !== version ||
@@ -639,14 +640,16 @@ export class FileApplicationService {
       )
         return conflict;
       await rename(temporary, targetPath);
+      replaced = true;
     } finally {
-      await unlink(temporary).catch(() => undefined);
+      if (!replaced) await unlink(temporary).catch(() => undefined);
     }
+    const saved = await this.fileVersion(request);
     const draft = this.store.data.drafts[targetPath];
     if (draft?.content === content && draft.expectedContent === expectedContent)
       delete this.store.data.drafts[targetPath];
     await this.store.persist();
-    return { saved: true, conflict: false };
+    return { saved: true, conflict: false, ...saved };
   }
 
   async saveUntitled(
