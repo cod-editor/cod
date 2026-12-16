@@ -121,3 +121,29 @@ export function remoteWorkspaceDialog(
   dialog.showModal();
   alias.focus();
 }
+
+// Recover only the existing link. The caller owns cancellation and rechecks
+// the original destination and receipt before repeating any operation.
+export async function reconnectWhilePending(
+  invoke: Invoke,
+  workspace: string,
+  alias: string,
+  pending: () => boolean,
+  retry: (error: unknown) => boolean = () => true,
+) {
+  let delay = 500;
+  while (pending()) {
+    try {
+      await invoke(
+        "remote.reconnect-current",
+        { workspace, alias },
+        { reportError: false },
+      );
+      return;
+    } catch (error) {
+      if (!retry(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 5000);
+    }
+  }
+}

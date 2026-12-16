@@ -1,4 +1,8 @@
-export type WorkspaceHostFailure = { message: string; details?: string };
+export type WorkspaceHostFailure = {
+  message: string;
+  details?: string;
+  retryable?: boolean;
+};
 export type WorkspaceHostFailureResult = {
   workspaceHostFailure: WorkspaceHostFailure;
 };
@@ -7,6 +11,7 @@ export class WorkspaceHostError extends Error {
   constructor(
     message: string,
     readonly details?: string,
+    readonly retryable = false,
   ) {
     super(message);
   }
@@ -30,8 +35,8 @@ export function workspaceSshError(
     .slice(-2048);
   const diagnostic = details ?? "";
   const sshFailure = code === 255 || stage === "tunnel";
-  const error = (text: string) =>
-    new WorkspaceHostError(text, details || undefined);
+  const error = (text: string, retryable = false) =>
+    new WorkspaceHostError(text, details || undefined, retryable);
   if (code === "ENOENT")
     return error(
       "OpenSSH is unavailable on this computer. Install or restore OpenSSH, then try again.",
@@ -73,6 +78,7 @@ export function workspaceSshError(
       stage === "update-restart"
         ? "The host restart could not be confirmed. Check the update status before restarting again."
         : "The Linux host did not respond in time. Check the connection and try again.",
+      true,
     );
   if (
     sshFailure &&
@@ -82,6 +88,7 @@ export function workspaceSshError(
   )
     return error(
       "OpenSSH could not reach the Linux host. Check that it is online and SSH is available, then try again.",
+      true,
     );
   if (stage === "update-restart") {
     if (diagnostic.includes("The staged host build changed."))
@@ -98,5 +105,6 @@ export function workspaceSshError(
     );
   return error(
     "Cod could not establish the SSH connection. Check the host and try again.",
+    true,
   );
 }

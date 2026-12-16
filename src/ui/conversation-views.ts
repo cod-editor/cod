@@ -1,3 +1,4 @@
+import { reconnectWhilePending } from "./remote-workspace";
 import { parseProviderCommand } from "../provider-commands";
 import {
   claudeDraftAuthorityChanged,
@@ -403,27 +404,15 @@ export function createConversationViews({
     alias: string,
     pending: () => boolean,
   ) {
-    let delay = 500;
-    while (pending()) {
+    await reconnectWhilePending(invoke, workspace, alias, () => {
       const host = getState().remoteWorkspace;
-      if (
-        !host?.ids.includes(workspace) ||
-        host.alias !== alias ||
-        host.connected
-      )
-        return;
-      try {
-        await invoke(
-          "remote.reconnect-current",
-          { workspace, alias },
-          { reportError: false },
-        );
-        return;
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        delay = Math.min(delay * 2, 5000);
-      }
-    }
+      return !!(
+        pending() &&
+        host?.ids.includes(workspace) &&
+        host.alias === alias &&
+        !host.connected
+      );
+    });
   }
 
   // A retry here can only save a draft. Provider admission stays on the

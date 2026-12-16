@@ -1197,6 +1197,12 @@ async function displayCommand(
       )
         throw new Error("The Linux workspace changed.");
       if (link.connected) return;
+      if (attachingWorkspace)
+        throw new WorkspaceHostError(
+          "A Linux workspace connection is in progress",
+          undefined,
+          true,
+        );
     }
     const target =
       link?.selection ?? (await readWorkspaceHostTarget(dataDirectory));
@@ -2211,6 +2217,7 @@ async function start(): Promise<void> {
             workspaceHostFailure: {
               message: error.message,
               details: error.details,
+              retryable: error.retryable,
             },
           };
         throw error;

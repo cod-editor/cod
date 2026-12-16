@@ -316,8 +316,8 @@ async function invoke<T>(
       typeof result === "object" &&
       "workspaceHostFailure" in result
     ) {
-      const { message, details } = result.workspaceHostFailure;
-      throw new WorkspaceHostError(message, details);
+      const { message, details, retryable } = result.workspaceHostFailure;
+      throw new WorkspaceHostError(message, details, retryable);
     }
     return result as T;
   } catch (cause) {

@@ -10665,3 +10665,73 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
       await desktop.cleanup();
     }
   });
+
+for (const outcome of ["before write", "lost reply", "cancel", "disconnect"])
+  test(`Paired Linux delayed reconnect before Save settles (${outcome})`, async ({}, info) => {
+    await withChat(true, async (desktop, owner, workspace, relay) => {
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "file",
+        "open",
+        "--workspace",
+        workspace,
+        "--path",
+        owner.file,
+      );
+      const pane = desktop.pane(paneId);
+      const input = pane.getByRole("textbox", { name: "File contents" });
+      const disk = () => readFile(owner.file, "utf8");
+      const original = await disk();
+      await expect(input).toHaveValue(original);
+      const committed = outcome === "lost reply";
+      if (committed) {
+        await writeFile(relay + ".offline", "");
+        await writeFile(relay, "file.save");
+      } else await writeFile(relay + ".interrupt", "file.save");
+      const text = "Invented pending save";
+      await input.fill(text);
+      await input.press(modifier + "+s");
+      const cancel = pane.getByRole("button", { name: "Cancel save" });
+      await expect(cancel).toBeVisible();
+      if (outcome === "disconnect")
+        await desktop.command("Disconnect Linux workspace");
+      else {
+        await input.press("End");
+        await input.press("x");
+        await input.press("Shift+ArrowLeft");
+        await expect(input).toBeFocused();
+        await desktop.page.screenshot({
+          path: info.outputPath("pending-save.png"),
+        });
+        if (outcome === "cancel") await cancel.press("Enter");
+        else await desktop.page.waitForTimeout(3600);
+      }
+      expect(await disk()).toBe(committed ? text : original);
+      const inode = (await stat(owner.file)).ino;
+      await unlink(relay + ".offline");
+      if (outcome === "cancel" || outcome === "disconnect") {
+        await expect(cancel).toHaveCount(0);
+        await desktop.page.waitForTimeout(1800);
+        expect(await disk()).toBe(original);
+        if (outcome === "disconnect") await expect(input).toHaveCount(0);
+        else {
+          await expect(input).toBeFocused();
+          await expect(input).toHaveValue(text + "x");
+          await input.press(modifier + "+s");
+          await expect.poll(disk).toBe(text + "x");
+        }
+        return;
+      }
+      await expect(cancel).toHaveCount(0, { timeout: 11000 });
+      await expect.poll(disk).toBe(text);
+      if (committed) expect((await stat(owner.file)).ino).toBe(inode);
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue(text + "x");
+      await expect(input).toHaveJSProperty("selectionStart", text.length);
+      await expect(input).toHaveJSProperty("selectionEnd", text.length + 1);
+      await expect(desktop.page.locator("#status")).toContainText(
+        "newer edits remain unsaved",
+      );
+      await input.press(modifier + "+s");
+      await expect.poll(disk).toBe(text + "x");
+    });
+  });

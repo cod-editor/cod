@@ -1,3 +1,5 @@
+import { WorkspaceHostError } from "../remote-workspace/recovery-error";
+import { reconnectWhilePending } from "./remote-workspace";
 import { notice, uiButton } from "../ui-kit";
 import { chooseHostPath } from "./host-file-picker";
 import { confirmAction } from "./dialogs";
@@ -93,7 +95,7 @@ export function createDocumentViews(
   const lineLoading = new Set<string>();
   const revealedLines = new Map<string, string | number>();
   const noChangedLines: readonly number[] = [];
-  const savingFiles = new Set<string>();
+  const savingFiles = new Map<string, { reconnecting?: string }>();
   const draftWrites = new Map<string, Promise<unknown>>();
   const failedDraftWrites = new Set<string>();
   const paneKeys = new Map<string, string>();
@@ -316,7 +318,8 @@ export function createDocumentViews(
       if (!views.get(paneId)?.getClientRects().length)
         setStatus(problems[problem]);
     }
-    savingFiles.add(key);
+    const save: { reconnecting?: string } = {};
+    savingFiles.set(key, save);
     try {
       const pane = getState()
         .workspaces.find((item) => item.id === workspaceId)
@@ -380,17 +383,51 @@ export function createDocumentViews(
       const result = await write().catch(async () => {
         // A missing reply does not tell us whether the rename completed.
         // Inspect the same open document before repeating the captured save.
-        if (alias)
-          await invoke(
-            "remote.reconnect-current",
-            { workspace: workspaceId, alias },
-            quiet,
+        const current = () => {
+          if (savingFiles.get(key) !== save) return false;
+          const state = getState(),
+            remote = state.remoteWorkspace;
+          const open = state.workspaces
+            .find((w) => w.id === workspaceId)
+            ?.panes.find((p) => p.id === paneId);
+          return (
+            open?.kind === "document" &&
+            documentKey(open) === key &&
+            (!alias ||
+              !!(
+                remote?.ids.includes(workspaceId) &&
+                remote.alias === alias &&
+                remote.reviewAccess
+              ))
           );
+        };
+        if (alias && host?.reviewAccess)
+          await reconnectWhilePending(
+            invoke,
+            workspaceId,
+            alias,
+            current,
+            (error) => {
+              if (!(error instanceof WorkspaceHostError && error.retryable))
+                return false;
+              if (current() && !save.reconnecting) {
+                save.reconnecting = paneId;
+                invalidate();
+              }
+              return true;
+            },
+          );
+        if (!current()) return { cancelled: true };
         const disk = await invoke<{
           content: string;
           version?: string;
           unavailable?: boolean;
         }>("file.read", target, quiet);
+        if (!current()) return { cancelled: true };
+        if (save.reconnecting) {
+          delete save.reconnecting;
+          invalidate();
+        }
         if (disk.unavailable) return { conflict: false, missing: true };
         if (disk.content === content)
           return { conflict: false, version: disk.version };
@@ -402,6 +439,7 @@ export function createDocumentViews(
           return { conflict: true };
         return write(version);
       });
+      if ("cancelled" in result) return;
       if ("missing" in result) {
         messages.set(paneId, "missing");
         invalidate();
@@ -431,16 +469,21 @@ export function createDocumentViews(
             content: newer,
             expectedContent: content,
           });
+          failedDraftWrites.delete(key);
           setStatus("Saved previous revision; newer edits remain unsaved");
         }
       }
       invalidate();
     } catch {
+      if (savingFiles.get(key) !== save) return;
       saveAs.delete(paneId);
       messages.set(paneId, "save");
       invalidate();
     } finally {
-      savingFiles.delete(key);
+      if (savingFiles.get(key) === save) {
+        savingFiles.delete(key);
+        if (save.reconnecting) invalidate();
+      }
     }
   }
 
@@ -543,7 +586,23 @@ export function createDocumentViews(
       empty.append(title, text);
       body.append(empty);
     }
-    if (problem) {
+    const key = fileKey(pane.id);
+    const save = savingFiles.get(key);
+    if (save?.reconnecting === pane.id) {
+      const cancel = uiButton("Cancel save");
+      cancel.onclick = () => {
+        if (savingFiles.get(key) !== save || !save.reconnecting) return;
+        savingFiles.delete(key);
+        views
+          .get(pane.id)
+          ?.querySelector<HTMLTextAreaElement>("textarea.file-editor")
+          ?.focus();
+        invalidate();
+      };
+      const { element } = notice("Reconnecting to save…", "info", cancel);
+      element.classList.add("pane-message");
+      body.append(element);
+    } else if (problem) {
       const { element } = notice(
         problems[problem],
         problem === "unavailable" || problem === "save" ? "error" : "warning",
