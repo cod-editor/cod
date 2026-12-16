@@ -569,6 +569,28 @@ function pairedBrowserState(record: BrowserState): BrowserState {
   };
 }
 
+async function closeRemoteBrowser(
+  browser: BrowserState,
+  request: OperationRequest,
+) {
+  const link = remoteWorkspace;
+  if (
+    !link?.connected ||
+    browser.desktopPresentation?.host !== workspaceHostIdentity(link)
+  )
+    throw new Error("Reconnect to the browser tab’s Linux workspace first");
+  const result = (await displayCommand(
+    {
+      op: "pane.close",
+      workspace: browser.workspaceId,
+      id: browser.paneId,
+      includePinned: request.includePinned,
+    },
+    "socket",
+  )) as { closed?: boolean };
+  return { id: browser.id, closed: result.closed !== false };
+}
+
 async function pairedBrowserCommand(
   link: HostLink,
   frame: Extract<WorkspaceHostFrame, { type: "browser-command" }>,
@@ -599,18 +621,8 @@ async function pairedBrowserCommand(
     throw new Error(
       "The browser tab is no longer open in this Linux workspace",
     );
-  if (request.op === "browser.close") {
-    const result = (await displayCommand(
-      {
-        op: "pane.close",
-        workspace,
-        id: browser.paneId,
-        includePinned: request.includePinned,
-      },
-      "socket",
-    )) as { closed?: boolean };
-    return { id: browser.id, closed: result.closed !== false };
-  }
+  if (request.op === "browser.close")
+    return closeRemoteBrowser(browser, request);
   const result = await operations.dispatch(request);
   if (result && typeof result === "object" && "workspaceId" in result) {
     const tab = result as BrowserState;
@@ -1097,6 +1109,14 @@ async function displayCommand(
     (!link || !requestBelongsToHost(link.state, request))
   )
     throw new Error("Reconnect to the Linux workspace first");
+  if (request.op === "browser.close") {
+    const browser = (await operations.dispatch({
+      op: "browser.inspect",
+      id: request.id,
+    })) as BrowserState;
+    if (browser.desktopPresentation)
+      return closeRemoteBrowser(browser, request);
+  }
   const remoteOwner = link && requestBelongsToHost(link.state, request);
   if (link && request.op === "conversation.move") {
     const remoteDestination = link.state.workspaces.some(

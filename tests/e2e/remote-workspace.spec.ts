@@ -1554,7 +1554,7 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
     await expect(secondAddress).toHaveValue(url);
 
     // Command-socket creation uses the same ownership route as the chooser.
-    const fromSocket = await desktop.cli<{ paneId: string }>(
+    const fromSocket = await desktop.cli<BrowserState>(
       "browser",
       "open",
       "--workspace",
@@ -1568,6 +1568,10 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
     );
     expect(fromSocket.paneId).not.toBe(first);
     await expect(desktop.pane(fromSocket.paneId)).toBeVisible();
+    expect(
+      await desktop.cli("browser", "close", "--id", fromSocket.id),
+    ).toEqual({ id: fromSocket.id, closed: true });
+    await expect(desktop.pane(fromSocket.paneId)).not.toBeVisible();
     const invalid = await desktop.raw(
       "browser",
       "open",
@@ -2278,7 +2282,55 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       await expect(desktop.pane(passive.paneId)).toBeVisible();
       execFileSync("xdotool", ["type", "p"]);
       await expect(composer).toHaveValue("ap");
-      await target.cli("browser", "close", "--id", passive.id);
+      const resize = (ratio: string) => [
+        "pane",
+        "resize",
+        "--workspace",
+        workspaceId,
+        "--id",
+        passive.paneId,
+        "--ratio",
+        ratio,
+      ];
+      expect(await desktop.cli(...resize("0.6"))).toEqual({
+        paneId: passive.paneId,
+        ratio: 0.6,
+      });
+      expect((await desktop.raw(...resize("1"))).stderr).toContain(
+        "Ratio must be",
+      );
+      expect((await target.workspace(workspaceId)).groupLayout).toMatchObject({
+        type: "split",
+        ratio: 0.6,
+      });
+      const close = () => desktop.cli("browser", "close", "--id", passive.id);
+      const pinPassive = (value: string) =>
+        desktop.cli(
+          "pane",
+          "pin",
+          "--workspace",
+          workspaceId,
+          "--id",
+          passive.paneId,
+          "--pinned",
+          value,
+        );
+      const native = desktop
+        .app!.context()
+        .pages()
+        .find((page) => page.url() === passive.url)!;
+      await pinPassive("true");
+      expect(await close()).toEqual({ id: passive.id, closed: false });
+      await expect(desktop.pane(passive.paneId)).toBeVisible();
+      expect(native.isClosed()).toBe(false);
+      await pinPassive("false");
+      expect(await close()).toEqual({ id: passive.id, closed: true });
+      await expect.poll(() => native.isClosed()).toBe(true);
+      expect(
+        (await target.workspace(workspaceId)).panes.some(
+          (p) => p.id === passive.paneId,
+        ),
+      ).toBe(false);
       const requested = new URL("/redirect", url).href;
       const assigned = new URL("/assigned", url).href;
       const opened = await target.cli<BrowserState>(

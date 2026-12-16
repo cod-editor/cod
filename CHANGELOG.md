@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The desktop CLI can close browser tabs and resize split panes in a connected Linux workspace.
 - Closing an HTML preview in a paired Linux workspace no longer leaves a hidden copy running when the window resizes.
 - Active icons stay blue when you hover over them or press them.
 - Open PDFs larger than 8 MiB from paired Linux workspaces.
