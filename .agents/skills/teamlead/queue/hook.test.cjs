@@ -118,7 +118,7 @@ test("paginated Todo and missing execution surface even while other work is acti
     assert.ok(args.includes("--slurp"));
     return [
       page(
-        [item(1, "In Progress", active.names), item(8), item(9, "Backlog")],
+        [item(1, "In Progress", active.names), item(8), item(9, "Deferred")],
         true,
       ),
       page([
@@ -395,14 +395,14 @@ test("missing board items and blank statuses stay visible on prompt and stop unl
   assert.deepEqual(hook(stop, dir, run), { decision: "block", reason: text });
 });
 
-test("the project controls blocker follow-up even with a different native status or old labels", (t) => {
+test("the project controls Deferred and Blocked even with a different native status or old labels", (t) => {
   const dir = fixture(t);
   const check = (labels) =>
     hook(stop, dir, ([op]) => {
       assert.equal(op, "api");
       return [
         page(
-          ["Todo", "Blocked", "Backlog", "Done"].map((status, i) => ({
+          ["Todo", "Blocked", "Deferred", "Done"].map((status, i) => ({
             ...item(i + 1, status, labels),
             status: { name: "In progress" },
           })),
