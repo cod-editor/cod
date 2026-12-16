@@ -69,6 +69,30 @@ export function textField(type?: TextInputType | "textarea") {
   return field;
 }
 
+/** Native radio navigation with one tab stop per group. */
+export function segmentedControl(
+  label: string,
+  choices: readonly [value: string, label: string][],
+  selected: string,
+) {
+  const group = document.createElement("div");
+  group.className = "ui-segments";
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", label);
+  const name = `segments-${++fieldSequence}`;
+  for (const [value, caption] of choices) {
+    const option = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = name;
+    input.value = value;
+    input.checked = value === selected;
+    option.append(input, caption);
+    group.append(option);
+  }
+  return group;
+}
+
 export function uiSwitch(): HTMLInputElement {
   const input = document.createElement("input");
   input.type = "checkbox";

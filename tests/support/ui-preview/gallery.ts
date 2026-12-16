@@ -4,6 +4,7 @@ import {
   dialogRegions,
   dialogSurface,
   settingEntry,
+  segmentedControl,
   setChoiceTriggerCaption,
   toolbar,
   uiButton,
@@ -43,6 +44,25 @@ more.onclick = () =>
     { label: "Unavailable", disabled: true, run: () => undefined },
   ]);
 section("Actions", toolbar(save, reset, more, disabled), actionStatus);
+
+const files = segmentedControl(
+  "Review files",
+  [
+    ["changed", "Changed"],
+    ["all", "All files"],
+  ],
+  "changed",
+);
+files.style.flex = "1 0 160px";
+const layout = segmentedControl(
+  "Review layout",
+  [
+    ["inline", "Inline"],
+    ["split", "Split"],
+  ],
+  "inline",
+);
+section("Segmented switches", toolbar(files, layout));
 
 const modelNames = [
   "Fixture model",
