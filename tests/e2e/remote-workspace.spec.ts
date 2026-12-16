@@ -265,6 +265,165 @@ async function connectWorkspace(
   await expect(connect).not.toBeVisible();
 }
 
+for (const paired of [false, true]) {
+  test(`Interrupted Save checks the open file before retrying (${paired ? "paired Linux" : "local"})`, async () => {
+    test.skip(
+      paired && process.platform !== "linux",
+      "The workspace host requires Linux",
+    );
+    const desktop = new ChatApp(),
+      owner = paired ? new ChatApp() : desktop;
+    await desktop.prepare();
+    const relay = path.join(desktop.temporary, "drop-save");
+    let host: ChildProcess | undefined;
+    try {
+      await desktop.start();
+      if (paired) {
+        await owner.prepare();
+        owner.socket = path.join(owner.data, "cod.sock");
+        owner.environment.COD_SOCKET_PATH = owner.socket;
+        host = spawn(
+          process.execPath,
+          ["dist/workspace-host.cjs", owner.data],
+          { env: owner.environment, stdio: "ignore" },
+        );
+        await expect
+          .poll(async () => (await owner.raw("capabilities")).code)
+          .toBe(0);
+        const key = path.join(desktop.temporary, "invented-save-key");
+        execFileSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-N",
+          "",
+          "-t",
+          "ed25519",
+          "-f",
+          key,
+        ]);
+        await writeFile(
+          path.join(owner.data, "desktop-signers"),
+          'cod-desktop namespaces="cod-review" ' +
+            (await readFile(key + ".pub", "utf8")),
+          { mode: 0o600 },
+        );
+      }
+      const { id: workspace } = await owner.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Save recovery",
+        "--focus",
+        "true",
+      );
+      await owner.cli(
+        "workspace",
+        "add-folder",
+        "--id",
+        workspace,
+        "--path",
+        owner.folders[0],
+      );
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "file",
+        "open",
+        "--workspace",
+        workspace,
+        "--path",
+        owner.file,
+      );
+      if (paired) {
+        await installWorkspaceRelay(desktop, relay);
+        await connectWorkspace(
+          desktop,
+          owner.socket,
+          path.join(desktop.temporary, "invented-save-key.pub"),
+        );
+      }
+      const pane = desktop.pane(paneId),
+        editor = pane.getByRole("textbox", { name: "File contents" });
+      const disk = () => readFile(owner.file, "utf8");
+      await expect(editor).toHaveValue(await disk());
+      await desktop.app!.evaluate(({ ipcMain }) => {
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        ipcMain.removeHandler("cod:invoke");
+        const attempts = ((globalThis as any).saves = [] as string[]);
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (request.op !== "file.save") return original(event, request);
+          attempts.push(request.content);
+          if (attempts.length === 1)
+            throw new Error("Interrupted before writing");
+          if (request.content === "Lost reply") await original(event, request);
+          else if (
+            request.content !== "Independent" &&
+            request.content !== "Removed"
+          )
+            return original(event, request);
+          await new Promise((resolve) => ipcMain.once("release-save", resolve));
+          throw new Error("Interrupted Save");
+        });
+      });
+      const saves = () =>
+        desktop.app!.evaluate(() => (globalThis as any).saves as string[]);
+      const release = () =>
+        desktop.app!.evaluate(({ ipcMain }) => ipcMain.emit("release-save"));
+      const save = () => editor.press(`${modifier}+s`);
+      await editor.fill("Interrupted");
+      await save();
+      await expect.poll(disk).toBe("Interrupted");
+      await expect.poll(saves).toEqual(["Interrupted", "Interrupted"]);
+      await editor.fill("Lost reply");
+      await save();
+      await expect.poll(disk).toBe("Lost reply");
+      await editor.press("End");
+      await editor.press("x");
+      await editor.press("Shift+ArrowLeft");
+      await release();
+      await expect(desktop.page.locator("#status")).toContainText(
+        "newer edits remain unsaved",
+      );
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue("Lost replyx");
+      await expect(editor).toHaveJSProperty("selectionStart", 10);
+      await expect(editor).toHaveJSProperty("selectionEnd", 11);
+      await expect(pane).not.toContainText("changed on disk");
+      expect(await saves()).toHaveLength(3);
+      if (paired) await writeFile(relay, "file.save");
+      await save();
+      await expect.poll(disk).toBe("Lost replyx");
+      await expect(desktop.page.locator("#status")).toContainText("File saved");
+      await desktop.page.keyboard.press("End");
+      await desktop.page.keyboard.press("y");
+      await save();
+      await expect.poll(disk).toBe("Lost replyxy");
+      await editor.fill("Independent");
+      await save();
+      await expect.poll(saves).toHaveLength(6);
+      await writeFile(owner.file, "Other edit");
+      await release();
+      await expect(pane).toContainText("changed on disk");
+      expect(await disk()).toBe("Other edit");
+      await expect(editor).toHaveValue("Independent");
+      await editor.fill("Removed");
+      await save();
+      await expect.poll(saves).toHaveLength(7);
+      await unlink(owner.file);
+      await release();
+      await expect(pane).toContainText("missing or unreadable");
+      await expect(editor).toHaveValue("Removed");
+      await expect(disk()).rejects.toThrow();
+      expect(await saves()).toHaveLength(7);
+    } finally {
+      if (host && host.exitCode === null && !host.signalCode) {
+        const exited = once(host, "exit");
+        host.kill("SIGTERM");
+        await exited;
+      }
+      await desktop.cleanup();
+      if (paired) await owner.cleanup();
+    }
+  });
+}
+
 test("Paired Linux folder picker and Save As preserve the draft through cancel, conflict and disconnect", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   const desktop = new ChatApp(),

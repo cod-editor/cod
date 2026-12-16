@@ -584,6 +584,8 @@ export class FileApplicationService {
     let canonical = pane.canonicalPath ?? path.resolve(pane.filePath!);
     try {
       canonical = await realpath(pane.filePath!);
+      if (request.sourceKey !== undefined && request.sourceKey !== canonical)
+        throw new Error("The file destination changed");
       const version = (await this.fileVersion(request)).version;
       const content = await readTextFile(canonical),
         draft = this.store.data.drafts[canonical];
@@ -615,13 +617,31 @@ export class FileApplicationService {
       throw new Error("content and expectedContent must be strings");
     }
     const targetPath = await realpath(pane.filePath!);
+    const conflict = { saved: false, conflict: true };
+    if (request.sourceKey !== undefined && targetPath !== request.sourceKey)
+      return conflict;
+    const { version } = await this.fileVersion(request);
+    if (
+      request.expectedVersion !== undefined &&
+      version !== request.expectedVersion
+    )
+      return conflict;
     const current = await readTextFile(targetPath);
-    if (current !== expectedContent) return { saved: false, conflict: true };
+    if (current !== expectedContent) return conflict;
     const mode = (await stat(targetPath)).mode;
     const temporary = `${targetPath}.cod-${randomUUID()}.tmp`;
     await writeFile(temporary, content, "utf8");
-    await chmod(temporary, mode);
-    await rename(temporary, targetPath);
+    try {
+      await chmod(temporary, mode);
+      if (
+        (await this.fileVersion(request)).version !== version ||
+        (await realpath(pane.filePath!)) !== targetPath
+      )
+        return conflict;
+      await rename(temporary, targetPath);
+    } finally {
+      await unlink(temporary).catch(() => undefined);
+    }
     const draft = this.store.data.drafts[targetPath];
     if (draft?.content === content && draft.expectedContent === expectedContent)
       delete this.store.data.drafts[targetPath];

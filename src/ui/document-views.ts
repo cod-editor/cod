@@ -361,15 +361,51 @@ export function createDocumentViews(
         invalidate();
         return;
       }
-      const result = await invoke<{ saved: boolean; conflict: boolean }>(
-        "file.save",
-        {
-          workspace: workspaceId,
-          paneId,
-          content,
-          expectedContent,
-        },
-      );
+      const target = { workspace: workspaceId, paneId, sourceKey: key };
+      const host = getState().remoteWorkspace;
+      const alias = host?.ids.includes(workspaceId) ? host.alias : undefined;
+      const quiet = { reportError: false };
+      const write = (expectedVersion?: string) =>
+        invoke<{ conflict: boolean }>(
+          "file.save",
+          {
+            ...target,
+            content,
+            expectedContent,
+            expectedVersion,
+          },
+          quiet,
+        );
+      const version = versions.get(key);
+      const result = await write().catch(async () => {
+        // A missing reply does not tell us whether the rename completed.
+        // Inspect the same open document before repeating the captured save.
+        if (alias)
+          await invoke(
+            "remote.reconnect-current",
+            { workspace: workspaceId, alias },
+            quiet,
+          );
+        const disk = await invoke<{
+          content: string;
+          version?: string;
+          unavailable?: boolean;
+        }>("file.read", target, quiet);
+        if (disk.unavailable) return { conflict: false, missing: true };
+        if (disk.content === content) return { conflict: false };
+        if (
+          !version ||
+          disk.version !== version ||
+          disk.content !== expectedContent
+        )
+          return { conflict: true };
+        return write(version);
+      });
+      if ("missing" in result) {
+        messages.set(paneId, "missing");
+        invalidate();
+        return;
+      }
       if (result.conflict) {
         reportConflict("changed");
       } else {
