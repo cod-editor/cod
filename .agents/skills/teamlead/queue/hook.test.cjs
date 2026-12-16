@@ -28,7 +28,7 @@ const before = "2026-03-01T13:00:00Z",
 const active = {
   number: 1,
   names: ["agent: Mira"],
-  status: "In Progress",
+  status: "In progress",
   updatedAt: before,
 };
 const waiting = {
@@ -118,12 +118,12 @@ test("paginated Todo and missing execution surface even while other work is acti
     assert.ok(args.includes("--slurp"));
     return [
       page(
-        [item(1, "In Progress", active.names), item(8), item(9, "Ideas")],
+        [item(1, "In Progress", active.names), item(8), item(9, "Backlog")],
         true,
       ),
       page([
         item(23),
-        item(24, "In Progress", ["agent: evil"]),
+        item(24, "In progress", ["agent: evil"]),
         item(25, "Blocked"),
         item(26, "private prompt"),
       ]),
@@ -203,10 +203,10 @@ test("a linked PR cannot mask missing execution, published results and failed ch
     status: "COMPLETED",
     conclusion: "SUCCESS",
   };
-  const check = (change = {}) =>
+  const check = (change = {}, status = "In progress") =>
     hook(stop, dir, (args) =>
       args[0] === "api"
-        ? [page([item(1, "In Progress", active.names)])]
+        ? [page([item(1, status, active.names)])]
         : [
             {
               number: 100,
@@ -216,7 +216,16 @@ test("a linked PR cannot mask missing execution, published results and failed ch
             },
           ],
     );
-  assert.match(check().reason, /Check passed on PR #100/);
+  for (const status of [
+    "In progress",
+    "In review",
+    "In Progress",
+    "In Review",
+  ]) {
+    const { reason } = check({}, status);
+    assert.match(reason, /Check passed on PR #100/);
+    assert.match(reason, /Reconcile active #1/);
+  }
   assert.match(
     check({ statusCheckRollup: [{ ...gate, conclusion: "FAILURE" }] }).reason,
     /Check needs attention on PR #100/,
@@ -250,7 +259,8 @@ test("a linked PR cannot mask missing execution, published results and failed ch
     name: "Service tests",
     status: "IN_PROGRESS",
   };
-  assert.deepEqual(check({ statusCheckRollup: [running] }), {});
+  for (const status of ["In progress", "In review"])
+    assert.deepEqual(check({ statusCheckRollup: [running] }, status), {});
   assert.match(
     check({ statusCheckRollup: [{ ...running, workflowName: "Other" }] })
       .reason,
@@ -385,16 +395,17 @@ test("missing board items and blank statuses stay visible on prompt and stop unl
   assert.deepEqual(hook(stop, dir, run), { decision: "block", reason: text });
 });
 
-test("board status alone determines workflow even when old labels disagree", (t) => {
+test("the project controls blocker follow-up even with a different native status or old labels", (t) => {
   const dir = fixture(t);
   const check = (labels) =>
     hook(stop, dir, ([op]) => {
       assert.equal(op, "api");
       return [
         page(
-          ["Todo", "Blocked", "Deferred", "Ideas"].map((status, i) =>
-            item(i + 1, status, labels),
-          ),
+          ["Todo", "Blocked", "Backlog", "Done"].map((status, i) => ({
+            ...item(i + 1, status, labels),
+            status: { name: "In progress" },
+          })),
         ),
       ];
     });

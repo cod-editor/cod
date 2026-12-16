@@ -21,12 +21,13 @@ If the task needs clarification, contains details that cannot go public, or GitH
 
 At intake, before finishing each Teamlead turn, on queue reminders and when capacity changes, reconcile intake and open issues against the board, live work, CI and checkpoints. Include unlisted issues and unfinished sub-issues even when no hook fires. Respect pauses and deferred work. Resume cleared blockers and assign ready work in parallel this turn, prioritizing reported defects. Restore stalled work from its checkpoint or mark the concrete blocker.
 
-Track workflow state only in the project board’s Status field. Read it back after changes. Keep one owner and use labels for ownership and classification.
+Use GitHub’s native issue and project Status sync. Change status once and verify the result on the board. Keep one owner and use labels for ownership and classification.
 
+- **Backlog** holds ideas and intentionally deferred work. Record the reason and revisit trigger. Resume explicit user pauses only on the user’s instruction.
 - **Todo** is ready for an executor.
-- **In Progress** has an active executor or checks the owner is watching.
-- **Blocked** has a concrete obstacle. Follow the [blocker procedure](../../../AGENTS.md#delivery) and resume when it clears.
-- **Deferred** is intentionally postponed. Record when to revisit it. Explicit user pauses remain in force until the user resumes work.
+- **In progress** has an active executor.
+- **In review** has a review or linked PR whose checks the owner is watching.
+- **Blocked** is project-only for concrete external obstacles. Follow the [blocker procedure](../../../AGENTS.md#delivery) and resume when it clears.
 - **Done** follows a verified merge and completed acceptance. Verify releases in batches. Keep an issue open for publication only when its acceptance requires a published build.
 
 Respect requests for explanation only and explicit pauses. When investigation yields neither a reproduction nor a supported cause, close as Not planned with the checks, rationale and evidence needed to reopen. Report the product fix, verification and blockers. Offer workarounds only on request.

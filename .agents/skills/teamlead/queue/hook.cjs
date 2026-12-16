@@ -3,6 +3,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 
 const repository = "cod-editor/cod";
+const active = /^In (progress|review)$/i;
 const owners = /^agent: (Alex|Ada|Ilya|Iris|Leo|Mira|Nora)$/i;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const validId = (n) => Number.isSafeInteger(n) && n > 0;
@@ -144,7 +145,7 @@ function cues(issues, pulls, local, now) {
       lines.add("Todo #" + number);
       continue;
     }
-    if (status !== "Blocked" && status !== "In Progress") continue;
+    if (status !== "Blocked" && !active.test(status)) continue;
     const agents = names.map((name) => owners.exec(name)?.[1]).filter(Boolean);
     const owned = agents.length === 1;
     const matches =
@@ -219,7 +220,7 @@ function hook(input, dir, run = gh) {
   const notes = [];
   try {
     issues = readIssues(run);
-    if (issues.some((issue) => issue.status === "In Progress"))
+    if (issues.some((issue) => active.test(issue.status)))
       pulls = readPulls(run);
   } catch {
     notes.push(issues ? "PR check unavailable" : "Board check unavailable");
