@@ -1,6 +1,6 @@
 # Optional Teamlead queue hooks
 
-These [Codex project hooks](https://developers.openai.com/codex/hooks/) check the live Cod board in one selected Codex thread. They work in the checkout running Codex, either locally or on the paired Linux host. Nothing runs on checkout. There is no timer, app control socket, desktop message or background wake-up. A thread that is already idle receives its next check on the next prompt. Keep active CI watches and agreed follow-ups running separately.
+These [Codex project hooks](https://developers.openai.com/codex/hooks/) check the live Cod board in one selected Codex thread. They work in the checkout running Codex, either locally or on the paired Linux host. Nothing runs on checkout. The hooks alone check an idle thread on the next prompt. The [optional Linux timer](#optional-linux-timer) can also wake it between prompts. Keep active CI watches and agreed follow-ups running separately.
 
 ## Setup
 
@@ -65,4 +65,25 @@ For example, after a real verification, a waiting checkpoint could look like thi
 }
 ```
 
-Run `node --test .agents/skills/teamlead/queue/*.test.cjs` for synthetic checks. For an isolated probe the script accepts a private state directory as its only argument. Disable the integration by removing only these two command handlers.
+Run `node --test .agents/skills/teamlead/queue/*.test.cjs` for synthetic checks. For an isolated probe the script accepts a private state directory as its only argument. Disable the hooks by removing only these two command handlers.
+
+## Optional Linux timer
+
+Use the trusted primary checkout on the Linux machine running the installed Cod workspace host. The timer runs the checkout’s monitor every five minutes, including after a restart. A missed check can run immediately on activation. It requires the user systemd manager, lingering for operation after logout, Node, util-linux `flock`, and an authenticated `gh` available to the user service. Keep credentials out of unit files. The timer works independently of the prompt and Stop hooks.
+
+1. Complete setup steps 1 and 2 above. In the same private directory save `conversation.id` from that same `codctl context` as `target-conversation` with mode 600. Verify both UUIDs and the Codex provider. Never commit the binding.
+2. From the repository root review the scripts and run the following commands. Use a stable Node installation. The service uses the host’s current release at `~/.local/lib/cod-workspace-host/current/cli.cjs` and socket at `~/.local/state/cod-host/cod.sock`.
+
+```sh
+node .agents/skills/teamlead/queue/setup.cjs install
+systemctl --user list-timers cod-teamlead-queue.timer
+journalctl --user -u cod-teamlead-queue.service -n 10
+```
+
+Check the next run and inspect the journal after it fires. New actionable work goes to the bound idle thread as a `teamlead_queue` tool result. A turn can still start between the final inspection and dispatch. A successful receipt in `monitor.json` records the native turn ID. For `pending: true`, stop the timer and verify native history before changing the receipt. If delivered, change only `pending` to `false`. Delete the marker only after proving the submission absent. If uncertain, leave it pending. Restart the timer after reconciliation.
+
+To remove the timer, run the following from the same checkout with the same Node installation. This leaves the hooks, private binding, checkpoints and receipt intact. Remove before moving the checkout or changing the Node path.
+
+```sh
+node .agents/skills/teamlead/queue/setup.cjs remove
+```
