@@ -2898,8 +2898,20 @@ for (const paired of [false, true]) {
         "--text",
         "Other writer",
       );
+      if (paired) {
+        await desktop.cli(
+          "settings",
+          "update",
+          "--values",
+          JSON.stringify({ "ui.fontSize": 18 }),
+        );
+        await page.setViewportSize({ width: 390, height: 650 });
+      }
       const conflict = pane.getByRole("region", { name: "Draft conflict" });
-      await expect(conflict).toBeVisible();
+      await expect(conflict.getByRole("status")).toContainText(
+        "which draft to keep",
+      );
+      await page.screenshot({ path: info.outputPath("draft-conflict.png") });
       await input.press("Enter");
       await expect(input).toHaveValue("Unsaved first edit");
       expect(await saved()).toBe("Other writer");
@@ -2914,7 +2926,12 @@ for (const paired of [false, true]) {
           if (paired) await writeFile(dropReply, "conversation.composer");
         }
         await input.fill(text);
-        await expect(retry).toBeVisible();
+        const failure = pane.getByRole("region", {
+          name: "Draft save problem",
+        });
+        await expect(failure.getByRole("status")).toContainText(
+          "Couldn’t confirm the save",
+        );
         if (paired && sent)
           await expect(pane).toContainText("Retry to reconnect");
         await input.press("Enter");
@@ -2922,6 +2939,8 @@ for (const paired of [false, true]) {
         await expect(input).toHaveValue(text);
         await expect(overview).toBeVisible();
         await expect(page.locator("#status")).toBeEmpty();
+        await input.press("Shift+Tab");
+        await expect(retry).toBeFocused();
         await page.screenshot({
           path: info.outputPath(`draft-retry-${sent}.png`),
         });

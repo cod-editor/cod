@@ -29,6 +29,7 @@ import {
   actionRow,
   choiceTrigger,
   dismissOnOutsideClick,
+  notice,
   setChoiceTriggerCaption,
   uiButton,
   icon,
@@ -288,13 +289,12 @@ export function createConversationViews({
     return state.request;
   }
   function appendCodexRecheck(
-    status: HTMLElement,
+    status: ReturnType<typeof notice>,
     paneId: string,
     local: CodexReadiness,
   ) {
-    status.classList.add("conversation-status-with-action");
-    const message = document.createElement("span");
-    message.textContent = missingCodex;
+    status.element.dataset.tone = "warning";
+    status.message.textContent = missingCodex;
     const retry = paneButton("Check again", async () => {
       if ((await refreshCodex(paneId, local)) !== true) return;
       requestAnimationFrame(() => {
@@ -307,7 +307,7 @@ export function createConversationViews({
       });
     });
     retry.dataset.focusKey = `codex-recheck:${paneId}`;
-    status.replaceChildren(message, retry);
+    status.element.append(retry);
   }
   const expandedTools = new Set<string>();
   const toolOutputRequests = new Map<string, "loading" | { error: string }>();
@@ -382,25 +382,28 @@ export function createConversationViews({
     paneId: string,
     workspaceId: string,
   ): HTMLElement | undefined {
-    if (!composerConflicts.has(key) && !failedComposerSaves.has(key)) return;
-    const panel = document.createElement("section");
-    panel.className = "conversation-status conversation-status-with-action";
-    const message = document.createElement("span");
-    message.setAttribute("role", "status");
+    const conflict = composerConflicts.has(key);
+    if (!conflict && !failedComposerSaves.has(key)) return;
+    const { element: panel, message } = notice(
+      "",
+      conflict ? "warning" : "error",
+    );
+    panel.classList.add("conversation-status");
+    panel.setAttribute("role", "region");
     const focusComposer = () =>
       panel
         .closest(".chat-body")
         ?.querySelector<HTMLTextAreaElement>(".composer textarea")
         ?.focus({ preventScroll: true });
-    if (!composerConflicts.has(key)) {
+    if (!conflict) {
       panel.setAttribute("aria-label", "Draft save problem");
       const offline = () => {
         const host = getState().remoteWorkspace;
         return host?.ids.includes(workspaceId) && !host.connected;
       };
       message.textContent = offline()
-        ? "Couldn’t confirm the draft was saved. Retry to reconnect and save it."
-        : "Couldn’t confirm the draft was saved. Keep Cod open and retry before sending.";
+        ? "Couldn’t confirm the save. Retry to reconnect and save."
+        : "Couldn’t confirm the save. Keep Cod open and retry before sending.";
       const retry = paneButton("Retry save", async () => {
         focusComposer();
         if (offline())
@@ -412,8 +415,7 @@ export function createConversationViews({
       return panel;
     }
     panel.setAttribute("aria-label", "Draft conflict");
-    message.textContent =
-      "This draft has two versions. Choose which one to keep before sending.";
+    message.textContent = "Choose which draft to keep before sending.";
     const keep = uiButton("Keep my message");
     keep.onclick = async () => {
       focusComposer();
@@ -978,14 +980,13 @@ export function createConversationViews({
     return host;
   }
   function appendHostUpdateAction(
-    status: HTMLElement,
+    status: ReturnType<typeof notice>,
     alias: string,
     key: string,
     paneId: string,
   ) {
-    status.classList.add("conversation-status-with-action");
-    const message = document.createElement("span");
-    message.textContent = hostUpdateRequired;
+    status.element.dataset.tone = "warning";
+    status.message.textContent = hostUpdateRequired;
     const review = linuxHostUpdateButton(
       alias,
       invoke,
@@ -1004,7 +1005,7 @@ export function createConversationViews({
           ?.focus({ preventScroll: true });
       },
     );
-    status.replaceChildren(message, review);
+    status.element.append(review);
   }
 
   function renderDraftChat(
@@ -1047,10 +1048,9 @@ export function createConversationViews({
       persistComposer(pane.id, true);
     };
     input.disabled = pendingStarts.has(pane.id);
-    const feedback = document.createElement("div");
-    feedback.className = "conversation-status";
-    feedback.setAttribute("role", "status");
-    feedback.textContent =
+    const feedback = notice("", sendErrors.has(pane.id) ? "error" : "info");
+    feedback.element.classList.add("conversation-status");
+    feedback.message.textContent =
       sendErrors.get(pane.id) ??
       (selected === "kimi"
         ? "Choose Codex or Claude Code to send this draft."
@@ -1064,8 +1064,8 @@ export function createConversationViews({
       appendCodexRecheck(feedback, pane.id, codex);
     if (remote && needsLinuxHostUpdate(remote))
       appendHostUpdateAction(feedback, remote.alias, pane.id, pane.id);
-    feedback.hidden = !feedback.textContent;
-    body.append(feedback);
+    feedback.element.hidden = !feedback.message.textContent;
+    body.append(feedback.element);
     const send = async () => {
       if (needsLinuxHostUpdate(hostForDraft())) return;
       if (loadingImages.has(pane.id)) {
@@ -2855,9 +2855,12 @@ export function createConversationViews({
       }
       body.append(card);
     }
-    const currentStatus = document.createElement("div");
-    currentStatus.className = "conversation-status";
-    currentStatus.setAttribute("role", "status");
+    const feedback = notice(
+      "",
+      sendErrors.has(conversation.id) || conversation.error ? "error" : "info",
+    );
+    feedback.element.classList.add("conversation-status");
+    const currentStatus = feedback.message;
     currentStatus.setAttribute("aria-label", "Conversation status");
     currentStatus.textContent =
       sendErrors.get(conversation.id) ??
@@ -2887,31 +2890,28 @@ export function createConversationViews({
     const unconfirmed = remoteSend(conversation.id);
     if (unconfirmed && !pendingSends.has(conversation.id)) {
       currentStatus.textContent = unconfirmedRemoteSend;
-      currentStatus.append(
-        actionRow(
-          paneButton("Discard unconfirmed draft", async () => {
-            confirmAction(
-              "Discard the unconfirmed draft?",
-              "Already accepted messages remain in the Linux chat.",
-              "Discard draft",
-              () => settleRemoteSend(conversation.id, unconfirmed, true),
-              "Discard unconfirmed draft",
-            );
-          }),
-        ),
+      feedback.element.dataset.tone = "warning";
+      feedback.element.append(
+        paneButton("Discard unconfirmed draft", async () => {
+          confirmAction(
+            "Discard the unconfirmed draft?",
+            "Already accepted messages remain in the Linux chat.",
+            "Discard draft",
+            () => settleRemoteSend(conversation.id, unconfirmed, true),
+            "Discard unconfirmed draft",
+          );
+        }),
       );
     }
     if (codex?.available === false && !unconfirmed) {
-      appendCodexRecheck(currentStatus, conversation.paneId, codex);
+      appendCodexRecheck(feedback, conversation.paneId, codex);
     } else if (needsCodexSetup && !unconfirmed) {
-      currentStatus.classList.add("conversation-status-with-action");
-      const message = document.createElement("span");
-      message.textContent = currentStatus.textContent;
+      feedback.element.dataset.tone = "warning";
       const review = paneButton("Review integration", async () =>
         integration.open("codex"),
       );
       review.dataset.focusKey = "conversation-review-integration";
-      currentStatus.replaceChildren(message, review);
+      feedback.element.append(review);
     }
     if (
       remote &&
@@ -2922,12 +2922,12 @@ export function createConversationViews({
       !conversation.handoffTerminalId
     )
       appendHostUpdateAction(
-        currentStatus,
+        feedback,
         remoteHost.alias,
         conversation.id,
         conversation.paneId,
       );
-    body.append(currentStatus);
+    body.append(feedback.element);
 
     const queueMessages = conversation.queuedMessages ?? [];
     const claudeQueue = conversation.provider === "claude";
@@ -3002,8 +3002,7 @@ export function createConversationViews({
         else {
           if (!currentStatus.textContent)
             currentStatus.textContent = "Sending paused";
-          currentStatus.classList.add("conversation-status-with-action");
-          currentStatus.append(actionRow(resume));
+          feedback.element.append(resume);
         }
       }
       for (const message of waiting) {
@@ -3329,7 +3328,7 @@ export function createConversationViews({
       }
       if (legacyWaiting.length) body.append(queue);
     }
-    currentStatus.hidden = !currentStatus.textContent;
+    feedback.element.hidden = !currentStatus.textContent;
 
     const composer = document.createElement("div");
     composer.className = "composer";

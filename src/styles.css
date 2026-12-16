@@ -712,14 +712,7 @@ button.chat-image-reference:not(:disabled):hover {
   max-width: var(--chat-max-width);
   margin: 0 auto 8px;
   width: calc(100% - 40px);
-  font-size: calc(var(--ui-font-size) - 2px);
-  color: var(--text-muted);
-}
-.conversation-status-with-action {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
+  font-size: var(--font-small);
 }
 .async-question-card {
   max-width: 40em;
@@ -1462,7 +1455,7 @@ dialog .form-field {
   min-height: 0;
 }
 .integration-dialog .form-field,
-.integration-dialog .dialog-actions,
+.integration-dialog .ui-actions,
 .integration-trust {
   flex: none;
 }
@@ -1755,14 +1748,9 @@ dialog .form-field {
   line-height: 1.5;
   margin: 8px 0 16px;
 }
-.setup-actions {
+.integration-offer .ui-actions {
   color: var(--text-primary);
-  display: flex;
-  gap: 8px;
-}
-.setup-actions button:last-child {
-  border-color: transparent;
-  background: transparent;
+  justify-content: flex-start;
 }
 .integration-status {
   margin: 12px 0;
