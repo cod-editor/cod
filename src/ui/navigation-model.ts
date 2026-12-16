@@ -145,6 +145,17 @@ export function projectNavigation(
     const conversations = state.conversations.filter(
       (c) => c.workspaceId === workspace.id,
     );
+    // The desktop retains closed Linux pages so their tabs can be reopened.
+    const browsers = state.browsers.filter(
+      (browser) =>
+        browser.workspaceId === workspace.id &&
+        workspace.panes.some(
+          (pane) =>
+            pane.kind === "browser" &&
+            pane.id === browser.paneId &&
+            pane.browserId === browser.id,
+        ),
+    );
     const reviews = (state.reviews ?? []).filter(
       (review) =>
         review.workspaceId === workspace.id &&
@@ -160,10 +171,7 @@ export function projectNavigation(
     );
     const hasActiveChild =
       conversations.some((c) => c.paneId === workspace.activePaneId) ||
-      state.browsers.some(
-        (b) =>
-          b.workspaceId === workspace.id && b.paneId === workspace.activePaneId,
-      ) ||
+      browsers.some((browser) => browser.paneId === workspace.activePaneId) ||
       state.terminals.some(
         (terminal) =>
           terminal.workspaceId === workspace.id &&
@@ -268,9 +276,7 @@ export function projectNavigation(
       );
       result.push(row);
     });
-    for (const browser of state.browsers.filter(
-      (b) => b.workspaceId === workspace.id,
-    )) {
+    for (const browser of browsers) {
       const address = isBrowserHome(browser) ? "" : browser.url;
       const row = item(
         "browser",

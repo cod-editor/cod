@@ -2265,7 +2265,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     );
     expect(visits).toBe(0);
     // A user on the desktop can navigate the same workspace before pairing.
-    await desktop.cli(
+    const otherTab = await desktop.cli<BrowserState>(
       "browser",
       "open",
       "--workspace",
@@ -2331,6 +2331,19 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       (await linux.raw(...browserOpen(workspace, "data:text/html,invented")))
         .stderr,
     ).toContain("HTTP or HTTPS");
+    const checkOverview = async (...ids: string[]) => {
+      const overview = await desktop.overview();
+      await expect(
+        overview.locator('.overview-row[data-kind="browser"]'),
+      ).toHaveCount(ids.length + 1);
+      for (const id of [otherTab.id, ...ids])
+        await expect(
+          overview.locator(
+            `.overview-item[data-navigation-key="browser:${id}"]`,
+          ),
+        ).toBeVisible();
+      await overview.getByRole("combobox").press("Escape");
+    };
     const exerciseBrowser = async (
       target: ChatApp,
       workspaceId: string,
@@ -2555,6 +2568,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
           "--pinned",
           value,
         );
+      await checkOverview(opened.id, linked.id);
       await pin("true");
       expect(
         await target.cli("browser", "close", "--id", linked.id),
@@ -2566,6 +2580,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       expect(
         await target.cli("browser", "close", "--id", linked.id),
       ).toMatchObject({ closed: true });
+      await checkOverview(opened.id);
       await target.cli(...command("navigate", "--url", url));
       await expect(page.getByText("Invented desktop page")).toBeVisible();
       await expect
@@ -2615,9 +2630,6 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     const localChat = await desktop.newChat(local, "codex");
     await exerciseBrowser(desktop, local, localChat);
     await exerciseBrowser(linux, workspace, chat);
-    const otherTab = (await state()).browsers.find(
-      (tab) => tab.workspaceId === other,
-    )!;
     expect(
       (await linux.raw("browser", "inspect", "--id", otherTab.id)).stderr,
     ).toContain("conversation’s Linux workspace");
@@ -2685,6 +2697,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
         { workspace, id },
       );
     await close(reused.paneId);
+    await checkOverview();
     await expect(desktop.pane(reused.paneId)).not.toBeVisible();
     await desktop.page.evaluate(
       (workspace) => window.cod.invoke({ op: "pane.reopen", workspace }),
@@ -2695,6 +2708,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     await expect(
       nativePage()!.getByText("Invented desktop page"),
     ).toBeVisible();
+    await checkOverview(reused.id);
     await desktop.stop();
     await desktop.start();
     await installWorkspaceRelay(desktop);
@@ -2707,6 +2721,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       reused: true,
     });
     await expect.poll(() => !!nativePage()).toBe(true);
+    await checkOverview(reused.id);
     await nativePage()!.getByRole("link", { name: "Open details" }).click();
     const detailsUrl = new URL("/invented-details", url).href;
     await expect
