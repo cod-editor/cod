@@ -3286,6 +3286,8 @@ async function withChat(
 for (const replace of [false, true])
   test(`Initial chat identity on reconnect (${replace ? "changed owner" : "same owner"})`, async () => {
     await withChat(true, async (desktop, owner, workspace, relay) => {
+      // Let the host publish the starting pane before it coalesces the ready snapshot.
+      await owner.configureManagedCodex({ initializeDelayMs: 600 });
       const starting = relay + ".starting";
       await writeFile(starting, "");
       const chat = await owner.newChat(workspace, "codex");
