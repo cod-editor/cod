@@ -21,7 +21,7 @@ import {
   dismissBackgroundActivity,
   isRunningActivity,
 } from "./background-activity";
-import { canStopResponse } from "../conversation-actions";
+import { canStopResponse, maximumMessageLength } from "../conversation-actions";
 import { isPlainEscape } from "../keyboard";
 import { shortcutTitle } from "./keyboard-ui";
 import { webLinkMenu } from "./web-links";
@@ -377,23 +377,123 @@ export function createConversationViews({
     failedComposerSaves.delete(key);
     composerConflicts.delete(key);
   }
+  // A retry here can only save a draft. Provider admission stays on the
+  // ordinary send path, after the original target and draft are rechecked.
+  const recoveringSends = new Map<string, () => boolean>();
+  async function prepareSend(key: string, workspace: string, paneId: string) {
+    const text = composerDrafts.get(key) ?? "";
+    if (
+      recoveringSends.has(key) ||
+      composerConflicts.has(key) ||
+      text.length > maximumMessageLength
+    )
+      return false;
+    const target = () => {
+      const state = getState();
+      const host = state.remoteWorkspace;
+      const owner = state.workspaces.find((item) => item.id === workspace);
+      const pane = owner?.panes.find((item) => item.id === paneId);
+      if (!pane) return;
+      const chat = state.conversations.find((item) => item.id === key);
+      if (chat && (chat.handoffTerminalId || chat.transfer)) return;
+      return JSON.stringify([
+        host?.ids.includes(workspace) ? host.alias : null,
+        pane.kind,
+        pane.kind === "conversation" && pane.conversationId,
+        chat?.nativeId,
+        chat?.provider ?? draftProviders.get(paneId) ?? "codex",
+        chat?.claudePermissionMode,
+        chat?.pendingPermissions.map((p) => p.id),
+        chat?.turns?.at(-1)?.id,
+        skillDrafts.get(key) ?? [],
+      ]);
+    };
+    const hostForSend = () => {
+      const host = getState().remoteWorkspace;
+      return host?.ids.includes(workspace) ? host : undefined;
+    };
+    const initial = target();
+    const paired = hostForSend()?.reviewAccess;
+    const validatingImage =
+      key !== paneId && loadingImages.get(key) === "saving";
+    const images = [...(attachmentDrafts.get(key) ?? [])];
+    const current = () => {
+      const latest = attachmentDrafts.get(key) ?? [];
+      return (
+        initial !== undefined &&
+        initial === target() &&
+        !composerConflicts.has(key) &&
+        text === (composerDrafts.get(key) ?? "") &&
+        images.length === latest.length &&
+        images.every((image, i) => latest[i] === image)
+      );
+    };
+    await saves.get(key)?.promise;
+    if (!failedComposerSaves.has(key) && hostForSend()?.connected !== false)
+      // Existing chats report specific changes after an image save below.
+      return (
+        (validatingImage || current()) &&
+        !composerConflicts.has(key) &&
+        !dirtyComposers.has(key)
+      );
+    if (!current() || recoveringSends.has(key)) return false;
+    recoveringSends.set(key, current);
+    invalidate();
+    const pending = () => recoveringSends.get(key) === current && current();
+    try {
+      let delay = 500;
+      while (pending()) {
+        const host = hostForSend();
+        if (host && !host.connected) {
+          try {
+            await invoke(
+              "remote.reconnect-current",
+              { workspace, alias: host.alias },
+              { reportError: false },
+            );
+          } catch {
+            // A network outage can last longer than one reconnect attempt.
+          }
+          if (!pending()) return false;
+        }
+        const connected = hostForSend();
+        if (!connected || connected.connected) {
+          if (paired && !connected?.reviewAccess) return false;
+          if (failedComposerSaves.has(key)) await persistComposer(key);
+          if (!pending()) return false;
+          if (!dirtyComposers.has(key)) return true;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        delay = Math.min(delay * 2, 5000);
+      }
+      return false;
+    } finally {
+      if (recoveringSends.get(key) === current) {
+        recoveringSends.delete(key);
+        invalidate();
+      }
+    }
+  }
+
   function draftRecovery(
     key: string,
     paneId: string,
     workspaceId: string,
   ): HTMLElement | undefined {
     const conflict = composerConflicts.has(key);
-    if (!conflict && !failedComposerSaves.has(key)) return;
+    const recovering = recoveringSends.has(key);
+    if (!conflict && !failedComposerSaves.has(key) && !recovering) return;
     const { element: panel, message } = notice(
       "",
-      conflict ? "warning" : "error",
+      recovering ? "info" : conflict ? "warning" : "error",
     );
     panel.classList.add("conversation-status");
     panel.setAttribute("role", "region");
     const focusComposer = () =>
-      panel
-        .closest(".chat-body")
-        ?.querySelector<HTMLTextAreaElement>(".composer textarea")
+      panes
+        .querySelector<HTMLTextAreaElement>(
+          `[data-pane-id="${CSS.escape(paneId)}"] .composer textarea`,
+        )
         ?.focus({ preventScroll: true });
     if (!conflict) {
       panel.setAttribute("aria-label", "Draft save problem");
@@ -401,9 +501,27 @@ export function createConversationViews({
         const host = getState().remoteWorkspace;
         return host?.ids.includes(workspaceId) && !host.connected;
       };
+      if ((composerDrafts.get(key)?.length ?? 0) > maximumMessageLength) {
+        message.textContent =
+          "The message is too long. Shorten it before sending.";
+        return panel;
+      }
+      if (recovering) {
+        message.textContent = offline()
+          ? "Reconnecting to send…"
+          : "Saving before sending…";
+        const cancel = uiButton("Cancel send");
+        cancel.onclick = () => {
+          recoveringSends.delete(key);
+          focusComposer();
+          invalidate();
+        };
+        panel.append(cancel);
+        return panel;
+      }
       message.textContent = offline()
-        ? "Couldn’t confirm the save. Retry to reconnect and save."
-        : "Couldn’t confirm the save. Keep Cod open and retry before sending.";
+        ? "Couldn’t confirm the save. Sending will reconnect and retry."
+        : "Couldn’t confirm the save. Sending will retry it.";
       const retry = paneButton("Retry save", async () => {
         focusComposer();
         if (offline())
@@ -1068,14 +1186,16 @@ export function createConversationViews({
     body.append(feedback.element);
     const send = async () => {
       if (needsLinuxHostUpdate(hostForDraft())) return;
-      if (loadingImages.has(pane.id)) {
+      if (loadingImages.get(pane.id) === "decoding") {
         setStatus("Wait for the image to finish loading");
         return;
       }
+      const text = input.value;
+      const images = attachmentDrafts.get(pane.id) ?? [];
       const choiceSave = draftModels.get(pane.id)?.saving;
       if (choiceSave && !(await choiceSave)) return;
-      await saves.get(pane.id)?.promise;
-      if (composerConflicts.has(pane.id) || dirtyComposers.has(pane.id)) return;
+      if (text !== input.value || (!text.trim() && !images.length)) return;
+      if (!(await prepareSend(pane.id, workspace.id, pane.id))) return;
       const currentProvider = draftProviders.get(pane.id) ?? "codex";
       const owner = hostForDraft();
       if (!owner && currentProvider === "codex") {
@@ -1099,9 +1219,13 @@ export function createConversationViews({
         setStatus(unavailable);
         return;
       }
-      const text = input.value;
-      const images = attachmentDrafts.get(pane.id) ?? [];
-      if ((!text.trim() && !images.length) || pendingStarts.has(pane.id))
+      const latest = attachmentDrafts.get(pane.id) ?? [];
+      if (
+        text !== input.value ||
+        images.length !== latest.length ||
+        images.some((image, i) => image !== latest[i]) ||
+        pendingStarts.has(pane.id)
+      )
         return;
       pendingStarts.add(pane.id);
       sendErrors.delete(pane.id);
@@ -3539,7 +3663,7 @@ export function createConversationViews({
     const turn = conversation?.turns?.at(-1);
     const expectedTurn = turn && !turn.finishedAt ? turn.id : undefined;
     const imagePhase = loadingImages.get(id);
-    if (imagePhase && (imagePhase === "decoding" || remote)) {
+    if (imagePhase === "decoding") {
       setStatus("Wait for the image to finish loading");
       return;
     }
@@ -3594,7 +3718,12 @@ export function createConversationViews({
         },
         () => {},
       );
-    await save?.promise;
+    if (
+      conversation &&
+      !started &&
+      !(await prepareSend(id, conversation.workspaceId, conversation.paneId))
+    )
+      return;
     if (pendingSends.has(id)) return;
     if (imagePhase === "saving") {
       const latest = getState();
@@ -3609,7 +3738,8 @@ export function createConversationViews({
         target.provider !== conversation.provider ||
         target.workspaceId !== conversation.workspaceId ||
         target.paneId !== conversation.paneId ||
-        latest.remoteWorkspace?.ids.includes(target.workspaceId) ||
+        !!latest.remoteWorkspace?.ids.includes(target.workspaceId) !==
+          !!remote ||
         target.transfer ||
         target.handoffTerminalId ||
         !latest.workspaces
@@ -3883,6 +4013,8 @@ export function createConversationViews({
           void persistComposer(key);
         } else acceptDraft(key, paneId, draft);
       }
+    for (const [key, current] of recoveringSends)
+      if (!current()) recoveringSends.delete(key);
     for (const key of attachmentDrafts.keys()) releaseClosedDraft(key);
   }
   const views = new Map<string, HTMLElement>();

@@ -69,7 +69,7 @@ export function recoveryExamples() {
   draft.setAttribute("aria-label", "Message");
   draft.value = "Please check the deadline.";
   const failed = notice(
-    "Couldn’t confirm the draft was saved. Keep Cod open and retry before sending.",
+    "Couldn’t confirm the save. Sending will retry it.",
     "error",
     retry,
   );

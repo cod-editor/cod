@@ -2799,7 +2799,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
 });
 
 for (const paired of [false, true]) {
-  test(`Failed draft recovery beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+  test(`One Enter recovers failed draft saves beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
     test.skip(
       paired && process.platform !== "linux",
       "The workspace host requires Linux",
@@ -2884,18 +2884,27 @@ for (const paired of [false, true]) {
       await desktop.app!.evaluate(({ ipcMain }, paired) => {
         const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
         const failed = new Set<string>();
+        let newDraftWrites = 0;
         ipcMain.removeHandler("cod:invoke");
         ipcMain.handle("cod:invoke", async (event, request) => {
           if (
             request.op === "conversation.composer" &&
+            (request.text === "Cancel this send" ||
+              (request.text === "New draft[Image 1]" &&
+                ++newDraftWrites === 1)) &&
+            !request.confirmCommittedDraft
+          )
+            throw new Error("Invented persistent failure");
+          if (
+            request.op === "conversation.composer" &&
             !request.confirmCommittedDraft &&
             (request.text === "Unsaved first edit" ||
-              request.text === "New draft" ||
-              (!paired && request.text === "Existing draft")) &&
+              request.text === "New draft[Image 1]" ||
+              (!paired && request.text === "Existing draft[Image 1]")) &&
             !failed.has(request.text)
           ) {
             failed.add(request.text);
-            if (request.text === "Existing draft")
+            if (request.text === "Existing draft[Image 1]")
               await original(event, request);
             throw new Error("Invented lost write or reply");
           }
@@ -2937,13 +2946,38 @@ for (const paired of [false, true]) {
       await conflict.getByRole("button", { name: "Use saved version" }).click();
       await expect(input).toHaveValue("Other writer");
       await expect(input).toBeFocused();
+      await input.fill("Cancel this send");
+      await expect(retry).toBeVisible();
+      await input.press("Enter");
+      const cancel = pane.getByRole("button", { name: "Cancel send" });
+      await expect(cancel).toBeVisible();
+      await input.press("Enter");
+      await input.press("Shift+Tab");
+      await expect(cancel).toBeFocused();
+      await page.screenshot({ path: info.outputPath("cancel-send.png") });
+      await cancel.press("Enter");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue("Cancel this send");
       for (const [sent, text] of ["New draft", "Existing draft"].entries()) {
-        if (sent) {
-          await input.fill("Earlier version");
-          await expect.poll(saved).toBe("Earlier version");
-          if (paired) await writeFile(dropReply, "conversation.composer");
-        }
         await input.fill(text);
+        await expect.poll(saved).toBe(text);
+        if (paired && sent) await writeFile(dropReply, "conversation.composer");
+        await input.evaluate((element, image) => {
+          const transfer = new DataTransfer();
+          transfer.items.add(
+            new File(
+              [Uint8Array.from(atob(image), (c) => c.charCodeAt(0))],
+              "fixture.png",
+              { type: "image/png" },
+            ),
+          );
+          element.dispatchEvent(
+            new ClipboardEvent("paste", {
+              clipboardData: transfer,
+              bubbles: true,
+            }),
+          );
+        }, messengerChart.toString("base64"));
         const failure = pane.getByRole("region", {
           name: "Draft save problem",
         });
@@ -2951,26 +2985,13 @@ for (const paired of [false, true]) {
           "Couldn’t confirm the save",
         );
         if (paired && sent)
-          await expect(pane).toContainText("Retry to reconnect");
-        await input.press("Enter");
-        await expect(input).toBeFocused();
-        await expect(input).toHaveValue(text);
+          await expect(pane).toContainText("Sending will reconnect");
+        await expect(input).toHaveValue(text + "[Image 1]");
         await expect(overview).toBeVisible();
         await expect(page.locator("#status")).toBeEmpty();
-        await input.press("Shift+Tab");
-        await expect(retry).toBeFocused();
         await page.screenshot({
-          path: info.outputPath(`draft-retry-${sent}.png`),
+          path: info.outputPath("draft-retry-" + sent + ".png"),
         });
-        expect(await owner.prompts()).toHaveLength(sent);
-        await retry.press("Enter");
-        await expect(retry).not.toBeVisible();
-        await expect(input).toBeFocused();
-        await expect(input).toHaveValue(text);
-        await expect(
-          pane.getByRole("region", { name: "Draft conflict" }),
-        ).toHaveCount(0);
-        await expect.poll(saved).toBe(text);
         expect(await owner.prompts()).toHaveLength(sent);
         await input.press("Enter");
         await expect(input).toHaveValue("");
@@ -2985,7 +3006,16 @@ for (const paired of [false, true]) {
               )?.status,
           )
           .toBe("ready");
+        await expect(input).toBeFocused();
+        const posted = (await owner.cli<AppState>("state")).conversations
+          .find((c) => c.paneId === paneId)!
+          .messages.filter((m) => m.role === "user");
+        expect(posted).toHaveLength(sent + 1);
+        expect(posted[sent].text).toBe(text + "[Image 1]");
+        expect(posted[sent].images).toHaveLength(1);
       }
+      await input.press("x");
+      await expect.poll(saved).toBe("x");
       expect(await owner.prompts()).toHaveLength(2);
     } finally {
       await desktop.cleanup();

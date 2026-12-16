@@ -9,6 +9,7 @@ import {
   conversationHandoffReason,
   hasRunningBackground,
   isNativeClaudeApprovalReport,
+  maximumMessageLength,
 } from "../conversation-actions";
 import { conversationLabel } from "../message-label";
 import { jsonPayload, type BoundSubmission } from "../agent-pages/form-payload";
@@ -2824,7 +2825,8 @@ export class ConversationApplicationService {
       throw new Error(
         "Session commands are not prompts. Use conversation.native-inspect with a section, or open the desktop command menu.",
       );
-    if (text.length > 1_000_000) throw new Error("Message is too long");
+    if (text.length > maximumMessageLength)
+      throw new Error("Message is too long");
     const images = this.validateImages(request.images);
     const skills = this.validateSkills(request.skills);
     if (!text.trim() && !images.length)
@@ -5536,7 +5538,7 @@ export class ConversationApplicationService {
               draft: previous ?? { text: "" },
             };
           const text = typeof request.text === "string" ? request.text : "";
-          if (text.length > 1_000_000)
+          if (text.length > maximumMessageLength)
             throw new Error("Composer draft is too long");
           const images =
             request.images === undefined
@@ -5847,7 +5849,7 @@ export class ConversationApplicationService {
               const text =
                 typeof request.text === "string" ? request.text : message.text;
               if (
-                text.length > 1_000_000 ||
+                text.length > maximumMessageLength ||
                 parseProviderCommand(text, conversation.provider)
               )
                 throw new Error("Invalid queued prompt");

@@ -1264,11 +1264,9 @@ for (const mode of ["uncommitted", "other writer", "failed write"] as const) {
       } else {
         await release();
         if (mode === "failed write") {
-          await expect(
-            shell.pane(chat.paneId).getByRole("button", { name: "Retry save" }),
-          ).toBeVisible();
-          await expect(input).toHaveValue(text);
-          expect(await shell.prompts()).toHaveLength(0);
+          await expect(input).toHaveValue("");
+          await expect.poll(() => shell.prompts()).toHaveLength(1);
+          await expect(input).toBeFocused();
         }
       }
     } finally {

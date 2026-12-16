@@ -1,5 +1,7 @@
 import type { AppState, ConversationState } from "./types";
 
+export const maximumMessageLength = 1_000_000;
+
 export function isNativeClaudeApprovalReport(
   conversation: ConversationState,
   status: unknown,

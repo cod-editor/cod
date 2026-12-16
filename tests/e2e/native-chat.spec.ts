@@ -6718,7 +6718,7 @@ for (const interruption of [
   "save acknowledgment failure",
   "admission refusal",
 ] as const) {
-  test(`Send after image acknowledgment keeps the draft after ${interruption} and allows one explicit retry`, async () => {
+  test(`Send after image acknowledgment protects one submission through ${interruption}`, async () => {
     await shell.startManagedCodex();
     const workspace = await shell.create("Image acknowledgment fixture");
     const chat = await shell.newChat(workspace, "codex");
@@ -6750,25 +6750,17 @@ for (const interruption of [
       );
     } else if (interruption === "admission refusal") {
       await expect(pane()).toContainText("Invented admission refusal");
-    } else {
-      const retry = pane().getByRole("button", { name: "Retry save" });
-      await expect(retry).toBeVisible();
-      await expect(shell.page.locator("#status")).toBeEmpty();
-      await retry.click();
-      await expect(retry).not.toBeVisible();
-      await expect(
-        pane().getByRole("region", { name: "Draft conflict" }),
-      ).toHaveCount(0);
-      await expect(composer()).toBeFocused();
     }
-    await expect(composer()).toHaveValue(message);
-    await expect(images()).toHaveCount(1);
-    expect(await shell.prompts()).toHaveLength(0);
-    await shell.stop();
-    await shell.start();
-    await expect(composer()).toHaveValue(message);
-    await expect(images()).toHaveCount(1);
-    await composer().press(`${modifier}+Enter`);
+    if (changed || interruption === "admission refusal") {
+      await expect(composer()).toHaveValue(message);
+      await expect(images()).toHaveCount(1);
+      expect(await shell.prompts()).toHaveLength(0);
+      await shell.stop();
+      await shell.start();
+      await expect(composer()).toHaveValue(message);
+      await expect(images()).toHaveCount(1);
+      await composer().press(`${modifier}+Enter`);
+    }
     await expect(composer()).toHaveValue("");
     await expect.poll(() => status(chat.id)).toBe("ready");
     const admissions = (await shell.records()).filter(
