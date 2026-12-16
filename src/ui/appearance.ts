@@ -14,7 +14,6 @@ import {
   textField,
 } from "../ui-kit";
 import { readPreference, writePreference } from "./preferences";
-import { claudeApiSettingsEntry } from "./claude-api-settings";
 import type { ClaudePermissionChoice } from "../providers/types";
 import {
   defaultSettings,
@@ -387,7 +386,6 @@ export function appearanceDialog(
   const browserRow = settingEntry("Search engine", engine);
   browserRow.reset.setAttribute("aria-label", "Reset Browser Search engine");
   section("Browser").append(browserRow.row);
-  const claudeRoute = claudeApiSettingsEntry();
   const claudeMode = document.createElement("select");
   claudeMode.setAttribute("aria-label", "Claude Code permission mode");
   claudeMode.append(
@@ -443,7 +441,7 @@ export function appearanceDialog(
         : "default",
     );
   claudePermissions.reset.onclick = () => changeClaudePermissions("default");
-  section("Claude Code").append(claudePermissions.row, claudeRoute);
+  section("Claude Code").append(claudePermissions.row);
   void saveClaudePermissions().catch((cause) => {
     error.textContent = String(cause);
   });
@@ -530,9 +528,6 @@ export function appearanceDialog(
       `browser.searchengine browser ${browserRow.row.textContent}`
         .toLowerCase()
         .includes(token),
-    );
-    claudeRoute.hidden = !tokens.every((token) =>
-      "claude code api authentication url token".includes(token),
     );
     claudePermissions.row.hidden = !tokens.every((token) =>
       `claude code ${claudePermissions.row.textContent}`

@@ -56,7 +56,6 @@ import {
   protocol,
   dialog,
   shell,
-  safeStorage,
   net,
   webContents,
   WebContentsView,
@@ -67,11 +66,6 @@ import type { Server } from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ApplicationOperations } from "./operations";
-import {
-  ClaudeApiSettings,
-  type ClaudeApiRequest,
-} from "./application/claude-api-settings";
-import { LocalCredentialCrypto } from "./application/local-credential-crypto";
 import {
   BrowserApplicationService,
   type RemoteBrowserOpen,
@@ -1566,24 +1560,6 @@ async function initializeDesktopWorkspace(
 async function start(): Promise<void> {
   try {
     const hourCycle = desktopHourCycle();
-    const linux = process.platform === "linux";
-    const claudeApi = new ClaudeApiSettings(
-      dataDirectory,
-      linux
-        ? app.commandLine.hasSwitch("use-mock-keychain")
-          ? undefined
-          : safeStorage
-        : process.platform === "darwin"
-          ? new LocalCredentialCrypto(dataDirectory)
-          : undefined,
-      linux
-        ? app.commandLine.getSwitchValue("password-store") === "basic"
-          ? "disabled-linux-keyring"
-          : "linux-keyring"
-        : process.platform === "darwin"
-          ? "local-file"
-          : "keychain",
-    );
     const started = await initializeDesktopWorkspace(
       () =>
         new ApplicationOperations(
@@ -1596,7 +1572,6 @@ async function start(): Promise<void> {
               displayCommand,
               placeRemoteBrowserTab,
             ),
-          claudeApi,
         ),
     );
     if (!started) {
@@ -1851,19 +1826,6 @@ async function start(): Promise<void> {
       const error = await shell.openPath(operations.settings.state.path);
       if (error) throw new Error(error);
     });
-    ipcMain.handle(
-      "cod:claude-api-settings",
-      async (event, request: ClaudeApiRequest) => {
-        requireShellRenderer(event);
-        const revision = claudeApi.revision;
-        const result = await claudeApi.command(request);
-        if (revision !== claudeApi.revision) {
-          operations.clearClaudeGatewayCatalog();
-          showWorkspaceState();
-        }
-        return result;
-      },
-    );
     let savingClaudePermissions = false;
     ipcMain.handle(
       "cod:claude-permission-preference",

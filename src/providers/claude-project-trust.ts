@@ -29,6 +29,15 @@ function inside(directory: string, file: string): boolean {
   );
 }
 
+export async function claudeExecutableOutsideProject(
+  cwd: string,
+  executable: string,
+) {
+  const directory = await realpath(cwd);
+  const root = (await worktreeContaining(directory)) ?? directory;
+  return !inside(root, executable) && !inside(root, await realpath(executable));
+}
+
 export function claudeProjectModelDefaultsOnly(settings: unknown): boolean {
   if (!settings || typeof settings !== "object" || Array.isArray(settings))
     return false;

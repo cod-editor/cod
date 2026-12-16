@@ -5,6 +5,13 @@ body {
   margin: 20px;
   overflow-wrap: anywhere;
 }
+main {
+  margin-inline: auto;
+}
+.markdown-block:has(> table) {
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
 pre {
   overflow: auto;
   padding: 12px;

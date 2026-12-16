@@ -10,20 +10,24 @@ import type { Readable } from "node:stream";
 
 let loginPath: Promise<string | undefined> | undefined;
 
-async function readLoginPath(): Promise<string | undefined> {
+async function loginOutput(
+  kind: "path" | "claude",
+): Promise<string | undefined> {
   const shell = process.env.SHELL || userInfo().shell;
   if (!shell || !isAbsolute(shell)) return;
   const name = basename(shell);
   if (!["bash", "fish", "ksh", "sh", "zsh"].includes(name)) return;
-  const printPath =
-    name === "fish"
-      ? 'printf "%s" (string join : -- $PATH) >&3'
-      : 'printf "%s" "$PATH" >&3';
+  const command =
+    kind === "claude"
+      ? "/usr/bin/printenv ANTHROPIC_BASE_URL >&3 && /usr/bin/printenv ANTHROPIC_AUTH_TOKEN >&3"
+      : name === "fish"
+        ? 'printf "%s" (string join : -- $PATH) >&3'
+        : 'printf "%s" "$PATH" >&3';
   const home = homedir();
   return new Promise((resolve) => {
     // Login startup may write banners to stdout or diagnostics to stderr.
-    // Read only PATH, on its own descriptor and outside the project directory.
-    const child = spawn(shell, ["-i", "-l", "-c", printPath], {
+    // Read only the requested exports, on its own descriptor and outside the project directory.
+    const child = spawn(shell, ["-i", "-l", "-c", command], {
       cwd: home,
       detached: true,
       env: {
@@ -65,18 +69,48 @@ async function readLoginPath(): Promise<string | undefined> {
     child.on("error", () => finish());
     child.on("close", (code) => {
       if (code !== 0 || !value) return finish();
-      // Relative and empty PATH entries refer to the shell's home directory,
-      // never to the workspace from which a provider will run tools.
-      finish(
-        value
-          .split(delimiter)
-          .map((directory) =>
-            isAbsolute(directory) ? directory : resolvePath(home, directory),
-          )
-          .join(delimiter),
-      );
+      finish(value);
     });
   });
+}
+
+async function readLoginPath() {
+  const value = await loginOutput("path");
+  // Relative and empty PATH entries refer to the shell's home directory,
+  // never to the workspace from which a provider will run tools.
+  return value
+    ?.split(delimiter)
+    .map((directory) =>
+      isAbsolute(directory) ? directory : resolvePath(homedir(), directory),
+    )
+    .join(delimiter);
+}
+
+export async function claudeLoginRoute() {
+  if (process.platform !== "darwin" && process.platform !== "linux") return;
+  const output = await loginOutput("claude");
+  const fields = output?.split("\n");
+  if (fields?.length !== 3 || fields[2] !== "") return;
+  const [endpoint, token] = fields;
+  if (
+    !/^[\x21-\x7e]{1,4096}$/.test(token) ||
+    endpoint.length > 2048 ||
+    /[\s\\?#]/.test(endpoint) ||
+    !URL.canParse(endpoint)
+  )
+    return;
+  const url = new URL(endpoint);
+  if (
+    url.username ||
+    url.password ||
+    (url.protocol !== "https:" &&
+      !(
+        url.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+      ))
+  )
+    return;
+  return { ANTHROPIC_BASE_URL: endpoint, ANTHROPIC_AUTH_TOKEN: token };
 }
 
 export async function providerEnvironment(): Promise<NodeJS.ProcessEnv> {

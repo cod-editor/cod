@@ -13,6 +13,7 @@ const queuedFeedbackError = "Feedback remains queued: ";
 type ReviewConversationPort = Pick<
   ConversationApplicationService,
   | "isActive"
+  | "isResumingIdleClaude"
   | "reserve"
   | "release"
   | "findFreshUserMessage"
@@ -325,15 +326,15 @@ export class ReviewApplicationService {
         : conversation.workspaceId !== summary.workspaceId
     )
       throw new Error("Review destination no longer belongs to workspace");
-    if (
-      this.conversations.isActive(conversation.id) ||
-      ["working", "waiting", "starting"].includes(conversation.status)
-    )
-      return submission;
-    if (
-      submission.delivery.status === "queued" &&
-      conversation.status !== "ready"
-    )
+    if (this.conversations.isActive(conversation.id)) return submission;
+    if (submission.delivery.status === "queued") {
+      // ensureReady joins the model picker's existing resume under the reservation.
+      if (
+        conversation.status !== "ready" &&
+        !this.conversations.isResumingIdleClaude(conversation)
+      )
+        return submission;
+    } else if (["working", "waiting", "starting"].includes(conversation.status))
       return submission;
     this.conversations.reserve(conversation.id);
     this.reviewDispatches.add(submission.id);

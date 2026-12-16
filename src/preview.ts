@@ -31,11 +31,20 @@ window.addEventListener("message", (event) => {
     }
     return;
   }
-  if (event.data?.type === "cod-preview-text-size") {
-    const { size } = event.data;
+  if (event.data?.type === "cod-preview-appearance") {
+    const { size, maxWidth } = event.data;
     const { min, max } = settingsSchema["chat.fontSize"];
     if (typeof size === "number" && size >= min && size <= max)
       document.body.style.fontSize = `${size}px`;
+    const width = settingsSchema["markdownPreview.maxWidth"];
+    if (
+      maxWidth === null ||
+      (typeof maxWidth === "number" &&
+        maxWidth >= width.min &&
+        maxWidth <= width.max)
+    )
+      document.querySelector("main")!.style.maxWidth =
+        maxWidth === null ? "none" : `${maxWidth}px`;
     return;
   }
   if (event.data?.type === "cod-preview-link-restore") {

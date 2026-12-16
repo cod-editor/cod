@@ -7,6 +7,7 @@ import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { resolveProviderExecutable } from "../provider-executables";
 import {
   claudeGatewaySettingsOverride,
+  claudeLaunchEnvironment,
   openClaudeSession,
 } from "./claude-native";
 import {
@@ -46,12 +47,8 @@ export class ClaudeGatewayCatalog {
     this.current = undefined;
   }
 
-  async authority(
-    cwd: string,
-    launch: Launch,
-    env: NodeJS.ProcessEnv,
-    native = false,
-  ) {
+  async authority(cwd: string, launch: Launch) {
+    let env = launch.env;
     if (
       launch.args?.length ||
       (env[gatewayDiscovery] !== undefined && env[gatewayDiscovery] !== "1")
@@ -59,8 +56,7 @@ export class ClaudeGatewayCatalog {
       return;
     try {
       const trusted = await claudeProjectTrusted(cwd, env);
-      if (trusted && (native || (await claudeProjectGatewayOverrides(cwd))))
-        return;
+      if (trusted && (await claudeProjectGatewayOverrides(cwd))) return;
       const { resolveSettings } =
         await import("@anthropic-ai/claude-agent-sdk");
       const { sources, effective } = await resolveSettings({
@@ -85,49 +81,44 @@ export class ClaudeGatewayCatalog {
       )
         return;
       const user = sources.find(({ source }) => source === "user")?.settings;
+      if ((user?.env?.[gatewayDiscovery] ?? env[gatewayDiscovery]) !== "1")
+        return;
+      env = await claudeLaunchEnvironment(cwd, launch.executable, env, trusted);
+
+      // Only discover the literal route this ordinary native launch already
+      // uses. A profile flag must never move credentials to another origin.
       if (
-        user?.env?.[gatewayDiscovery] !== undefined &&
-        user.env[gatewayDiscovery] !== "1"
+        !env.ANTHROPIC_BASE_URL ||
+        !(env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY) ||
+        user?.apiKeyHelper ||
+        env.CLAUDE_CODE_OAUTH_TOKEN ||
+        user?.env?.CLAUDE_CODE_OAUTH_TOKEN ||
+        env.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
+        user?.env?.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
+        otherNativeProviders.some((key) =>
+          [launch.env[key], user?.env?.[key]].some(
+            (value) => value && /^(?:1|true|yes|on)$/i.test(value.trim()),
+          ),
+        ) ||
+        [
+          "ANTHROPIC_BASE_URL",
+          "ANTHROPIC_AUTH_TOKEN",
+          "ANTHROPIC_API_KEY",
+          "ANTHROPIC_CUSTOM_HEADERS",
+        ].some(
+          (key) => user?.env?.[key] !== undefined && user.env[key] !== env[key],
+        )
       )
         return;
-      if (native) {
-        // Only discover the literal route this ordinary native launch already
-        // uses. A profile flag must never move credentials to another origin.
-        if (
-          (user?.env?.[gatewayDiscovery] ?? env[gatewayDiscovery]) !== "1" ||
-          !env.ANTHROPIC_BASE_URL ||
-          !(env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY) ||
-          user?.apiKeyHelper ||
-          env.CLAUDE_CODE_OAUTH_TOKEN ||
-          user?.env?.CLAUDE_CODE_OAUTH_TOKEN ||
-          env.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
-          user?.env?.CLAUDE_CODE_HOST_AUTH_ENV_VAR ||
-          otherNativeProviders.some((key) =>
-            [env[key], user?.env?.[key]].some(
-              (value) => value && /^(?:1|true|yes|on)$/i.test(value.trim()),
-            ),
-          ) ||
-          [
-            "ANTHROPIC_BASE_URL",
-            "ANTHROPIC_AUTH_TOKEN",
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_CUSTOM_HEADERS",
-          ].some(
-            (key) =>
-              user?.env?.[key] !== undefined && user.env[key] !== env[key],
-          )
-        )
-          return;
-        const url = new URL(env.ANTHROPIC_BASE_URL);
-        if (
-          !["https:", "http:"].includes(url.protocol) ||
-          url.username ||
-          url.password ||
-          url.search ||
-          url.hash
-        )
-          return;
-      }
+      const url = new URL(env.ANTHROPIC_BASE_URL);
+      if (
+        !["https:", "http:"].includes(url.protocol) ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash
+      )
+        return;
       const executable = await stat(launch.executable, { bigint: true });
       const authority = createHmac("sha256", this.scopeKey)
         .update(
@@ -137,7 +128,6 @@ export class ClaudeGatewayCatalog {
             String(executable.ino),
             String(executable.ctimeNs),
             user?.model,
-            native,
             trusted ? effective : null,
             Object.entries(env).sort(([a], [b]) => a.localeCompare(b)),
           ]),
@@ -145,6 +135,7 @@ export class ClaudeGatewayCatalog {
         .digest("hex");
       return {
         authority,
+        env,
         trusted,
         defaults: trusted
           ? {

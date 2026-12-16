@@ -1331,6 +1331,14 @@ test("Settings groups readable font choices and adjusts values without losing li
       })
       .boundingBox())!;
     expect(before!.y - heading.y - heading.height).toBeGreaterThanOrEqual(8);
+    await search.fill("Claude Code");
+    await expect(dialog.locator(".settings-entry:visible")).toHaveCount(1);
+    await expect(
+      dialog.getByRole("combobox", { name: "Claude Code permission mode" }),
+    ).toBeEnabled();
+    await app.page.screenshot({
+      path: info.outputPath("settings-claude-permissions.png"),
+    });
     await search.fill("terminal cursor");
     await expect(
       dialog.getByRole("heading", { name: "Terminal", exact: true }),

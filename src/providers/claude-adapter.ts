@@ -391,7 +391,6 @@ export class ClaudeAdapter implements ProviderAdapter {
         executable: this.options.executable,
         args: this.options.args,
         env: gateway?.env ?? this.options.env,
-        environment: gateway ? undefined : this.options.claudeEnvironment,
         gatewayChoice: gateway && {
           model: gateway.model.value,
           effort: gateway.effort,
@@ -1117,7 +1116,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     selection: ProviderOptions["current"],
     change?: DraftOptionChange,
   ): Promise<ProviderOptions> {
-    const { cwd, executable, args, env, claudeEnvironment } = this.options;
+    const { cwd, executable, args, env } = this.options;
     if (!executable) throw new Error("Claude Code executable is unavailable");
     const end = deferred<void>();
     const gatewayCatalog = await this.options
@@ -1129,7 +1128,6 @@ export class ClaudeAdapter implements ProviderAdapter {
         executable,
         args,
         env: gatewayCatalog?.baselineEnv ?? env,
-        environment: gatewayCatalog ? undefined : claudeEnvironment,
         nativeId: randomUUID(),
         resume: false,
         persistSession: false,

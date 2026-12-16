@@ -64,12 +64,16 @@ export function previewPane(
     },
     { signal: events.signal },
   );
-  function updateTextSize() {
+  function updateAppearance() {
     if (!ready) return;
+    const settings = appearanceSettings();
     frame.contentWindow?.postMessage(
       {
-        type: "cod-preview-text-size",
-        size: appearanceSettings()["chat.fontSize"],
+        type: "cod-preview-appearance",
+        size: settings["chat.fontSize"],
+        maxWidth: settings["markdownPreview.limitContentWidth"]
+          ? settings["markdownPreview.maxWidth"]
+          : null,
       },
       "*",
     );
@@ -97,12 +101,12 @@ export function previewPane(
       });
   }
   region.addEventListener("cod:refresh-preview", refresh);
-  document.addEventListener("cod:settings-changed", updateTextSize);
+  document.addEventListener("cod:settings-changed", updateAppearance);
   region.addEventListener(
     "cod:dispose-view",
     () => {
       events.abort();
-      document.removeEventListener("cod:settings-changed", updateTextSize);
+      document.removeEventListener("cod:settings-changed", updateAppearance);
     },
     { once: true },
   );
@@ -110,7 +114,7 @@ export function previewPane(
     ready = true;
     shown = undefined;
     shownGeneration = 0;
-    updateTextSize();
+    updateAppearance();
     refresh();
   });
   return region;

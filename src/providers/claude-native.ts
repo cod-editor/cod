@@ -16,7 +16,9 @@ import {
   messengerToolName,
   type MessengerMcpConfig,
 } from "../messenger.ts";
+import { claudeLoginRoute } from "../provider-environment.ts";
 import {
+  claudeExecutableOutsideProject,
   claudeProjectModelDefaultsOnly,
   claudeProjectTrusted,
 } from "./claude-project-trust.ts";
@@ -113,7 +115,6 @@ type ClaudeSessionOptions = {
   executable: string;
   args?: string[];
   env?: NodeJS.ProcessEnv;
-  environment?: () => Promise<NodeJS.ProcessEnv>;
   nativeId: string;
   resume: boolean;
   persistSession?: boolean;
@@ -256,6 +257,59 @@ async function configuredClaudeModel(
   }
 }
 
+const authenticationVariables = new Set([
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "ANTHROPIC_UNIX_SOCKET",
+  "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+  "CLAUDE_CODE_HOST_AUTH_ENV_VAR",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_GATEWAY_TOKEN",
+  "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+  "CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR",
+  "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+]);
+
+function nativeAuthentication(env: NodeJS.ProcessEnv) {
+  return Object.keys(env).some(
+    (key) =>
+      authenticationVariables.has(key) || key.startsWith("CLAUDE_CODE_USE_"),
+  );
+}
+
+export async function claudeLaunchEnvironment(
+  cwd: string,
+  executable: string,
+  env: NodeJS.ProcessEnv,
+  trusted: boolean,
+) {
+  if (nativeAuthentication(env)) return env;
+  try {
+    if (!(await claudeExecutableOutsideProject(cwd, executable))) return env;
+    const { resolveSettings } = await sdk();
+    const { sources } = await resolveSettings({
+      cwd,
+      settingSources: trusted ? ["user", "project", "local"] : ["user"],
+    });
+    if (
+      sources.some(
+        ({ settings }) =>
+          settings.apiKeyHelper || nativeAuthentication(settings.env ?? {}),
+      )
+    )
+      return env;
+    const route = await claudeLoginRoute();
+    // Claude keeps host-provided credentials out of tools and ignores project route changes.
+    if (route)
+      return { ...env, ...route, CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1" };
+  } catch {
+    // Unreadable native settings or login startup leave native sign-in unchanged.
+  }
+  return env;
+}
+
 export async function openClaudeSession(
   options: ClaudeSessionOptions,
   prompt: AsyncIterable<SDKUserMessage>,
@@ -270,8 +324,7 @@ export async function openClaudeSession(
   if (!isAbsolute(options.cwd) || !isAbsolute(options.executable))
     throw new Error("Claude Code cwd and executable must be absolute paths");
   const { query } = await sdk();
-  const env = options.environment ? await options.environment() : options.env;
-  const effectiveEnv = env ?? process.env;
+  const effectiveEnv = options.env ?? process.env;
   // Draft option probes must not run project startup hooks.
   const trustProject =
     options.persistSession !== false &&
@@ -279,6 +332,15 @@ export async function openClaudeSession(
       /^(?:--worktree|--add-dir|-w)(?:=|$)/.test(arg),
     ) &&
     (await claudeProjectTrusted(options.cwd, effectiveEnv));
+  const env =
+    options.persistSession === false || options.args?.length
+      ? effectiveEnv
+      : await claudeLaunchEnvironment(
+          options.cwd,
+          options.executable,
+          effectiveEnv,
+          trustProject,
+        );
   if (options.gatewayChoice && !!options.gatewayChoice.trusted !== trustProject)
     throw new ProviderOptionError("not-ready", gatewayChoiceChanged);
   const model =

@@ -122,7 +122,6 @@ export interface AdapterOptions {
     input: import("../messenger").MessengerStopInput,
   ) => Promise<import("../messenger").MessengerStopOutput>;
   claudeBypassAllowed?: boolean;
-  claudeEnvironment?: () => Promise<NodeJS.ProcessEnv>;
   claudeSelection?: ProviderOptions["current"];
   claudeGatewayCatalog?: () => Promise<
     | {

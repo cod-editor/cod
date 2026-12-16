@@ -191,6 +191,11 @@ if (verifyLaunch) {
     throw new Error(
       "Packaged GUI verification requires the hosted macOS runner",
     );
+  await execute(
+    process.execPath,
+    ["--test", "tests/providers/provider-environment.test.ts"],
+    { timeout: 30_000 },
+  );
   const { _electron } = await import("@playwright/test");
   const data = await mkdtemp(path.join(tmpdir(), "cod-installed-launch-"));
   try {

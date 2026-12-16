@@ -13,7 +13,6 @@ import { readWorkspaceArtifact } from "./artifact-assets";
 import { defaultSearchEngine } from "./browser/address";
 import { suspendPageResponses } from "./agent-pages/submissions";
 import { SettingsService } from "./application/settings-service";
-import type { ClaudeApiSettings } from "./application/claude-api-settings";
 import { IntegrationApplicationService } from "./application/integration-service";
 import {
   WorkspaceApplicationService,
@@ -124,7 +123,6 @@ export class ApplicationOperations {
       store: ApplicationStateStore,
       conversations: BrowserConversationPort,
     ) => BrowserApplicationService,
-    private readonly claudeApi?: ClaudeApiSettings,
   ) {
     this.settings = new SettingsService(dataDirectory);
     this.store = new ApplicationStateStore(dataDirectory);
@@ -166,7 +164,6 @@ export class ApplicationOperations {
             enabled: () => this.settings.state.values["chat.detachedSessions"],
           }
         : undefined,
-      claudeApi,
       this.browserHost ? () => this.settings.claudePermissions : undefined,
       (workspace, path) =>
         this.files.readImage({
@@ -419,8 +416,6 @@ export class ApplicationOperations {
   }
 
   private withDesktopState(state: AppState, publishing = false): AppState {
-    if (this.claudeApi)
-      state.localClaudeOptionsRevision = this.claudeApi.revision;
     if (publishing) {
       const workspace = state.workspaces.find(
         ({ id }) => id === state.activeWorkspaceId,
@@ -712,10 +707,6 @@ export class ApplicationOperations {
 
   quitStatus() {
     return this.conversations.quitStatus();
-  }
-
-  clearClaudeGatewayCatalog() {
-    this.conversations.clearClaudeGatewayCatalog();
   }
 
   async shutdown(leaveRunning = false): Promise<void> {

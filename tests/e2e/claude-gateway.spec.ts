@@ -1,3 +1,4 @@
+import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -9,14 +10,11 @@ import type { ProviderOptions } from "../../src/providers/types";
 import { ChatApp } from "./helpers/chat-fixture/harness";
 import { modifier } from "./helpers/workspace-app";
 
-const modelA = "claude-sonnet-5-3";
 const modelB = "claude-fable-5-2";
 const draft = "Keep and send this invented gateway draft.";
 const final = "Invented gateway verified.";
 const resumedDraft = "Please send the next invented message after reopen.";
 const resumedFinal = "Invented resumed gateway verified.";
-const rotatedDraft = "Keep this invented reply after credential rotation.";
-const rotatedFinal = "Invented rotated gateway verified.";
 const recovery =
   "Choose an available Claude Code gateway model before sending this draft.";
 
@@ -27,17 +25,12 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
     route: string;
     model: string;
     effort?: string;
-    input: "draft" | "tool-result" | "resumed" | "rotated" | "other";
+    input: "draft" | "tool-result" | "resumed" | "other";
   }> = [];
   const server = createServer(async (request, response) => {
     const route = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
     const token = request.headers.authorization;
-    const account =
-      token === "Bearer invented-route-a"
-        ? "A"
-        : token === "Bearer invented-route-b"
-          ? "B"
-          : "unknown";
+    const account = token === "Bearer invented-route-b" ? "B" : "unknown";
     const json = (body: object, code = 200) =>
       response
         .writeHead(code, { "content-type": "application/json" })
@@ -48,13 +41,13 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
     if (route === "/gateway/v1/models" && request.method === "GET") {
       catalogs.push(account);
       await delay(discoveryDelay);
-      const id = account === "A" ? modelA : model;
+      const id = model;
       return json({
         data: [
           {
             id,
             type: "model",
-            display_name: account === "A" ? "Sonnet 5.3" : "Fable 5.2",
+            display_name: "Fable 5.2",
             created_at: "2026-01-01T00:00:00Z",
           },
         ],
@@ -80,14 +73,9 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
     const resumed = input.some(
       ({ type, text }) => type === "text" && text?.includes(resumedDraft),
     );
-    const rotated = input.some(
-      ({ type, text }) => type === "text" && text?.includes(rotatedDraft),
-    );
-    const toolId = rotated
-      ? "toolu_invented_rotated_final"
-      : resumed
-        ? "toolu_invented_resumed_final"
-        : "toolu_invented_gateway_final";
+    const toolId = resumed
+      ? "toolu_invented_resumed_final"
+      : "toolu_invented_gateway_final";
     const toolResult = input.some(
       ({ type, tool_use_id }) =>
         type === "tool_result" && tool_use_id === toolId,
@@ -96,10 +84,7 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
       !toolResult &&
       input.some(
         ({ type, text }) =>
-          type === "text" &&
-          text?.includes(
-            rotated ? rotatedDraft : resumed ? resumedDraft : draft,
-          ),
+          type === "text" && text?.includes(resumed ? resumedDraft : draft),
       );
     turns.push({
       account,
@@ -109,11 +94,9 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
       input: toolResult
         ? "tool-result"
         : sendFinal
-          ? rotated
-            ? "rotated"
-            : resumed
-              ? "resumed"
-              : "draft"
+          ? resumed
+            ? "resumed"
+            : "draft"
           : "other",
     });
     if (turns.length > 6) return json({}, 400);
@@ -151,7 +134,7 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
         ? {
             type: "input_json_delta",
             partial_json: JSON.stringify({
-              text: rotated ? rotatedFinal : resumed ? resumedFinal : final,
+              text: resumed ? resumedFinal : final,
               final: true,
             }),
           }
@@ -182,379 +165,6 @@ async function gateway({ model = modelB, discoveryDelay = 450 } = {}) {
     },
   };
 }
-
-test("A saved Claude gateway discovers only current bearer models and sends the exact selection", async ({}, info) => {
-  test.skip(
-    process.platform !== "darwin" &&
-      !(
-        process.platform === "linux" &&
-        process.env.COD_VERIFY_LINUX_KEYRING === "1"
-      ),
-    "Needs Cod's protected Claude credential store",
-  );
-  test.setTimeout(75_000);
-  const app = new ChatApp();
-  const route = await gateway();
-  try {
-    await app.prepare();
-    const executable = path.resolve(
-      "node_modules",
-      "@anthropic-ai",
-      `claude-agent-sdk-${process.platform}-${process.arch}`,
-      "claude",
-    );
-    for (const name of [
-      "COD_CLAUDE_ARGS",
-      "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
-      "ANTHROPIC_AUTH_TOKEN",
-      "ANTHROPIC_API_KEY",
-      "CLAUDE_CODE_OAUTH_TOKEN",
-    ])
-      delete app.environment[name];
-    Object.assign(app.environment, {
-      COD_CLAUDE_EXECUTABLE: executable,
-      CLAUDE_CONFIG_DIR: path.join(app.temporary, "invented-claude-profile"),
-      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    });
-    const cwd = app.folders[0];
-    const hook = path.join(app.temporary, "unexpected-startup-hook");
-    await mkdir(path.join(cwd, ".claude"), { recursive: true });
-    await writeFile(
-      path.join(cwd, ".claude", "settings.json"),
-      JSON.stringify({
-        hooks: {
-          SessionStart: [
-            {
-              hooks: [{ type: "command", command: `/usr/bin/touch '${hook}'` }],
-            },
-          ],
-        },
-      }),
-    );
-    await app.start();
-    const workspace = await app.create("Invented gateway workspace");
-    await app.cli("workspace", "add-folder", "--id", workspace, "--path", cwd);
-    const save = async (token: string) => {
-      const status = await app.page.evaluate(
-        ({ endpoint, token }) =>
-          window.cod.claudeApiSettings({ action: "save", endpoint, token }),
-        { endpoint: route.endpoint, token },
-      );
-      expect(status.kind).toBe("saved");
-    };
-    await save("invented-route-a");
-    await app.command("New chat");
-    const input = app.page.getByRole("textbox", {
-      name: "Message",
-      exact: true,
-    });
-    const model = app.page.getByRole("button", { name: "Model", exact: true });
-    const effort = app.page.getByRole("button", {
-      name: "Reasoning effort",
-      exact: true,
-    });
-    const menu = app.page.getByRole("dialog", { name: "Actions", exact: true });
-    const pick = async (control: Locator, label: string) => {
-      await control.press("Enter");
-      await menu.getByRole("button", { name: label, exact: true }).click();
-    };
-    await app.page.evaluate(() => {
-      const capture = globalThis as typeof globalThis & {
-        claudePlaceholderSeen?: boolean;
-      };
-      const observe = new MutationObserver(() => {
-        capture.claudePlaceholderSeen ||= [
-          ...document.querySelectorAll<HTMLButtonElement>(
-            "button[data-focus-key*=':claude:']",
-          ),
-        ].some(
-          ({ textContent }) =>
-            textContent === "Model" || textContent === "Effort",
-        );
-      });
-      observe.observe(document.body, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-      });
-    });
-    await pick(
-      app.page.getByRole("button", { name: "Provider", exact: true }),
-      "Claude Code",
-    );
-    await expect(input).toHaveAttribute(
-      "placeholder",
-      "Message Claude Code...",
-    );
-    await input.fill(draft);
-    await expect.poll(() => route.catalogs.includes("A")).toBe(true);
-    await pick(model, "Sonnet 5.3");
-    await expect(model).toHaveText("Sonnet 5.3");
-    expect(
-      await app.page.evaluate(
-        () =>
-          (
-            globalThis as typeof globalThis & {
-              claudePlaceholderSeen?: boolean;
-            }
-          ).claudePlaceholderSeen ?? false,
-      ),
-    ).toBe(false);
-    expect(route.turns).toEqual([]);
-    await save("invented-route-b");
-    await expect.poll(() => route.catalogs.includes("B")).toBe(true);
-    const configured = () => app.cli<AppState>("state");
-    await input.press(`${modifier}+Enter`);
-    await expect(app.page.getByText(recovery, { exact: true })).toBeVisible();
-    await expect(input).toHaveValue(draft);
-    expect((await configured()).conversations).toEqual([]);
-    expect(route.turns).toEqual([]);
-    await app.page.screenshot({
-      path: info.outputPath("gateway-choice-after-rotation.png"),
-    });
-    await model.press("Enter");
-    await expect(
-      menu.getByRole("button", { name: "Sonnet 5.3", exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      menu.getByRole("button", { name: "Fable 5.2", exact: true }),
-    ).toBeVisible();
-    await app.page.screenshot({
-      path: info.outputPath("gateway-fable-choice.png"),
-    });
-    await menu.getByRole("button", { name: "Fable 5.2", exact: true }).click();
-    await expect(model).toHaveText("Fable 5.2");
-    await pick(effort, "High");
-    await expect(effort).toHaveText("High");
-    expect(route.turns).toEqual([]);
-    const sourcePaneId = (await app.workspace(workspace)).activePaneId;
-    await app.page.evaluate((sourcePaneId) => {
-      const capture = globalThis as typeof globalThis & {
-        gatewayFirstPaint?: { pane: string; model?: string; effort?: string };
-      };
-      window.cod.onState((state) => {
-        if (capture.gatewayFirstPaint) return;
-        const workspace = state.workspaces.find(
-          ({ id }) => id === state.activeWorkspaceId,
-        );
-        const pane = workspace?.activePaneId;
-        if (
-          !pane ||
-          pane === sourcePaneId ||
-          workspace?.chatDrafts?.[pane]?.provider !== "claude"
-        )
-          return;
-        const seed = state.localDraftOptionsSeed;
-        capture.gatewayFirstPaint = {
-          pane,
-          model: seed?.paneId === pane ? seed.options.current.model : undefined,
-          effort:
-            seed?.paneId === pane ? seed.options.current.reasoning : undefined,
-        };
-      });
-    }, sourcePaneId);
-    await input.press(`${modifier}+t`);
-    await expect
-      .poll(async () => (await app.workspace(workspace)).activePaneId)
-      .not.toBe(sourcePaneId);
-    const similar = (await app.workspace(workspace)).activePaneId;
-    const firstClaudeFrame = () =>
-      app.page.evaluate(
-        () =>
-          (globalThis as typeof globalThis & { gatewayFirstPaint?: unknown })
-            .gatewayFirstPaint,
-      );
-    await expect
-      .poll(firstClaudeFrame)
-      .toEqual({ pane: similar, model: modelB, effort: "high" });
-    await expect(model).toHaveText("Fable 5.2");
-    await expect(effort).toHaveText("High");
-    await model.press("Enter");
-    await expect(
-      menu.getByRole("button", { name: "Fable 5.2", exact: true }),
-    ).toBeVisible();
-    await app.page.screenshot({
-      path: info.outputPath("gateway-warm-same-kind.png"),
-    });
-    await app.page.keyboard.press("Escape");
-    await app.cli(
-      "pane",
-      "focus",
-      "--workspace",
-      workspace,
-      "--id",
-      sourcePaneId,
-    );
-    await expect(input).toHaveValue(draft);
-    expect(route.turns).toEqual([]);
-    await input.press(`${modifier}+Enter`);
-    await expect
-      .poll(() => route.turns)
-      .toEqual([
-        {
-          account: "B",
-          route: "/gateway/v1/messages",
-          model: modelB,
-          effort: "high",
-          input: "draft",
-        },
-        {
-          account: "B",
-          route: "/gateway/v1/messages",
-          model: modelB,
-          effort: "high",
-          input: "tool-result",
-        },
-      ]);
-    await expect(input).toHaveValue("");
-    await expect
-      .poll(async () => (await configured()).conversations[0]?.status)
-      .toBe("ready");
-    await expect(app.page.getByText(final, { exact: true })).toHaveCount(1);
-    expect(route.turns).toHaveLength(2);
-    const settled = (await configured()).conversations[0];
-    expect(settled.turns).toHaveLength(1);
-    expect(
-      settled.messages.filter(
-        ({ role, text }) => role === "user" && text === draft,
-      ),
-    ).toHaveLength(1);
-    expect(
-      await import("node:fs/promises").then((fs) =>
-        fs.access(hook).then(
-          () => true,
-          () => false,
-        ),
-      ),
-    ).toBe(false);
-    await app.stop();
-    await app.start();
-    await app.cli("conversation", "show", "--id", settled.id);
-    const reopened = await app.cli<ProviderOptions>(
-      "conversation",
-      "options",
-      "--id",
-      settled.id,
-    );
-    expect((await app.inspect(settled.id)).nativeId).toBe(settled.nativeId);
-    expect(route.turns).toHaveLength(2);
-    await writeFile(
-      info.outputPath("gateway-reopen-checkpoint.json"),
-      JSON.stringify(
-        {
-          persistedBeforeReopen: settled.claudeSelection,
-          persistedAfterReopen: (await configured()).conversations[0]
-            ?.claudeSelection,
-          catalogs: route.catalogs,
-          current: reopened.current,
-          pending: reopened.pending,
-          warning: reopened.warning,
-          available: reopened.models.some(({ value }) => value === modelB),
-        },
-        null,
-        2,
-      ),
-    );
-    expect(reopened.current).toMatchObject({
-      model: modelB,
-      reasoning: "high",
-    });
-    expect(reopened.models.some(({ value }) => value === modelB)).toBe(true);
-    const reopenedInput = app.page.getByRole("textbox", {
-      name: "Message",
-      exact: true,
-    });
-    await reopenedInput.fill(resumedDraft);
-    await reopenedInput.press(`${modifier}+Enter`);
-    await expect
-      .poll(() => route.turns.find(({ input }) => input === "resumed"))
-      .toBeTruthy();
-    const resumed = route.turns.find(({ input }) => input === "resumed");
-    const report = {
-      sameRecordedSession: true,
-      passivePostsOnReopen: 0,
-      available: reopened.models.some(({ value }) => value === modelB),
-      current: reopened.current,
-      resumed,
-    };
-    await writeFile(
-      info.outputPath("gateway-resumed-metadata.json"),
-      JSON.stringify(report, null, 2),
-    );
-    expect(resumed).toMatchObject({
-      account: "B",
-      model: modelB,
-      effort: "high",
-    });
-    await expect(app.page.getByText(resumedFinal, { exact: true })).toHaveCount(
-      1,
-    );
-    await expect
-      .poll(async () => (await configured()).conversations[0]?.status)
-      .toBe("ready");
-    expect(route.turns).toHaveLength(4);
-    await save("invented-route-a");
-    await reopenedInput.fill(rotatedDraft);
-    await reopenedInput.press(`${modifier}+Enter`);
-    await expect(app.page.getByText(recovery, { exact: true })).toBeVisible();
-    await expect(reopenedInput).toHaveValue(rotatedDraft);
-    await expect(app.page.getByText(final, { exact: true })).toHaveCount(1);
-    await expect(app.page.getByText(resumedFinal, { exact: true })).toHaveCount(
-      1,
-    );
-    expect((await app.inspect(settled.id)).nativeId).toBe(settled.nativeId);
-    expect(route.turns).toHaveLength(4);
-    await app.page.screenshot({
-      path: info.outputPath("gateway-resumed-choice-after-rotation.png"),
-    });
-    const reopenedModel = app.page.getByRole("button", {
-      name: "Model",
-      exact: true,
-    });
-    const recoveryMenu = app.page.getByRole("dialog", {
-      name: "Actions",
-      exact: true,
-    });
-    await expect(reopenedModel).not.toHaveText("Fable 5.2");
-    await reopenedModel.press("Enter");
-    await expect(
-      recoveryMenu.getByRole("button", { name: "Fable 5.2", exact: true }),
-    ).toHaveCount(0);
-    const useDefault = recoveryMenu.getByRole("button", { name: /^Default/ });
-    await expect(useDefault).toBeVisible();
-    await app.page.screenshot({
-      path: info.outputPath("gateway-resumed-recovery-menu.png"),
-    });
-    await useDefault.click();
-    await expect(app.page.getByText(recovery, { exact: true })).toHaveCount(0);
-    await expect(reopenedInput).toHaveValue(rotatedDraft);
-    expect(route.turns).toHaveLength(4);
-    await reopenedInput.press(`${modifier}+Enter`);
-    await expect
-      .poll(() => route.turns.find(({ input }) => input === "rotated"))
-      .toMatchObject({
-        account: "A",
-        model: "claude-opus-5-5",
-        effort: "medium",
-      });
-    await expect(app.page.getByText(rotatedFinal, { exact: true })).toHaveCount(
-      1,
-    );
-    await expect
-      .poll(async () => (await configured()).conversations[0]?.status)
-      .toBe("ready");
-    expect(route.turns).toHaveLength(6);
-    expect((await app.inspect(settled.id)).nativeId).toBe(settled.nativeId);
-    await expect(reopenedInput).toHaveValue("");
-  } finally {
-    try {
-      await app.cleanup();
-    } finally {
-      await route.close();
-    }
-  }
-});
 
 test("A native Claude discovery setting refreshes an open composer and sends the exact gateway model", async ({}, info) => {
   const app = new ChatApp();
@@ -735,15 +345,7 @@ test("A native Claude discovery setting refreshes an open composer and sends the
   }
 });
 
-test("A trusted Claude workspace preserves model-only defaults while offering the saved gateway catalog", async ({}, info) => {
-  test.skip(
-    process.platform !== "darwin" &&
-      !(
-        process.platform === "linux" &&
-        process.env.COD_VERIFY_LINUX_KEYRING === "1"
-      ),
-    "Needs Cod's protected Claude credential store",
-  );
+test("A trusted Claude workspace preserves model-only defaults with a host gateway", async ({}, info) => {
   const app = new ChatApp();
   const route = await gateway();
   try {
@@ -788,24 +390,12 @@ test("A trusted Claude workspace preserves model-only defaults while offering th
         "claude",
       ),
       CLAUDE_CONFIG_DIR: profile,
-      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
-      ANTHROPIC_AUTH_TOKEN: "invented-mismatched-launcher",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     });
+    await configureClaudeShell(app, route.endpoint, "invented-route-b");
     await app.start();
     const workspace = await app.create("Invented trusted gateway workspace");
     await app.cli("workspace", "add-folder", "--id", workspace, "--path", cwd);
-    expect(
-      await app.page.evaluate(
-        (endpoint) =>
-          window.cod.claudeApiSettings({
-            action: "save",
-            endpoint,
-            token: "invented-route-b",
-          }),
-        route.endpoint,
-      ),
-    ).toMatchObject({ kind: "saved" });
     await app.command("New chat");
     const active = await app.workspace(workspace);
     const pane = app.pane(active.activePaneId);
@@ -834,7 +424,7 @@ test("A trusted Claude workspace preserves model-only defaults while offering th
     const fable = menu.getByRole("button", { name: "Fable 5.2", exact: true });
     await expect(fable).toBeVisible();
     await app.page.screenshot({
-      path: info.outputPath("trusted-saved-gateway-picker.png"),
+      path: info.outputPath("trusted-host-gateway-picker.png"),
     });
     await app.page.keyboard.press("Escape");
     const local = path.join(cwd, ".claude", "settings.local.json");
