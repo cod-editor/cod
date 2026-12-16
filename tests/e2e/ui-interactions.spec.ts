@@ -1972,43 +1972,45 @@ test("Agent workflow reviews the owner selection, keeps hooks and restores Cod m
     await app.installManagedCodex(profile);
     const before = await readFile(hooks, "utf8");
     const marker = path.join(profile, "cod-integration", "codex-native");
-    const dialog = app.page.getByRole("dialog", {
-      name: "Agent integration",
-      exact: true,
-    });
+    const dialog = () =>
+      app.page.getByRole("dialog", {
+        name: "Agent integration",
+        exact: true,
+      });
     const button = (name: string) =>
-      dialog.getByRole("button", { name, exact: true });
-    const workflow = dialog.getByRole("combobox", {
-      name: "Workflow",
-      exact: true,
-    });
+      dialog().getByRole("button", { name, exact: true });
+    const workflow = () =>
+      dialog().getByRole("combobox", {
+        name: "Workflow",
+        exact: true,
+      });
     await app.page.setViewportSize({ width: 390, height: 540 });
     await app.command("Manage agent integration...");
-    await expect(workflow).toHaveValue("bundled");
+    await expect(workflow()).toHaveValue("bundled");
     await expect(
-      dialog.getByRole("textbox", { name: "Agent profile directory" }),
+      dialog().getByRole("textbox", { name: "Agent profile directory" }),
     ).not.toBeEditable();
-    await workflow.selectOption("native");
+    await workflow().selectOption("native");
     await button("Preview changes").click();
     await expect(button("Use provider only")).toBeFocused();
-    await expect(dialog).not.toContainText("invented-private-hook");
-    await dialog.getByText("Remove old Cod entries", { exact: true }).click();
-    await expect(dialog.locator("pre")).toContainText("messenger-stop-v1");
+    await expect(dialog()).not.toContainText("invented-private-hook");
+    await dialog().getByText("Remove old Cod entries", { exact: true }).click();
+    await expect(dialog().locator("pre")).toContainText("messenger-stop-v1");
     await expect(button("Use provider only")).toBeInViewport();
     await app.page.screenshot({
       path: info.outputPath("provider-only-narrow.png"),
     });
-    await workflow.selectOption("bundled");
+    await workflow().selectOption("bundled");
     await expect(button("Use provider only")).toHaveCount(0);
-    await expect(dialog.locator("pre")).toHaveCount(0);
-    await workflow.selectOption("native");
+    await expect(dialog().locator("pre")).toHaveCount(0);
+    await workflow().selectOption("native");
     await button("Preview changes").click();
     await app.page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
+    await expect(dialog()).toHaveCount(0);
     expect(await readFile(hooks, "utf8")).toBe(before);
     await expect(lstat(marker)).rejects.toMatchObject({ code: "ENOENT" });
     await app.command("Manage agent integration...");
-    await workflow.selectOption("native");
+    await workflow().selectOption("native");
     await button("Preview changes").press("Enter");
     await expect(button("Use provider only")).toBeFocused();
     await app.page.keyboard.press("Enter");
@@ -2021,10 +2023,13 @@ test("Agent workflow reviews the owner selection, keeps hooks and restores Cod m
     await app.stop();
     await app.start();
     await app.command("Manage agent integration...");
-    await expect(workflow).toHaveValue("native");
-    await workflow.selectOption("bundled");
+    await expect(workflow()).toHaveValue("native");
+    await expect(
+      app.page.getByRole("button", { name: "Set up integration" }),
+    ).toHaveCount(0);
+    await workflow().selectOption("bundled");
     await button("Preview changes").click();
-    await expect(dialog.getByText("Add Cod entries")).toBeVisible();
+    await expect(dialog().getByText("Add Cod entries")).toBeVisible();
     await expect(button("Restore Cod workflow")).toBeInViewport();
     await app.page.screenshot({
       path: info.outputPath("restore-cod-workflow.png"),

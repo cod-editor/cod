@@ -9,7 +9,6 @@ type Preview = IntegrationPreview & { backups?: string[] };
 export interface IntegrationProfile {
   provider: IntegrationPreview["provider"];
   profilePath: string;
-  exists: boolean;
   installed: boolean;
   workflow?: IntegrationPreview["workflow"];
   linked?: boolean;
@@ -27,24 +26,23 @@ export function createIntegrationSetup(
   );
   const key = (profile: IntegrationProfile) =>
     `${profile.provider}:${profile.profilePath}`;
-  const refresh = () =>
-    invoke<IntegrationProfile[]>(
+  const refresh = async () => {
+    profiles = await invoke<IntegrationProfile[]>(
       "agent-integration.profiles",
       {},
       { reportError: false },
-    )
-      .then((value) => {
-        profiles = value;
-        invalidate();
-      })
-      .catch(() => undefined);
-  void refresh();
+    );
+    invalidate();
+    return profiles;
+  };
+  void refresh().catch(() => undefined);
   function open(provider = "codex", linux = false) {
     reconcile = integrationDialog(
       invoke,
       provider,
       linux,
       host,
+      refresh,
       () => {
         reconcile = undefined;
       },
@@ -53,7 +51,7 @@ export function createIntegrationSetup(
           declined.add(`${result.provider}:${result.profilePath}`);
           writePreference("integration-declined", [...declined]);
         }
-        void refresh();
+        void refresh().catch(() => undefined);
       },
     );
   }
@@ -94,6 +92,7 @@ function integrationDialog(
   initialProvider: string,
   initialLinux: boolean,
   host: () => Host,
+  refresh: () => Promise<IntegrationProfile[]>,
   closed: () => void,
   installed: (result: Preview) => void,
 ) {
@@ -110,7 +109,9 @@ function integrationDialog(
   const machine = document.createElement("select");
   machine.setAttribute("aria-label", "Machine");
   machine.add(new Option("This computer", "local"));
-  const remote = new Option("Linux", "linux");
+  const machineName = () =>
+    host() ? "Linux · " + host()!.alias : "Linux (offline)";
+  const remote = new Option(machineName(), "linux");
   machine.add(remote);
   machine.value = initialLinux ? "linux" : "local";
   const machineField = formField("Machine", machine);
@@ -123,9 +124,7 @@ function integrationDialog(
   workflow.add(new Option("Cod workflow", "bundled"));
   workflow.add(new Option("Provider only", "native"));
   const selection = formField("Workflow", workflow);
-  const current = document.createElement("span");
-  current.className = "field-label";
-  selection.querySelector(".field-label")!.append(current);
+  const current = selection.querySelector(".field-label")!;
   const hint = document.createElement("p");
   hint.className = "integration-hint";
   const other = uiButton("Other profile…", "quiet");
@@ -137,6 +136,7 @@ function integrationDialog(
   path.readOnly = true;
   path.placeholder = "Absolute path to the agent profile";
   const label = formField("Agent profile directory", path);
+  const profileLabel = label.querySelector(".field-label")!;
   const profile = document.createElement("div");
   profile.className = "integration-profile";
   profile.append(label, other);
@@ -183,12 +183,12 @@ function integrationDialog(
   const describe = () => {
     current.textContent =
       !owner || owner.error
-        ? ""
+        ? "Workflow"
         : owner.workflow === "native"
-          ? " · Current: Provider only"
-          : owner.installed
-            ? " · Current: Cod workflow"
-            : " · Cod workflow needs setup";
+          ? "Workflow · Currently provider only"
+          : owner.installed || owner.linked
+            ? "Workflow · Currently Cod workflow"
+            : "Workflow · Cod workflow needs setup";
     hint.textContent = custom
       ? "Installing here does not change this computer’s workflow."
       : selection.hidden
@@ -219,6 +219,9 @@ function integrationDialog(
     custom = false;
     other.textContent = "Other profile…";
     other.hidden = linux() || provider.value === "kimi";
+    profileLabel.textContent = linux()
+      ? "Agent profile on Linux"
+      : "Agent profile on this computer";
     path.readOnly = provider.value !== "kimi" || linux();
     path.value = path.title = "";
     selection.hidden = provider.value === "kimi";
@@ -247,16 +250,10 @@ function integrationDialog(
             },
             { reportError: false },
           )
-        : (
-            await invoke<IntegrationProfile[]>(
-              "agent-integration.profiles",
-              {},
-              { reportError: false },
-            )
-          ).find((p) => p.provider === provider.value);
+        : (await refresh()).find((p) => p.provider === provider.value);
       if (version !== generation || !dialog.open) return;
       if (!result) throw new Error("Could not read the provider profile.");
-      showOwner({ ...result, exists: true });
+      showOwner(result);
     } catch (error) {
       if (version === generation)
         status.textContent =
@@ -273,6 +270,7 @@ function integrationDialog(
     other.textContent = "Owner profile";
     custom = true;
     selection.hidden = true;
+    profileLabel.textContent = "Other local profile";
     path.readOnly = false;
     path.value = path.title = "";
     submit.disabled = false;
@@ -288,9 +286,12 @@ function integrationDialog(
     const initial = !previousHost;
     previousHost = key;
     machineField.hidden = !host() && !linux();
-    remote.textContent = host()
-      ? "Linux · " + host()!.alias
-      : "Linux (offline)";
+    if (remote.textContent !== machineName()) {
+      const selected = machine.value;
+      remote.textContent = machineName();
+      machine.selectedIndex = -1;
+      machine.value = selected;
+    }
     if (initial || linux()) void load();
   };
   const renderHooks = (target: HTMLElement, review: HookChanges) => {
@@ -377,7 +378,11 @@ function integrationDialog(
       submit.hidden = true;
       cancel.textContent = "Done";
       trust.textContent = result.trustInstructions;
-      installed?.(result);
+      if (!custom && owner) {
+        owner.installed = true;
+        describe();
+      }
+      installed(result);
       return;
     }
     status.textContent = "Review the changes before applying.";
@@ -400,18 +405,16 @@ function integrationDialog(
     if (busy || submit.disabled || submit.hidden) return;
     const submittedWithFocus = document.activeElement === submit;
     const linked = preview?.linkedSettings;
-    const apply = preview && !preview.installed && (!linked || linked.review);
+    const apply =
+      preview && !preview.installed && (!linked || linked.review)
+        ? preview
+        : undefined;
     const switching =
       !selection.hidden &&
       (linux() || workflow.value === "native" || owner?.workflow === "native");
     busy = true;
-    submit.disabled =
-      provider.disabled =
-      machine.disabled =
-      workflow.disabled =
-      other.disabled =
-      path.disabled =
-        true;
+    const controls = [submit, provider, machine, workflow, other, path];
+    for (const control of controls) control.disabled = true;
     submit.setAttribute("aria-busy", "true");
     const version = generation;
     try {
@@ -428,7 +431,7 @@ function integrationDialog(
           ...(switching
             ? { location: machine.value, workflow: workflow.value }
             : { profilePath: path.value }),
-          ...(apply && { expectedPreviewHash: preview!.previewHash }),
+          ...(apply && { expectedPreviewHash: apply.previewHash }),
           ...(linked && { expectedLinkedTargetHash: linked.identity }),
         },
         { reportError: false },
@@ -441,7 +444,7 @@ function integrationDialog(
           (!apply && result.workflow !== (owner?.workflow ?? "bundled"))
         ) {
           reset();
-          showOwner({ ...result, exists: true });
+          showOwner(result);
           status.textContent = "The owner profile changed. Review it again.";
           return;
         }
@@ -467,6 +470,9 @@ function integrationDialog(
             )
               trust.textContent =
                 "Cod backs up existing settings before changing its hook entries.";
+            else if (native)
+              status.textContent =
+                "Only the workflow changes. No hook entries will be removed.";
           }
           submit.textContent = native
             ? "Use provider only"
@@ -474,7 +480,7 @@ function integrationDialog(
               ? "Restore Cod workflow"
               : "Install integration";
         } else {
-          showOwner({ ...result, exists: true });
+          showOwner(result);
           status.textContent = native
             ? "Provider only is selected."
             : apply
@@ -486,7 +492,7 @@ function integrationDialog(
           if (!linux()) installed(result);
         }
         hint.textContent =
-          "New chats use this workflow. Existing chats switch on their next idle start and keep their history.";
+          "Applies to new chats and existing chats on their next idle start. Chat history stays in place.";
       } else if (result.linkedSettings) {
         renderLinked(result);
       } else {
@@ -508,8 +514,10 @@ function integrationDialog(
         submit.hidden = result.installed;
         cancel.textContent = result.installed ? "Done" : "Cancel";
         if (apply) {
-          if (!custom && owner) showOwner({ ...owner, installed: true });
-          status.textContent = "Integration installed.";
+          if (!custom && owner) {
+            owner.installed = true;
+            describe();
+          }
           installed(result);
         }
       }
@@ -521,11 +529,7 @@ function integrationDialog(
     } finally {
       busy = false;
       submit.removeAttribute("aria-busy");
-      provider.disabled =
-        machine.disabled =
-        other.disabled =
-        path.disabled =
-          false;
+      for (const control of controls) control.disabled = false;
       workflow.disabled = submit.disabled = !owner && !custom;
       if (
         submittedWithFocus &&
