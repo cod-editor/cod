@@ -548,9 +548,11 @@ export class WorkspaceApplicationService {
       if (pane) {
         if (pane.kind !== "browser" || pane.browserId !== browserId)
           throw new Error("The desktop tab reference has changed");
+        const refreshForm =
+          formPath && (request.refresh === true || request.refresh === "true");
         if (request.besideConversation !== undefined)
           this.store.presentBesideConversation(workspace, request, pane);
-        else if (request.focus === true) {
+        else if (request.focus === true && !refreshForm) {
           workspace.activePaneId = paneId;
           normalizeGroups(workspace);
         }

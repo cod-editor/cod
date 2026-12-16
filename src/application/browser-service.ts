@@ -87,6 +87,7 @@ export class BrowserApplicationService {
   >();
   private browserAddons?: BrowserAddons;
   private selectedBrowserContents?: number;
+  private focusOnShow?: string;
   private synchronizingBrowserSelection = false;
   private activeFindBrowserId?: string;
   private findRevisions = new Map<string, number>();
@@ -568,8 +569,10 @@ export class BrowserApplicationService {
           )
         )
           throw new Error("Registered page was closed while opening");
-        workspace.activePaneId = existing.paneId;
-        normalizeGroups(workspace);
+        if (!refresh) {
+          workspace.activePaneId = existing.paneId;
+          normalizeGroups(workspace);
+        }
         return { id: existing.id, paneId: existing.paneId };
       });
     }
@@ -1246,6 +1249,8 @@ export class BrowserApplicationService {
       window = this.browserWindow;
     if (!service || !window || window.isDestroyed()) return;
     const active = this.presentedWorkspace;
+    if (active?.activePaneId !== this.focusOnShow || this.modalPresentation)
+      this.focusOnShow = undefined;
     const visiblePanes = new Set(
       active?.groups
         ?.filter((group) => !group.hidden)
@@ -1349,6 +1354,10 @@ export class BrowserApplicationService {
         if (popup?.id === item.id && !record.agentPage) popupSlot = rect;
       }
       if (item.visible !== visible) itemService.setVisible(item.id, visible);
+      if (visible && this.focusOnShow === record.paneId) {
+        this.focusOnShow = undefined;
+        this.browserFocus(item.id);
+      }
     }
     const validOwner =
       popup &&
@@ -1544,6 +1553,13 @@ export class BrowserApplicationService {
       this.store.data.browsers.push(record);
       return record;
     });
+    // Loading and the first visible layout can arrive in either order.
+    if (
+      url !== "about:blank" &&
+      (request.focus === true || request.focus === "true") &&
+      this.presentedWorkspace?.activePaneId === record.paneId
+    )
+      this.focusOnShow = record.paneId;
     const ready = this.loadBrowser(record, url, { certificate });
     // Home's address exists once the pane is admitted. Keep native loading
     // independent so only that foreground intent can focus the address.

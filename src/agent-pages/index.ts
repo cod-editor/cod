@@ -327,6 +327,7 @@ export class AgentPageService {
       webPreferences: {
         session: this.options.session,
         ...(input.conversationId && { preload: this.options.preloadPath }),
+        focusOnNavigation: false,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,

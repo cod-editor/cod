@@ -5,3 +5,7 @@ Keep confirmed decisions with their scope, reason, exceptions and a public sourc
 ## Chat questions
 
 Share answer fields and Submit between standalone and final grouped questions so presentation and custom answers stay consistent. Only groups need Back and Next. Check equivalent prompts in both modes. See [#885](https://github.com/cod-editor/cod/pull/885) and [the shared controls](../src/ui/async-questions.ts).
+
+## Browser focus
+
+For passive HTML opens and reloads, verify typing with native input. The shell can still report a focused composer while Electron sends keys to a neighboring web view. Check deliberate navigation separately. See [#961](https://github.com/cod-editor/cod/issues/961) and the [native typing test](../tests/e2e/registered-page.spec.ts).
