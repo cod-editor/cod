@@ -10666,7 +10666,13 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
     }
   });
 
-for (const outcome of ["before write", "lost reply", "cancel", "disconnect"])
+for (const outcome of [
+  "cancel lost reply",
+  "before write",
+  "lost reply",
+  "cancel",
+  "disconnect",
+])
   test(`Paired Linux delayed reconnect before Save settles (${outcome})`, async ({}, info) => {
     await withChat(true, async (desktop, owner, workspace, relay) => {
       const { paneId } = await owner.cli<{ paneId: string }>(
@@ -10682,7 +10688,7 @@ for (const outcome of ["before write", "lost reply", "cancel", "disconnect"])
       const disk = () => readFile(owner.file, "utf8");
       const original = await disk();
       await expect(input).toHaveValue(original);
-      const committed = outcome === "lost reply";
+      const committed = outcome.endsWith("lost reply");
       if (committed) {
         await writeFile(relay + ".offline", "");
         await writeFile(relay, "file.save");
@@ -10702,22 +10708,24 @@ for (const outcome of ["before write", "lost reply", "cancel", "disconnect"])
         await desktop.page.screenshot({
           path: info.outputPath("pending-save.png"),
         });
-        if (outcome === "cancel") await cancel.press("Enter");
+        if (outcome.startsWith("cancel")) await cancel.press("Enter");
         else await desktop.page.waitForTimeout(3600);
       }
       expect(await disk()).toBe(committed ? text : original);
       const inode = (await stat(owner.file)).ino;
       await unlink(relay + ".offline");
-      if (outcome === "cancel" || outcome === "disconnect") {
+      if (outcome.startsWith("cancel") || outcome === "disconnect") {
         await expect(cancel).toHaveCount(0);
         await desktop.page.waitForTimeout(1800);
-        expect(await disk()).toBe(original);
+        expect(await disk()).toBe(committed ? text : original);
         if (outcome === "disconnect") await expect(input).toHaveCount(0);
         else {
           await expect(input).toBeFocused();
           await expect(input).toHaveValue(text + "x");
+          if (committed) await desktop.command("Reconnect to Linux workspace");
+          await desktop.page.keyboard.type("y");
           await input.press(modifier + "+s");
-          await expect.poll(disk).toBe(text + "x");
+          await expect.poll(disk).toBe(text + "y");
         }
         return;
       }

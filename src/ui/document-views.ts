@@ -95,7 +95,10 @@ export function createDocumentViews(
   const lineLoading = new Set<string>();
   const revealedLines = new Map<string, string | number>();
   const noChangedLines: readonly number[] = [];
-  const savingFiles = new Map<string, { reconnecting?: string }>();
+  type Save = { reconnecting?: string; content: string };
+  const savingFiles = new Map<string, Save>();
+  // Cancel stops further writes. A rename may already have completed.
+  const unconfirmed = new Map<string, { key: string; content: string }>();
   const draftWrites = new Map<string, Promise<unknown>>();
   const failedDraftWrites = new Set<string>();
   const paneKeys = new Map<string, string>();
@@ -109,6 +112,11 @@ export function createDocumentViews(
     );
     const open = new Set(documents.map(documentKey));
     const openIds = new Set(documents.map((pane) => pane.id));
+    for (const [key, save] of savingFiles)
+      if (save.reconnecting && !openIds.has(save.reconnecting))
+        savingFiles.delete(key);
+    for (const paneId of unconfirmed.keys())
+      if (!openIds.has(paneId)) unconfirmed.delete(paneId);
     for (const pending of saveAs.values()) open.add(pending.key);
     for (const key of originals.keys())
       if (
@@ -150,6 +158,7 @@ export function createDocumentViews(
         if (draftWrites.get(key) !== write) return;
         draftWrites.delete(key);
         failedDraftWrites.add(key);
+        if (savingFiles.get(key)?.reconnecting) return;
         setStatus(
           "Could not save this file draft. Keep Cod open and retry before closing.",
         );
@@ -239,6 +248,7 @@ export function createDocumentViews(
     loading.add(paneId);
     const key = fileKey(paneId);
     const originalAtRead = originals.get(key);
+    const pending = unconfirmed.get(paneId);
     try {
       const result = await invoke<{
         content: string;
@@ -248,9 +258,21 @@ export function createDocumentViews(
       }>("file.read", {
         workspace: workspaceId,
         paneId,
+        ...(pending && { sourceKey: key }),
       });
       if (originalAtRead !== undefined && originals.get(key) !== originalAtRead)
         return;
+      if (
+        pending &&
+        pending.key === key &&
+        pending === unconfirmed.get(paneId) &&
+        !result.unavailable &&
+        !savingFiles.has(key)
+      ) {
+        unconfirmed.delete(paneId);
+        if (result.content === pending.content)
+          originals.set(key, result.content);
+      }
       if (result.version) versions.set(key, result.version);
       if (!originals.has(key)) {
         originals.set(key, result.draft?.expectedContent ?? result.content);
@@ -318,7 +340,7 @@ export function createDocumentViews(
       if (!views.get(paneId)?.getClientRects().length)
         setStatus(problems[problem]);
     }
-    const save: { reconnecting?: string } = {};
+    const save: Save = { content };
     savingFiles.set(key, save);
     try {
       const pane = getState()
@@ -368,19 +390,20 @@ export function createDocumentViews(
       const host = getState().remoteWorkspace;
       const alias = host?.ids.includes(workspaceId) ? host.alias : undefined;
       const quiet = { reportError: false };
-      const write = (expectedVersion?: string) =>
+      const write = (expectedVersion?: string, base = expectedContent) =>
         invoke<{ conflict: boolean; version?: string }>(
           "file.save",
           {
             ...target,
             content,
-            expectedContent,
+            expectedContent: base,
             expectedVersion,
           },
           quiet,
         );
       const version = versions.get(key);
-      const result = await write().catch(async () => {
+      const pending = unconfirmed.get(paneId);
+      const recover = async () => {
         // A missing reply does not tell us whether the rename completed.
         // Inspect the same open document before repeating the captured save.
         const current = () => {
@@ -429,8 +452,15 @@ export function createDocumentViews(
           invalidate();
         }
         if (disk.unavailable) return { conflict: false, missing: true };
+        unconfirmed.delete(paneId);
         if (disk.content === content)
           return { conflict: false, version: disk.version };
+        if (
+          pending?.key === key &&
+          disk.content === pending.content &&
+          disk.version
+        )
+          return write(disk.version, disk.content);
         if (
           !version ||
           disk.version !== version ||
@@ -438,7 +468,8 @@ export function createDocumentViews(
         )
           return { conflict: true };
         return write(version);
-      });
+      };
+      const result = pending ? await recover() : await write().catch(recover);
       if ("cancelled" in result) return;
       if ("missing" in result) {
         messages.set(paneId, "missing");
@@ -592,7 +623,10 @@ export function createDocumentViews(
       const cancel = uiButton("Cancel save");
       cancel.onclick = () => {
         if (savingFiles.get(key) !== save || !save.reconnecting) return;
+        if (!unconfirmed.has(pane.id))
+          unconfirmed.set(pane.id, { key, content: save.content });
         savingFiles.delete(key);
+        setStatus("Stopped reconnecting. Your draft is still here.");
         views
           .get(pane.id)
           ?.querySelector<HTMLTextAreaElement>("textarea.file-editor")

@@ -82,7 +82,7 @@ export function workspaceSshError(
     );
   if (
     sshFailure &&
-    /connection refused|network is unreachable|no route to host/i.test(
+    /connection refused|network is unreachable|no route to host|connection reset|connection closed|broken pipe/i.test(
       diagnostic,
     )
   )
@@ -105,6 +105,6 @@ export function workspaceSshError(
     );
   return error(
     "Cod could not establish the SSH connection. Check the host and try again.",
-    true,
+    !diagnostic,
   );
 }
