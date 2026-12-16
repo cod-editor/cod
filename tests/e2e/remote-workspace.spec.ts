@@ -8747,6 +8747,11 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     await expect(editor).toBeFocused();
     await expect(editor).toHaveJSProperty("selectionStart", "header\n".length);
     await editor.press(`${modifier}+w`);
+    await expect(editor).toHaveCount(0);
+    // Two snapshots share the same title. Return to this Review explicitly.
+    await desktop.page
+      .locator(`[role=tab][data-tab-id="${review.paneId}"]`)
+      .click();
     await expect(oldLine).toBeVisible();
     const addComment = async () => {
       await reviewPane
