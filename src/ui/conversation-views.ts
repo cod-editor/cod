@@ -3892,7 +3892,7 @@ export function createConversationViews({
     const turn = conversation?.turns?.at(-1);
     const expectedTurn = turn && !turn.finishedAt ? turn.id : undefined;
     const queuedAfter =
-      preview && provider === "codex"
+      preview && expectedTurn && provider === "codex"
         ? conversation?.queuedMessages?.at(-1)?.id
         : undefined;
     const imagePhase = loadingImages.get(id);
