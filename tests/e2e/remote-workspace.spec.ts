@@ -3440,6 +3440,8 @@ for (const replace of [false, true])
             ),
           },
         );
+        await expect(overview).toHaveText("Untitled");
+        await openHostedWorkspace(desktop, workspace);
         await expect(overview).toContainText("replacement-linux");
         await desktop.app!.evaluate(({ ipcMain }) =>
           ipcMain.emit("release-connect"),
