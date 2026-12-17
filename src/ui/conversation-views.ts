@@ -4260,7 +4260,15 @@ export function createConversationViews({
           failed.destination !== host.connection.destination ||
           failed.serial === host.connection.serial ||
           !host.ids.includes(failed.workspace) ||
-          !openComposers.has(key) ||
+          !state.workspaces.some(
+            (w) =>
+              w.id === failed.workspace &&
+              w.panes.some(
+                (p) =>
+                  p.id === failed.paneId &&
+                  (p.kind === "conversation" ? p.conversationId : p.id) === key,
+              ),
+          ) ||
           saves.has(key) ||
           recoveringSends.has(key) ||
           pendingSends.has(key) ||
