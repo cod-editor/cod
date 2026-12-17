@@ -349,7 +349,12 @@ export function createConversationViews({
   const failedComposerSaves = new Map<string, PairedSave | undefined>();
   const editedPanes = new Map<
     string,
-    { workspace: string; destination?: string; provider: ProviderId }
+    {
+      workspace: string;
+      destination?: string;
+      provider: ProviderId;
+      cwd?: string;
+    }
   >();
   const composerConflicts = new Map<string, ComposerDraft>();
   let openComposers = new Set<string | undefined>();
@@ -1265,7 +1270,9 @@ export function createConversationViews({
     input.placeholder = `Message ${providerLabel(selected)}...`;
     input.value = composerDrafts.get(pane.id) ?? "";
     input.oninput = () => {
+      const current = getState().workspaces.find((w) => w.id === workspace.id);
       editedPanes.set(pane.id, {
+        cwd: current?.chatDrafts?.[pane.id]?.cwd ?? current?.folders[0],
         workspace: workspace.id,
         destination: hostForDraft()?.connection?.destination,
         provider: draftProviders.get(pane.id) ?? "codex",
@@ -4172,7 +4179,6 @@ export function createConversationViews({
     const { paneId, id, workspaceId } = chat;
     const source = editedPanes.get(paneId);
     if (!source) return;
-    editedPanes.delete(paneId);
     const host = state.remoteWorkspace;
     const target = host?.ids.includes(workspaceId) ? host : undefined;
     const workspace = state.workspaces.find((w) => w.id === workspaceId);
@@ -4183,7 +4189,12 @@ export function createConversationViews({
           p.id === paneId &&
           p.kind === "conversation" &&
           p.conversationId === id,
-      ) ||
+      )
+    )
+      return;
+    editedPanes.delete(paneId);
+    if (
+      (source.cwd && source.cwd !== chat.cwd) ||
       source.workspace !== workspaceId ||
       source.provider !== chat.provider ||
       source.destination !== target?.connection?.destination ||
@@ -4191,6 +4202,10 @@ export function createConversationViews({
       !openComposers.has(paneId) ||
       composerDrafts.has(id) ||
       pendingStarts.has(paneId) ||
+      chat.handoffTerminalId ||
+      chat.transfer ||
+      chat.historyPartial ||
+      (chat.status === "starting" && chat.nativeId) ||
       chat.messages.length ||
       chat.turns?.length ||
       chat.queuedMessages?.length ||
