@@ -4,7 +4,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { ElectronApplication, Page } from "@playwright/test";
 
-// Only the trusted Cod renderer sees the overlay. Never enable it in page content.
+// Observe actual inputs in the Cod renderer and the invented fixture only.
 function showInput() {
   const pointer = document.createElement("div");
   const keys = document.createElement("div");
@@ -17,17 +17,36 @@ function showInput() {
   pointer.style.cssText +=
     ";width:14px;height:14px;transform:translate(-50%,-50%);border-radius:50%;background:#ffbf47;border:2px solid #222;box-shadow:0 0 0 1px white;display:none";
   keys.style.cssText +=
-    ";top:42px;right:16px;background:#111e;color:white;font:600 19px sans-serif;padding:7px 12px;border-radius:6px;display:none";
+    ";top:44px;left:16px;display:grid;justify-items:start;gap:4px";
+  function caption(text: string) {
+    const badge = document.createElement("span");
+    badge.style.cssText =
+      "background:#101820ef;color:white;font:600 19px sans-serif;padding:7px 12px;border-radius:6px";
+    badge.textContent = text;
+    keys.append(badge);
+    if (keys.childElementCount > 4) keys.firstElementChild!.remove();
+    window.setTimeout(() => badge.remove(), 960);
+  }
+  let hide: number;
   function move(event: PointerEvent) {
     pointer.style.left = event.clientX + "px";
     pointer.style.top = event.clientY + "px";
     pointer.style.display = "block";
+    clearTimeout(hide);
+    hide = window.setTimeout(() => (pointer.style.display = "none"), 750);
   }
+  document.documentElement.addEventListener(
+    "pointerleave",
+    () => (pointer.style.display = "none"),
+  );
   window.addEventListener("pointermove", move, true);
   window.addEventListener(
     "pointerdown",
     (event) => {
       move(event);
+      caption(
+        ["Left click", "Middle click", "Right click"][event.button] ?? "Click",
+      );
       pointer.style.background = "#ff643e";
       pointer.animate(
         [
@@ -44,7 +63,6 @@ function showInput() {
     () => (pointer.style.background = "#ffbf47"),
     true,
   );
-  let hide: number;
   window.addEventListener(
     "keydown",
     (event) => {
@@ -53,28 +71,34 @@ function showInput() {
         !/^(Enter|Escape|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Arrow(Up|Right|Down|Left)|F[1-9]|F1[0-2])$/.test(
           key,
         ) &&
-        !((event.ctrlKey || event.metaKey) && /^[acfvxyz]$/i.test(key))
+        !((event.ctrlKey || event.metaKey) && /^[acfprstvwxzy]$/i.test(key))
       )
         return;
-      clearTimeout(hide);
-      keys.textContent = [
-        event.ctrlKey && "Ctrl",
-        event.metaKey && "Meta",
-        event.altKey && "Alt",
-        event.shiftKey && "Shift",
-        key.length === 1 ? key.toUpperCase() : key,
-      ]
-        .filter(Boolean)
-        .join(" + ");
-      keys.style.display = "block";
-      hide = window.setTimeout(() => (keys.style.display = "none"), 850);
+      caption(
+        [
+          event.ctrlKey && "Ctrl",
+          event.metaKey && "Meta",
+          event.altKey && "Alt",
+          event.shiftKey && "Shift",
+          key.length === 1 ? key.toUpperCase() : key,
+        ]
+          .filter(Boolean)
+          .join(" + "),
+      );
     },
     true,
   );
 }
 
+// Only embed in an invented HTML fixture authored by this test.
+export function recordFixturePointer() {
+  return process.env.COD_QA_RECORD === "1"
+    ? `<script>(${showInput.toString()})()</script>`
+    : "";
+}
+
 export async function recordWindow(page: Page, app: ElectronApplication) {
-  if (!process.env.COD_QA_RECORD) return async () => {};
+  if (process.env.COD_QA_RECORD !== "1") return async () => {};
   if (
     !existsSync("/.dockerenv") ||
     !/^:\d+$/.test(process.env.DISPLAY ?? "") ||
