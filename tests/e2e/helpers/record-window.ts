@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 
 // Observe actual inputs in the Cod renderer and the invented fixture only.
-function showInput() {
+function showInput(fixture = false) {
   const pointer = document.createElement("div");
   const keys = document.createElement("div");
   for (const el of [pointer, keys]) {
@@ -19,6 +19,10 @@ function showInput() {
     ";width:14px;height:14px;transform:translate(-50%,-50%);border-radius:50%;background:#ffbf47;border:2px solid #222;box-shadow:0 0 0 1px white;display:none";
   keys.style.cssText +=
     ";top:85px;left:16px;display:grid;justify-items:start;gap:4px";
+  if (fixture) {
+    keys.style.top = "auto";
+    keys.style.bottom = "16px";
+  }
   function caption(text: string) {
     const badge = document.createElement("span");
     badge.style.cssText =
@@ -36,6 +40,11 @@ function showInput() {
     clearTimeout(hide);
     hide = window.setTimeout(() => (pointer.style.display = "none"), 750);
   }
+  // Page-targeted input can change native views without pointerleave.
+  window.addEventListener("blur", () => {
+    pointer.style.display = "none";
+    keys.replaceChildren();
+  });
   document.documentElement.addEventListener(
     "pointerleave",
     () => (pointer.style.display = "none"),
@@ -94,7 +103,7 @@ function showInput() {
 // Only embed in an invented HTML fixture authored by this test.
 export function recordFixturePointer() {
   return process.env.COD_QA_RECORD === "1"
-    ? `<script>(${showInput.toString()})()</script>`
+    ? `<script>(${showInput.toString()})(true)</script>`
     : "";
 }
 
@@ -117,7 +126,7 @@ export async function recordWindow(page: Page, app: ElectronApplication) {
   const id = await window.evaluate((win) =>
     win.getNativeWindowHandle().readUInt32LE(0),
   );
-  await page.evaluate(showInput);
+  await page.evaluate(showInput, false);
   const encoder = spawn(
     "ffmpeg",
     [
@@ -163,6 +172,8 @@ export async function recordWindow(page: Page, app: ElectronApplication) {
   recording.set(page, id);
   return async () => {
     recording.delete(page);
+    // Let the final keystroke and its result reach the captured frames.
+    await delay(650);
     encoder.stdin.end("q");
     if ((await done)[0] !== 0) throw new Error("Recording failed");
   };
