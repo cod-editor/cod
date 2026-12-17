@@ -1,6 +1,6 @@
 # Attach a critical regression video
 
-Use one existing issue for the confirmed critical failure and related symptoms. Never create an incident or upload a sample to test this procedure.
+Use one issue for the confirmed critical failure and related symptoms. Never create an incident or upload a sample to test this procedure.
 
 1. Reproduce in isolation with invented data. Review the entire exported clip, including pointer, input overlay, transitions and final frame. Check its filename, metadata and streams for private details. Re-record if anything is unsafe. Keep raw captures, traces and logs private. Use a short silent H.264 MP4 under 10 MB for [GitHub playback](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files).
 2. Set `issue` to the numeric issue number, `clip` to the reviewed export and `summary` to a public-safe description of the build, workspace type, action and expected versus actual outcome. Confirm the title and exact `https://github.com/cod-editor/cod/issues/$issue` destination. Check existing comments for the same evidence.
