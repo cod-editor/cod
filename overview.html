@@ -1,0 +1,457 @@
+<!doctype html><meta charset="utf-8" /><title>
+  Cod · Linux host interaction study
+</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body,
+  dialog,
+  button,
+  input,
+  textarea,
+  select {
+    font:
+      14px/1.4 -apple-system,
+      "Segoe UI",
+      sans-serif;
+    color: #dce0e5;
+    background: #282c34;
+    color-scheme: dark;
+  }
+  body {
+    margin: 0;
+  }
+  button,
+  input,
+  select {
+    background: transparent;
+    border: 0;
+    border-radius: 3px;
+    padding: 4px 8px;
+    min-height: 28px;
+  }
+  button:hover,
+  button:focus {
+    background: #363c46;
+  }
+  button {
+    cursor: pointer;
+  }
+  dialog {
+    border: 1px solid #464b57;
+    background: #2f343e;
+    padding: 16px;
+    border-radius: 6px;
+    box-shadow: 0 4px 16px #0003;
+  }
+  dialog::backdrop {
+    background: #13151a62;
+  }
+  #picker {
+    width: min(880px, 100vw - 40px);
+    margin: 0 auto;
+    top: max(44px, 6vh);
+    padding: 4px;
+  }
+  header,
+  .bar,
+  footer,
+  #notice:not([hidden]),
+  nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  header,
+  footer {
+    padding: 4px 12px;
+    justify-content: center;
+    background: #2f343e;
+  }
+  footer {
+    justify-content: end;
+    color: #a9afbc;
+    font-size: 12px;
+    border-top: 1px solid #464b57;
+    margin-top: 8px;
+    gap: 12px;
+  }
+  nav {
+    background: #22262c;
+    padding: 0 8px;
+  }
+  main {
+    max-width: 880px;
+    margin: auto;
+    padding: 16px;
+  }
+  article {
+    padding: 16px;
+    background: #2f343e;
+    margin: 32px 0 16px auto;
+    width: fit-content;
+    border-radius: 4px;
+  }
+  textarea {
+    position: fixed;
+    bottom: 60px;
+    width: min(840px, 90vw);
+    border: 1px solid #464b57;
+    padding: 10px;
+    border-radius: 4px;
+  }
+  aside {
+    position: fixed;
+    bottom: 0;
+    background: #22262c;
+    width: 100%;
+    padding: 6px 12px;
+    color: #a9afbc;
+  }
+  select {
+    color: #74ade8;
+    background: #282c34;
+  }
+  :focus-visible {
+    outline: 1px solid #7e9fc6;
+  }
+  #search {
+    min-width: 0;
+    flex: 1;
+    padding: 8px;
+    outline: none;
+  }
+  .bar {
+    position: relative;
+    padding-right: 4px;
+    border: 1px solid #464b57;
+    border-radius: 3px;
+  }
+  .bar:has(input:focus) {
+    border-color: #7e9fc6;
+  }
+  #notice {
+    padding: 8px;
+    color: #a9afbc;
+  }
+  #notice span {
+    flex: 1;
+  }
+  #notice button,
+  #setup button,
+  #alias {
+    border: 1px solid #464b57;
+  }
+  #rows button,
+  menu button {
+    width: 100%;
+    text-align: left;
+  }
+  #rows button {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  #rows .child {
+    padding-left: 24px;
+  }
+  #rows button.on {
+    background: #454a56;
+  }
+  #rows button:not(.child) {
+    margin-top: 8px;
+    font-weight: 600;
+  }
+  small {
+    color: #a9afbc;
+    font-weight: 400;
+    font-size: inherit;
+  }
+  menu {
+    position: absolute;
+    top: 31px;
+    right: 6px;
+    background: #2f343e;
+    box-shadow: 0 4px 16px #0005;
+    border: 1px solid #464b57;
+    border-radius: 6px;
+    padding: 4px;
+    margin: 0;
+  }
+  #setup {
+    width: 400px;
+  }
+  #alias {
+    display: block;
+    width: 100%;
+  }
+  details {
+    margin: 12px 0;
+    color: #a9afbc;
+  }
+  #setup button {
+    float: right;
+    margin-left: 8px;
+  }
+  svg {
+    width: 16px;
+    height: 16px;
+    color: #74ade8;
+  }
+  #closed[aria-pressed="true"] {
+    background: #454a56;
+  }
+</style>
+<header><button id="titlebar">Orchard ▾</button></header>
+<nav id="tab">Release planning</nav>
+<main>
+  <article>Check the change before publishing.</article>
+  <p>I've prepared the comparison for review.</p>
+  <textarea id="draft" rows="4">Please keep my draft here</textarea>
+</main>
+<aside>
+  Prototype ·
+  <select id="demo" aria-label="Scenario">
+    <option>Offline</option>
+    <option>First setup</option>
+    <option>Saved</option>
+    <option>Connected</option>
+    <option>Disconnected</option>
+    <option>Empty host</option>
+  </select>
+  · Ctrl+O opens Overview
+</aside>
+<dialog id="picker" aria-label="Overview">
+  <div class="bar">
+    <input id="search" placeholder="Search Overview…" autofocus /><button
+      id="host"
+    ></button
+    ><button id="closed" aria-pressed="false">Show closed</button>
+    <menu id="options" hidden>
+      <button id="manage">Manage Linux host</button
+      ><button id="toggle"></button>
+    </menu>
+  </div>
+  <div id="notice">
+    <span role="status" id="msg"></span><button id="retry"></button>
+  </div>
+  <div id="rows"></div>
+  <footer>↑ ↓ Navigate <span>Enter Open</span> Esc Close</footer>
+</dialog>
+<dialog id="setup">
+  <form id="form">
+    <strong id="heading"></strong>
+    <p>
+      Adds this host’s workspaces to Overview. Your current workspace stays
+      open.
+    </p>
+    <label
+      >SSH host alias<input
+        id="alias"
+        required
+        pattern="[a-zA-Z0-9._-]+"
+        value="atlas"
+    /></label>
+    <details>
+      <summary>Connection options</summary>
+      Linux socket path and public key use the saved defaults in this study.
+    </details>
+    <button>Connect</button><button type="button" id="cancel">Cancel</button>
+  </form>
+</dialog>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let state = "Offline",
+    active = "Orchard",
+    selected = "",
+    pending = "",
+    timer,
+    choices = [],
+    drafts = {};
+  const online = () => state === "Connected" || state === "Empty host";
+  function render() {
+    let name = $("alias").defaultValue;
+    $("host").textContent =
+      state === "First setup" ? "Add Linux host" : "Linux host ▾";
+    $("toggle").textContent = online() ? "Disconnect Linux host" : "Connect";
+    $("notice").hidden = ["First setup", "Connected"].includes(state);
+    $("msg").textContent =
+      {
+        Offline: name + " is offline.",
+        Saved: "Linux host · " + name,
+        Disconnected: name + " is disconnected.",
+        Connecting: "Connecting to " + name + "…",
+        "Empty host": "Connected to " + name + ". No open Linux workspaces.",
+      }[state] || "";
+    $("retry").hidden = ["Connecting", "Empty host"].includes(state);
+    $("retry").textContent = state === "Offline" ? "Retry" : "Connect";
+    let list = ["Orchard", "Release planning"];
+    if (!["First setup", "Empty host", "Saved"].includes(state)) {
+      list.push("Harbor");
+      if (online()) list.push("Compare manifests");
+      list.push("Lantern");
+      if (online()) list.push("Verify colors");
+    }
+    if ($("closed").ariaPressed === "true") list.push("Archive");
+    choices = list.filter((x) =>
+      x.toLowerCase().includes($("search").value.toLowerCase()),
+    );
+    if (!choices.includes(selected)) selected = choices[0];
+    $("rows").replaceChildren();
+    for (const label of choices) {
+      const b = document.createElement("button"),
+        child = label.includes(" "),
+        remote = ["Harbor", "Lantern"].includes(label);
+      b.tabIndex = -1;
+      b.className = (child ? "child " : "") + (selected === label ? "on" : "");
+      b.innerHTML =
+        '<svg fill="none" stroke="currentColor" viewBox="0 0 16 16"><path d="' +
+        (child ? "M2 2H14V11H5L2 14Z" : "M2 2H14V14H2ZM2 6H14M6 6V14") +
+        '"/></svg>' +
+        label;
+      if (remote) {
+        const tag = document.createElement("small");
+        tag.textContent = "(" + name + (online() ? "" : " · " + state) + ")";
+        b.append(tag);
+      }
+      b.onclick = () => openRow(label);
+      $("rows").append(b);
+    }
+  }
+  function connect(target = "") {
+    clearTimeout(timer);
+    pending = target;
+    state = "Connecting";
+    $("options").hidden = true;
+    $("search").focus();
+    render();
+    timer = setTimeout(() => {
+      state = "Connected";
+      render();
+      if (pending && $("picker").open) openRow(pending);
+    }, 1200);
+  }
+  function openRow(label) {
+    selected = label;
+    if (["Harbor", "Lantern"].includes(label) && !online()) {
+      if (state === "Disconnected") {
+        pending = label;
+        render();
+        $("retry").focus();
+      } else connect(label);
+      return;
+    }
+    pending = "";
+    drafts[active] = $("draft").value;
+    active =
+      {
+        "Compare manifests": "Harbor",
+        "Verify colors": "Lantern",
+        "Release planning": "Orchard",
+      }[label] || label;
+    $("titlebar").textContent =
+      active +
+      (["Harbor", "Lantern"].includes(active)
+        ? " (" + $("alias").defaultValue + ")"
+        : "") +
+      " ▾";
+    $("tab").textContent =
+      {
+        Harbor: "Compare manifests",
+        Lantern: "Verify colors",
+        Orchard: "Release planning",
+      }[active] || "";
+    $("draft").value = drafts[active] || "";
+    $("picker").close();
+  }
+  function overview() {
+    if ($("picker").open) return;
+    $("search").value = "";
+    selected = active;
+    $("options").hidden = true;
+    render();
+    $("picker").showModal();
+  }
+  $("picker").onclose = () => {
+    pending = "";
+    $("draft").focus();
+  };
+  $("titlebar").onclick = overview;
+  $("search").oninput = () => {
+    pending = "";
+    render();
+  };
+  $("retry").onclick = () => connect(pending);
+  $("host").onclick = () => {
+    if (state === "First setup") return $("manage").click();
+    $("options").hidden = !$("options").hidden;
+    if (!$("options").hidden) $("manage").focus();
+  };
+  $("toggle").onclick = () => {
+    if (!online()) return connect();
+    state = "Disconnected";
+    $("options").hidden = true;
+    render();
+    $("search").focus();
+  };
+  $("closed").onclick = () => {
+    $("closed").ariaPressed = String($("closed").ariaPressed !== "true");
+    render();
+  };
+  $("manage").onclick = () => {
+    $("options").hidden = true;
+    $("heading").textContent =
+      state === "First setup" ? "Add Linux host" : "Manage Linux host";
+    $("alias").value = $("alias").defaultValue;
+    $("setup").showModal();
+  };
+  $("cancel").onclick = () => $("setup").close();
+  $("form").onsubmit = (e) => {
+    e.preventDefault();
+    $("alias").defaultValue = $("alias").value;
+    $("setup").close();
+    connect();
+  };
+  document.onkeydown = (e) => {
+    if ($("setup").open) return;
+    if (e.ctrlKey && e.key === "o") {
+      e.preventDefault();
+      overview();
+      return;
+    }
+    if (!$("picker").open) return;
+    if (!$("options").hidden && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+      e.preventDefault();
+      (e.target === $("toggle") ? $("manage") : $("toggle")).focus();
+      return;
+    }
+    if (!$("options").hidden && e.key === "Escape") {
+      e.preventDefault();
+      $("options").hidden = true;
+      $("host").focus();
+      return;
+    }
+    if (e.target !== $("search") || !choices.length) return;
+    if (e.key === "Enter") openRow(selected);
+    if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      pending = "";
+      selected =
+        choices[
+          (choices.indexOf(selected) +
+            (e.key === "ArrowDown" ? 1 : -1) +
+            choices.length) %
+            choices.length
+        ];
+      render();
+    }
+  };
+  $("demo").onchange = () => {
+    clearTimeout(timer);
+    if (active !== "Orchard") openRow("Orchard");
+    state = $("demo").value;
+    overview();
+  };
+  overview();
+</script>
