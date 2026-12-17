@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import type { ElectronApplication, Page } from "@playwright/test";
+import { setTimeout as delay } from "node:timers/promises";
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 
 // Observe actual inputs in the Cod renderer and the invented fixture only.
 function showInput() {
@@ -17,7 +18,7 @@ function showInput() {
   pointer.style.cssText +=
     ";width:14px;height:14px;transform:translate(-50%,-50%);border-radius:50%;background:#ffbf47;border:2px solid #222;box-shadow:0 0 0 1px white;display:none";
   keys.style.cssText +=
-    ";top:44px;left:16px;display:grid;justify-items:start;gap:4px";
+    ";top:85px;left:16px;display:grid;justify-items:start;gap:4px";
   function caption(text: string) {
     const badge = document.createElement("span");
     badge.style.cssText =
@@ -97,6 +98,8 @@ export function recordFixturePointer() {
     : "";
 }
 
+const recording = new WeakMap<Page, number>();
+
 export async function recordWindow(page: Page, app: ElectronApplication) {
   if (process.env.COD_QA_RECORD !== "1") return async () => {};
   if (
@@ -157,8 +160,52 @@ export async function recordWindow(page: Page, app: ElectronApplication) {
       throw new Error("Recorder could not capture the Cod window");
     }),
   ]);
+  recording.set(page, id);
   return async () => {
+    recording.delete(page);
     encoder.stdin.end("q");
     if ((await done)[0] !== 0) throw new Error("Recording failed");
   };
+}
+
+export async function exploreWindow(page: Page, info: TestInfo) {
+  const { DISPLAY, XAUTHORITY, COD_QA_RECORD, COD_QA_EXPLORE } = process.env;
+  if (COD_QA_RECORD !== "1" || COD_QA_EXPLORE !== "1") return;
+  const WINDOW_ID = recording.get(page);
+  if (!WINDOW_ID || !DISPLAY || !XAUTHORITY)
+    throw new Error("No isolated recording in progress");
+  info.setTimeout(info.timeout + 200_000);
+  execFileSync(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "x11grab",
+      "-window_id",
+      String(WINDOW_ID),
+      "-i",
+      DISPLAY,
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      "/output/step.png",
+    ],
+    { timeout: 10000 },
+  );
+  writeFileSync(
+    "/output/ready",
+    JSON.stringify({ DISPLAY, XAUTHORITY, WINDOW_ID }),
+  );
+  const until = Date.now() + 180_000;
+  while (!existsSync("/output/finish")) {
+    if (Date.now() >= until)
+      throw new Error(
+        "Exploratory session timed out before finish after three minutes",
+      );
+    if (page.isClosed())
+      throw new Error("Recorded window closed before finish");
+    await delay(250);
+  }
 }
