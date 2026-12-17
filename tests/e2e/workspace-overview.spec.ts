@@ -377,6 +377,12 @@ test("Overview uses one compact selection surface with first-line controls at no
     path: info.outputPath("overview-actions-hover.png"),
   });
   await search().press("Tab");
+  const addHost = overview().getByRole("button", {
+    name: "Add Linux host",
+    exact: true,
+  });
+  await expect(addHost).toBeFocused();
+  await addHost.press("Tab");
   const filter = overview().getByRole("button", {
     name: "Show closed workspaces and cancelled reviews",
   });
@@ -461,6 +467,12 @@ test("Overview exposes valid workspace groups and independently reachable row ac
     (await row("conversation", chat.id).getAttribute("id")) as string,
   );
   await search().press("Tab");
+  const addHost = overview().getByRole("button", {
+    name: "Add Linux host",
+    exact: true,
+  });
+  await expect(addHost).toBeFocused();
+  await addHost.press("Tab");
   const filter = overview().getByRole("button", {
     name: "Show closed workspaces and cancelled reviews",
   });

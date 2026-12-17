@@ -2886,6 +2886,10 @@ html:has(> :is(.browser-downloads-native, .browser-shell-menu)),
 .overview-row[data-kind="workspace"] .overview-label {
   font-weight: 600;
 }
+.overview-host {
+  font-weight: normal;
+  color: var(--text-muted);
+}
 .overview-label {
   white-space: normal;
   overflow-wrap: anywhere;

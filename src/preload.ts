@@ -8,6 +8,16 @@ import type {
   TerminalUiEvent,
 } from "./types";
 
+// Quit can arrive while the static shell is visible but before the renderer
+// can accept input. Register immediately so that case never waits for a check.
+let draftsSaved: (() => Promise<boolean>) | undefined;
+ipcRenderer.on("cod:check-drafts", async (_event, reply: string) => {
+  ipcRenderer.send(
+    reply,
+    draftsSaved ? await draftsSaved().catch(() => false) : true,
+  );
+});
+
 const bridge: CodBridge = {
   messengerPostsFixture: process.env.COD_TEST_MESSENGER_POSTS === "1",
   desktopHourCycle() {
@@ -56,6 +66,9 @@ const bridge: CodBridge = {
   },
   invoke<T>(request: OperationRequest): Promise<T> {
     return ipcRenderer.invoke("cod:invoke", request) as Promise<T>;
+  },
+  onDraftSaveCheck(check) {
+    draftsSaved = check;
   },
   onState(callback: (state: AppState) => void): void {
     ipcRenderer.on("cod:state", (_event, state: AppState) => callback(state));

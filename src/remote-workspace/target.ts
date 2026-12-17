@@ -1,5 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { WorkspaceHostSelection } from "./protocol";
@@ -64,38 +71,144 @@ export async function stageWorkspaceHostTarget(
     await discard();
     throw error;
   }
-  return { commit: () => renameSync(temporary, file), discard };
+  function commit(workspaces: readonly WorkspaceRow[]) {
+    // Publish the destination last. Recovery is keyed to that exact target,
+    // so an interruption between renames cannot authorize another host.
+    const recovery = recoveryFile(profile);
+    const backup = temporary + ".previous";
+    let prior = false;
+    try {
+      linkSync(recovery, backup);
+      prior = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    try {
+      saveWorkspaceHostRecovery(profile, target, true, workspaces);
+      try {
+        renameSync(temporary, file);
+      } catch (error) {
+        if (prior) renameSync(backup, recovery);
+        else rmSync(recovery, { force: true });
+        throw error;
+      }
+    } finally {
+      if (prior) {
+        try {
+          rmSync(backup, { force: true });
+        } catch {
+          console.warn(
+            "Could not remove the previous workspace recovery record",
+          );
+        }
+      }
+    }
+  }
+  return { commit, discard };
 }
 
-// A saved destination alone says nothing about whether SSH was connected
-// at quit. Bind the one-shot restart marker to that exact destination.
-function resumeKey(target: WorkspaceHostSelection) {
+// The same destination key as the one-shot connected-at-quit signal.
+export function resumeKey(target: WorkspaceHostSelection) {
   return createHash("sha256").update(JSON.stringify(target)).digest("hex");
 }
 
-export function rememberConnectedHost(
-  profile: string,
-  target: WorkspaceHostSelection,
-) {
-  writeFileSync(
-    path.join(profile, "workspace-host.resume"),
-    resumeKey(target),
-    { mode: 0o600 },
-  );
+type WorkspaceRow = { id: string; name: string };
+
+function recoveryFile(profile: string) {
+  return path.join(profile, "workspace-host-recovery.json");
 }
 
-export function takeConnectedHost(
+function readRecovery(profile: string, target: WorkspaceHostSelection) {
+  try {
+    const { destination, enabled, workspaces } = JSON.parse(
+      readFileSync(recoveryFile(profile), "utf8"),
+    );
+    if (
+      destination === resumeKey(target) &&
+      typeof enabled === "boolean" &&
+      Array.isArray(workspaces) &&
+      workspaces.every(
+        (row) =>
+          typeof row?.id === "string" &&
+          row.id &&
+          typeof row.name === "string" &&
+          row.name,
+      ) &&
+      new Set(workspaces.map((row) => row.id)).size === workspaces.length
+    )
+      return {
+        enabled,
+        workspaces: workspaces.map(({ id, name }): WorkspaceRow => ({
+          id,
+          name,
+        })),
+      };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+  }
+  // An invalid or mismatched record must never authorize SSH.
+  return undefined;
+}
+
+export function saveWorkspaceHostRecovery(
+  profile: string,
+  target: WorkspaceHostSelection,
+  enabled: boolean,
+  workspaces?: readonly WorkspaceRow[],
+) {
+  const prior = readRecovery(profile, target);
+  const rows =
+    workspaces?.map(({ id, name }) => ({ id, name })) ??
+    prior?.workspaces ??
+    [];
+  if (
+    prior?.enabled === enabled &&
+    JSON.stringify(prior.workspaces) === JSON.stringify(rows)
+  )
+    return;
+  const file = recoveryFile(profile);
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(
+      temporary,
+      JSON.stringify({
+        destination: resumeKey(target),
+        enabled,
+        workspaces: rows,
+      }) + "\n",
+      { mode: 0o600, flag: "wx", flush: true },
+    );
+    renameSync(temporary, file);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+export function readWorkspaceHostRecovery(
   profile: string,
   target: WorkspaceHostSelection | null,
 ) {
+  let saved = target && readRecovery(profile, target);
   const marker = path.join(profile, "workspace-host.resume");
   try {
-    const saved = readFileSync(marker, "utf8");
+    // Persist before consuming the signal so an interrupted startup can retry.
+    if (
+      target &&
+      saved === null &&
+      readFileSync(marker, "utf8") === resumeKey(target)
+    ) {
+      saved = { enabled: true, workspaces: [] };
+      saveWorkspaceHostRecovery(profile, target, true, []);
+    }
     unlinkSync(marker);
-    return !!target && saved === resumeKey(target);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT")
       console.error(error);
-    return false;
   }
+  return (
+    target && {
+      alias: target.alias,
+      ...(saved ?? { enabled: false, workspaces: [] }),
+    }
+  );
 }

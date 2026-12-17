@@ -24,6 +24,8 @@ Use Docker/Xvfb on an isolated display with Chromium's sandbox on. For the priva
 
 Before tagging, test the proposed revision in isolated Electron with disposable workspaces and invented content. Choose frequent workflows from approved aggregate usage patterns, recent fixes and changes since the last release. Keep usage analysis private. Never collect account content or replay a personal session.
 
+Before reading tests or their expected results, write down the user’s goal, where the next input should go and what must survive interruption. Judge what you see against that account first. Include the [desktop-only upgrade](explore.md#desktop-only-upgrade) from a used profile on the previous stable release. Keep its Linux host running until you have checked access, selection, drafts and explicit Disconnect.
+
 Start from the same user goal locally and on paired Linux. Run the [workspace journey and explore it step by step](explore.md) in each mode. Adapt disposable scenarios to explore how people actually work. Vary timing or order, observe the result and verify the next keystroke or click on the intended host. A green scripted run alone leaves this pass unfinished.
 
 - Use a long Codex conversation beside several browser tabs. Attach an invented screenshot, switch tabs during a reply, close and reopen a tab and check the draft and page identity. Compare Overview with the actual open tab count before and after each change.

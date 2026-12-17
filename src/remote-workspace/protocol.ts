@@ -135,6 +135,7 @@ export function canUsePairedDesktop(request: OperationRequest): boolean {
 }
 
 export interface RemoteWorkspaceView {
+  connection?: { destination: string; serial: number };
   alias: string;
   connected: boolean;
   reviewAccess: boolean;

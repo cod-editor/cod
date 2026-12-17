@@ -29,6 +29,7 @@ import {
   spawn,
   type ChildProcess,
 } from "node:child_process";
+import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 import { once } from "node:events";
 import { connect } from "node:net";
@@ -36,6 +37,7 @@ import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import {
   access,
+  mkdtemp,
   mkdir,
   open,
   readdir,
@@ -245,14 +247,48 @@ async function installWorkspaceRelay(
   );
 }
 
-async function connectWorkspace(
+const hostDialog = /^(Add|Manage) Linux host$/;
+async function openHostDialog(desktop: ChatApp) {
+  await desktop.page.keyboard.press(`${modifier}+Shift+P`);
+  const palette = desktop.page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("textbox").fill("Linux host");
+  await palette.getByRole("button", { name: hostDialog }).click();
+}
+
+async function openHostedWorkspace(desktop: ChatApp, id: string) {
+  const overview = await desktop.overview();
+  const row = overview.locator(
+    `button.overview-item[data-navigation-key="workspace:${id}"]`,
+  );
+  // An offline row can already be visible while the connection is in flight.
+  await expect(row.locator(".overview-host")).toHaveText(
+    /\((?:invented|replacement)-linux\)/,
+  );
+  const title = (await row.locator(".overview-label").textContent())!;
+  await row.click();
+  await expect(overview).toBeHidden();
+  // Closing Overview starts the asynchronous switch. Let it finish before changing tabs.
+  await expect(
+    desktop.page.getByRole("button", { name: "Overview", exact: true }),
+  ).toHaveText(title);
+}
+
+async function connectAndOpenWorkspace(
   desktop: ChatApp,
   socket: string | undefined,
   key?: string,
+  workspace?: string,
 ) {
-  await desktop.command("Connect to Linux workspace");
+  const active = () =>
+    desktop.page.evaluate(
+      async () =>
+        ((await window.cod.invoke({ op: "state" })) as AppState)
+          .activeWorkspaceId,
+    );
+  const previous = await active();
+  await openHostDialog(desktop);
   const connect = desktop.page.getByRole("dialog", {
-    name: "Connect to Linux workspace",
+    name: hostDialog,
   });
   await expect(
     connect.getByRole("textbox", { name: "SSH host alias" }),
@@ -274,6 +310,19 @@ async function connectWorkspace(
       .fill(key);
   await connect.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(connect).not.toBeVisible();
+  const overview = desktop.page.getByRole("dialog", {
+    name: "Overview",
+    exact: true,
+  });
+  await expect(overview.getByRole("combobox")).toBeFocused();
+  expect(await active()).toBe(previous);
+  // Only test setup opts into opening the fixture host’s active workspace.
+  const id =
+    workspace ??
+    ((await invokeCommand(socket!, { op: "state" })) as AppState)
+      .activeWorkspaceId;
+  if (id && id !== previous) await openHostedWorkspace(desktop, id);
+  else await desktop.page.keyboard.press("Escape");
 }
 
 for (const paired of [false, true]) {
@@ -358,7 +407,7 @@ for (const paired of [false, true]) {
       ).toEqual({ saved: true, conflict: false });
       if (paired) {
         await installWorkspaceRelay(desktop, relay);
-        await connectWorkspace(
+        await connectAndOpenWorkspace(
           desktop,
           owner.socket,
           path.join(desktop.temporary, "invented-save-key.pub"),
@@ -502,14 +551,14 @@ test("Paired Linux folder picker and Save As preserve the draft through cancel, 
     await desktop.start();
     await installWorkspaceRelay(desktop);
     const page = desktop.page;
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     await expect(
       page.evaluate(
         (workspace) => window.cod.invoke({ op: "file.browse", workspace }),
         workspace,
       ),
     ).rejects.toThrow("Pair this desktop to browse files");
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await expect(
       invokeCommand(linux.socket, { op: "file.browse", workspace }),
     ).rejects.toThrow("Use the file picker");
@@ -922,7 +971,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
         "--path",
         file,
       );
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     expect(await resolve("assets/theme.css")).toEqual({
       candidates: [{ path: asset }],
     });
@@ -966,7 +1015,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
         (await readFile(key + ".pub", "utf8")),
       { mode: 0o600 },
     );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await expect
       .poll(
         async () =>
@@ -1073,7 +1122,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
     await desktop.start();
     const dropReply = path.join(desktop.temporary, "interrupt-pdf");
     await installWorkspaceRelay(desktop, dropReply);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await expect(desktop.pane(tab.paneId)).toBeVisible();
     await expect.poll(() => !!artifact()).toBe(true);
     await expect(artifact()!.locator("output")).toHaveText(
@@ -1104,7 +1153,7 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
     await expect
       .poll(async () => (await state()).remoteWorkspace?.connected)
       .toBe(false);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await expect
       .poll(async () => (await state()).remoteWorkspace?.reviewAccess)
       .toBe(true);
@@ -1274,7 +1323,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     await desktop.start();
     const relayControl = path.join(desktop.temporary, "claude-relay-control");
     await installWorkspaceRelay(desktop, relayControl);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     await desktop.command("New chat");
     await button("Provider").click();
     await expect(button("Claude Code")).toBeDisabled();
@@ -1297,7 +1346,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     };
     startInstalled();
     await ready();
-    await desktop.command("Reconnect to Linux workspace");
+    await desktop.command("Reconnect to Linux host");
     await waitForClaudeHost();
     await button("Provider").click();
     await expect(button("Claude Code")).toBeEnabled();
@@ -1368,7 +1417,7 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
         (await readFile(key + ".pub", "utf8")),
       { mode: 0o600 },
     );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await button("Allow once").click();
     await expect
       .poll(() => readFile(approvedFile, "utf8").catch(() => undefined))
@@ -1394,8 +1443,10 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     startInstalled();
     await ready();
     await desktop.start();
-    await installWorkspaceRelay(desktop);
-    await desktop.command("Reconnect to Linux workspace");
+    await openHostedWorkspace(
+      desktop,
+      (await linux.state()).activeWorkspaceId!,
+    );
     await waitForClaudeHost();
     const calls = model.requests;
     await desktop.command("Open existing native session");
@@ -1441,8 +1492,10 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     startInstalled();
     await ready();
     await desktop.start();
-    await installWorkspaceRelay(desktop);
-    await desktop.command("Reconnect to Linux workspace");
+    await openHostedWorkspace(
+      desktop,
+      (await linux.state()).activeWorkspaceId!,
+    );
     await waitForClaudeHost();
     await expect(composer()).toBeVisible();
     expect(model.requests).toBe(count);
@@ -1555,7 +1608,7 @@ test("An installed Linux workspace opens saved Kimi history with in-app messages
     await expect
       .poll(async () => (await linux.raw("capabilities")).code)
       .toBe(0);
-    await desktop.command("Reconnect to Linux workspace");
+    await desktop.command("Reconnect to Linux host");
     await waitForReadiness(ready);
   };
 
@@ -1575,7 +1628,7 @@ test("An installed Linux workspace opens saved Kimi history with in-app messages
     );
     await desktop.start();
     await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     await waitForReadiness("missing-cli");
     await desktop.command("New chat");
     await button("Provider").click();
@@ -1773,7 +1826,7 @@ test("Browser tabs use the same chooser and address workflow in Linux workspaces
     await fromChooser(localGroup);
 
     await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     await expect
       .poll(async () => (await state()).activeWorkspaceId)
       .toBe(remote);
@@ -1952,7 +2005,7 @@ test("A browser in a connected Linux workspace passes focus to a new chat after 
     await desktop.start();
     const relay = path.join(desktop.temporary, "relay");
     await installWorkspaceRelay(desktop, relay);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     fixture.listen(0, "127.0.0.1");
     await once(fixture, "listening");
     const binding = fixture.address();
@@ -2133,7 +2186,7 @@ test("An unavailable saved Linux chat opens a focused contextual draft on its pa
     await installHostedCodex(linux);
     await desktop.start();
     await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await expect
       .poll(
         async () =>
@@ -2233,7 +2286,7 @@ test("Linux workspace chat actions keep the session on its owning host", async (
     await desktop.start();
     const local = await desktop.create("Invented other host");
     await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     const title = desktop.page.getByRole("button", {
       name: "Overview",
       exact: true,
@@ -2448,7 +2501,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     );
     const dropReply = path.join(desktop.temporary, "drop-browser-receipt");
     await installWorkspaceRelay(desktop, dropReply);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     expect((await linux.raw(...browserOpen())).stderr).toContain(
       "Pair this Linux workspace",
     );
@@ -2462,7 +2515,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
       "--url",
       new URL("/invented-user-page", url).href,
     );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await expect
       .poll(async () => (await state()).remoteWorkspace?.reviewAccess)
       .toBe(true);
@@ -2841,7 +2894,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     await expect
       .poll(async () => (await state()).remoteWorkspace?.connected)
       .toBe(false);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await expect
       .poll(async () =>
         (await state()).workspaces
@@ -2901,7 +2954,7 @@ test("Paired Linux agent presents a desktop browser tab in its own workspace", a
     await desktop.stop();
     await desktop.start();
     await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await focus(workspace);
     expect(await linux.cli(...browserOpen())).toMatchObject({
       id: reused.id,
@@ -3059,7 +3112,7 @@ for (const paired of [false, true]) {
         );
         await desktop.start();
         await installWorkspaceRelay(desktop);
-        await connectWorkspace(desktop, owner.socket);
+        await connectAndOpenWorkspace(desktop, owner.socket);
         await expect(
           desktop.page.evaluate(() =>
             window.cod.invoke({
@@ -3070,7 +3123,7 @@ for (const paired of [false, true]) {
             }),
           ),
         ).rejects.toThrow(/pair/i);
-        await connectWorkspace(desktop, owner.socket, key + ".pub");
+        await connectAndOpenWorkspace(desktop, owner.socket, key + ".pub");
       }
       const request = {
         op: "agent-integration.workflow",
@@ -3245,6 +3298,7 @@ async function withChat(
     restartOwner: () => Promise<void>,
   ) => Promise<void>,
   configureOwner?: (owner: ChatApp) => Promise<void>,
+  previousRoot?: string,
 ) {
   test.skip(
     paired && process.platform !== "linux",
@@ -3252,14 +3306,19 @@ async function withChat(
   );
   const desktop = new ChatApp(),
     owner = paired ? new ChatApp() : desktop;
+  if (previousRoot) desktop.root = owner.root = previousRoot;
   await desktop.prepare();
   const dropReply = path.join(desktop.temporary, "drop-composer-reply");
   let host: ChildProcess | undefined;
   async function startHost() {
-    host = spawn(process.execPath, ["dist/workspace-host.cjs", owner.data], {
-      env: owner.environment,
-      stdio: "ignore",
-    });
+    host = spawn(
+      process.execPath,
+      [path.join(owner.root, "dist/workspace-host.cjs"), owner.data],
+      {
+        env: owner.environment,
+        stdio: "ignore",
+      },
+    );
     await expect
       .poll(async () => (await owner.raw("capabilities")).code)
       .toBe(0);
@@ -3275,7 +3334,7 @@ async function withChat(
     if (paired) {
       await stopHost();
       await startHost();
-      await desktop.command("Reconnect to Linux workspace");
+      await desktop.command("Reconnect to Linux host");
     } else {
       await desktop.stop();
       await desktop.start();
@@ -3290,6 +3349,8 @@ async function withChat(
       await prepareHostedCodex(owner, { options: true });
       await startHost();
       await installHostedCodex(owner);
+      if (previousRoot)
+        await owner.cli("workspace", "create", "--name", "Other project");
     } else await desktop.startManagedCodex({ options: true });
     const { id: workspace } = await owner.cli<{ id: string }>(
       "workspace",
@@ -3325,8 +3386,20 @@ async function withChat(
         { mode: 0o600 },
       );
       await desktop.start();
+      if (previousRoot) await desktop.create("Local task");
       await installWorkspaceRelay(desktop, dropReply);
-      await connectWorkspace(desktop, owner.socket, key + ".pub");
+      if (previousRoot)
+        await desktop.page.evaluate(
+          async ({ socketPath, publicKey }) =>
+            window.cod.invoke({
+              op: "workspace.connect",
+              alias: "invented-linux",
+              socketPath,
+              publicKey,
+            }),
+          { socketPath: owner.socket, publicKey: key + ".pub" },
+        );
+      else await connectAndOpenWorkspace(desktop, owner.socket, key + ".pub");
     }
     await run(desktop, owner, workspace, dropReply, restartOwner);
   } finally {
@@ -3335,6 +3408,295 @@ async function withChat(
     if (paired) await owner.cleanup();
   }
 }
+
+// The release pass supplies a trusted previous tag. Regular CI runs only the current build.
+if (existsSync("tests/previous.tar"))
+  test.describe("Desktop upgrade", () => {
+    let root: string;
+    test.beforeAll(async () => {
+      root = await mkdtemp(path.resolve("previous-release-"));
+      execFileSync("tar", ["-xf", "tests/previous.tar", "-C", root]);
+      await symlink(
+        path.resolve("node_modules"),
+        path.join(root, "node_modules"),
+      );
+      execFileSync(process.execPath, ["scripts/build.mjs"], { cwd: root });
+    });
+    test.afterAll(async () => {
+      if (root) await rm(root, { recursive: true, force: true });
+    });
+
+    for (const prior of ["local", "remote"])
+      test("Upgrade desktop only " + prior, async () => {
+        test.setTimeout(110000);
+        await withChat(
+          true,
+          async (desktop, owner, workspace, relay) => {
+            const ui = () =>
+              desktop.page.evaluate(
+                async () =>
+                  (await window.cod.invoke({ op: "state" })) as AppState,
+              );
+            const title = () =>
+              desktop.page.getByRole("button", {
+                name: "Overview",
+                exact: true,
+              });
+            const connected = () =>
+              expect
+                .poll(
+                  async () => {
+                    const link = (await ui()).remoteWorkspace;
+                    return link?.connected && link.reviewAccess;
+                  },
+                  {
+                    timeout: 22000,
+                  },
+                )
+                .toBe(true);
+            await connected();
+
+            if ((await ui()).activeWorkspaceId !== workspace)
+              await openHostedWorkspace(desktop, workspace);
+            const chat = await owner.newChat(workspace, "codex");
+            const message = () =>
+              desktop
+                .pane(chat.paneId)
+                .getByRole("textbox", { name: "Message", exact: true });
+            const draft = async () =>
+              (await owner.cli<AppState>("state")).workspaces.find(
+                (w) => w.id === workspace,
+              )?.chatDrafts?.[chat.paneId]?.text;
+            await message().fill("Unsent");
+            await expect.poll(draft).toBe("Unsent");
+            if (prior === "local") {
+              await desktop.overview();
+              await desktop.row("Local task").click();
+            }
+            await expect(title()).toContainText(
+              prior === "local" ? "Local task" : "Draft recovery",
+            );
+            await desktop.stop();
+            // The relay bootstrap loads the candidate desktop on every subsequent launch.
+            desktop.root = process.cwd();
+            await desktop.start();
+            await expect(title()).toHaveText("Local task");
+            await connected();
+            await expect(title()).toHaveText("Local task");
+            await openHostedWorkspace(desktop, workspace);
+            await expect(message()).toHaveValue("Unsent");
+            await message().press("End");
+            await desktop.page.keyboard.type("x");
+            await expect.poll(draft).toBe("Unsentx");
+            const drop = async () => {
+              await writeFile(relay + ".offline", "");
+              await desktop.app!.evaluate(() =>
+                process.emit("cod-test-stop-forward"),
+              );
+              await expect
+                .poll(async () => (await ui()).remoteWorkspace?.connected)
+                .toBe(false);
+            };
+            await drop();
+            // Vary the last edit across the outage. A later keystroke can mask a lost save.
+            if (prior === "remote") {
+              await desktop.page.keyboard.type("y");
+              await expect(message()).toHaveValue("Unsentxy");
+              await expect
+                .poll(() => existsSync(relay + ".failures"))
+                .toBe(true);
+            }
+            await unlink(relay + ".offline");
+            await connected();
+            await expect(message()).toBeFocused();
+            if (prior === "local") {
+              await expect(message()).toHaveValue("Unsentx");
+              await desktop.page.keyboard.type("y");
+            }
+            await expect.poll(draft).toBe("Unsentxy");
+            await drop();
+            await desktop.stop();
+            await desktop.start();
+            await desktop.overview();
+            await expect(desktop.row("Draft recovery")).toBeVisible();
+            await expect(desktop.row("Other project")).toBeVisible();
+            await desktop.page.keyboard.press("Escape");
+            await unlink(relay + ".offline");
+            await connected();
+            await expect(title()).toHaveText("Local task");
+            await openHostedWorkspace(desktop, workspace);
+            await expect(message()).toHaveValue("Unsentxy");
+            await desktop.command("Disconnect Linux host");
+            await expect(title()).toHaveText("Local task");
+            await desktop.stop();
+            await writeFile(relay + ".offline", "");
+            await rm(relay + ".failures", { force: true });
+            await desktop.start();
+            await desktop.overview();
+            await expect(desktop.row("Draft recovery")).toBeVisible();
+            expect((await ui()).remoteWorkspace).toBeUndefined();
+            // Observe a full first retry interval while every relay attempt leaves a marker.
+            await desktop.page.waitForTimeout(3300);
+            await expect(access(relay + ".failures")).rejects.toThrow();
+            await unlink(relay + ".offline");
+            const connect = desktop.page.getByRole("button", {
+              name: "Connect to invented-linux",
+              exact: true,
+            });
+            await connect.press("Enter");
+            await connected();
+            await expect(title()).toHaveText("Local task");
+            await openHostedWorkspace(desktop, workspace);
+            await expect(message()).toHaveValue("Unsentxy");
+            await message().press("End");
+            await desktop.page.keyboard.type("z");
+            await expect.poll(draft).toBe("Unsentxyz");
+            expect(await owner.prompts()).toHaveLength(0);
+          },
+          undefined,
+          root,
+        );
+      });
+  });
+
+async function cancelUnsavedQuit(desktop: ChatApp) {
+  await desktop.app!.evaluate(({ app }) => {
+    (globalThis as any).quitChoice = "Cancel";
+    app.quit();
+  });
+  await expect
+    .poll(() => desktop.app!.evaluate(() => (globalThis as any).quitDialog))
+    .toMatchObject({
+      message: "A chat draft may not be saved",
+      buttons: ["Quit Anyway", "Cancel"],
+      defaultButton: "Cancel",
+    });
+  await desktop.app!.evaluate(() => {
+    delete (globalThis as any).quitChoice;
+  });
+}
+
+for (const phase of ["online", "offline", "external edit", "submitted"])
+  test(`New conversation retains same-pane edits through a delayed chat snapshot (${phase})`, async () => {
+    await withChat(true, async (desktop, owner, workspace, relay) => {
+      await writeFile(relay + ".hold-state", "");
+      const { id, paneId } = await owner.newChat(workspace, "codex");
+      const pane = desktop.pane(paneId);
+      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      const saved = async () =>
+        (await owner.cli<AppState>("state")).workspaces.find(
+          (w) => w.id === workspace,
+        )?.chatDrafts?.[paneId]?.text;
+      await expect(pane).toHaveAttribute("data-view-kind", "draft-chat");
+      await input.fill("Unsent");
+      await expect.poll(saved).toBe("Unsent");
+      await input.press("End");
+      const offline = phase === "offline";
+      if (phase === "external edit")
+        await owner.cli(
+          "conversation",
+          "composer",
+          "--workspace",
+          workspace,
+          "--pane-id",
+          paneId,
+          "--text",
+          "Other writer",
+        );
+      if (phase === "submitted") {
+        await owner.send(id, "Unsent");
+        await expect.poll(() => owner.prompts()).toHaveLength(1);
+      }
+      if (offline) {
+        await writeFile(relay + ".offline", "");
+        await desktop.app!.evaluate(() =>
+          process.emit("cod-test-stop-forward"),
+        );
+        await expect(
+          desktop.page.getByRole("button", { name: "Overview", exact: true }),
+        ).toContainText("disconnected");
+        await desktop.page.keyboard.type("x");
+        await expect(input).toHaveValue("Unsentx");
+        await unlink(relay + ".offline");
+      }
+      await unlink(relay + ".hold-state");
+      await expect(pane).toHaveAttribute("data-view-kind", "conversation");
+      await expect(input).toBeFocused();
+      if (phase === "submitted") {
+        await expect(input).toHaveValue("");
+        await desktop.page.keyboard.type("y");
+        await expect.poll(saved).toBe("y");
+        expect(await owner.prompts()).toHaveLength(1);
+        return;
+      }
+      if (phase === "external edit") {
+        await expect(input).toHaveValue("Other writer");
+        await input.press("End");
+        await desktop.page.keyboard.type("y");
+        await expect.poll(saved).toBe("Other writery");
+        expect(await owner.prompts()).toHaveLength(0);
+        return;
+      }
+      await expect(input).toHaveValue(offline ? "Unsentx" : "Unsent");
+      if (!offline) await desktop.page.keyboard.type("x");
+      await expect.poll(saved).toBe("Unsentx");
+      await desktop.page.keyboard.type("y");
+      await expect.poll(saved).toBe("Unsentxy");
+      expect(await owner.prompts()).toHaveLength(0);
+    });
+  });
+
+test("Offline chat edit survives reconnect and quit without another key", async () => {
+  await withChat(true, async (desktop, owner, workspace, relay) => {
+    const { paneId } = await owner.newChat(workspace, "codex");
+    await expect(desktop.pane(paneId)).toHaveAttribute(
+      "data-view-kind",
+      "conversation",
+    );
+    const message = () =>
+      desktop
+        .pane(paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    const saved = async () =>
+      (await owner.cli<AppState>("state")).workspaces.find(
+        (w) => w.id === workspace,
+      )?.chatDrafts?.[paneId]?.text;
+    const link = () =>
+      desktop.page.evaluate(
+        async () =>
+          (await window.cod.invoke<AppState>({ op: "state" })).remoteWorkspace,
+      );
+    await message().fill("Unsent");
+    await expect.poll(saved).toBe("Unsent");
+    await message().press("End");
+    await writeFile(relay + ".offline", "");
+    await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
+    await expect.poll(async () => (await link())?.connected).toBe(false);
+    await expect(message()).toBeFocused();
+    await desktop.page.keyboard.type("x");
+    await cancelUnsavedQuit(desktop);
+    await expect(message()).toHaveValue("Unsentx");
+    expect(await saved()).toBe("Unsent");
+    await unlink(relay + ".offline");
+    await expect
+      .poll(link)
+      .toMatchObject({ connected: true, reviewAccess: true });
+    await expect.poll(saved).toBe("Unsentx");
+    await expect(message()).toBeFocused();
+    await desktop.quitWithChoice("Stop");
+    await desktop.start();
+    await expect
+      .poll(link)
+      .toMatchObject({ connected: true, reviewAccess: true });
+    await openHostedWorkspace(desktop, workspace);
+    await expect(message()).toHaveValue("Unsentx");
+    await expect(message()).toBeFocused();
+    await message().press("End");
+    await desktop.page.keyboard.type("y");
+    await expect.poll(saved).toBe("Unsentxy");
+    expect(await owner.prompts()).toHaveLength(0);
+  });
+});
 
 for (const replace of [false, true])
   test(`Initial chat identity on reconnect (${replace ? "changed owner" : "same owner"})`, async () => {
@@ -3395,6 +3757,8 @@ for (const replace of [false, true])
             ),
           },
         );
+        await expect(overview).toHaveText("Untitled");
+        await openHostedWorkspace(desktop, workspace);
         await expect(overview).toContainText("replacement-linux");
         await desktop.app!.evaluate(({ ipcMain }) =>
           ipcMain.emit("release-connect"),
@@ -3677,6 +4041,9 @@ for (const paired of [false, true]) {
       // this composer has ever received a draft snapshot.
       await input.fill("Unsaved first edit");
       await expect(retry).toBeVisible();
+      await cancelUnsavedQuit(desktop);
+      await expect(input).toHaveValue("Unsaved first edit");
+      await expect(input).toBeFocused();
       await owner.cli(
         "conversation",
         "composer",
@@ -4220,14 +4587,14 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
       "--cwd",
       cwd,
     ];
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     expect((await desktop.raw(...move(linux.folders[0]))).stderr).toContain(
       "Connect and pair",
     );
     expect(
       (await desktop.cli<AppState>("state")).conversations[0].transfer,
     ).toBeUndefined();
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     const unavailable = await desktop.raw(...move(linux.folders[1]));
     expect(unavailable.code).toBe(1);
     expect(
@@ -4319,7 +4686,7 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
       )?.chatDrafts?.[chat.paneId]?.text,
     ).toBe(localDraft);
     expect((await linux.cli<AppState>("state")).conversations).toHaveLength(0);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     const destinationCollision = path.join(
       linux.environment.CODEX_HOME,
       rolloutName,
@@ -4479,7 +4846,7 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
       .toBe(0);
     await desktop.start();
     await installWorkspaceRelay(desktop, dropReply);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await writeFile(dropReply, "conversation.accept-transfer:commit");
     expect((await desktop.raw(...move(linux.folders[0]))).stderr).toContain(
       "did not confirm",
@@ -4497,7 +4864,7 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
       .toBe(0);
     await desktop.start();
     await installWorkspaceRelay(desktop, dropReply);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     // The host receipt is sufficient after a lost commit ACK, even if the
     // source provider cannot currently locate its old rollout.
     const sourceBackup = localRollout + ".backup";
@@ -4708,7 +5075,7 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
     const dropReply = path.join(desktop.temporary, "drop-linked-reply");
     const connectPaired = async () => {
       await installWorkspaceRelay(desktop, dropReply);
-      await connectWorkspace(desktop, linux.socket, key + ".pub");
+      await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     };
     const move = [
       "conversation",
@@ -4885,16 +5252,14 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
 
     const absent = await desktop.raw(...prepare("linux", "Linux task"));
     expect(absent.code).toBe(1);
-    expect(absent.stderr).toContain(
-      "Connect to a Linux workspace from Commands",
-    );
+    expect(absent.stderr).toContain("Choose Add Linux host in Commands");
     expect(
       (await desktop.state()).workspaces.map(({ name }) => name),
     ).not.toContain("Linux task");
 
     const dropReply = path.join(desktop.temporary, "drop-reply");
     await installWorkspaceRelay(desktop, dropReply);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     // A saved target is usable through the explicit CLI after restarting the
     // desktop. Ordinary startup itself leaves the user in the local workspace.
     await desktop.stop();
@@ -5255,9 +5620,7 @@ test("Default task host applies from either selected workspace and fails without
 
     const missing = await desktop.raw(...prepare("Missing host task"));
     expect(missing.code).toBe(1);
-    expect(missing.stderr).toContain(
-      "Connect to a Linux workspace from Commands",
-    );
+    expect(missing.stderr).toContain("Choose Add Linux host in Commands");
     const invalid = await desktop.raw(
       ...prepare("Invalid host task"),
       "--location",
@@ -5289,7 +5652,7 @@ test("Default task host applies from either selected workspace and fails without
 
     await startHost();
     await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     await desktop.stop();
     await desktop.start();
     await expectHost("linux");
@@ -5411,12 +5774,11 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
   const exited = once(host, "exit");
   const title = () =>
     desktop.page.getByRole("button", { name: "Overview", exact: true });
-  const dialog = () =>
-    desktop.page.getByRole("dialog", { name: "Connect to Linux workspace" });
+  const dialog = () => desktop.page.getByRole("dialog", { name: hostDialog });
   const alias = () => dialog().getByRole("textbox", { name: "SSH host alias" });
   const connect = () =>
     dialog().getByRole("button", { name: "Connect", exact: true });
-  const openDialog = () => desktop.command("Connect to Linux workspace");
+  const openDialog = () => openHostDialog(desktop);
   const focusLocal = async () => {
     await desktop.overview();
     await desktop.row("Desktop source").click();
@@ -5467,7 +5829,7 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     ).toHaveText("Cancel");
     await expect(connect()).toHaveText("Connect");
     await expect(dialog()).toHaveAccessibleDescription(
-      /If the host has an active workspace, Cod opens it.*Overview from the workspace name in the title bar.*return to your local chat/,
+      /Overview.*current workspace stays open/,
     );
     const socket = () =>
       dialog().getByRole("textbox", { name: "Linux socket path (optional)" });
@@ -5555,10 +5917,22 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     await alias().fill("invented-linux");
     await alias().press("Enter");
     await expect(dialog()).toHaveCount(0);
-    await expect(title()).toHaveText("Linux fixture (invented-linux)");
-    await expect(desktop.page.locator("#status")).not.toContainText(
-      "Connected to invented-linux.",
+    await expect(title()).toHaveText("Desktop source");
+    const connected = desktop.page.getByRole("dialog", {
+      name: "Overview",
+      exact: true,
+    });
+    await expect(connected.getByRole("combobox")).toBeFocused();
+    await expect(desktop.row("Linux fixture").first()).toContainText(
+      "Linux fixture (invented-linux)",
     );
+    await desktop.page.keyboard.press("Escape");
+    await expect(composer()).toBeFocused();
+    await desktop.page.keyboard.press("End");
+    await desktop.page.keyboard.type(".");
+    await expect(composer()).toHaveValue("Invented local draft.");
+    await openHostedWorkspace(desktop, remote.id);
+    await expect(title()).toHaveText("Linux fixture (invented-linux)");
     await expect
       .poll(() =>
         title().evaluate(
@@ -5629,7 +6003,7 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
       alias: "invented-linux",
     });
 
-    await desktop.command("Disconnect Linux workspace");
+    await desktop.command("Disconnect Linux host");
     await focusLocal();
     const connectResult = await desktop.cli(
       "workspace",
@@ -5642,7 +6016,8 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
       workspaceId: remote.id,
       reviewAccess: false,
     });
-    await expect(title()).toHaveText("Linux fixture (invented-linux)");
+    await expect(title()).toHaveText("Desktop source");
+    await expect(composer()).toHaveValue("Invented local draft.");
     // Use the raw ordinary socket to exercise the main-process trust boundary
     // directly, independently of the CLI grammar rejecting the reserved flag.
     expect(
@@ -5655,7 +6030,7 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     expect(JSON.parse(await readFile(savedTarget, "utf8"))).toEqual({
       alias: "invented-linux",
     });
-    await focusLocal();
+    await expect(title()).toHaveText("Desktop source");
     const prepared = await desktop.cli<{ id: string; location: string }>(
       "workspace",
       "prepare",
@@ -5674,7 +6049,7 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
 
     await desktop.stop();
     // A previous release saved the destination but no connection state.
-    await unlink(path.join(desktop.data, "workspace-host.resume"));
+    await unlink(path.join(desktop.data, "workspace-host-recovery.json"));
     await desktop.start();
     await expect(title()).toHaveText("Desktop source");
     const overview = await desktop.overview();
@@ -5686,21 +6061,23 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
     ).toBeVisible();
     await expect(desktop.row("Linux fixture")).toHaveCount(0);
     await overview.getByRole("combobox").press("Escape");
-    await desktop.command("Reconnect to Linux workspace");
-    await expect(title()).toHaveText(
-      "Remote task from non-General (invented-linux)",
-    );
-    await desktop.command("Disconnect Linux workspace");
+    await desktop.command("Reconnect to Linux host");
+    await expect(title()).toHaveText("Desktop source");
+    await openHostedWorkspace(desktop, remote.id);
+    await expect(title()).toHaveText("Linux fixture (invented-linux)");
+    await focusLocal();
+    await desktop.command("Disconnect Linux host");
     expect(await desktop.cli("workspace", "reconnect")).toEqual({
       alias: "invented-linux",
-      workspaceId: prepared.id,
+      workspaceId: remote.id,
       reviewAccess: false,
     });
+    await expect(title()).toHaveText("Desktop source");
+    await expect(composer()).toHaveValue("Invented local draft.");
+    await openHostedWorkspace(desktop, prepared.id);
     await expect(title()).toHaveText(
       "Remote task from non-General (invented-linux)",
     );
-    await focusLocal();
-    await expect(composer()).toHaveValue("Invented local draft");
   } catch (error) {
     await desktop.page.screenshot({
       path: info.outputPath("ssh-alias-failure.png"),
@@ -6025,8 +6402,9 @@ for (const paired of [false, true]) {
           mode: 0o600,
         });
       }
-      await installWorkspaceRelay(desktop);
-      await connectWorkspace(desktop, linux.socket, publicKey);
+      const relayControl = path.join(desktop.temporary, "test-relay");
+      await installWorkspaceRelay(desktop, relayControl);
+      await connectAndOpenWorkspace(desktop, linux.socket, publicKey);
       const overview = desktop.page.getByRole("button", {
         name: "Overview",
         exact: true,
@@ -6140,6 +6518,7 @@ for (const paired of [false, true]) {
       await expect(diff.locator("pre")).not.toContainText("Local material");
       await desktop.page.screenshot({ path: info.outputPath("host-diff.png") });
 
+      await writeFile(relayControl + ".offline", "");
       await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
       await expect(overview).toHaveText(
         "Remote material (invented-linux, disconnected)",
@@ -6161,7 +6540,8 @@ for (const paired of [false, true]) {
           (pane) => pane.kind === "preview",
         ),
       ).toHaveLength(1);
-      await desktop.command("Reconnect to Linux workspace");
+      await unlink(relayControl + ".offline");
+      await desktop.command("Reconnect to Linux host");
       await expect(overview).toHaveText("Remote material (invented-linux)");
       await expect(diff.locator("pre")).toContainText(
         "+# Host material updated",
@@ -6246,9 +6626,9 @@ test("Connect reports an empty Linux host and keeps the local composer in place"
     });
     await desktop.page.getByRole("button", { name: "Not now" }).click();
     await composer.fill("Invented local draft");
-    await desktop.command("Connect to Linux workspace");
+    await desktop.command("Add Linux host");
     const dialog = desktop.page.getByRole("dialog", {
-      name: "Connect to Linux workspace",
+      name: "Add Linux host",
     });
     const alias = dialog.getByRole("textbox", { name: "SSH host alias" });
     await expect(alias).toBeFocused();
@@ -6257,11 +6637,18 @@ test("Connect reports an empty Linux host and keeps the local composer in place"
     await expect(dialog).toHaveCount(0);
     await expect(title).toHaveText("Desktop source");
     await expect(title).toBeVisible();
+    const overview = desktop.page.getByRole("dialog", {
+      name: "Overview",
+      exact: true,
+    });
+    await expect(overview.getByRole("combobox")).toBeFocused();
+    await expect(overview).toContainText("No open Linux workspaces.");
+    await desktop.page.keyboard.press("Escape");
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Invented local draft");
-    await expect(desktop.page.locator("#status")).toHaveText(
-      "Connected to invented-linux.",
-    );
+    await desktop.page.keyboard.press("End");
+    await desktop.page.keyboard.type(".");
+    await expect(composer).toHaveValue("Invented local draft.");
     await desktop.page.screenshot({
       path: info.outputPath("ssh-alias-connected-empty.png"),
     });
@@ -6367,7 +6754,7 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
       );
     await desktop.start();
     await installWorkspaceRelay(desktop, dropReply);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     expect((await openForm()).stderr).toContain("Pair this Linux workspace");
     execFileSync("/usr/bin/ssh-keygen", [
       "-q",
@@ -6384,7 +6771,7 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
         (await readFile(key + ".pub", "utf8")),
       { mode: 0o600 },
     );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     expect((await openForm(foreign.id)).stderr).toContain(
       "conversation’s Linux workspace",
     );
@@ -6513,7 +6900,7 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
       "No form controls for this page",
     );
     // The host can close the ordinary tab while the desktop is offline.
-    await desktop.command("Disconnect Linux workspace");
+    await desktop.command("Disconnect Linux host");
     await linux.cli(
       "pane",
       "close",
@@ -6522,7 +6909,7 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
       "--id",
       ordinary.paneId,
     );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await expect.poll(() => !!reopened()).toBe(false);
     expect(artifact()).toBe(form);
     await desktop.page
@@ -6570,7 +6957,7 @@ test("A paired Linux form restores one origin-bound receipt after a lost reply a
     await startHost();
     await desktop.start();
     await installWorkspaceRelay(desktop, dropReply);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await desktop.page.evaluate(
       (id) => window.cod.invoke({ op: "workspace.focus", id }),
       workspace,
@@ -6735,7 +7122,7 @@ test("Opening a local registered page keeps the Linux composer focused and the l
     await answer.fill("Unsent local form input");
 
     await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     const header = desktop.page.getByRole("button", {
       name: "Overview",
       exact: true,
@@ -6858,7 +7245,7 @@ test("Linux connection keeps the native browser context and aligns dialog action
       name: "Command palette",
     });
     const dialog = desktop.page.getByRole("dialog", {
-      name: "Connect to Linux workspace",
+      name: "Add Linux host",
     });
     const backdrop = desktop
       .pane(browser.paneId)
@@ -6878,7 +7265,7 @@ test("Linux connection keeps the native browser context and aligns dialog action
       }, url);
     const filter = palette.getByRole("textbox", { name: "Filter commands" });
     const openConnection = palette.getByRole("button", {
-      name: "Connect to Linux workspace",
+      name: "Add Linux host",
       exact: true,
     });
     for (const width of [1280, 760]) {
@@ -6906,7 +7293,7 @@ test("Linux connection keeps the native browser context and aligns dialog action
       const paletteFrame = await backdrop.evaluate(
         (image: HTMLImageElement) => image.src,
       );
-      await filter.fill("Connect to Linux workspace");
+      await filter.fill("Add Linux host");
       if (width === 1280) await filter.press("Enter");
       else await openConnection.click();
       const alias = dialog.getByRole("textbox", { name: "SSH host alias" });
@@ -7090,7 +7477,7 @@ test("Linux connection keeps the native browser context and aligns dialog action
       .toBe(true);
     await filter.press("Escape");
     await expect(palette).toHaveCount(0);
-    await desktop.command("Connect to Linux workspace");
+    await desktop.command("Add Linux host");
     await expect(dialog).toBeVisible();
     await desktop.app!.evaluate(() =>
       (
@@ -7111,7 +7498,7 @@ test("Linux connection keeps the native browser context and aligns dialog action
     // A new connection may capture again, but navigation invalidates the old page.
     await openNativeCommands();
     await expect(filter).toBeFocused();
-    await filter.fill("Connect to Linux workspace");
+    await filter.fill("Add Linux host");
     await filter.press("Enter");
     await expect(backdrop).toBeVisible();
     const nextPage = path.join(desktop.folders[0], "connection-next.html");
@@ -7140,7 +7527,7 @@ test("Linux connection keeps the native browser context and aligns dialog action
     );
     const address = desktop.page.getByRole("combobox", { name: "Address" });
     await address.focus();
-    await desktop.command("Connect to Linux workspace");
+    await desktop.command("Add Linux host");
     await expect(dialog).toBeVisible();
     await expect(
       desktop.page.locator(".browser-overview-backdrop"),
@@ -7251,7 +7638,7 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
 
     const dropReply = path.join(desktop.temporary, "drop-reply");
     await installWorkspaceRelay(desktop, dropReply);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     const header = desktop.page.getByRole("button", {
       name: "Overview",
       exact: true,
@@ -7381,6 +7768,7 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
       .toBe("ready");
     const admitted = "Accepted by the host before the connection dropped";
     await draft.fill(admitted);
+    await writeFile(dropReply + ".offline", "");
     await writeFile(dropReply, "conversation.send");
     await draft.press("Enter");
     await expect(header).toHaveText(
@@ -7397,7 +7785,8 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
     await expect(draft).toHaveValue(admitted);
     const nextDraft = "A different draft typed while disconnected";
     await draft.fill(nextDraft);
-    await desktop.command("Reconnect to Linux workspace");
+    await unlink(dropReply + ".offline");
+    await desktop.command("Reconnect to Linux host");
     await expect(draft).toHaveValue(nextDraft);
     await expect(unknown).toBeHidden();
     await expect
@@ -7434,6 +7823,7 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
       "--data",
       "stty -echo; while [ ! -e release-terminal ]; do sleep .05; done; printf '\\nINVENTED_RECONNECTED_PTY\\n'\n",
     );
+    await writeFile(dropReply + ".offline", "");
     await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
     await expect(header).toHaveText(
       "Remote fixture (invented-linux, disconnected)",
@@ -7458,7 +7848,8 @@ test("Linux workspace reconnect preserves host files, Codex chat and a running t
       }),
     );
 
-    await desktop.command("Reconnect to Linux workspace");
+    await unlink(dropReply + ".offline");
+    await desktop.command("Reconnect to Linux host");
     await expect(header).toHaveText("Remote fixture (invented-linux)");
     await desktop.overview();
     const remoteTerminal = desktop.page
@@ -7532,7 +7923,23 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     const localA = { name: localNameA, id: await desktop.create(localNameA) };
     const localB = { name: localNameB, id: await desktop.create(localNameB) };
     await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket);
+    const initial = await desktop.overview();
+    await initial.getByRole("button", { name: "Add Linux host" }).click();
+    const hostSetup = desktop.page.getByRole("dialog", {
+      name: "Add Linux host",
+    });
+    await expect(
+      hostSetup.getByRole("textbox", { name: "SSH host alias" }),
+    ).toBeFocused();
+    await desktop.page.screenshot({
+      path: info.outputPath("overview-add-host.png"),
+    });
+    await desktop.page.keyboard.press("Escape");
+    await expect(
+      initial.getByRole("button", { name: "Add Linux host" }),
+    ).toBeFocused();
+    await desktop.page.keyboard.press("Escape");
+    await connectAndOpenWorkspace(desktop, linux.socket);
 
     type Target = { id: string; name: string };
     const row = ({ id }: Target, closed = false) =>
@@ -7663,25 +8070,52 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
       desktop.page.locator(
         '.workspace-overview .ui-notice[data-tone="warning"]',
       ),
-    ).toContainText("invented-linux is disconnected.");
+    ).toContainText("invented-linux is offline.");
     await expect(retry).toBeVisible({ timeout: 20000 });
+    await expect(row(remoteB)).toBeVisible();
     await expect(input).toBeFocused();
     await input.press("Tab");
+    await desktop.page.keyboard.press("Tab");
     await desktop.page.keyboard.press("Tab");
     await expect(retry).toBeFocused();
     await desktop.page.screenshot({
       path: info.outputPath("overview-reconnect.png"),
     });
-    await startHost();
     await retry.press("Enter");
+    await expect(retry).toBeEnabled();
     await expect(row(remoteB)).toBeVisible();
+    await input.click();
+    await startHost();
+    await expect(retry).toBeHidden({ timeout: 20000 });
+    await expect(
+      desktop.page.locator(".workspace-overview .action-error"),
+    ).toHaveCount(0);
+    await expect(row(remoteB)).toBeVisible();
+    await expect(
+      desktop.page.getByRole("button", { name: "Overview", exact: true }),
+    ).toHaveText(localA.name);
     await expect(input).toBeFocused();
     await expect(input).toHaveValue(remoteB.name);
     await input.press("Enter");
     await expect(
       desktop.page.getByRole("button", { name: "Overview", exact: true }),
     ).toHaveText(remoteB.name + " (invented-linux)");
-    await desktop.command("Disconnect Linux workspace");
+    const hostMenu = (await desktop.overview()).getByRole("button", {
+      name: "Linux host · invented-linux",
+    });
+    await hostMenu.press("Enter");
+    const disconnect = desktop.page
+      .locator(".context-menu")
+      .getByRole("button", { name: "Disconnect Linux host" });
+    await expect(disconnect).toBeVisible();
+    await desktop.page.screenshot({
+      path: info.outputPath("overview-host-menu.png"),
+    });
+    await desktop.page.keyboard.press("Escape");
+    await expect(hostMenu).toBeFocused();
+    await hostMenu.press("Space");
+    await disconnect.click();
+    await expect(row(remoteB)).toContainText("Disconnected");
     await desktop.stop();
     await desktop.start();
     const dialog = await desktop.overview();
@@ -7690,11 +8124,18 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
       exact: true,
     });
     await expect(connect).toBeVisible();
-    await expect(row(remoteB)).toHaveCount(0);
+    await expect(row(remoteB)).toContainText("Disconnected");
+    await expect(dialog).toContainText("invented-linux is disconnected.");
+    const searchSaved = dialog.getByRole("combobox");
+    await searchSaved.fill(remoteB.name);
+    await searchSaved.press("Enter");
+    await expect(connect).toBeFocused();
+    await expect(row(remoteB)).toBeVisible();
     await desktop.page.screenshot({
       path: info.outputPath("overview-connect.png"),
     });
-    await connect.click();
+    await connect.press("Enter");
+    await expect(connect).toBeHidden();
     await expect(row(remoteB)).toBeVisible();
     await expect(dialog.getByRole("combobox")).toBeFocused();
   } finally {
@@ -7703,6 +8144,80 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     await linux.cleanup();
   }
 });
+
+for (const changeSearch of [false, true]) {
+  test(`Overview reconnects a saved Linux row and ${changeSearch ? "respects a later search" : "opens only that workspace"}`, async () => {
+    await withChat(true, async (desktop, owner, workspace, relay) => {
+      await desktop.cli(
+        "workspace",
+        "create",
+        "--name",
+        "Orchard",
+        "--focus",
+        "true",
+      );
+      const other = await owner.cli<{ id: string }>(
+        "workspace",
+        "create",
+        "--name",
+        "Lantern",
+        "--focus",
+        "true",
+      );
+      const remote = () =>
+        desktop.page.evaluate(
+          async () =>
+            (await window.cod.invoke<AppState>({ op: "state" }))
+              .remoteWorkspace,
+        );
+      await expect
+        .poll(async () => (await remote())?.ids)
+        .toEqual(expect.arrayContaining([workspace, other.id]));
+      await desktop.stop();
+      await writeFile(relay + ".offline", "x");
+      await desktop.start();
+      await expect
+        .poll(() => readFile(relay + ".failures", "utf8").catch(() => ""))
+        .toContain("x");
+      const dialog = await desktop.overview();
+      const search = dialog.getByRole("combobox");
+      await search.fill("Draft recovery");
+      const row = dialog.locator(
+        `button.overview-item[data-navigation-key="workspace:${workspace}"]`,
+      );
+      await expect(row).toContainText("Offline");
+      await writeFile(relay + ".hold", "workspace.watch");
+      await unlink(relay + ".offline");
+      await search.press("Enter");
+      await expect
+        .poll(() =>
+          access(relay + ".hold.seen").then(
+            () => true,
+            () => false,
+          ),
+        )
+        .toBe(true);
+      if (changeSearch) await search.fill("Lantern");
+      await unlink(relay + ".hold");
+      await expect.poll(async () => (await remote())?.connected).toBe(true);
+      const title = desktop.page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      if (changeSearch) {
+        await expect(title).toHaveText("Orchard");
+        await expect(search).toBeFocused();
+        await expect(search).toHaveValue("Lantern");
+        await search.press("Enter");
+      }
+      await expect(dialog).toBeHidden();
+      await expect(title).toHaveText(
+        (changeSearch ? "Lantern" : "Draft recovery") + " (invented-linux)",
+      );
+      expect((await remote())?.reviewAccess).toBe(true);
+    });
+  });
+}
 
 test("Overview closes and reopens a connected workspace without losing its session", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
@@ -7752,8 +8267,9 @@ test("Overview closes and reopens a connected workspace without losing its sessi
 
     await desktop.start();
     const local = await desktop.create("Invented local workspace");
-    await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket);
+    const relayControl = path.join(desktop.temporary, "test-relay");
+    await installWorkspaceRelay(desktop, relayControl);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     const selector = desktop.page.getByRole("button", {
       name: "Overview",
       exact: true,
@@ -7785,6 +8301,7 @@ test("Overview closes and reopens a connected workspace without losing its sessi
     );
 
     await showClosed();
+    await writeFile(relayControl + ".offline", "");
     await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
     await expect(selector).toHaveText(
       `${previousName} (invented-linux, disconnected)`,
@@ -7799,7 +8316,8 @@ test("Overview closes and reopens a connected workspace without losing its sessi
       ),
     ).toContain(target.id);
     await desktop.page.keyboard.press("Escape");
-    await desktop.command("Reconnect to Linux workspace");
+    await unlink(relayControl + ".offline");
+    await desktop.command("Reconnect to Linux host");
     await expect(selector).toHaveText(`${previousName} (invented-linux)`);
     await showClosed();
     await targetRow(true).click();
@@ -7940,13 +8458,15 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
       "--path",
       linux.folders[0],
     );
+    await desktop.start();
+    const local = await desktop.create("Invented Local workspace");
+    const relayControl = path.join(desktop.temporary, "test-relay");
+    await installWorkspaceRelay(desktop, relayControl);
+    await connectAndOpenWorkspace(desktop, linux.socket);
+    // Selecting the row records lastUsedAt. Opening Quick Terminal must leave it intact.
     const original = (await linux.cli<AppState>("state")).workspaces.find(
       (item) => item.id === workspace,
     )!;
-    await desktop.start();
-    const local = await desktop.create("Invented Local workspace");
-    await installWorkspaceRelay(desktop);
-    await connectWorkspace(desktop, linux.socket);
     const dialog = desktop.page.getByRole("dialog", { name: "Quick Terminal" });
     const input = dialog.getByRole("textbox", { name: "Terminal input" });
     const output = dialog.getByRole("region", { name: "Terminal output" });
@@ -8045,6 +8565,7 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     await expect(output).toContainText("SSH_QUICK_OUTPUT");
     // Cached output can appear before quick-open acknowledges the host switch.
     await expect(input).toBeFocused();
+    await writeFile(relayControl + ".offline", "");
     await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
     await expect(dialog.getByRole("status")).toContainText(
       "Disconnected from invented-linux",
@@ -8073,6 +8594,7 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     await expect(output).toContainText("LOCAL_OFFLINE_OUTPUT");
     expect((await inspect(desktop, companion.id)).pid).toBe(companion.pid);
     await select.selectOption("linux");
+    await unlink(relayControl + ".offline");
     await dialog
       .getByRole("button", { name: "Reconnect", exact: true })
       .click();
@@ -8109,8 +8631,7 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     }
 
     await desktop.start();
-    await installWorkspaceRelay(desktop);
-    await desktop.command("Reconnect to Linux workspace");
+    await openHostedWorkspace(desktop, workspace);
     await expect(desktop.page.locator("#workspace-selector")).toHaveText(
       "Invented Linux workspace (invented-linux)",
     );
@@ -8235,7 +8756,7 @@ test("Paired desktop answers the installed host native Codex question once acros
 
     await desktop.start();
     await installWorkspaceRelay(desktop, replyFile);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     const pane = desktop.pane(chat.paneId);
     const first = pane.getByRole("form", { name: "Which test environment?" });
     const second = pane.getByRole("form", {
@@ -8275,7 +8796,7 @@ test("Paired desktop answers the installed host native Codex question once acros
         (await readFile(key + ".pub", "utf8")),
       { mode: 0o600 },
     );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     expect(await answerRequest(wrongChat.id, firstQuestion!.id)).toContain(
       "This question is no longer pending",
     );
@@ -8304,6 +8825,7 @@ test("Paired desktop answers the installed host native Codex question once acros
     await second.getByRole("radio", { name: "Other" }).check();
     const answer = second.getByRole("textbox", { name: "Your answer" });
     await answer.fill("Send it to the invented report.");
+    await writeFile(replyFile + ".offline", "");
     await writeFile(replyFile, "conversation.answer-question");
     await answer.press("Enter");
     await expect(selector).toHaveText(
@@ -8322,7 +8844,8 @@ test("Paired desktop answers the installed host native Codex question once acros
       },
     ]);
 
-    await desktop.command("Reconnect to Linux workspace");
+    await unlink(replyFile + ".offline");
+    await desktop.command("Reconnect to Linux host");
     await expect(selector).toHaveText(
       "Invented question workspace (invented-linux)",
     );
@@ -8401,7 +8924,7 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
       await desktop.start();
       const relay = path.join(desktop.temporary, "drop-codex-receipt");
       await installWorkspaceRelay(desktop, relay);
-      await connectWorkspace(desktop, linux.socket);
+      await connectAndOpenWorkspace(desktop, linux.socket);
       const pane = () => desktop.pane(chat.paneId);
       const composer = () =>
         pane().getByRole("textbox", { name: "Message", exact: true });
@@ -8454,7 +8977,7 @@ for (const receipt of ["found", "absent", "inconclusive"] as const)
           (await readFile(key + ".pub", "utf8")),
         { mode: 0o600 },
       );
-      await connectWorkspace(desktop, linux.socket, key + ".pub");
+      await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
       const followup = "Invented exact paired follow-up";
       await writeFile(relay, "conversation.send");
       await submit(followup);
@@ -8691,7 +9214,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     const open = async (publicKey?: string) => {
       await desktop.start();
       await installWorkspaceRelay(desktop, dropReply);
-      await connectWorkspace(desktop, linux.socket, publicKey);
+      await connectAndOpenWorkspace(desktop, linux.socket, publicKey);
     };
     const pane = () => desktop.pane(chat.paneId);
     const composer = () =>
@@ -8726,7 +9249,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
     await desktop.stop();
     await observer.start();
     await installWorkspaceRelay(observer);
-    await connectWorkspace(observer, linux.socket);
+    await connectAndOpenWorkspace(observer, linux.socket);
     await expect
       .poll(() =>
         observer.page.evaluate(async () => {
@@ -8788,7 +9311,7 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
         return result;
       });
     }, chat.id);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     const releaseFocus = () =>
       desktop.app!.evaluate(() => {
         (
@@ -9062,7 +9585,7 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
     const connect = async (publicKey?: string) => {
       await desktop.start();
       await installWorkspaceRelay(desktop);
-      await connectWorkspace(desktop, linux.socket, publicKey);
+      await connectAndOpenWorkspace(desktop, linux.socket, publicKey);
     };
     await connect();
     const invoke = (request: Parameters<typeof window.cod.invoke>[0]) =>
@@ -9086,7 +9609,7 @@ test("Installed Linux managed Codex checks native Stop trust before a paired ord
         image: "invented-missing-image",
       }),
     ).rejects.toThrow(/Pair this desktop/);
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     const pane = () => desktop.pane(chat.paneId);
     const composer = () =>
       pane().getByRole("textbox", { name: "Message", exact: true });
@@ -9268,7 +9791,7 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
 
     await desktop.start();
     await installWorkspaceRelay(desktop, replyFile);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     const pane = desktop.pane(chat.paneId);
     const form = pane.getByRole("form", { name: title });
     const answerText = "Keep the invented result.";
@@ -9322,7 +9845,7 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
         (await readFile(key + ".pub", "utf8")),
       { mode: 0o600 },
     );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await expect(invoke({ ...answer, id: sibling.id })).rejects.toThrow(
       /Message not found/,
     );
@@ -9355,6 +9878,7 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
     await desktop.page.screenshot({
       path: info.outputPath("paired-messenger-question.png"),
     });
+    await writeFile(replyFile + ".offline", "");
     await writeFile(replyFile, "conversation.messenger-answer");
     await input.press("Enter");
     await expect
@@ -9370,7 +9894,8 @@ test("Paired host Messenger retains one scoped chart and one exact answer throug
           (await inspect(chat.id)).messengerMessages![0].answer?.delivery,
       )
       .toBe("delivered");
-    await desktop.command("Reconnect to Linux workspace");
+    await unlink(replyFile + ".offline");
+    await desktop.command("Reconnect to Linux host");
     await expect(form).toContainText(`Your answer — ${answerText}`);
     await expect(draft).toHaveValue("Keep the unrelated Linux composer draft.");
     expect(await invoke(answer)).toMatchObject({
@@ -9500,7 +10025,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
     await desktop.start();
     const reply = path.join(desktop.temporary, "drop-next-post");
     await installWorkspaceRelay(desktop, reply);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     const pane = () => desktop.pane(chat.paneId);
     const composer = () =>
       pane().getByRole("textbox", { name: "Message", exact: true });
@@ -9574,7 +10099,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
         (await readFile(key + ".pub", "utf8")),
       { mode: 0o600 },
     );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     // Keep the connection down until the desktop has attempted recovery.
     await desktop.app!.evaluate(({ ipcMain }) => {
       const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
@@ -9760,7 +10285,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
       "Invented delivery (invented-linux, disconnected)",
     );
     const reopenedHost = await startHost();
-    await desktop.command("Reconnect to Linux workspace");
+    await desktop.command("Reconnect to Linux host");
     await expect(selector).toHaveText("Invented delivery (invented-linux)");
     await expect(composer()).toHaveValue(concurrent);
     await expect(bubble(concurrent)).toHaveAttribute(
@@ -9796,7 +10321,7 @@ test("Linux post receipt belongs to the host through a lost paired send reply", 
     await exited;
     await expect(selector).toContainText("disconnected");
     await startHost();
-    await desktop.command("Reconnect to Linux workspace");
+    await desktop.command("Reconnect to Linux host");
     await expect(selector).toHaveText("Invented delivery (invented-linux)");
     await enter("Invented new turn after repeated posts");
     await expect(bubble("Invented new turn after repeated posts")).toHaveCount(
@@ -9923,7 +10448,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     const dropReply = path.join(desktop.temporary, "drop-next-submit");
     await installWorkspaceRelay(desktop, dropReply);
     const chatPane = desktop.pane(chat.paneId);
-    await connectWorkspace(desktop, linux.socket);
+    await connectAndOpenWorkspace(desktop, linux.socket);
     await expect(
       chatPane.getByText("Pair this desktop to respond to the approval."),
     ).toBeVisible();
@@ -9934,7 +10459,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
     expect((await linux.raw(...close)).stderr).toContain(
       "Pair this Linux workspace",
     );
-    await connectWorkspace(desktop, linux.socket, key + ".pub");
+    await connectAndOpenWorkspace(desktop, linux.socket, key + ".pub");
     await chatPane.getByRole("button", { name: "Deny", exact: true }).click();
     await expect
       .poll(async () => (await linux.inspect(chat.id)).messages)
@@ -10026,7 +10551,7 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       "Pair this Linux workspace",
     );
     await writeFile(signer, pairedSigner);
-    await desktop.command("Reconnect to Linux workspace");
+    await desktop.command("Reconnect to Linux host");
     await expect(input).toHaveValue(message);
     await input.press(`${modifier}+Enter`);
     await expect(
@@ -10190,8 +10715,9 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
       target,
       await openReview(),
       async () => {
-        await desktop.command("Disconnect Linux workspace");
-        await desktop.command("Reconnect to Linux workspace");
+        await desktop.command("Disconnect Linux host");
+        await desktop.command("Reconnect to Linux host");
+        await openHostedWorkspace(desktop, workspace);
         await expect(overview).toHaveText(
           "Remote review fixture (invented-linux)",
         );
@@ -10208,13 +10734,14 @@ test("Paired Linux review and approval preserve privacy, draft and exactly-once 
             ),
           )
           .toBe(true);
-        await desktop.command("Disconnect Linux workspace");
+        await desktop.command("Disconnect Linux host");
         expect((await attempt).stderr).toContain("desktop disconnected");
         await unlink(hold);
         expect(
           await linux.cli("review", "inspect", "--id", target.id),
         ).toMatchObject({ status: "draft" });
-        await desktop.command("Reconnect to Linux workspace");
+        await desktop.command("Reconnect to Linux host");
+        await openHostedWorkspace(desktop, workspace);
         await expect(overview).toHaveText(
           "Remote review fixture (invented-linux)",
         );
@@ -10330,7 +10857,7 @@ async function checkInstalledHostUpdate(
       environment: linux.environment,
       statusErrorPath,
     });
-    await connectWorkspace(desktop, undefined);
+    await connectAndOpenWorkspace(desktop, undefined, undefined, workspace);
     const pane = desktop.pane(chat.paneId);
     const composer = pane.getByRole("textbox", {
       name: "Message",
@@ -10600,7 +11127,7 @@ for (const paired of [false, true])
             .toBe(0);
           await desktop.start();
           await installWorkspaceRelay(desktop);
-          await connectWorkspace(desktop, owner.socket);
+          await connectAndOpenWorkspace(desktop, owner.socket);
           await expect(
             desktop.page.getByText(
               "Delivery hasn’t been confirmed. Your message is saved.",
@@ -10609,7 +11136,7 @@ for (const paired of [false, true])
           await expect(
             desktop.page.getByRole("button", { name: "Check delivery" }),
           ).toHaveCount(0);
-          await connectWorkspace(desktop, owner.socket, key + ".pub");
+          await connectAndOpenWorkspace(desktop, owner.socket, key + ".pub");
         } else await desktop.start();
         const button = (name: string) =>
           desktop.page.getByRole("button", { name, exact: true });
@@ -10751,7 +11278,7 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
         );
         await desktop.start();
         await installWorkspaceRelay(desktop);
-        await connectWorkspace(desktop, owner.socket, key + ".pub");
+        await connectAndOpenWorkspace(desktop, owner.socket, key + ".pub");
       }
       const inspect = () =>
         owner.cli<ConversationState>(
@@ -10798,8 +11325,9 @@ for (const mode of ["direct", "detached", "paired Linux"] as const)
         .toBe("Resume sampl");
       await selectNative();
       if (paired) {
-        await desktop.command("Disconnect Linux workspace");
-        await desktop.command("Reconnect to Linux workspace");
+        await desktop.command("Disconnect Linux host");
+        await desktop.command("Reconnect to Linux host");
+        await openHostedWorkspace(desktop, workspace);
       } else {
         await desktop.stop();
         await desktop.start();
@@ -10908,7 +11436,7 @@ for (const outcome of [
       const cancel = pane.getByRole("button", { name: "Cancel save" });
       await expect(cancel).toBeVisible();
       if (outcome === "disconnect")
-        await desktop.command("Disconnect Linux workspace");
+        await desktop.command("Disconnect Linux host");
       else {
         await input.press("End");
         await input.press("x");
@@ -10931,7 +11459,7 @@ for (const outcome of [
         else {
           await expect(input).toBeFocused();
           await expect(input).toHaveValue(text + "x");
-          if (committed) await desktop.command("Reconnect to Linux workspace");
+          if (committed) await desktop.command("Reconnect to Linux host");
           await desktop.page.keyboard.type("y");
           await input.press(modifier + "+s");
           await expect.poll(disk).toBe(text + "y");
@@ -11198,7 +11726,7 @@ for (const paired of [false, true]) {
         await expect
           .poll(async () => (await events()).pendingApprovals)
           .toBe(0);
-        if (paired) await desktop.command("Reconnect to Linux workspace");
+        if (paired) await desktop.command("Reconnect to Linux host");
         await expect(icon).toHaveCSS("color", "rgb(255, 136, 0)");
         expect(await sync()).toEqual({ id: chat.id, color: null });
         await expect(icon).not.toHaveCSS("color", "rgb(255, 136, 0)");

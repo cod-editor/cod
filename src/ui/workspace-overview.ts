@@ -11,6 +11,7 @@ import {
 import { createSearchList } from "./search-list";
 import {
   dialogSurface,
+  choiceTrigger,
   dismissOnBackdrop,
   shortcutHint,
   uiButton,
@@ -56,6 +57,7 @@ export function createWorkspaceOverview(
   focus: ReturnType<typeof createFocusManager>,
   activate: (item: NavigationItem, newShell?: boolean) => Promise<void>,
   destinations: {
+    manageHost: (cancel: () => void, connected: () => void) => void;
     newConversation: (workspace: string) => Promise<void>;
     openPane: (workspace: string, pane: string) => Promise<void>;
     fallback: () => Promise<void>;
@@ -109,10 +111,56 @@ export function createWorkspaceOverview(
       "Show closed workspaces and cancelled reviews",
     );
     includeClosed.setAttribute("aria-pressed", String(showClosed));
-    header.append(input, includeClosed);
+    const addHost = uiButton("Add Linux host", "quiet");
+    const hostMenu = choiceTrigger("Linux host");
+    hostMenu.classList.replace("compact-text", "with-icon");
+    header.append(input, addHost, hostMenu, includeClosed);
+    const manage = () =>
+      destinations.manageHost(
+        () => (hostMenu.hidden ? addHost : hostMenu).focus(),
+        () => input.focus(),
+      );
+    addHost.onclick = manage;
+    hostMenu.onclick = () => {
+      const { remoteWorkspace: remote, workspaceHostRecovery: saved } =
+        getState();
+      const paused =
+        saved?.status === "saved" || saved?.status === "disconnected";
+      menu(
+        hostMenu,
+        [
+          { label: "Manage Linux host", run: manage },
+          ...(!remote?.connected && saved?.status !== "connecting"
+            ? [{ label: "Connect", run: () => reconnect.click() }]
+            : []),
+          ...(paused
+            ? []
+            : [
+                {
+                  label: "Disconnect Linux host",
+                  run: () => {
+                    input.focus();
+                    void invoke("remote.disconnect").catch(() => {});
+                  },
+                },
+              ]),
+        ],
+        { restoreFocus: () => hostMenu.focus() },
+      );
+    };
+    let connectionError: Element | null = null;
+    function reportConnectionError(error: unknown) {
+      showActionError(error, dialog);
+      if (!getState().remoteWorkspace?.connected)
+        connectionError = dialog.querySelector(".action-error");
+    }
     const reconnect = actionButton("Connect", async () => {
       input.focus();
-      await invoke("remote.reconnect-current", {}, { reportError: false });
+      await invoke(
+        "remote.reconnect-current",
+        {},
+        { reportError: false },
+      ).catch(reportConnectionError);
     });
     const { element: hostStatus, message: hostLabel } = notice(
       "",
@@ -139,6 +187,14 @@ export function createWorkspaceOverview(
     let items = navigationItems();
     const active = items.find((item) => item.active);
     let selectedKey = active?.key;
+    let pendingOpen: NavigationItem | undefined;
+    // The host may finish connecting after the user has chosen another action.
+    const abandonOpen = () => {
+      pendingOpen = undefined;
+    };
+    dialog.addEventListener("keydown", abandonOpen, true);
+    dialog.addEventListener("pointerdown", abandonOpen, true);
+    input.addEventListener("input", abandonOpen);
     let retainedKey: string | undefined;
     let queryVersion = 0;
     let visible: NavigationItem[] = [];
@@ -163,7 +219,10 @@ export function createWorkspaceOverview(
         highlighted = row;
         highlighted?.setAttribute("aria-selected", "true");
         highlighted?.parentElement?.setAttribute("aria-selected", "true");
-        if (row) selectedKey = row.dataset.navigationKey;
+        if (row && row.dataset.navigationKey !== selectedKey) {
+          selectedKey = row.dataset.navigationKey;
+          abandonOpen();
+        }
         if (actionControl) actionControl.tabIndex = -1;
         actionControl =
           row?.parentElement?.querySelector<HTMLButtonElement>(
@@ -180,11 +239,59 @@ export function createWorkspaceOverview(
       ].find((row) => row.dataset.navigationKey === key);
       selection.select(row, scroll);
     }
+    async function openOffline(item: NavigationItem, alias: string) {
+      const before = getState();
+      if (
+        before.workspaceHostRecovery?.status === "disconnected" ||
+        before.workspaceHostRecovery?.status === "saved"
+      ) {
+        reconnect.focus();
+        return;
+      }
+      pendingOpen = item;
+      input.focus();
+      dialog.querySelector(".action-error")?.remove();
+      try {
+        const result = await invoke<{ alias: string; workspaceId: string }>(
+          "remote.reconnect-current",
+          { alias, selectWorkspace: item.id },
+          { reportError: false },
+        );
+        const { remoteWorkspace: link, activeWorkspaceId } = getState();
+        if (
+          pendingOpen !== item ||
+          !dialog.open ||
+          activeWorkspaceId !== before.activeWorkspaceId ||
+          document.activeElement !== input
+        )
+          return;
+        if (
+          result.alias !== alias ||
+          result.workspaceId !== item.id ||
+          !link?.connected ||
+          link.alias !== alias ||
+          !link.ids.includes(item.id)
+        )
+          throw new Error(
+            "This workspace is no longer available on the selected Linux host.",
+          );
+        perform(() => activate(item));
+      } catch (error) {
+        if (pendingOpen === item && dialog.open) reportConnectionError(error);
+      } finally {
+        if (pendingOpen === item) abandonOpen();
+      }
+    }
     function open(item: NavigationItem) {
       const latest = navigationItems().find((row) => row.key === item.key);
       if (!latest) {
         if (item.closed)
           showActionError("This workspace is no longer closed", dialog);
+        return;
+      }
+      if (latest.offlineHost) {
+        highlight(latest.key);
+        void openOffline(latest, latest.offlineHost);
         return;
       }
       if (
@@ -282,6 +389,7 @@ export function createWorkspaceOverview(
       const item = find(key);
       if (
         item &&
+        !item.offlineHost &&
         !item.closed &&
         (item.kind === "workspace" || item.kind === "conversation")
       )
@@ -291,8 +399,16 @@ export function createWorkspaceOverview(
       const selected = find();
       const hints: [string, string][] = [];
       if (document.activeElement === input && selected && !edit) {
-        hints.push([selected.closed ? "Reopen" : "Open", "Enter"]);
+        hints.push([
+          selected.offlineHost
+            ? "Connect"
+            : selected.closed
+              ? "Reopen"
+              : "Open",
+          "Enter",
+        ]);
         if (
+          !selected.offlineHost &&
           !selected.closed &&
           (selected.kind === "workspace" || selected.kind === "conversation")
         )
@@ -341,7 +457,7 @@ export function createWorkspaceOverview(
       );
     }
     function closeAction(item: NavigationItem | undefined, id: CommandId) {
-      if (!item || item.closed) return;
+      if (!item || item.closed || item.offlineHost) return;
       if (item.kind === "workspace") return "Close workspace";
       const state = getState();
       if (id === "conversation.remove" && item.kind === "conversation") {
@@ -398,6 +514,7 @@ export function createWorkspaceOverview(
       item: NavigationItem,
       anchor: HTMLElement | { x: number; y: number },
     ) {
+      if (item.offlineHost) return;
       const invoker =
         anchor instanceof HTMLElement && document.activeElement === anchor
           ? anchor
@@ -514,8 +631,16 @@ export function createWorkspaceOverview(
         return;
       }
       signature = nextSignature;
+      if (remote?.connected && connectionError) {
+        connectionError.remove();
+        connectionError = null;
+      }
       const emptyHost = remote?.connected && !remote.ids.length;
       const alias = remote?.alias ?? saved?.alias;
+      addHost.hidden = !!alias;
+      hostMenu.hidden = !alias;
+      hostMenu.setAttribute("aria-label", `Linux host · ${alias}`);
+      hostMenu.title = alias ?? "Linux host";
       const connecting = saved?.status === "connecting";
       const retry = !!remote || saved?.status === "offline";
       hostStatus.hidden = !alias || (!!remote?.connected && !emptyHost);
@@ -526,8 +651,10 @@ export function createWorkspaceOverview(
         : connecting
           ? `Connecting to ${alias}…`
           : retry
-            ? `${alias} is disconnected.`
-            : `Linux workspace · ${alias}`;
+            ? `${alias} is offline.`
+            : saved?.status === "disconnected"
+              ? `${alias} is disconnected.`
+              : `Linux host · ${alias}`;
       reconnect.hidden = !!emptyHost || connecting;
       reconnect.textContent = retry ? "Reconnect" : "Connect";
       reconnect.setAttribute(
@@ -562,9 +689,10 @@ export function createWorkspaceOverview(
       for (const key of rowCache.keys())
         if (!surviving.has(key)) rowCache.delete(key);
       for (const item of visible) {
-        const host =
-          item.kind === "workspace" && remote?.ids.includes(item.workspaceId)
-            ? remote.alias + (remote.connected ? "" : ", disconnected")
+        const host = item.offlineHost
+          ? `${item.offlineHost} · ${connecting ? "Connecting…" : saved?.status === "disconnected" ? "Disconnected" : "Offline"}`
+          : item.kind === "workspace" && remote?.ids.includes(item.workspaceId)
+            ? remote.alias
             : undefined;
         const rowSignature = JSON.stringify([
           item,
@@ -620,7 +748,12 @@ export function createWorkspaceOverview(
         } else
           label.textContent =
             item.kind === "browser" ? item.label.slice(0, 160) : item.label;
-        if (host) label.textContent += " (" + host + ")";
+        if (host) {
+          const location = document.createElement("span");
+          location.className = "overview-host";
+          location.textContent = " (" + host + ")";
+          label.append(location);
+        }
         button.append(label);
         if (item.pinned) button.append(icon("pin"));
         row.append(button);
@@ -661,18 +794,20 @@ export function createWorkspaceOverview(
           cell.append(editor);
           row.append(cell);
         }
-        const more = iconButton("more", `Actions for ${item.label}`, () =>
-          actions(item, more),
-        );
-        more.classList.add("embedded", "overview-actions");
-        more.setAttribute("role", "gridcell");
-        more.setAttribute("aria-haspopup", "dialog");
-        more.tabIndex = -1;
-        row.append(more);
-        row.oncontextmenu = (event) => {
-          event.preventDefault();
-          actions(item, { x: event.clientX, y: event.clientY });
-        };
+        if (!item.offlineHost) {
+          const more = iconButton("more", `Actions for ${item.label}`, () =>
+            actions(item, more),
+          );
+          more.classList.add("embedded", "overview-actions");
+          more.setAttribute("role", "gridcell");
+          more.setAttribute("aria-haspopup", "dialog");
+          more.tabIndex = -1;
+          row.append(more);
+          row.oncontextmenu = (event) => {
+            event.preventDefault();
+            actions(item, { x: event.clientX, y: event.clientY });
+          };
+        }
         rowCache.set(item.key, { signature: rowSignature, row });
         groups.get(item.workspaceId)?.rows.push(row);
       }

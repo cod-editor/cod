@@ -447,7 +447,8 @@ export interface AppState {
   /** Saved host status for Overview before attachment. Never persisted. */
   workspaceHostRecovery?: {
     alias: string;
-    status: "saved" | "connecting" | "offline";
+    status: "saved" | "connecting" | "offline" | "disconnected";
+    workspaces?: Pick<WorkspaceState, "id" | "name">[];
   };
   /** Owner-validated display choices for the prospective visible draft. Never persisted. */
   localDraftOptionsSeed?: {
@@ -497,6 +498,7 @@ export interface CodBridge {
     paneId: string,
   ): Promise<{ path: string; expectedContent?: string } | null>;
   invoke<T = unknown>(request: OperationRequest): Promise<T>;
+  onDraftSaveCheck(check: () => Promise<boolean>): void;
   onState(callback: (state: AppState) => void): void;
   onReviewCompletion(
     callback: (request: { challenge: string; reviewId: string }) => void,

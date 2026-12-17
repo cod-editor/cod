@@ -340,7 +340,22 @@ export function createConversationViews({
   const versions = new Map<string, string>();
   const seenVersions = new Map<string, string>();
   const dirtyComposers = new Set<string>();
-  const failedComposerSaves = new Set<string>();
+  type PairedSave = {
+    workspace: string;
+    paneId: string;
+    destination: string;
+    serial: number;
+  };
+  const failedComposerSaves = new Map<string, PairedSave | undefined>();
+  const editedPanes = new Map<
+    string,
+    {
+      workspace: string;
+      destination?: string;
+      provider: ProviderId;
+      cwd?: string;
+    }
+  >();
   const composerConflicts = new Map<string, ComposerDraft>();
   let openComposers = new Set<string | undefined>();
   type ComposerSaveResult = {
@@ -350,6 +365,7 @@ export function createConversationViews({
     draft?: ComposerDraft;
   };
   type ComposerSave = {
+    rekey(id: string): void;
     again: boolean;
     revision: number;
     textOnly: boolean;
@@ -486,7 +502,13 @@ export function createConversationViews({
       while (pending()) {
         const host = hostForSend();
         if (host && !host.connected) {
-          await reconnectForSend(workspace, host.alias, pending);
+          try {
+            await reconnectForSend(workspace, host.alias, pending);
+          } catch (error) {
+            if (pending())
+              setStatus(error instanceof Error ? error.message : String(error));
+            return false;
+          }
           if (!pending()) return false;
         }
         const connected = hostForSend();
@@ -605,6 +627,9 @@ export function createConversationViews({
       return pending.promise;
     }
     const entry: ComposerSave = {
+      rekey(id) {
+        key = id;
+      },
       displaced,
       again: true,
       revision: 0,
@@ -613,6 +638,7 @@ export function createConversationViews({
       promise: Promise.resolve(),
     };
     saves.set(key, entry);
+    let attempt = failedComposerSaves.get(key);
     entry.promise = (async () => {
       while (entry.again) {
         const conversation = getState().conversations.find((c) => c.id === key);
@@ -620,7 +646,25 @@ export function createConversationViews({
         const workspace = getState().workspaces.find((w) =>
           w.panes.some((p) => p.id === paneId),
         );
-        if (!workspace) return;
+        if (!workspace) throw new Error("Chat closed");
+        const host = getState().remoteWorkspace;
+        const connection =
+          host?.ids.includes(workspace.id) && host.reviewAccess
+            ? host.connection
+            : undefined;
+        if (
+          attempt &&
+          (attempt.destination !== connection?.destination ||
+            attempt.workspace !== workspace.id ||
+            attempt.paneId !== paneId)
+        )
+          throw new Error("The Linux workspace changed.");
+        const retryConnection = attempt && connection?.serial;
+        attempt = connection && {
+          ...connection,
+          workspace: workspace.id,
+          paneId,
+        };
         const onlyText = entry.textOnly;
         entry.again = false;
         entry.textOnly = true;
@@ -630,6 +674,7 @@ export function createConversationViews({
         const request = {
           workspace: workspace.id,
           paneId,
+          retryConnection,
           text: composerDrafts.get(key) ?? "",
           skills: selectedSkills(key),
           ...(draftProviders.has(paneId)
@@ -713,7 +758,7 @@ export function createConversationViews({
       }
     })()
       .catch(() => {
-        failedComposerSaves.add(key);
+        failedComposerSaves.set(key, attempt);
         invalidate();
       })
       .finally(() => {
@@ -1225,6 +1270,13 @@ export function createConversationViews({
     input.placeholder = `Message ${providerLabel(selected)}...`;
     input.value = composerDrafts.get(pane.id) ?? "";
     input.oninput = () => {
+      const current = getState().workspaces.find((w) => w.id === workspace.id);
+      editedPanes.set(pane.id, {
+        cwd: current?.chatDrafts?.[pane.id]?.cwd ?? current?.folders[0],
+        workspace: workspace.id,
+        destination: hostForDraft()?.connection?.destination,
+        provider: draftProviders.get(pane.id) ?? "codex",
+      });
       composerDrafts.set(pane.id, input.value);
       persistComposer(pane.id, true);
     };
@@ -1290,6 +1342,7 @@ export function createConversationViews({
         pendingStarts.has(pane.id)
       )
         return;
+      editedPanes.delete(pane.id);
       pendingStarts.add(pane.id);
       sendErrors.delete(pane.id);
       input.disabled = true;
@@ -4033,7 +4086,9 @@ export function createConversationViews({
             owner,
             host.alias,
             () => remoteSend(id) === receipt && openComposers.has(id),
-          );
+          ).catch(() => {
+            // Keep the unconfirmed receipt and original send error for manual recovery.
+          });
       }
       sendErrors.set(
         id,
@@ -4108,6 +4163,7 @@ export function createConversationViews({
       return;
     // Closed panes restore their saved drafts. Clear the cached payload and
     // its version markers together so reopening hydrates it again.
+    editedPanes.delete(key);
     attachmentDrafts.delete(key);
     composerDrafts.delete(key);
     skillDrafts.delete(key);
@@ -4117,8 +4173,74 @@ export function createConversationViews({
     seenVersions.delete(key);
   }
 
+  // An owner can create a chat in a New conversation pane while its desktop
+  // is still editing that same pane. Text-only saves need not publish a snapshot.
+  function adoptPaneEdit(state: AppState, chat: ConversationState) {
+    const { paneId, id, workspaceId } = chat;
+    const source = editedPanes.get(paneId);
+    if (!source) return;
+    const host = state.remoteWorkspace;
+    const target = host?.ids.includes(workspaceId) ? host : undefined;
+    const workspace = state.workspaces.find((w) => w.id === workspaceId);
+    const draft = workspace?.chatDrafts?.[paneId];
+    if (
+      !workspace?.panes.some(
+        (p) =>
+          p.id === paneId &&
+          p.kind === "conversation" &&
+          p.conversationId === id,
+      )
+    )
+      return;
+    editedPanes.delete(paneId);
+    if (
+      (source.cwd && source.cwd !== chat.cwd) ||
+      source.workspace !== workspaceId ||
+      source.provider !== chat.provider ||
+      source.destination !== target?.connection?.destination ||
+      (target && !target.reviewAccess) ||
+      !openComposers.has(paneId) ||
+      composerDrafts.has(id) ||
+      pendingStarts.has(paneId) ||
+      chat.handoffTerminalId ||
+      chat.transfer ||
+      chat.historyPartial ||
+      (chat.status === "starting" && chat.nativeId) ||
+      chat.messages.length ||
+      chat.turns?.length ||
+      chat.queuedMessages?.length ||
+      draft?.clearedFromVersion ||
+      loadingImages.has(paneId)
+    )
+      return;
+    function move<T>(map: Map<string, T>) {
+      if (map.has(paneId)) {
+        map.set(id, map.get(paneId)!);
+        map.delete(paneId);
+      }
+    }
+    move(composerDrafts);
+    move(attachmentDrafts);
+    move(skillDrafts);
+    move(versions);
+    move(seenVersions);
+    move(composerConflicts);
+    move(failedComposerSaves);
+    if (dirtyComposers.delete(paneId)) dirtyComposers.add(id);
+    // A partial save can be acknowledged before the first snapshot. Never
+    // adopt another writer's version as the base for our older text.
+    if (hydratedComposers.delete(paneId) || versions.has(id)) {
+      hydratedComposers.add(id);
+      if (!seenVersions.has(id)) seenVersions.set(id, "");
+    }
+    saves.get(paneId)?.rekey(id);
+    move(saves);
+  }
+
   function reconcile() {
     const state = getState();
+    if (editedPanes.size)
+      for (const chat of state.conversations) adoptPaneEdit(state, chat);
     openComposers = new Set(
       state.workspaces.flatMap((workspace) =>
         workspace.panes.map((pane) =>
@@ -4216,6 +4338,33 @@ export function createConversationViews({
           if (draft.localDraft) composerConflicts.set(key, draft);
         }
       }
+    // A replacement connection can arrive before the old write rejects. Retry
+    // once per verified connection, through the ordinary versioned save only.
+    const host = state.remoteWorkspace;
+    if (host?.connected && host.reviewAccess && host.connection)
+      for (const [key, failed] of failedComposerSaves) {
+        if (
+          !failed ||
+          failed.destination !== host.connection.destination ||
+          failed.serial === host.connection.serial ||
+          !host.ids.includes(failed.workspace) ||
+          !state.workspaces.some(
+            (w) =>
+              w.id === failed.workspace &&
+              w.panes.some(
+                (p) =>
+                  p.id === failed.paneId &&
+                  (p.kind === "conversation" ? p.conversationId : p.id) === key,
+              ),
+          ) ||
+          saves.has(key) ||
+          recoveringSends.has(key) ||
+          pendingSends.has(key) ||
+          remoteSend(key)
+        )
+          continue;
+        void persistComposer(key);
+      }
     for (const [key, current] of recoveringSends)
       if (!current()) recoveringSends.delete(key);
     for (const key of attachmentDrafts.keys()) releaseClosedDraft(key);
@@ -4291,6 +4440,10 @@ export function createConversationViews({
         linux,
       ),
     send: sendMessage,
+    async draftsSaved() {
+      await Promise.all([...saves.values()].map(({ promise }) => promise));
+      return !dirtyComposers.size && !loadingImages.size;
+    },
     async waitForDraftSave(id: string) {
       await saves.get(id)?.promise;
       if (dirtyComposers.has(id))

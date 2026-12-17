@@ -1,5 +1,11 @@
 # Cod changelog
 
+## Unreleased
+
+- Cod saves unsent chat edits when the same paired Linux host reconnects, even if you stop typing. If a chat draft may still be unsaved, Cod asks before quitting.
+- Add a Linux host once in **Overview**. Connecting leaves your current workspace open. Choose the exact Linux workspace to open alongside your local workspaces.
+- Cod remembers workspace names and IDs on this desktop so you can find them offline after a restart. It retries interrupted connections automatically. **Disconnect Linux host** pauses reconnects until you choose **Connect**. If an older installation saved the host without recording a connection, choose **Connect** once in Overview.
+
 ## 0.1.23
 
 You can now choose how each Codex or Claude Code profile replies. You can also comment directly on source or rendered text in Review and start a new draft while your previous message is sending.

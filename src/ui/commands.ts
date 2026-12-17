@@ -163,6 +163,24 @@ export function createCommands(
     focus,
     keys,
   );
+  function savedHost() {
+    return getState().remoteWorkspace ?? getState().workspaceHostRecovery;
+  }
+  function manageHost(cancel: () => void, connected: () => void) {
+    remoteWorkspaceDialog(
+      invoke,
+      !!savedHost(),
+      cancel,
+      ({ alias, reviewAccess }, selectedKey) => {
+        connected();
+        if (selectedKey && !reviewAccess)
+          setStatus(
+            `Private review on ${alias} is unavailable with this key.`,
+            { keepOverview: true },
+          );
+      },
+    );
+  }
   const overview = createWorkspaceOverview(
     getState,
     invoke,
@@ -184,9 +202,10 @@ export function createCommands(
       const pane =
         navigation.items().find((row) => row.key === item.key)?.paneId ??
         workspace?.activePaneId;
-      if (pane) await keys.focusPane(pane, intent);
+      if (pane) await keys.focusPane(pane, intent, { preservePaneFocus: true });
     },
     {
+      manageHost,
       stageBrowserBackdrop: features.stageBrowserBackdrop,
       removeConversation,
       fallback: async () => {
@@ -1132,7 +1151,12 @@ export function createCommands(
     const host = getState().remoteWorkspace;
     if (id === "workspace.remoteConnect") return;
     if (id === "workspace.remoteDisconnect")
-      return host ? undefined : "Connect to a Linux workspace first";
+      return host ||
+        ["offline", "connecting"].includes(
+          getState().workspaceHostRecovery?.status ?? "",
+        )
+        ? undefined
+        : "Connect to a Linux host first";
     if (id === "link.open")
       return linkUrl && w ? undefined : "Place the caret on a web link first";
     if (id === "browser.openExternal") {
@@ -1417,31 +1441,11 @@ export function createCommands(
       switch (id) {
         case "workspace.remoteConnect": {
           const origin = focus.capture();
-          remoteWorkspaceDialog(
-            invoke,
+          manageHost(
             () => focus.restore(origin),
-            ({ alias, workspaceId, reviewAccess }, selectedKey) => {
-              if (selectedKey && !reviewAccess)
-                setStatus(
-                  `Private review on ${alias} is unavailable with this key.`,
-                  { keepOverview: true },
-                );
-              else if (!workspaceId)
-                setStatus(`Connected to ${alias}.`, { keepOverview: true });
-              const intent = keys.beginFocus();
-              void features
-                .whenRendered(
-                  () =>
-                    getState().remoteWorkspace?.connected === true || undefined,
-                  intent.signal,
-                )
-                .then((ready) => {
-                  const pane = activeWorkspace()?.activePaneId;
-                  if (ready && pane)
-                    void keys.focusPane(pane, intent, {
-                      preservePaneFocus: true,
-                    });
-                });
+            () => {
+              prepareDialogOrigin(origin);
+              overview.toggle();
             },
           );
           break;
@@ -1908,10 +1912,16 @@ export function createCommands(
     input.maxLength = 256;
     const list = document.createElement("div");
     list.className = "command-list";
-    const definitions = commandDefinitions.filter(
-      (command) =>
-        command.id !== "palette" && command.id !== "terminal.interrupt",
-    );
+    const definitions = commandDefinitions
+      .filter(
+        (command) =>
+          command.id !== "palette" && command.id !== "terminal.interrupt",
+      )
+      .map((command) =>
+        command.id === "workspace.remoteConnect" && savedHost()
+          ? { ...command, title: "Manage Linux host" }
+          : command,
+      );
     let recent = validCommandHistory(
       readPreference<unknown>("recent-commands", []),
       definitions,

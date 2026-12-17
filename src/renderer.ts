@@ -354,6 +354,7 @@ window.cod.onReviewCompletion(({ challenge, reviewId }) => {
 });
 
 let pendingStateRender = false;
+window.cod.onDraftSaveCheck(chats.draftsSaved);
 window.cod.onState((next) => {
   state = next;
   quickTerminal.reconcile();

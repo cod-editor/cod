@@ -29,6 +29,7 @@ export interface NavigationItem {
   active: boolean;
   pinned: boolean;
   closed?: boolean;
+  offlineHost?: string;
 }
 export function reviewLabel(state: AppState, review: ReviewSummary) {
   const target =
@@ -141,7 +142,27 @@ export function projectNavigation(
       Number(!!b.pinned) - Number(!!a.pinned) ||
       (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0),
   );
+  function offline(id: string, name: string, alias: string, pinned = false) {
+    result.push({
+      key: `workspace:${id}`,
+      id,
+      kind: "workspace",
+      workspaceId: id,
+      label: name,
+      search: `${name} ${alias}`.toLowerCase(),
+      status: "",
+      active: state.activeWorkspaceId === id,
+      offlineHost: alias,
+      pinned,
+    });
+  }
+  const host = state.remoteWorkspace;
   for (const workspace of orderedWorkspaces) {
+    const alias = host?.ids.includes(workspace.id) ? host.alias : undefined;
+    if (alias && !host?.connected) {
+      offline(workspace.id, workspace.name, alias, workspace.pinned);
+      continue;
+    }
     const root = `workspace:${workspace.id}`;
     const conversations = state.conversations.filter(
       (c) => c.workspaceId === workspace.id,
@@ -221,7 +242,8 @@ export function projectNavigation(
       parent,
       paneId,
       label,
-      search: `${workspace.name} ${label} ${extra}`.toLowerCase(),
+      search:
+        `${workspace.name} ${label} ${extra}${alias ? " " + alias : ""}`.toLowerCase(),
       status: attention,
       context: detail,
       active:
@@ -319,6 +341,19 @@ export function projectNavigation(
       result.push(row);
     }
     result.push(...reviews.map(reviewItem));
+  }
+  const saved = state.workspaceHostRecovery;
+  if (!host && saved?.workspaces) {
+    const ids = new Set(
+      [
+        ...state.workspaces,
+        ...(state.closedWorkspaces ?? []).map((row) => row.workspace),
+      ].map((row) => row.id),
+    );
+    for (const { id, name } of saved.workspaces) {
+      if (!ids.has(id)) offline(id, name, saved.alias);
+      ids.add(id);
+    }
   }
   if (includeClosed) {
     for (const { workspace } of [...(state.closedWorkspaces ?? [])].reverse())
