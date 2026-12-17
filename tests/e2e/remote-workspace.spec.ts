@@ -11228,6 +11228,7 @@ for (const paired of [false, true]) {
     );
   });
 }
+
 for (const paired of [false, true])
   test(`Workspace journey ${paired ? "paired Linux" : "local"}`, async ({}, info) => {
     await withChat(paired, async (desktop, owner, workspace, relay) => {
@@ -11261,14 +11262,18 @@ for (const paired of [false, true])
       const tab = (id: string) =>
         page.locator(`[role="tab"][data-tab-id="${id}"]`);
       const { keyboard } = page;
-      const type = (text: string) => keyboard.type(text, { delay: 35 });
+      // Pace recorded actions for viewers. State assertions drive readiness.
+      const recording = process.env.COD_QA_RECORD === "1";
+      const click = { delay: recording ? 250 : 0 };
+      const type = (text: string) =>
+        keyboard.type(text, { delay: recording ? 70 : 0 });
 
       const stopRecording = await recordWindow(page, desktop.app!);
       try {
-        await input.click();
+        await input.click(click);
         const question = "Can drivers undo an assignment?";
         await type(question);
-        await link.click();
+        await link.click(click);
         const preview = () =>
           desktop
             .app!.context()
@@ -11276,11 +11281,15 @@ for (const paired of [false, true])
             .find((p) => p.url().endsWith("/deliveries.html"));
         await expect.poll(() => !!preview()).toBe(true);
         const content = preview()!;
-        await content.getByRole("button", { name: "Assign driver" }).click();
+        if (recording) await page.waitForTimeout(800);
+        await content
+          .getByRole("button", { name: "Assign driver" })
+          .click(click);
         await expect(
           content.getByRole("button", { name: "Driver assigned" }),
         ).toBeVisible();
         await expect(input).toHaveValue(question);
+        if (recording) await page.waitForTimeout(800);
         const image = await content.screenshot();
         await desktop.app!.evaluate(
           async ({ clipboard, ClipboardItem }, png) => {
@@ -11295,19 +11304,19 @@ for (const paired of [false, true])
           },
           image.toString("base64"),
         );
-        await input.click();
+        await input.click(click);
         await keyboard.press(`${modifier}+v`);
         await expect(
           pane.getByRole("button", { name: "Remove image" }),
         ).toBeVisible();
-        await tab(other.paneId).click();
+        await tab(other.paneId).click(click);
         const notes = desktop
           .pane(other.paneId)
           .getByRole("textbox", { name: "Message", exact: true });
-        await notes.click();
+        await notes.click(click);
         await type("Keep Friday free");
-        await tab(chat.paneId).click();
-        await input.click();
+        await tab(chat.paneId).click(click);
+        await input.click(click);
         await expect(input).toHaveValue(question + "[Image 1]");
         await expect(
           pane.getByRole("button", { name: "Remove image" }),
@@ -11322,7 +11331,9 @@ for (const paired of [false, true])
         await expect(input).toHaveValue(draft);
         const browser = page.getByRole("tab", { name: /Deliveries/i });
         await browser.hover();
-        await page.getByRole("button", { name: /^Close Deliveries/i }).click();
+        await page
+          .getByRole("button", { name: /^Close Deliveries/i })
+          .click(click);
         await expect(browser).toHaveCount(0);
         await keyboard.press(`${modifier}+Shift+t`);
         await expect(browser).toBeVisible();
@@ -11331,10 +11342,10 @@ for (const paired of [false, true])
           preview()!.getByRole("heading", { name: "Deliveries" }),
         ).toBeVisible();
         await expect(input).toHaveValue(draft);
-        await tab(other.paneId).click();
+        await tab(other.paneId).click(click);
         await expect(notes).toHaveValue("Keep Friday free");
-        await tab(chat.paneId).click();
-        await input.click();
+        await tab(chat.paneId).click(click);
+        await input.click(click);
         await expect(input).toBeFocused();
         await keyboard.press("End");
         await keyboard.press(".");
