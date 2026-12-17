@@ -1820,9 +1820,9 @@ function receive(message, external = false) {
   }
   const messengerQuestion =
     /^\[messenger-(question|single|multiple)\] (.*)$/.exec(prompt);
-  const messengerMedia = prompt.startsWith("[messenger-media-fixture]")
-    ? configuration().messengerMedia?.[prompt]
-    : undefined;
+  const media = configuration().messengerMedia;
+  const messengerMedia =
+    media && Object.hasOwn(media, prompt) ? media[prompt] : undefined;
   const messengerGroup =
     prompt === "[messenger-group]"
       ? configuration().messengerQuestionGroup

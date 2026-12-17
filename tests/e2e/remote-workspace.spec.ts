@@ -1,3 +1,8 @@
+import {
+  exploreWindow,
+  recordFixturePointer,
+  recordWindow,
+} from "./helpers/record-window";
 import { messengerGuidance } from "../../plugins/cod/messenger.ts";
 import { LocalProviderOwner } from "../../src/providers/local-owner-client";
 import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
@@ -11223,3 +11228,140 @@ for (const paired of [false, true]) {
     );
   });
 }
+
+for (const paired of [false, true])
+  test(`Workspace journey ${paired ? "paired Linux" : "local"}`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace, relay) => {
+      const { page } = desktop;
+      const board = path.join(owner.folders[0], "deliveries.html");
+      await writeFile(
+        board,
+        `<!doctype html><title>Deliveries</title>
+        <style>body{margin:2em;font:18px system-ui;color:#243456}button{padding:.75em}p{padding:1em;background:#e1f3ea}</style>
+        <h1>Deliveries</h1><p>West route · 4 parcels</p>
+        <button onclick="this.textContent='Driver assigned'">Assign driver</button>
+        ${recordFixturePointer()}`,
+      );
+      const other = await owner.newChat(workspace, "codex");
+      await owner.send(other.id, "Check the delivery schedule");
+      const chat = await owner.newChat(workspace, "codex");
+      const prompt = "Show the dispatch board";
+      await owner.configureManagedCodex({
+        messengerMedia: {
+          [prompt]: {
+            text: `Check the [dispatch board](<${board}>) before assigning a driver.`,
+            final: true,
+          },
+        },
+      });
+      await owner.send(chat.id, prompt);
+      const pane = desktop.pane(chat.paneId);
+      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      const link = pane.getByRole("link", { name: "dispatch board" });
+      await expect(link).toBeVisible();
+      const tab = (id: string) =>
+        page.locator(`[role="tab"][data-tab-id="${id}"]`);
+      const { keyboard } = page;
+      // Pace recorded actions for viewers. State assertions drive readiness.
+      const recording = process.env.COD_QA_RECORD === "1";
+      const click = { delay: recording ? 250 : 0 };
+      const type = (text: string) =>
+        keyboard.type(text, { delay: recording ? 70 : 0 });
+
+      const stopRecording = await recordWindow(page, desktop.app!);
+      try {
+        await input.click(click);
+        const question = "Can drivers undo an assignment?";
+        await type(question);
+        await link.click(click);
+        const preview = () =>
+          desktop
+            .app!.context()
+            .pages()
+            .find((p) => p.url().endsWith("/deliveries.html"));
+        await expect.poll(() => !!preview()).toBe(true);
+        const content = preview()!;
+        if (recording) await page.waitForTimeout(800);
+        await content
+          .getByRole("button", { name: "Assign driver" })
+          .click(click);
+        await expect(
+          content.getByRole("button", { name: "Driver assigned" }),
+        ).toBeVisible();
+        await expect(input).toHaveValue(question);
+        if (recording) await page.waitForTimeout(800);
+        const image = await content.screenshot();
+        await desktop.app!.evaluate(
+          async ({ clipboard, ClipboardItem }, png) => {
+            await clipboard.write([
+              new ClipboardItem({
+                "image/png": new Blob(
+                  [Uint8Array.from(Buffer.from(png, "base64"))],
+                  { type: "image/png" },
+                ),
+              }),
+            ]);
+          },
+          image.toString("base64"),
+        );
+        await input.click(click);
+        await keyboard.press(`${modifier}+v`);
+        await expect(
+          pane.getByRole("button", { name: "Remove image" }),
+        ).toBeVisible();
+        await tab(other.paneId).click(click);
+        const notes = desktop
+          .pane(other.paneId)
+          .getByRole("textbox", { name: "Message", exact: true });
+        await notes.click(click);
+        await type("Keep Friday free");
+        await tab(chat.paneId).click(click);
+        await input.click(click);
+        await expect(input).toHaveValue(question + "[Image 1]");
+        await expect(
+          pane.getByRole("button", { name: "Remove image" }),
+        ).toBeVisible();
+        if (paired) await writeFile(relay, "conversation.send");
+        await keyboard.press("Enter");
+        await expect(input).toHaveValue("");
+        await expect(input).toBeFocused();
+        await expect(pane.locator(".transcript img")).toHaveCount(1);
+        const draft = "Keep the west route first";
+        await type(draft);
+        await expect(input).toHaveValue(draft);
+        const browser = page.getByRole("tab", { name: /Deliveries/i });
+        await browser.hover();
+        await page
+          .getByRole("button", { name: /^Close Deliveries/i })
+          .click(click);
+        await expect(browser).toHaveCount(0);
+        await keyboard.press(`${modifier}+Shift+t`);
+        await expect(browser).toBeVisible();
+        await expect.poll(() => !!preview()).toBe(true);
+        await expect(
+          preview()!.getByRole("heading", { name: "Deliveries" }),
+        ).toBeVisible();
+        await expect(input).toHaveValue(draft);
+        await tab(other.paneId).click(click);
+        await expect(notes).toHaveValue("Keep Friday free");
+        await tab(chat.paneId).click(click);
+        await input.click(click);
+        await expect(input).toBeFocused();
+        await keyboard.press("End");
+        await keyboard.press(".");
+        await expect(input).toHaveValue(draft + ".");
+        const sent = (await owner.prompts()).filter((p) =>
+          JSON.stringify(p.message?.params).includes(question),
+        );
+        expect(sent).toHaveLength(1);
+        expect(JSON.stringify(sent[0].message?.params)).toContain(
+          "data:image/png;base64,",
+        );
+        if (paired)
+          await expect(access(relay)).rejects.toMatchObject({ code: "ENOENT" });
+        await exploreWindow(page, info);
+      } finally {
+        await stopRecording();
+      }
+    });
+  });

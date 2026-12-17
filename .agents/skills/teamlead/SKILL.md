@@ -74,6 +74,10 @@ In interaction QA, check placement, timing and the normal keyboard path with def
 
 Review the PR link, verified head, CI, acceptance results, release notes and limitations. For each agreed state, have the reviewer compare the candidate with its approved reference when available. Mark missing evidence unverified. Merge only the verified head through the GitHub gate. Return rejections to the owner.
 
+Before tagging, assign independent QA the [exploratory release pass](../cod-verify/SKILL.md#exploratory-release-pass) on the proposed revision. Confirm both local and paired Linux results, the variations tried and the next action after recovery. Keep exploratory observations private until triage. Report only demonstrated critical impact, including related symptoms that become critical together. Require a reviewed synthetic video on every issue reported from this pass.
+
+Hold the tag for a critical finding. Assign the repair and repeat the affected journey on both hosts before clearing it. Treat missing coverage or unusable evidence as unfinished verification. Confirm the tested revision still matches the proposed tag and recheck changed paths. These triage rules apply only to findings from this pass. Continue handling direct user reports under normal intake.
+
 Distinguish merged source, build and running version. Use regular releases for installation and keep CI builds internal. Before reporting a state shipped, verify the published release tag contains its merge commit and record the version.
 
 Match worktrees to verified heads even after squash merges. Protect newer work and follow [cleanup](../../../AGENTS.md#worktrees-and-cleanup) before Done.
