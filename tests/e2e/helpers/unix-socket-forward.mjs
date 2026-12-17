@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
+import { restoreSnapshot } from "../../../src/remote-workspace/watch.ts";
 
 const [local, remote] = process.argv[2].split(":");
 const dropReply = process.argv[3];
@@ -16,6 +17,7 @@ createServer((client) => {
     let watch = false;
     let withheld;
     let pendingState;
+    let snapshot;
     let releaseState;
     forward(client, host, (line) => {
       const frame = JSON.parse(line);
@@ -67,12 +69,13 @@ createServer((client) => {
           frame.id === withheld)
       )
         process.exit(0);
-      if (!watch || frame.type !== "state") return true;
+      if (!watch || (frame.type !== "state" && frame.type !== "state-delta")) return true;
+      snapshot = frame.type === "state" ? frame : restoreSnapshot(snapshot,frame,32*1024*1024);
       if (withholding) return false;
       // Model a link lost after opening the chat but before the provider responds.
       if (
         existsSync(dropReply + ".starting") &&
-        frame.value.conversations?.some(
+        snapshot.value.conversations?.some(
           (c) => c.status === "starting" && c.nativeId === "",
         )
       ) {
@@ -80,7 +83,7 @@ createServer((client) => {
         unlinkSync(dropReply + ".starting");
       }
       if (holdState && existsSync(holdState)) {
-        pendingState = line;
+        pendingState = JSON.stringify(snapshot);
         if (!releaseState) {
           releaseState = setInterval(() => {
             if (existsSync(holdState)) return;
@@ -95,6 +98,8 @@ createServer((client) => {
       if (releaseState) {
         clearInterval(releaseState);
         releaseState = undefined;
+        client.write(JSON.stringify(snapshot)+"\n");
+        return false;
       }
       return true;
     });

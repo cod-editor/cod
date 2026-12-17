@@ -26,6 +26,7 @@ import {
   workspacePreparation,
   type PreparedWorkspace,
 } from "./application/workspace-preparation";
+import { WatchSnapshots } from "./remote-workspace/watch";
 import { serveWorkspaceReview } from "./remote-workspace/review-session";
 import {
   maximumWorkspaceFrameBytes,
@@ -150,6 +151,7 @@ async function main(): Promise<void> {
     reviewEditor?: ReviewEditorChecks;
     review?: ReturnType<typeof serveWorkspaceReview>;
     statePending?: boolean;
+    revision?: number;
   };
   const watchers = new Map<Socket, Watcher>();
   const browserRequests = new Map<
@@ -176,13 +178,25 @@ async function main(): Promise<void> {
     }
     connection.write(bytes);
   };
-  const stateFrame = (state: AppState) =>
-    Buffer.from(
-      JSON.stringify({
-        type: "state",
-        value: watchState(state),
-      } satisfies WorkspaceHostFrame) + "\n",
-    );
+  const snapshots = new WatchSnapshots();
+  function sendState(frame:Extract<WorkspaceHostFrame,{type:"state"}>, only?:Socket, periodic=false){
+    let encoded: ReturnType<WatchSnapshots["encode"]> | undefined;
+    let legacy: Buffer | undefined;
+    for (const [connection, watcher] of watchers) {
+      if (only && only !== connection) continue;
+      if (periodic) {
+        watcher.statePending = connection.writableNeedDrain;
+        if (watcher.statePending) continue;
+      }
+      if (watcher.revision === undefined) {
+        send(connection,legacy ??= Buffer.from(JSON.stringify(frame)+"\n"));
+        continue;
+      }
+      encoded ??= snapshots.encode(frame,periodic,maximumWorkspaceFrameBytes);
+      send(connection, watcher.revision===encoded.base && encoded.patch ? encoded.patch : encoded.full);
+      watcher.revision=encoded.revision;
+    }
+  }
   const broadcast = (update: WorkspaceHostFrame) => {
     if (!watchers.size) return;
     const frame = JSON.stringify(update) + "\n";
@@ -197,12 +211,7 @@ async function main(): Promise<void> {
       stateTimer = undefined;
       // Only periodic snapshots are replaceable. Terminal events, commands,
       // replies and state with focus or follow instructions stay ordered.
-      let frame: Buffer | undefined;
-      for (const [connection, watcher] of watchers) {
-        watcher.statePending = connection.writableNeedDrain;
-        if (!watcher.statePending)
-          send(connection, (frame ??= stateFrame(newestState)));
-      }
+      sendState({ type: "state",value:watchState(newestState) }, undefined, true);
     }, 50);
     stateTimer.unref();
   };
@@ -440,9 +449,7 @@ async function main(): Promise<void> {
         );
         // The next command can inspect or close the tab immediately. Send the
         // new ownership snapshot first on the same watch stream.
-        send(
-          pending.desktop,
-          JSON.stringify({
+        sendState({
             type: "state",
             value: watchState(runtime.snapshot(true)),
             focusBrowser:
@@ -451,8 +458,7 @@ async function main(): Promise<void> {
                 pending.request.focus === "true")
                 ? result.id
                 : undefined,
-          } satisfies WorkspaceHostFrame) + "\n",
-        );
+          }, pending.desktop);
         pending.complete(undefined, {
           ...(request.browser as object),
           ...result,
@@ -502,7 +508,7 @@ async function main(): Promise<void> {
         workspace: prepared.id,
         follow: true,
       });
-      broadcast({
+      sendState({
         type: "state",
         value: watchState(runtime.snapshot(true)),
         follow: {
@@ -532,6 +538,7 @@ async function main(): Promise<void> {
       );
       if (connection.destroyed) return;
       const capabilities: Watcher = {
+        revision:request.stateDelta===true ? 0 : undefined,
         browserTabCommands: request.browserTabCommands === true,
         artifactPresentation: request.artifactPresentation === true,
         boundArtifactPresentation: request.boundArtifactPresentation === true,
@@ -542,10 +549,11 @@ async function main(): Promise<void> {
         capabilities.statePending = false;
         // A scheduled broadcast will already include newer changes.
         if (!stateTimer && connection.writable)
-          send(connection, stateFrame(runtime.snapshot(true)));
+          sendState({type:"state", value:watchState(runtime.snapshot(true))},connection);
       });
       connection.once("close", () => {
         watchers.delete(connection);
+        if (!watchers.size) snapshots.reset();
         capabilities.reviewEditor?.disconnect();
         for (const pending of browserRequests.values())
           if (pending.desktop === connection)
@@ -556,17 +564,14 @@ async function main(): Promise<void> {
             );
       });
       newestState = runtime.snapshot(true);
-      send(
-        connection,
-        JSON.stringify({
+      sendState({
           type: "state",
           value: watchState(newestState),
           providers,
           explicitChatTurns: true,
           replaceBrowserLauncher: true,
           workspacePins: true,
-        } satisfies WorkspaceHostFrame) + "\n",
-      );
+        }, connection);
       if (request.review === true) {
         if (request.reviewEditor === true)
           capabilities.reviewEditor = new ReviewEditorChecks();
