@@ -7773,6 +7773,9 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     await input.click();
     await startHost();
     await expect(retry).toBeHidden({ timeout: 20000 });
+    await expect(
+      desktop.page.locator(".workspace-overview .action-error"),
+    ).toHaveCount(0);
     await expect(row(remoteB)).toBeVisible();
     await expect(
       desktop.page.getByRole("button", { name: "Overview", exact: true }),
@@ -7831,8 +7834,15 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
 for (const changeSearch of [false, true]) {
   test(`Overview reconnects a saved Linux row and ${changeSearch ? "respects a later search" : "opens only that workspace"}`, async () => {
     await withChat(true, async (desktop, owner, workspace, relay) => {
-      await desktop.create("Orchard");
-      await owner.cli(
+      await desktop.cli(
+        "workspace",
+        "create",
+        "--name",
+        "Orchard",
+        "--focus",
+        "true",
+      );
+      const other = await owner.cli<{ id: string }>(
         "workspace",
         "create",
         "--name",
@@ -7846,7 +7856,9 @@ for (const changeSearch of [false, true]) {
             (await window.cod.invoke<AppState>({ op: "state" }))
               .remoteWorkspace,
         );
-      await expect.poll(async () => (await remote())?.ids.length).toBe(2);
+      await expect
+        .poll(async () => (await remote())?.ids)
+        .toEqual(expect.arrayContaining([workspace, other.id]));
       await desktop.stop();
       await writeFile(relay + ".offline", "x");
       await desktop.start();
