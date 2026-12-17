@@ -8,12 +8,12 @@ export type WorkspaceHostFailureResult = {
 };
 
 export class WorkspaceHostError extends Error {
-  constructor(
-    message: string,
-    readonly details?: string,
-    readonly retryable = false,
-  ) {
+  readonly details?: string;
+  readonly retryable: boolean;
+  constructor(message: string, details?: string, retryable = false) {
     super(message);
+    this.details = details;
+    this.retryable = retryable;
   }
 }
 
@@ -79,6 +79,7 @@ export function workspaceSshError(
   )
     return error(
       "OpenSSH could not find this Linux host. Check the SSH alias and network, then try again.",
+      true,
     );
   if (
     sshFailure &&
@@ -86,6 +87,7 @@ export function workspaceSshError(
   )
     return error(
       "SSH connected, but Cod could not reach the workspace service. Check the service and its socket, then reconnect.",
+      !/administratively prohibited/i.test(diagnostic),
     );
   if (
     killed ||

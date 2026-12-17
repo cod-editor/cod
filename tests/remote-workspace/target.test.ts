@@ -43,7 +43,7 @@ function fixture(t: TestContext) {
 
 test("An exact connected-at-quit signal survives interrupted startup and explicit Disconnect wins", async (t) => {
   const { dir, marker, file } = fixture(t);
-  (await stageWorkspaceHostTarget(dir, target)).commit();
+  writeFileSync(path.join(dir, "workspace-host.json"), JSON.stringify(target));
   const saved = await readWorkspaceHostTarget(dir);
   assert.deepEqual(read(dir, saved), offline);
   assert.equal(existsSync(file), false);
@@ -127,4 +127,31 @@ test("Invalid preferences fail closed and failed replacement leaves no temporary
   mkdirSync(file);
   assert.throws(() => save(dir, target, true, [row]));
   assert.deepEqual(readdirSync(dir), [path.basename(file)]);
+});
+
+test("A failed host switch never selects the new destination on restart", async (t) => {
+  const { dir, file } = fixture(t);
+  (await stageWorkspaceHostTarget(dir, target)).commit([row]);
+  const replacement = { ...target, alias: "replacement" };
+  const failedTarget = await stageWorkspaceHostTarget(dir, replacement);
+  await failedTarget.discard();
+  assert.throws(() => failedTarget.commit([]));
+  assert.deepEqual(await readWorkspaceHostTarget(dir), target);
+  assert.deepEqual(read(dir, target), {
+    ...offline,
+    enabled: true,
+    workspaces: [row],
+  });
+
+  rmSync(file);
+  mkdirSync(file);
+  const failedRecovery = await stageWorkspaceHostTarget(dir, replacement);
+  assert.throws(() => failedRecovery.commit([]));
+  await failedRecovery.discard();
+  assert.deepEqual(await readWorkspaceHostTarget(dir), target);
+  assert.deepEqual(read(dir, replacement), {
+    ...offline,
+    alias: replacement.alias,
+  });
+  assert.equal(readdirSync(dir).length, 2);
 });

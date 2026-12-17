@@ -26,12 +26,14 @@ export class WorkspaceReconnect {
   private since = 0;
   private enabled: WorkspaceHostSelection | null = null;
 
-  constructor(
-    private readonly attach: (
-      target: WorkspaceHostSelection,
-      signal: AbortSignal,
-    ) => Promise<HostLink>,
-  ) {}
+  private readonly attach: (
+    target: WorkspaceHostSelection,
+    signal: AbortSignal,
+  ) => Promise<HostLink>;
+
+  constructor(attach: WorkspaceReconnect["attach"]) {
+    this.attach = attach;
+  }
 
   get connecting() {
     return !!this.active;
@@ -95,7 +97,10 @@ export class WorkspaceReconnect {
       this.timer = undefined;
     }
     const abort = new AbortController();
-    const result = this.attach(target, abort.signal);
+    const result = this.attach(target, abort.signal).then((link) => {
+      abort.signal.throwIfAborted();
+      return link;
+    });
     this.active = { target, abort, result };
     try {
       const link = await result;

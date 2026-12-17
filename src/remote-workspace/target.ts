@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  linkSync,
   readFileSync,
   renameSync,
   unlinkSync,
@@ -70,7 +71,40 @@ export async function stageWorkspaceHostTarget(
     await discard();
     throw error;
   }
-  return { commit: () => renameSync(temporary, file), discard };
+  function commit(workspaces: readonly WorkspaceRow[]) {
+    // Publish the destination last. Recovery is keyed to that exact target,
+    // so an interruption between renames cannot authorize another host.
+    const recovery = recoveryFile(profile);
+    const backup = temporary + ".previous";
+    let prior = false;
+    try {
+      linkSync(recovery, backup);
+      prior = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    try {
+      saveWorkspaceHostRecovery(profile, target, true, workspaces);
+      try {
+        renameSync(temporary, file);
+      } catch (error) {
+        if (prior) renameSync(backup, recovery);
+        else rmSync(recovery, { force: true });
+        throw error;
+      }
+    } finally {
+      if (prior) {
+        try {
+          rmSync(backup, { force: true });
+        } catch {
+          console.warn(
+            "Could not remove the previous workspace recovery record",
+          );
+        }
+      }
+    }
+  }
+  return { commit, discard };
 }
 
 // The same destination key as the one-shot connected-at-quit signal.
@@ -104,9 +138,10 @@ function readRecovery(profile: string, target: WorkspaceHostSelection) {
     )
       return {
         enabled,
-        workspaces: workspaces.map(
-          ({ id, name }): WorkspaceRow => ({ id, name }),
-        ),
+        workspaces: workspaces.map(({ id, name }): WorkspaceRow => ({
+          id,
+          name,
+        })),
       };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;

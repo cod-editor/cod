@@ -812,6 +812,11 @@ async function connectRemoteWorkspace(
   signal: AbortSignal,
 ): Promise<HostLink> {
   const same = sameDestination(savedHost, selection);
+  // Pairing can change without moving the currently displayed workspace.
+  const sameHost =
+    savedHost?.alias === selection.alias &&
+    savedHost.socketPath === selection.socketPath;
+  const previousStatus = workspaceHostRecovery?.status;
   if (!remoteWorkspace && same && workspaceHostRecovery) {
     workspaceHostRecovery.status = "connecting";
     showWorkspaceState();
@@ -933,8 +938,9 @@ async function connectRemoteWorkspace(
         throw new Error("The Linux workspace connection closed");
       // Publish the remembered destination and live link in the same turn.
       const workspaces = hostRows(link.state);
-      staged?.commit();
-      saveWorkspaceHostRecovery(dataDirectory, selection, true, workspaces);
+      if (staged) staged.commit(workspaces);
+      else
+        saveWorkspaceHostRecovery(dataDirectory, selection, true, workspaces);
       savedHost = selection;
       workspaceHostRecovery = {
         alias: selection.alias,
@@ -957,7 +963,7 @@ async function connectRemoteWorkspace(
     if (link.reviewAccess)
       operations.refreshRemoteArtifactResponses(workspaceHostIdentity(link));
     reconcileQuickTerminalCompanions(link);
-    if (!same || !link.state.workspaces.some(({ id }) => id === remoteView))
+    if (!sameHost || !link.state.workspaces.some(({ id }) => id === remoteView))
       remoteView = undefined;
     if (remoteView) operations.clearBrowserPresentation();
     showWorkspaceState();
@@ -966,12 +972,14 @@ async function connectRemoteWorkspace(
     if (
       !remoteWorkspace &&
       same &&
-      workspaceHostRecovery &&
-      !signal.aborted &&
+      workspaceHostRecovery?.status === "connecting" &&
       !shutdown &&
       !quitting
     ) {
-      workspaceHostRecovery.status = "offline";
+      workspaceHostRecovery.status =
+        previousStatus === "saved" || previousStatus === "disconnected"
+          ? previousStatus
+          : "offline";
       showWorkspaceState();
     }
     throw error;
@@ -1740,7 +1748,11 @@ async function start(): Promise<void> {
     if (recovery)
       workspaceHostRecovery = {
         alias: recovery.alias,
-        status: recovery.enabled ? "connecting" : "saved",
+        status: recovery.enabled
+          ? "connecting"
+          : recovery.workspaces.length
+            ? "disconnected"
+            : "saved",
         workspaces: recovery.workspaces,
       };
     initialized = true;
