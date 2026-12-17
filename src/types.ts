@@ -447,7 +447,8 @@ export interface AppState {
   /** Saved host status for Overview before attachment. Never persisted. */
   workspaceHostRecovery?: {
     alias: string;
-    status: "saved" | "connecting" | "offline";
+    status: "saved" | "connecting" | "offline" | "disconnected";
+    workspaces?: Pick<WorkspaceState, "id" | "name">[];
   };
   /** Owner-validated display choices for the prospective visible draft. Never persisted. */
   localDraftOptionsSeed?: {
