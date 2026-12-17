@@ -8056,14 +8056,15 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
       "--path",
       linux.folders[0],
     );
-    const original = (await linux.cli<AppState>("state")).workspaces.find(
-      (item) => item.id === workspace,
-    )!;
     await desktop.start();
     const local = await desktop.create("Invented Local workspace");
     const relayControl = path.join(desktop.temporary, "test-relay");
     await installWorkspaceRelay(desktop, relayControl);
     await connectAndOpenWorkspace(desktop, linux.socket);
+    // Selecting the row records lastUsedAt. Opening Quick Terminal must leave it intact.
+    const original = (await linux.cli<AppState>("state")).workspaces.find(
+      (item) => item.id === workspace,
+    )!;
     const dialog = desktop.page.getByRole("dialog", { name: "Quick Terminal" });
     const input = dialog.getByRole("textbox", { name: "Terminal input" });
     const output = dialog.getByRole("region", { name: "Terminal output" });
