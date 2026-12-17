@@ -10,11 +10,7 @@ import { isBrowserHome } from "../browser/view-state.ts";
 import { isReviewFeedbackPending } from "../reviews/delivery.ts";
 
 export type NavigationKind =
-  | "workspace"
-  | "conversation"
-  | "browser"
-  | "terminal"
-  | "review";
+  "workspace" | "conversation" | "browser" | "terminal" | "review";
 /** Navigation metadata only: never retain histories, attachments or page content. */
 export interface NavigationItem {
   key: string;

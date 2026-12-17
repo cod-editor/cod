@@ -2604,8 +2604,7 @@ export function createConversationViews({
     }
     let previousDay: string | undefined;
     let previousClock:
-      | { minute: number; author: ConversationMessage["role"] }
-      | undefined;
+      { minute: number; author: ConversationMessage["role"] } | undefined;
     const today = new Date();
     const dayFormats = new Map<string, Intl.DateTimeFormat>();
     let clockFormat: Intl.DateTimeFormat | undefined;

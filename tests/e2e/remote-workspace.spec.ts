@@ -4499,7 +4499,9 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
     ).toContain("pending move");
     await confirm.press("Escape");
     await picker.getByRole("textbox").press("Escape");
-    await (await desktop.overview())
+    await (
+      await desktop.overview()
+    )
       .getByRole("combobox")
       .fill("Invented desktop project");
     await desktop.row("Invented desktop project").click();
@@ -7797,7 +7799,8 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
       exact: true,
     });
     await expect(connect).toBeVisible();
-    await expect(row(remoteB)).toBeVisible();
+    await expect(row(remoteB)).toContainText("Disconnected");
+    await expect(dialog).toContainText("invented-linux is disconnected.");
     const searchSaved = dialog.getByRole("combobox");
     await searchSaved.fill(remoteB.name);
     await searchSaved.press("Enter");
@@ -7816,6 +7819,71 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     await linux.cleanup();
   }
 });
+
+for (const changeSearch of [false, true]) {
+  test(`Overview reconnects a saved Linux row and ${changeSearch ? "respects a later search" : "opens only that workspace"}`, async () => {
+    await withChat(true, async (desktop, owner, workspace, relay) => {
+      await desktop.create("Orchard");
+      await owner.cli(
+        "workspace",
+        "create",
+        "--name",
+        "Lantern",
+        "--focus",
+        "true",
+      );
+      const remote = () =>
+        desktop.page.evaluate(
+          async () =>
+            (await window.cod.invoke<AppState>({ op: "state" }))
+              .remoteWorkspace,
+        );
+      await expect.poll(async () => (await remote())?.ids.length).toBe(2);
+      await desktop.stop();
+      await writeFile(relay + ".offline", "x");
+      await desktop.start();
+      await expect
+        .poll(() => readFile(relay + ".failures", "utf8").catch(() => ""))
+        .toContain("x");
+      const dialog = await desktop.overview();
+      const search = dialog.getByRole("combobox");
+      await search.fill("Draft recovery");
+      const row = dialog.locator(
+        `button.overview-item[data-navigation-key="workspace:${workspace}"]`,
+      );
+      await expect(row).toContainText("Offline");
+      await writeFile(relay + ".hold", "workspace.watch");
+      await unlink(relay + ".offline");
+      await search.press("Enter");
+      await expect
+        .poll(() =>
+          access(relay + ".hold.seen").then(
+            () => true,
+            () => false,
+          ),
+        )
+        .toBe(true);
+      if (changeSearch) await search.fill("Lantern");
+      await unlink(relay + ".hold");
+      await expect.poll(async () => (await remote())?.connected).toBe(true);
+      const title = desktop.page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      if (changeSearch) {
+        await expect(title).toHaveText("Orchard");
+        await expect(search).toBeFocused();
+        await expect(search).toHaveValue("Lantern");
+        await search.press("Enter");
+      }
+      await expect(dialog).toBeHidden();
+      await expect(title).toHaveText(
+        (changeSearch ? "Lantern" : "Draft recovery") + " (invented-linux)",
+      );
+      expect((await remote())?.reviewAccess).toBe(true);
+    });
+  });
+}
 
 test("Overview closes and reopens a connected workspace without losing its session", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");

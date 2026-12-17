@@ -113,6 +113,7 @@ export function createWorkspaceOverview(
     includeClosed.setAttribute("aria-pressed", String(showClosed));
     const addHost = uiButton("Add Linux host", "quiet");
     const hostMenu = choiceTrigger("Linux host");
+    hostMenu.classList.replace("compact-text", "with-icon");
     header.append(input, addHost, hostMenu, includeClosed);
     const manage = () =>
       destinations.manageHost(
@@ -132,15 +133,17 @@ export function createWorkspaceOverview(
           ...(!remote?.connected && saved?.status !== "connecting"
             ? [{ label: "Connect", run: () => reconnect.click() }]
             : []),
-          paused
-            ? null
-            : {
-                label: "Disconnect Linux host",
-                run: () => {
-                  input.focus();
-                  void invoke("remote.disconnect").catch(() => {});
+          ...(paused
+            ? []
+            : [
+                {
+                  label: "Disconnect Linux host",
+                  run: () => {
+                    input.focus();
+                    void invoke("remote.disconnect").catch(() => {});
+                  },
                 },
-              },
+              ]),
         ],
         { restoreFocus: () => hostMenu.focus() },
       );
@@ -637,7 +640,7 @@ export function createWorkspaceOverview(
             ? `${alias} is offline.`
             : saved?.status === "disconnected"
               ? `${alias} is disconnected.`
-              : `Linux workspace · ${alias}`;
+              : `Linux host · ${alias}`;
       reconnect.hidden = !!emptyHost || connecting;
       reconnect.textContent = retry ? "Reconnect" : "Connect";
       reconnect.setAttribute(
@@ -854,9 +857,10 @@ export function createWorkspaceOverview(
           event.ctrlKey === (keyboardPlatform === "linux") &&
           event.metaKey === (keyboardPlatform === "darwin");
         const match = resolveKeybinding(event, keyboardPlatform, "shell");
-        if (
-          !(isCloseCommand(match?.command) || (searchFocused && modifiedEnter))
-        )
+        if (!(
+          isCloseCommand(match?.command) ||
+          (searchFocused && modifiedEnter)
+        ))
           return;
         event.preventDefault();
         event.stopImmediatePropagation();
