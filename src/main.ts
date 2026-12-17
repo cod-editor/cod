@@ -52,7 +52,6 @@ import {
   app,
   BrowserWindow,
   ipcMain,
-  MessageChannelMain,
   Menu,
   session,
   protocol,
@@ -2621,17 +2620,23 @@ function quitSessionLabel(name: string, limit: number): string {
 
 // Only the trusted shell knows which edits still have no durable copy.
 function draftsSaved(shell: WebContents): Promise<boolean> {
-  const { port1, port2 } = new MessageChannelMain();
+  const reply = "cod:drafts-saved:" + randomUUID();
   return new Promise((resolve) => {
     const finish = (saved: boolean) => {
       clearTimeout(timer);
-      port1.close();
+      shell.ipc.removeListener(reply, receive);
       resolve(saved);
     };
+    const receive = (event: Electron.IpcMainEvent, saved: boolean) => {
+      if (
+        event.senderFrame === shell.mainFrame &&
+        event.senderFrame.url === rendererUrl
+      )
+        finish(saved === true);
+    };
     const timer = setTimeout(() => finish(false), 2000);
-    port1.once("message", (event) => finish(event.data === true));
-    port1.start();
-    shell.postMessage("cod:check-drafts", null, [port2]);
+    shell.ipc.on(reply, receive);
+    shell.send("cod:check-drafts", reply);
   });
 }
 
