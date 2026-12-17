@@ -3576,11 +3576,11 @@ async function cancelUnsavedQuit(desktop: ChatApp) {
   });
 }
 
-for (const offline of [false, true])
-  test(`New conversation retains same-pane edits through a delayed chat snapshot (${offline ? "offline" : "online"})`, async () => {
+for (const phase of ["online", "offline", "external edit", "submitted"])
+  test(`New conversation retains same-pane edits through a delayed chat snapshot (${phase})`, async () => {
     await withChat(true, async (desktop, owner, workspace, relay) => {
       await writeFile(relay + ".hold-state", "");
-      const { paneId } = await owner.newChat(workspace, "codex");
+      const { id, paneId } = await owner.newChat(workspace, "codex");
       const pane = desktop.pane(paneId);
       const input = pane.getByRole("textbox", { name: "Message", exact: true });
       const saved = async () =>
@@ -3591,6 +3591,22 @@ for (const offline of [false, true])
       await input.fill("Unsent");
       await expect.poll(saved).toBe("Unsent");
       await input.press("End");
+      const offline = phase === "offline";
+      if (phase === "external edit")
+        await owner.cli(
+          "conversation",
+          "composer",
+          "--workspace",
+          workspace,
+          "--pane-id",
+          paneId,
+          "--text",
+          "Other writer",
+        );
+      if (phase === "submitted") {
+        await owner.send(id, "Unsent");
+        await expect.poll(() => owner.prompts()).toHaveLength(1);
+      }
       if (offline) {
         await writeFile(relay + ".offline", "");
         await desktop.app!.evaluate(() =>
@@ -3606,6 +3622,21 @@ for (const offline of [false, true])
       await unlink(relay + ".hold-state");
       await expect(pane).toHaveAttribute("data-view-kind", "conversation");
       await expect(input).toBeFocused();
+      if (phase === "submitted") {
+        await expect(input).toHaveValue("");
+        await desktop.page.keyboard.type("y");
+        await expect.poll(saved).toBe("y");
+        expect(await owner.prompts()).toHaveLength(1);
+        return;
+      }
+      if (phase === "external edit") {
+        await expect(input).toHaveValue("Other writer");
+        await input.press("End");
+        await desktop.page.keyboard.type("y");
+        await expect.poll(saved).toBe("Other writery");
+        expect(await owner.prompts()).toHaveLength(0);
+        return;
+      }
       await expect(input).toHaveValue(offline ? "Unsentx" : "Unsent");
       if (!offline) await desktop.page.keyboard.type("x");
       await expect.poll(saved).toBe("Unsentx");

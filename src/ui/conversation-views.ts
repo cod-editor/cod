@@ -4227,7 +4227,12 @@ export function createConversationViews({
     move(composerConflicts);
     move(failedComposerSaves);
     if (dirtyComposers.delete(paneId)) dirtyComposers.add(id);
-    if (hydratedComposers.delete(paneId)) hydratedComposers.add(id);
+    // A partial save can be acknowledged before the first snapshot. Never
+    // adopt another writer's version as the base for our older text.
+    if (hydratedComposers.delete(paneId) || versions.has(id)) {
+      hydratedComposers.add(id);
+      if (!seenVersions.has(id)) seenVersions.set(id, "");
+    }
     saves.get(paneId)?.rekey(id);
     move(saves);
   }
