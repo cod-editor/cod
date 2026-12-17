@@ -29,6 +29,7 @@ import {
   spawn,
   type ChildProcess,
 } from "node:child_process";
+import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 import { once } from "node:events";
 import { connect } from "node:net";
@@ -36,6 +37,7 @@ import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import {
   access,
+  mkdtemp,
   mkdir,
   open,
   readdir,
@@ -3296,6 +3298,7 @@ async function withChat(
     restartOwner: () => Promise<void>,
   ) => Promise<void>,
   configureOwner?: (owner: ChatApp) => Promise<void>,
+  previousRoot?: string,
 ) {
   test.skip(
     paired && process.platform !== "linux",
@@ -3303,14 +3306,19 @@ async function withChat(
   );
   const desktop = new ChatApp(),
     owner = paired ? new ChatApp() : desktop;
+  if (previousRoot) desktop.root = owner.root = previousRoot;
   await desktop.prepare();
   const dropReply = path.join(desktop.temporary, "drop-composer-reply");
   let host: ChildProcess | undefined;
   async function startHost() {
-    host = spawn(process.execPath, ["dist/workspace-host.cjs", owner.data], {
-      env: owner.environment,
-      stdio: "ignore",
-    });
+    host = spawn(
+      process.execPath,
+      [path.join(owner.root, "dist/workspace-host.cjs"), owner.data],
+      {
+        env: owner.environment,
+        stdio: "ignore",
+      },
+    );
     await expect
       .poll(async () => (await owner.raw("capabilities")).code)
       .toBe(0);
@@ -3341,6 +3349,8 @@ async function withChat(
       await prepareHostedCodex(owner, { options: true });
       await startHost();
       await installHostedCodex(owner);
+      if (previousRoot)
+        await owner.cli("workspace", "create", "--name", "Other project");
     } else await desktop.startManagedCodex({ options: true });
     const { id: workspace } = await owner.cli<{ id: string }>(
       "workspace",
@@ -3376,8 +3386,20 @@ async function withChat(
         { mode: 0o600 },
       );
       await desktop.start();
+      if (previousRoot) await desktop.create("Local task");
       await installWorkspaceRelay(desktop, dropReply);
-      await connectAndOpenWorkspace(desktop, owner.socket, key + ".pub");
+      if (previousRoot)
+        await desktop.page.evaluate(
+          async ({ socketPath, publicKey }) =>
+            window.cod.invoke({
+              op: "workspace.connect",
+              alias: "invented-linux",
+              socketPath,
+              publicKey,
+            }),
+          { socketPath: owner.socket, publicKey: key + ".pub" },
+        );
+      else await connectAndOpenWorkspace(desktop, owner.socket, key + ".pub");
     }
     await run(desktop, owner, workspace, dropReply, restartOwner);
   } finally {
@@ -3386,6 +3408,146 @@ async function withChat(
     if (paired) await owner.cleanup();
   }
 }
+
+// The release pass supplies a trusted previous tag. Regular CI runs only the current build.
+if (existsSync("tests/previous.tar"))
+  test.describe("Desktop upgrade", () => {
+    let root: string;
+    test.beforeAll(async () => {
+      root = await mkdtemp(path.resolve("previous-release-"));
+      execFileSync("tar", ["-xf", "tests/previous.tar", "-C", root]);
+      await symlink(
+        path.resolve("node_modules"),
+        path.join(root, "node_modules"),
+      );
+      execFileSync(process.execPath, ["scripts/build.mjs"], { cwd: root });
+    });
+    test.afterAll(async () => {
+      if (root) await rm(root, { recursive: true, force: true });
+    });
+
+    for (const prior of ["local", "remote"])
+      test("Upgrade desktop only " + prior, async () => {
+        test.setTimeout(110000);
+        await withChat(
+          true,
+          async (desktop, owner, workspace, relay) => {
+            const ui = () =>
+              desktop.page.evaluate(
+                async () =>
+                  (await window.cod.invoke({ op: "state" })) as AppState,
+              );
+            const title = () =>
+              desktop.page.getByRole("button", {
+                name: "Overview",
+                exact: true,
+              });
+            const connected = () =>
+              expect
+                .poll(
+                  async () => {
+                    const link = (await ui()).remoteWorkspace;
+                    return link?.connected && link.reviewAccess;
+                  },
+                  {
+                    timeout: 22000,
+                  },
+                )
+                .toBe(true);
+            await connected();
+
+            if ((await ui()).activeWorkspaceId !== workspace)
+              await openHostedWorkspace(desktop, workspace);
+            const chat = await owner.newChat(workspace, "codex");
+            const message = () =>
+              desktop
+                .pane(chat.paneId)
+                .getByRole("textbox", { name: "Message", exact: true });
+            const draft = async () =>
+              (await owner.cli<AppState>("state")).workspaces.find(
+                (w) => w.id === workspace,
+              )?.chatDrafts?.[chat.paneId]?.text;
+            await message().fill("Unsent");
+            await expect.poll(draft).toBe("Unsent");
+            if (prior === "local") {
+              await desktop.overview();
+              await desktop.row("Local task").click();
+            }
+            await expect(title()).toContainText(
+              prior === "local" ? "Local task" : "Draft recovery",
+            );
+            await desktop.stop();
+            // The relay bootstrap loads the candidate desktop on every subsequent launch.
+            desktop.root = process.cwd();
+            await desktop.start();
+            await expect(title()).toHaveText("Local task");
+            await connected();
+            await expect(title()).toHaveText("Local task");
+            await openHostedWorkspace(desktop, workspace);
+            await expect(message()).toHaveValue("Unsent");
+            await message().press("End");
+            await desktop.page.keyboard.type("x");
+            await expect.poll(draft).toBe("Unsentx");
+            const drop = async () => {
+              await writeFile(relay + ".offline", "");
+              await desktop.app!.evaluate(() =>
+                process.emit("cod-test-stop-forward"),
+              );
+              await expect
+                .poll(async () => (await ui()).remoteWorkspace?.connected)
+                .toBe(false);
+            };
+            await drop();
+            await unlink(relay + ".offline");
+            await connected();
+            await expect(message()).toHaveValue("Unsentx");
+            await expect(message()).toBeFocused();
+            await desktop.page.keyboard.type("y");
+            await expect.poll(draft).toBe("Unsentxy");
+            await drop();
+            await desktop.stop();
+            await desktop.start();
+            await desktop.overview();
+            await expect(desktop.row("Draft recovery")).toBeVisible();
+            await expect(desktop.row("Other project")).toBeVisible();
+            await desktop.page.keyboard.press("Escape");
+            await unlink(relay + ".offline");
+            await connected();
+            await expect(title()).toHaveText("Local task");
+            await openHostedWorkspace(desktop, workspace);
+            await expect(message()).toHaveValue("Unsentxy");
+            await desktop.command("Disconnect Linux host");
+            await expect(title()).toHaveText("Local task");
+            await desktop.stop();
+            await writeFile(relay + ".offline", "");
+            await rm(relay + ".failures", { force: true });
+            await desktop.start();
+            await desktop.overview();
+            await expect(desktop.row("Draft recovery")).toBeVisible();
+            expect((await ui()).remoteWorkspace).toBeUndefined();
+            // Observe a full first retry interval while every relay attempt leaves a marker.
+            await desktop.page.waitForTimeout(3300);
+            await expect(access(relay + ".failures")).rejects.toThrow();
+            await unlink(relay + ".offline");
+            const connect = desktop.page.getByRole("button", {
+              name: "Connect to invented-linux",
+              exact: true,
+            });
+            await connect.press("Enter");
+            await connected();
+            await expect(title()).toHaveText("Local task");
+            await openHostedWorkspace(desktop, workspace);
+            await expect(message()).toHaveValue("Unsentxy");
+            await message().press("End");
+            await desktop.page.keyboard.type("z");
+            await expect.poll(draft).toBe("Unsentxyz");
+            expect(await owner.prompts()).toHaveLength(0);
+          },
+          undefined,
+          root,
+        );
+      });
+  });
 
 for (const replace of [false, true])
   test(`Initial chat identity on reconnect (${replace ? "changed owner" : "same owner"})`, async () => {
