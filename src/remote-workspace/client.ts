@@ -180,7 +180,8 @@ const startsHostChat = new Set([
 
 export interface HostLink {
   selection: WorkspaceHostSelection;
-  state: AppState;
+  // Shared with the watch decoder. Local selection and edits belong in the desktop view.
+  state: Readonly<AppState>;
   connected: boolean;
   reviewAccess: boolean;
   replaceBrowserLauncher?: true;
@@ -321,7 +322,7 @@ export async function attachWorkspaceHost(
       connection.setEncoding("utf8");
       let chunks: string[] = [];
       let bytes = 0;
-      let snapshot:Extract<WorkspaceHostFrame,{type:"state"}>|undefined;
+      let snapshot: Extract<WorkspaceHostFrame, { type: "state" }> | undefined;
       let nextReviewId = 0;
       let reviewQueue: Promise<unknown> = Promise.resolve();
       let reviewNegotiation: ReturnType<typeof setTimeout> | undefined;
@@ -394,7 +395,7 @@ export async function attachWorkspaceHost(
         connection.write(
           JSON.stringify({
             op: "workspace.watch",
-            stateDelta:true,
+            stateDelta: true,
             browserPresentation: true,
             browserTabCommands: true,
             artifactPresentation: true,
@@ -426,9 +427,13 @@ export async function attachWorkspaceHost(
           bytes = 0;
           if (frame?.type === "state-delta") {
             try {
-              frame = restoreSnapshot(snapshot,frame,maximumWorkspaceFrameBytes);
+              frame = restoreSnapshot(
+                snapshot,
+                frame,
+                maximumWorkspaceFrameBytes,
+              );
             } catch {
-              fail("The Linux workspace needs a fresh snapshot.",true);
+              fail("The Linux workspace needs a fresh snapshot.", true);
               return;
             }
           }
@@ -436,7 +441,7 @@ export async function attachWorkspaceHost(
             frame?.type === "state" &&
             Array.isArray(frame.value?.workspaces)
           ) {
-            snapshot=frame;
+            snapshot = frame;
             if (link) {
               const previous = link.state;
               link.state = frame.value;

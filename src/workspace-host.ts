@@ -179,7 +179,11 @@ async function main(): Promise<void> {
     connection.write(bytes);
   };
   const snapshots = new WatchSnapshots();
-  function sendState(frame:Extract<WorkspaceHostFrame,{type:"state"}>, only?:Socket, periodic=false){
+  function sendState(
+    frame: Extract<WorkspaceHostFrame, { type: "state" }>,
+    only?: Socket,
+    periodic = false,
+  ) {
     let encoded: ReturnType<WatchSnapshots["encode"]> | undefined;
     let legacy: Buffer | undefined;
     for (const [connection, watcher] of watchers) {
@@ -189,12 +193,20 @@ async function main(): Promise<void> {
         if (watcher.statePending) continue;
       }
       if (watcher.revision === undefined) {
-        send(connection,legacy ??= Buffer.from(JSON.stringify(frame)+"\n"));
+        send(
+          connection,
+          (legacy ??= Buffer.from(JSON.stringify(frame) + "\n")),
+        );
         continue;
       }
-      encoded ??= snapshots.encode(frame,periodic,maximumWorkspaceFrameBytes);
-      send(connection, watcher.revision===encoded.base && encoded.patch ? encoded.patch : encoded.full);
-      watcher.revision=encoded.revision;
+      encoded ??= snapshots.encode(frame, periodic, maximumWorkspaceFrameBytes);
+      send(
+        connection,
+        watcher.revision === encoded.base && encoded.patch
+          ? encoded.patch
+          : encoded.full,
+      );
+      watcher.revision = encoded.revision;
     }
   }
   const broadcast = (update: WorkspaceHostFrame) => {
@@ -211,7 +223,11 @@ async function main(): Promise<void> {
       stateTimer = undefined;
       // Only periodic snapshots are replaceable. Terminal events, commands,
       // replies and state with focus or follow instructions stay ordered.
-      sendState({ type: "state",value:watchState(newestState) }, undefined, true);
+      sendState(
+        { type: "state", value: watchState(newestState) },
+        undefined,
+        true,
+      );
     }, 50);
     stateTimer.unref();
   };
@@ -449,7 +465,8 @@ async function main(): Promise<void> {
         );
         // The next command can inspect or close the tab immediately. Send the
         // new ownership snapshot first on the same watch stream.
-        sendState({
+        sendState(
+          {
             type: "state",
             value: watchState(runtime.snapshot(true)),
             focusBrowser:
@@ -458,7 +475,9 @@ async function main(): Promise<void> {
                 pending.request.focus === "true")
                 ? result.id
                 : undefined,
-          }, pending.desktop);
+          },
+          pending.desktop,
+        );
         pending.complete(undefined, {
           ...(request.browser as object),
           ...result,
@@ -538,7 +557,7 @@ async function main(): Promise<void> {
       );
       if (connection.destroyed) return;
       const capabilities: Watcher = {
-        revision:request.stateDelta===true ? 0 : undefined,
+        revision: request.stateDelta === true ? 0 : undefined,
         browserTabCommands: request.browserTabCommands === true,
         artifactPresentation: request.artifactPresentation === true,
         boundArtifactPresentation: request.boundArtifactPresentation === true,
@@ -549,7 +568,10 @@ async function main(): Promise<void> {
         capabilities.statePending = false;
         // A scheduled broadcast will already include newer changes.
         if (!stateTimer && connection.writable)
-          sendState({type:"state", value:watchState(runtime.snapshot(true))},connection);
+          sendState(
+            { type: "state", value: watchState(runtime.snapshot(true)) },
+            connection,
+          );
       });
       connection.once("close", () => {
         watchers.delete(connection);
@@ -564,14 +586,17 @@ async function main(): Promise<void> {
             );
       });
       newestState = runtime.snapshot(true);
-      sendState({
+      sendState(
+        {
           type: "state",
           value: watchState(newestState),
           providers,
           explicitChatTurns: true,
           replaceBrowserLauncher: true,
           workspacePins: true,
-        }, connection);
+        },
+        connection,
+      );
       if (request.review === true) {
         if (request.reviewEditor === true)
           capabilities.reviewEditor = new ReviewEditorChecks();

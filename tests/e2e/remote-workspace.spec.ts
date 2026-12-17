@@ -229,7 +229,14 @@ async function installWorkspaceRelay(
         const forward = args[args.indexOf("-L") + 1];
         const relay = original(
           process.execPath,
-          [fixture, forward, dropReply || ""],
+          // A Node warning from the relay's TypeScript import would be
+          // classified as an SSH diagnostic when simulating a broken link.
+          [
+            "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+            fixture,
+            forward,
+            dropReply || "",
+          ],
           {
             ...options,
             env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
@@ -3645,6 +3652,61 @@ for (const phase of ["online", "offline", "external edit", "submitted"])
       expect(await owner.prompts()).toHaveLength(0);
     });
   });
+
+test("A missing Linux state delta restores pairing, workspace and draft focus", async () => {
+  await withChat(true, async (desktop, owner, workspace, relay) => {
+    const { paneId } = await owner.newChat(workspace, "codex");
+    await expect(desktop.pane(paneId)).toHaveAttribute(
+      "data-view-kind",
+      "conversation",
+    );
+    const message = () =>
+      desktop
+        .pane(paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    const saved = async () =>
+      (await owner.cli<AppState>("state")).workspaces.find(
+        (w) => w.id === workspace,
+      )?.chatDrafts?.[paneId]?.text;
+    const link = () =>
+      desktop.page.evaluate(
+        async () =>
+          (await window.cod.invoke<AppState>({ op: "state" })).remoteWorkspace,
+      );
+    await message().fill("Unsent");
+    await expect.poll(saved).toBe("Unsent");
+    const first = (await link())!.connection!.serial;
+    const skip = relay + ".skip-delta";
+    await writeFile(skip, "");
+    const setName = (name: string) =>
+      owner.cli("workspace", "rename", "--id", workspace, "--name", name);
+    await setName("First");
+    await expect
+      .poll(() =>
+        access(skip).then(
+          () => false,
+          () => true,
+        ),
+      )
+      .toBe(true);
+    await setName("Second");
+    await expect
+      .poll(async () => (await link())?.connection?.serial)
+      .toBeGreaterThan(first);
+    await expect
+      .poll(link)
+      .toMatchObject({ connected: true, reviewAccess: true });
+    await expect(
+      desktop.page.getByRole("button", { name: "Overview", exact: true }),
+    ).toHaveText("Second (invented-linux)");
+    await expect(message()).toHaveValue("Unsent");
+    await expect(message()).toBeFocused();
+    await message().press("End");
+    await desktop.page.keyboard.type("x");
+    await expect.poll(saved).toBe("Unsentx");
+    expect(await owner.prompts()).toHaveLength(0);
+  });
+});
 
 test("Offline chat edit survives reconnect and quit without another key", async () => {
   await withChat(true, async (desktop, owner, workspace, relay) => {

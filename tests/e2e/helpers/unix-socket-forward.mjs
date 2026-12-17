@@ -69,8 +69,19 @@ createServer((client) => {
           frame.id === withheld)
       )
         process.exit(0);
-      if (!watch || (frame.type !== "state" && frame.type !== "state-delta")) return true;
-      snapshot = frame.type === "state" ? frame : restoreSnapshot(snapshot,frame,32*1024*1024);
+      if (!watch || (frame.type !== "state" && frame.type !== "state-delta"))
+        return true;
+      snapshot =
+        frame.type === "state"
+          ? frame
+          : restoreSnapshot(snapshot, frame, 32 * 1024 * 1024);
+      if (
+        frame.type === "state-delta" &&
+        existsSync(dropReply + ".skip-delta")
+      ) {
+        unlinkSync(dropReply + ".skip-delta");
+        return false;
+      }
       if (withholding) return false;
       // Model a link lost after opening the chat but before the provider responds.
       if (
@@ -98,7 +109,7 @@ createServer((client) => {
       if (releaseState) {
         clearInterval(releaseState);
         releaseState = undefined;
-        client.write(JSON.stringify(snapshot)+"\n");
+        client.write(JSON.stringify(snapshot) + "\n");
         return false;
       }
       return true;
