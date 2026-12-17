@@ -4499,9 +4499,7 @@ test("A saved Codex chat moves to Linux once after a lost reply and restart", as
     ).toContain("pending move");
     await confirm.press("Escape");
     await picker.getByRole("textbox").press("Escape");
-    await (
-      await desktop.overview()
-    )
+    await (await desktop.overview())
       .getByRole("combobox")
       .fill("Invented desktop project");
     await desktop.row("Invented desktop project").click();
@@ -7601,6 +7599,22 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     const localA = { name: localNameA, id: await desktop.create(localNameA) };
     const localB = { name: localNameB, id: await desktop.create(localNameB) };
     await installWorkspaceRelay(desktop);
+    const initial = await desktop.overview();
+    await initial.getByRole("button", { name: "Add Linux host" }).click();
+    const hostSetup = desktop.page.getByRole("dialog", {
+      name: "Add Linux host",
+    });
+    await expect(
+      hostSetup.getByRole("textbox", { name: "SSH host alias" }),
+    ).toBeFocused();
+    await desktop.page.screenshot({
+      path: info.outputPath("overview-add-host.png"),
+    });
+    await desktop.page.keyboard.press("Escape");
+    await expect(
+      initial.getByRole("button", { name: "Add Linux host" }),
+    ).toBeFocused();
+    await desktop.page.keyboard.press("Escape");
     await connectAndOpenWorkspace(desktop, linux.socket);
 
     type Target = { id: string; name: string };
@@ -7759,7 +7773,22 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
     await expect(
       desktop.page.getByRole("button", { name: "Overview", exact: true }),
     ).toHaveText(remoteB.name + " (invented-linux)");
-    await desktop.command("Disconnect Linux host");
+    const hostMenu = (await desktop.overview()).getByRole("button", {
+      name: "Linux host · invented-linux",
+    });
+    await hostMenu.press("Enter");
+    const disconnect = desktop.page
+      .locator(".context-menu")
+      .getByRole("button", { name: "Disconnect Linux host" });
+    await expect(disconnect).toBeVisible();
+    await desktop.page.screenshot({
+      path: info.outputPath("overview-host-menu.png"),
+    });
+    await desktop.page.keyboard.press("Escape");
+    await expect(hostMenu).toBeFocused();
+    await hostMenu.press("Space");
+    await disconnect.click();
+    await expect(row(remoteB)).toContainText("Disconnected");
     await desktop.stop();
     await desktop.start();
     const dialog = await desktop.overview();
@@ -7768,11 +7797,17 @@ test("Overview ranks pinned and recent workspaces across desktop and Linux resta
       exact: true,
     });
     await expect(connect).toBeVisible();
-    await expect(row(remoteB)).toHaveCount(0);
+    await expect(row(remoteB)).toBeVisible();
+    const searchSaved = dialog.getByRole("combobox");
+    await searchSaved.fill(remoteB.name);
+    await searchSaved.press("Enter");
+    await expect(connect).toBeFocused();
+    await expect(row(remoteB)).toBeVisible();
     await desktop.page.screenshot({
       path: info.outputPath("overview-connect.png"),
     });
-    await connect.click();
+    await connect.press("Enter");
+    await expect(connect).toBeHidden();
     await expect(row(remoteB)).toBeVisible();
     await expect(dialog.getByRole("combobox")).toBeFocused();
   } finally {

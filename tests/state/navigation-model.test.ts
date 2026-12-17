@@ -329,3 +329,42 @@ test("Overview hides only cancelled reviews without an open tab or pending deliv
   assert.equal(reviews(true)[0].closed, undefined);
   assert.equal(reviews(true)[0].label, "review.md");
 });
+
+test("Only known Linux workspace names appear offline, with no duplicate local targets", () => {
+  const state = fixture();
+  state.workspaceHostRecovery = {
+    alias: "orchard",
+    status: "offline",
+    workspaces: [
+      { id: "alpha", name: "Duplicate" },
+      { id: "gamma", name: "Autumn" },
+      { id: "gamma", name: "Repeated entry" },
+    ],
+  };
+  const saved = projectNavigation(state);
+  assert.deepEqual(
+    visibleNavigation(saved, "orchard").map((row) => row.label),
+    ["Autumn"],
+  );
+  assert.equal(saved[0].offlineHost, undefined);
+  assert.equal(saved.at(-1)?.offlineHost, "orchard");
+  assert.equal(saved.at(-1)?.key, "workspace:gamma");
+  delete state.workspaceHostRecovery;
+  state.remoteWorkspace = {
+    alias: "orchard",
+    connected: false,
+    ids: ["alpha"],
+    reviewAccess: false,
+    providers: {},
+  };
+  const offline = projectNavigation(state);
+  assert.equal(offline[0].active, true);
+  assert.equal(
+    offline.some((row) => row.id === "chat-a"),
+    false,
+  );
+  state.remoteWorkspace.connected = true;
+  const online = projectNavigation(state);
+  assert.equal(online[0].offlineHost, undefined);
+  assert.equal(online[1].id, "chat-a");
+});
