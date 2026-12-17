@@ -40,6 +40,7 @@ export function isWorkspaceHostBuild(value: unknown): value is string {
 export type WorkspaceHostFrame =
   | {
       type: "state";
+      revision?: number;
       value: AppState;
       follow?: WorkspaceFollow;
       focusBrowser?: string;

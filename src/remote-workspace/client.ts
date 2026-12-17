@@ -22,6 +22,7 @@ import {
   type WorkspaceHostTarget,
 } from "./protocol";
 import { WorkspaceHostError, workspaceSshError } from "./recovery-error";
+import { restoreSnapshot, type StateDelta } from "./watch";
 import { signWorkspaceReview } from "./review-signature";
 import { validWorkspaceSocket } from "./target";
 
@@ -179,7 +180,8 @@ const startsHostChat = new Set([
 
 export interface HostLink {
   selection: WorkspaceHostSelection;
-  state: AppState;
+  // Shared with the watch decoder. Local selection and edits belong in the desktop view.
+  state: Readonly<AppState>;
   connected: boolean;
   reviewAccess: boolean;
   replaceBrowserLauncher?: true;
@@ -320,6 +322,7 @@ export async function attachWorkspaceHost(
       connection.setEncoding("utf8");
       let chunks: string[] = [];
       let bytes = 0;
+      let snapshot: Extract<WorkspaceHostFrame, { type: "state" }> | undefined;
       let nextReviewId = 0;
       let reviewQueue: Promise<unknown> = Promise.resolve();
       let reviewNegotiation: ReturnType<typeof setTimeout> | undefined;
@@ -392,6 +395,7 @@ export async function attachWorkspaceHost(
         connection.write(
           JSON.stringify({
             op: "workspace.watch",
+            stateDelta: true,
             browserPresentation: true,
             browserTabCommands: true,
             artifactPresentation: true,
@@ -411,9 +415,9 @@ export async function attachWorkspaceHost(
           }
           chunks.push(part);
           if (end < 0) return;
-          let frame: WorkspaceHostFrame;
+          let frame: WorkspaceHostFrame | StateDelta;
           try {
-            frame = JSON.parse(chunks.join("")) as WorkspaceHostFrame;
+            frame = JSON.parse(chunks.join(""));
           } catch {
             fail("The Linux workspace sent an invalid state frame");
             return;
@@ -421,10 +425,23 @@ export async function attachWorkspaceHost(
           start = end + 1;
           chunks = [];
           bytes = 0;
+          if (frame?.type === "state-delta") {
+            try {
+              frame = restoreSnapshot(
+                snapshot,
+                frame,
+                maximumWorkspaceFrameBytes,
+              );
+            } catch {
+              fail("The Linux workspace needs a fresh snapshot.", true);
+              return;
+            }
+          }
           if (
             frame?.type === "state" &&
             Array.isArray(frame.value?.workspaces)
           ) {
+            snapshot = frame;
             if (link) {
               const previous = link.state;
               link.state = frame.value;
