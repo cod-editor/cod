@@ -3576,9 +3576,52 @@ async function cancelUnsavedQuit(desktop: ChatApp) {
   });
 }
 
+for (const offline of [false, true])
+  test(`New conversation retains same-pane edits through a delayed chat snapshot (${offline ? "offline" : "online"})`, async () => {
+    await withChat(true, async (desktop, owner, workspace, relay) => {
+      await writeFile(relay + ".hold-state", "");
+      const { paneId } = await owner.newChat(workspace, "codex");
+      const pane = desktop.pane(paneId);
+      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      const saved = async () =>
+        (await owner.cli<AppState>("state")).workspaces.find(
+          (w) => w.id === workspace,
+        )?.chatDrafts?.[paneId]?.text;
+      await expect(pane).toHaveAttribute("data-view-kind", "draft-chat");
+      await input.fill("Unsent");
+      await expect.poll(saved).toBe("Unsent");
+      await input.press("End");
+      if (offline) {
+        await writeFile(relay + ".offline", "");
+        await desktop.app!.evaluate(() =>
+          process.emit("cod-test-stop-forward"),
+        );
+        await expect(
+          desktop.page.getByRole("button", { name: "Overview", exact: true }),
+        ).toContainText("disconnected");
+        await desktop.page.keyboard.type("x");
+        await expect(input).toHaveValue("Unsentx");
+        await unlink(relay + ".offline");
+      }
+      await unlink(relay + ".hold-state");
+      await expect(pane).toHaveAttribute("data-view-kind", "conversation");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue(offline ? "Unsentx" : "Unsent");
+      if (!offline) await desktop.page.keyboard.type("x");
+      await expect.poll(saved).toBe("Unsentx");
+      await desktop.page.keyboard.type("y");
+      await expect.poll(saved).toBe("Unsentxy");
+      expect(await owner.prompts()).toHaveLength(0);
+    });
+  });
+
 test("Offline chat edit survives reconnect and quit without another key", async () => {
   await withChat(true, async (desktop, owner, workspace, relay) => {
     const { paneId } = await owner.newChat(workspace, "codex");
+    await expect(desktop.pane(paneId)).toHaveAttribute(
+      "data-view-kind",
+      "conversation",
+    );
     const message = () =>
       desktop
         .pane(paneId)

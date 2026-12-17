@@ -347,6 +347,10 @@ export function createConversationViews({
     serial: number;
   };
   const failedComposerSaves = new Map<string, PairedSave | undefined>();
+  const editedPanes = new Map<
+    string,
+    { workspace: string; destination?: string; provider: ProviderId }
+  >();
   const composerConflicts = new Map<string, ComposerDraft>();
   let openComposers = new Set<string | undefined>();
   type ComposerSaveResult = {
@@ -356,6 +360,7 @@ export function createConversationViews({
     draft?: ComposerDraft;
   };
   type ComposerSave = {
+    rekey(id: string): void;
     again: boolean;
     revision: number;
     textOnly: boolean;
@@ -617,6 +622,9 @@ export function createConversationViews({
       return pending.promise;
     }
     const entry: ComposerSave = {
+      rekey(id) {
+        key = id;
+      },
       displaced,
       again: true,
       revision: 0,
@@ -1257,6 +1265,11 @@ export function createConversationViews({
     input.placeholder = `Message ${providerLabel(selected)}...`;
     input.value = composerDrafts.get(pane.id) ?? "";
     input.oninput = () => {
+      editedPanes.set(pane.id, {
+        workspace: workspace.id,
+        destination: hostForDraft()?.connection?.destination,
+        provider: draftProviders.get(pane.id) ?? "codex",
+      });
       composerDrafts.set(pane.id, input.value);
       persistComposer(pane.id, true);
     };
@@ -1322,6 +1335,7 @@ export function createConversationViews({
         pendingStarts.has(pane.id)
       )
         return;
+      editedPanes.delete(pane.id);
       pendingStarts.add(pane.id);
       sendErrors.delete(pane.id);
       input.disabled = true;
@@ -4142,6 +4156,7 @@ export function createConversationViews({
       return;
     // Closed panes restore their saved drafts. Clear the cached payload and
     // its version markers together so reopening hydrates it again.
+    editedPanes.delete(key);
     attachmentDrafts.delete(key);
     composerDrafts.delete(key);
     skillDrafts.delete(key);
@@ -4151,8 +4166,61 @@ export function createConversationViews({
     seenVersions.delete(key);
   }
 
+  // An owner can create a chat in a New conversation pane while its desktop
+  // is still editing that same pane. Text-only saves need not publish a snapshot.
+  function adoptPaneEdit(state: AppState, chat: ConversationState) {
+    const { paneId, id, workspaceId } = chat;
+    const source = editedPanes.get(paneId);
+    if (!source) return;
+    editedPanes.delete(paneId);
+    const host = state.remoteWorkspace;
+    const target = host?.ids.includes(workspaceId) ? host : undefined;
+    const workspace = state.workspaces.find((w) => w.id === workspaceId);
+    const draft = workspace?.chatDrafts?.[paneId];
+    if (
+      !workspace?.panes.some(
+        (p) =>
+          p.id === paneId &&
+          p.kind === "conversation" &&
+          p.conversationId === id,
+      ) ||
+      source.workspace !== workspaceId ||
+      source.provider !== chat.provider ||
+      source.destination !== target?.connection?.destination ||
+      (target && !target.reviewAccess) ||
+      !openComposers.has(paneId) ||
+      composerDrafts.has(id) ||
+      pendingStarts.has(paneId) ||
+      chat.messages.length ||
+      chat.turns?.length ||
+      chat.queuedMessages?.length ||
+      draft?.clearedFromVersion ||
+      loadingImages.has(paneId)
+    )
+      return;
+    function move<T>(map: Map<string, T>) {
+      if (map.has(paneId)) {
+        map.set(id, map.get(paneId)!);
+        map.delete(paneId);
+      }
+    }
+    move(composerDrafts);
+    move(attachmentDrafts);
+    move(skillDrafts);
+    move(versions);
+    move(seenVersions);
+    move(composerConflicts);
+    move(failedComposerSaves);
+    if (dirtyComposers.delete(paneId)) dirtyComposers.add(id);
+    if (hydratedComposers.delete(paneId)) hydratedComposers.add(id);
+    saves.get(paneId)?.rekey(id);
+    move(saves);
+  }
+
   function reconcile() {
     const state = getState();
+    if (editedPanes.size)
+      for (const chat of state.conversations) adoptPaneEdit(state, chat);
     openComposers = new Set(
       state.workspaces.flatMap((workspace) =>
         workspace.panes.map((pane) =>
