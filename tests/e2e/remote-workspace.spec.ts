@@ -3498,11 +3498,21 @@ if (existsSync("tests/previous.tar"))
                 .toBe(false);
             };
             await drop();
+            // Vary the last edit across the outage. A later keystroke can mask a lost save.
+            if (prior === "remote") {
+              await desktop.page.keyboard.type("y");
+              await expect(message()).toHaveValue("Unsentxy");
+              await expect
+                .poll(() => existsSync(relay + ".failures"))
+                .toBe(true);
+            }
             await unlink(relay + ".offline");
             await connected();
-            await expect(message()).toHaveValue("Unsentx");
             await expect(message()).toBeFocused();
-            await desktop.page.keyboard.type("y");
+            if (prior === "local") {
+              await expect(message()).toHaveValue("Unsentx");
+              await desktop.page.keyboard.type("y");
+            }
             await expect.poll(draft).toBe("Unsentxy");
             await drop();
             await desktop.stop();
