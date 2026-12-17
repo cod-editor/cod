@@ -1,11 +1,18 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.24
 
-- Paired Linux workspaces use less SSH bandwidth during busy chats when both sides are updated. Older versions can still connect.
-- Cod saves unsent chat edits when the same paired Linux host reconnects, even if you stop typing. If a chat draft may still be unsaved, Cod asks before quitting.
-- Add a Linux host once in **Overview**. Connecting leaves your current workspace open. Choose the exact Linux workspace to open alongside your local workspaces.
-- Cod remembers workspace names and IDs on this desktop so you can find them offline after a restart. It retries interrupted connections automatically. **Disconnect Linux host** pauses reconnects until you choose **Connect**. If an older installation saved the host without recording a connection, choose **Connect** once in Overview.
+Cod keeps your Linux workspaces in Overview through connection drops, saves drafts when you reconnect and uses less SSH bandwidth during busy chats.
+
+### Updating Linux workspaces
+
+You can update the desktop first and keep using your existing Linux host. To reduce SSH traffic, [update the host](https://github.com/cod-editor/cod/blob/v0.1.24/README.md#linux-workspace-host) from the matching 0.1.24 source as well. If the installer stages a build, wait until the host is idle, then choose **Review host update** and **Restart host and reconnect**. If no prompt appears, follow the guide’s manual activation steps and reconnect. ([#1056](https://github.com/cod-editor/cod/pull/1056))
+
+### Workspaces and drafts
+
+- Add a Linux host once in **Overview**. Connecting leaves your current workspace selected. Choose the Linux workspace you want to open. ([#1054](https://github.com/cod-editor/cod/pull/1054))
+- This desktop remembers workspace names and IDs so you can find them offline, even after restarting Cod. It retries interrupted connections in the background. **Disconnect Linux host** pauses retries across restarts. Choose **Connect** in Overview to resume, or to connect once if an older installation saved the host without recording a connection. ([#1054](https://github.com/cod-editor/cod/pull/1054))
+- Cod saves unsent chat edits when the same paired Linux host reconnects, even if you stop typing. If a chat draft may still be unsaved, Cod asks before quitting. ([#1054](https://github.com/cod-editor/cod/pull/1054))
 
 ## 0.1.23
 
