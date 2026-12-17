@@ -196,6 +196,7 @@ export async function attachWorkspaceHost(
     link: HostLink,
     frame?: WorkspaceHostFrame,
     previous?: AppState,
+    failure?: WorkspaceHostError,
   ) => void,
   signal?: AbortSignal,
 ): Promise<HostLink> {
@@ -254,10 +255,12 @@ export async function attachWorkspaceHost(
     void rm(directory, { recursive: true, force: true }).catch(() => {});
   };
   let initialFailure: WorkspaceHostError | undefined;
-  const fail = (error: string | WorkspaceHostError) => {
+  const fail = (error: string | WorkspaceHostError, retryable = false) => {
     if (stopped) return;
     initialFailure =
-      typeof error === "string" ? new WorkspaceHostError(error) : error;
+      typeof error === "string"
+        ? new WorkspaceHostError(error, undefined, retryable)
+        : error;
     close();
     rejectInitial?.(initialFailure);
     if (link) {
@@ -268,7 +271,7 @@ export async function attachWorkspaceHost(
         typeof error === "string" ? error : "SSH tunnel failed",
       );
       link.connected = false;
-      update(link);
+      update(link, undefined, undefined, initialFailure);
     }
   };
   const cancel = () => fail("Connection canceled");
@@ -308,6 +311,7 @@ export async function attachWorkspaceHost(
         () =>
           fail(
             "SSH connected, but the Linux workspace did not respond. Check the host service and reconnect.",
+            true,
           ),
         Math.max(1, deadline - Date.now()),
       );
@@ -558,12 +562,13 @@ export async function attachWorkspaceHost(
       connection.once("error", () =>
         fail(
           "SSH connected, but Cod could not reach the workspace service. Check the service and its socket, then reconnect.",
+          true,
         ),
       );
       connection.once("close", () => {
         clearTimeout(timeout);
         clearTimeout(reviewNegotiation);
-        fail("The workspace connection closed");
+        fail("The workspace connection closed", true);
       });
     });
   } catch (error) {
