@@ -1,37 +1,49 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.23
 
-**Before sending to Claude Code, check the account and gateway on each machine that runs Claude.** Cod now uses that machine’s Claude Code sign-in or gateway configuration. The API URL and token fields have been removed from Settings. Previously saved credentials stay on disk, unused. Cod does not transfer or migrate them.
+You can now choose how each Codex or Claude Code profile replies. You can also comment directly on source or rendered text in Review and start a new draft while your previous message is sending.
 
-- Claude history now keeps literal interruption messages entered through the CLI or sent from Cod when you reopen the chat.
-- If Claude Code stops before confirming a follow-up, use Check delivery after reopening the chat. Cod checks the saved session and keeps the queue paused when the message was not delivered.
-- In Linux workspaces, queued messages hide Retry and delivery checks when this desktop is disconnected or no longer paired.
-- Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar.
-- When Linux loses the reply to Send feedback, Cod reconnects and checks the original Review round without submitting again.
-- Scripts can set or clear a chat icon color in tabs and Overview and check pending approval counts. Provider only leaves chat icons neutral. Reapply custom colors after restarting the machine’s Cod app or workspace host.
-- Markdown Preview centers text in an 800 px column by default. Change the maximum width or turn off the limit in Settings → Markdown Preview.
-- In Bookmarks and History, use the arrows to select a result while you keep typing. Enter opens the selected page. Site protection now shows retry next to a failed filter update.
-- Overview no longer lists closed browser tabs in Linux workspaces. Reopening a tab brings it back to the list.
-- Overview and Quick Terminal show a reconnect action when Linux disconnects. The title bar no longer repeats a connection message after the workspace opens.
-- Closing Keyboard shortcuts no longer moves your cursor back after you start typing or change focus.
-- Save recovers from a brief interruption locally or on Linux. Cod checks the original file before retrying and keeps any newer typing in the editor. You can cancel a pending save while Linux reconnects.
-- Find now highlights matching text in Markdown Preview. Use Enter and Shift+Enter to move between matches and Escape to return to the preview.
-- Feedback submitted during a busy chat now goes to that chat when its turn finishes normally. Stopping the turn leaves the feedback queued.
-- Review feedback sent while an idle Claude Code chat is reopening now arrives once the chat is ready, without a second click.
-- The bundled Cod workflow asks agents to explain their approach before substantial work, raise concerns early and answer quick questions directly. Choose **Provider only** to use your own instructions and Stop hooks without Cod’s reply reminders.
-- Expand Review feedback in chat to read comments in order, with file names, line numbers, quoted text and outdated markers.
-- Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. After upgrading from an earlier version, choose Connect in Overview once. Disconnect keeps the host available there without contacting it on startup.
-- Press Enter in an open local or paired Linux chat to see a pending text message and start the next draft immediately. If another writer changes the draft before sending, look for the unsent message in the paused queue.
-- When you send two messages quickly, the second message now clears from the composer after it enters the queue. Later typing stays in the draft.
-- If a paired Linux chat accepts a message but its reply gets lost, Cod reconnects to check delivery without resending the message.
-- A message sent as a chat starts now goes through if Linux reconnects after the provider assigns the chat its first session ID.
-- Press Enter once to send. Cod retries a failed draft save and reconnects to the same Linux workspace if needed. Cancel send keeps the draft. If two versions conflict, choose which to keep.
-- Sending or retrying Review feedback in an idle local Claude Code chat now uses the permission mode you selected, even after restarting Cod.
-- Linux workspaces stay connected when updates arrive faster than the desktop can read them. Cod skips intermediate snapshots and shows the latest state as the connection catches up.
-- If the Save As destination changes, the warning and retry button stay visible while you edit the untitled draft. You can reopen the Linux picker immediately after pressing Escape.
-- Files and Review show more of long filenames in narrow trees and announce Git changes on files and folders. File errors and Review warnings use the same layout, with recovery actions beside the message.
-- Use **Manage agent integration...** to choose the Cod workflow or native replies for each Codex or Claude Code profile, locally or on a paired Linux host. Preview the hook changes before switching. Your own hooks and chat history stay in place.
+### Before you start
+
+- **Claude Code** — Before sending, verify the [account or gateway](https://github.com/cod-editor/cod/blob/v0.1.23/README.md#claude-code-authentication) on each machine that runs Claude. Sign in with the Claude Code CLI or export both `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` from that account’s login shell. Cod removed the API URL and token fields from Settings. Previously saved credentials stay on disk, unused. Cod does not transfer or migrate them. ([#992](https://github.com/cod-editor/cod/pull/992))
+- **Linux workspaces** — [Update the host](https://github.com/cod-editor/cod/blob/v0.1.23/README.md#linux-workspace-host) from the matching source and choose **Connect** in Overview once after upgrading. If the installer staged a build, choose **Review host update** and **Restart host and reconnect** when idle. If a compatible host shows no update prompt, follow the manual activation steps in the guide and reconnect. ([#982](https://github.com/cod-editor/cod/pull/982), [#1032](https://github.com/cod-editor/cod/pull/1032))
+
+### Agent workflows
+
+- Open **Commands → Manage agent integration...** to [choose a workflow](https://github.com/cod-editor/cod/blob/v0.1.23/README.md#choose-an-agent-workflow) for a local or paired Linux profile. Finish active work and resolve pending deliveries first. Preview hook changes before switching. Cod keeps your own hooks and chat history. New chats use the selection immediately. Existing chats switch when their idle controller restarts. ([#1032](https://github.com/cod-editor/cod/pull/1032))
+- The bundled Cod workflow asks agents to explain their approach before substantial work, raise concerns early and answer quick questions directly. Choose **Provider only** to use your own instructions and Stop hooks without Cod’s reply reminders. ([#990](https://github.com/cod-editor/cod/pull/990), [#1035](https://github.com/cod-editor/cod/pull/1035))
+- [Chat icon scripts](https://github.com/cod-editor/cod/blob/v0.1.23/README.md#chat-icon-scripts) can set or clear colors in tabs and Overview and check pending approval counts. **Provider only** leaves icons neutral by default. Reapply custom colors after restarting the Cod app or Linux host that owns the chat. ([#1035](https://github.com/cod-editor/cod/pull/1035))
+
+### Chat and delivery
+
+- Press Enter in an open local or paired Linux chat to see a pending text message and start the next draft immediately. If another writer changes the draft before sending, look for the unsent message in the paused queue. ([#1025](https://github.com/cod-editor/cod/pull/1025))
+- When you send two messages quickly, the second message now clears from the composer after it enters the queue. Later typing stays in the draft. ([#1032](https://github.com/cod-editor/cod/pull/1032))
+- When you send, Cod retries a failed draft save and reconnects to the same Linux workspace if needed. Cancel send keeps the draft. If two versions conflict, choose which to keep. ([#982](https://github.com/cod-editor/cod/pull/982), [#1025](https://github.com/cod-editor/cod/pull/1025))
+- If a paired Linux chat accepts a message but its reply gets lost, Cod reconnects to check delivery without resending. A first message also goes through if Linux reconnects after the provider assigns the chat its session ID. ([#1025](https://github.com/cod-editor/cod/pull/1025), [#1032](https://github.com/cod-editor/cod/pull/1032))
+- In Linux workspaces, queued messages hide Retry and delivery checks when this desktop is disconnected or no longer paired. ([#1036](https://github.com/cod-editor/cod/pull/1036))
+- If Claude Code stops before confirming a follow-up, use Check delivery after reopening the chat. Cod checks the saved session and keeps the queue paused when the message was not delivered. ([#1028](https://github.com/cod-editor/cod/pull/1028))
+- Claude history now keeps literal interruption messages entered through the CLI or sent from Cod when you reopen the chat. ([#1035](https://github.com/cod-editor/cod/pull/1035))
+
+### Review and files
+
+- Review keeps round history, Cancel and Approve or Send feedback in view. Git reviews add an Inline/Split switch, change markers and Open File. Comment directly on source or rendered text. If files change, a warning makes clear that approval covers the displayed revision. The comparison and refresh actions have been removed from the toolbar. ([#998](https://github.com/cod-editor/cod/pull/998))
+- Expand Review feedback in chat to read comments in order, with file names, line numbers, quoted text and outdated markers. ([#984](https://github.com/cod-editor/cod/pull/984))
+- Feedback submitted during a busy chat now goes to that chat when its turn finishes normally. Stopping the turn leaves the feedback queued. When Linux loses the reply to Send feedback, Cod reconnects and checks the original Review round without submitting again. ([#1032](https://github.com/cod-editor/cod/pull/1032))
+- When an idle Claude Code chat is reopening, Review feedback arrives once the chat is ready. Sending or retrying feedback in an idle local Claude Code chat uses your selected permission mode even after restarting Cod. ([#984](https://github.com/cod-editor/cod/pull/984), [#992](https://github.com/cod-editor/cod/pull/992))
+- Save recovers from a brief interruption locally or on Linux. Cod checks the original file before retrying and keeps any newer typing in the editor. You can cancel a pending save while Linux reconnects. ([#1032](https://github.com/cod-editor/cod/pull/1032))
+- If the Save As destination changes, the warning and retry button stay visible while you edit the untitled draft. You can reopen the Linux picker immediately after pressing Escape. ([#998](https://github.com/cod-editor/cod/pull/998))
+- Files and Review show more of long filenames in narrow trees and announce Git changes on files and folders. File errors and Review warnings use the same layout, with recovery actions beside the message. ([#1000](https://github.com/cod-editor/cod/pull/1000))
+- Markdown Preview centers text in an 800 px column by default. Change the maximum width or turn off the limit in Settings → Markdown Preview. Find now highlights matching text in Markdown Preview. Use Enter and Shift+Enter to move between matches and Escape to return to the preview. ([#992](https://github.com/cod-editor/cod/pull/992), [#996](https://github.com/cod-editor/cod/pull/996))
+
+### Workspaces and navigation
+
+- Cod reconnects to Linux in the background if you were connected when you quit. Your local workspace stays selected. **Disconnect** keeps the host in Overview without contacting it on startup. ([#982](https://github.com/cod-editor/cod/pull/982))
+- Linux workspaces stay connected when updates arrive faster than the desktop can read them. Cod skips intermediate snapshots and shows the latest state as the connection catches up. ([#998](https://github.com/cod-editor/cod/pull/998))
+- Overview and Quick Terminal show a reconnect action when Linux disconnects. The title bar no longer repeats a connection message after the workspace opens. ([#1000](https://github.com/cod-editor/cod/pull/1000))
+- Overview no longer lists closed browser tabs in Linux workspaces. Reopening a tab brings it back to the list. ([#1018](https://github.com/cod-editor/cod/pull/1018))
+- In Bookmarks and History, use the arrows to select a result while you keep typing. Enter opens the selected page. Site protection now shows retry next to a failed filter update. ([#1000](https://github.com/cod-editor/cod/pull/1000))
+- Closing Keyboard shortcuts no longer moves your cursor back after you start typing or change focus. ([#1000](https://github.com/cod-editor/cod/pull/1000))
 
 ## 0.1.22
 
