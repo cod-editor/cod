@@ -32,6 +32,17 @@ function showInput(fixture = false) {
     if (keys.childElementCount > 4) keys.firstElementChild!.remove();
     window.setTimeout(() => badge.remove(), 960);
   }
+  // Native shortcuts such as Ctrl+W can destroy a child view before it paints.
+  if (!fixture)
+    window.addEventListener("cod-qa-key", (event) => {
+      const shortcut = (event as CustomEvent<string>).detail;
+      if (keys.lastElementChild?.textContent !== shortcut) caption(shortcut);
+    });
+  window.addEventListener(
+    "wheel",
+    (event) => caption(event.deltaY < 0 ? "Scroll up" : "Scroll down"),
+    { passive: true, capture: true },
+  );
   let hide: number;
   function move(event: PointerEvent) {
     pointer.style.left = event.clientX + "px";
@@ -264,6 +275,17 @@ export async function exploreWindow(page: Page, info: TestInfo) {
         windowId,
       );
       if (args.length) execFileSync("xdotool", args, { timeout: 10000 });
+      if (args[0] === "key" && args[1].includes("+")) {
+        const chord = args[1]
+          .split("+")
+          .map((part) => part[0].toUpperCase() + part.slice(1))
+          .join(" + ");
+        await page.evaluate(
+          (detail) =>
+            window.dispatchEvent(new CustomEvent("cod-qa-key", { detail })),
+          chord,
+        );
+      }
       await delay(150);
       frame();
       unlinkSync(step);
