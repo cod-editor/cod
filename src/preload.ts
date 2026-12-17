@@ -57,6 +57,15 @@ const bridge: CodBridge = {
   invoke<T>(request: OperationRequest): Promise<T> {
     return ipcRenderer.invoke("cod:invoke", request) as Promise<T>;
   },
+  onDraftSaveCheck(check) {
+    ipcRenderer.on("cod:check-drafts", (event) => {
+      const [reply] = event.ports;
+      void check().then(
+        (saved) => reply.postMessage(saved),
+        () => reply.postMessage(false),
+      );
+    });
+  },
   onState(callback: (state: AppState) => void): void {
     ipcRenderer.on("cod:state", (_event, state: AppState) => callback(state));
   },

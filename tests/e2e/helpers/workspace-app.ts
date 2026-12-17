@@ -164,7 +164,9 @@ export class WorkspaceApp {
           defaultButton: options.buttons[options.defaultId],
         };
         if (decisions.showNativeQuit) return (show as any)(...arguments_);
-        const choice = decisions.quitChoice ?? "Stop";
+        const choice =
+          decisions.quitChoice ??
+          (options.buttons.includes("Quit Anyway") ? "Quit Anyway" : "Stop");
         return Promise.resolve({
           response: options.buttons.indexOf(choice),
           checkboxChecked: false,

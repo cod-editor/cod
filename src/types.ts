@@ -498,6 +498,7 @@ export interface CodBridge {
     paneId: string,
   ): Promise<{ path: string; expectedContent?: string } | null>;
   invoke<T = unknown>(request: OperationRequest): Promise<T>;
+  onDraftSaveCheck(check: () => Promise<boolean>): void;
   onState(callback: (state: AppState) => void): void;
   onReviewCompletion(
     callback: (request: { challenge: string; reviewId: string }) => void,

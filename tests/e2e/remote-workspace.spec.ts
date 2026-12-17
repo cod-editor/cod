@@ -3549,6 +3549,70 @@ if (existsSync("tests/previous.tar"))
       });
   });
 
+async function cancelUnsavedQuit(desktop: ChatApp) {
+  await desktop.app!.evaluate(({ app }) => {
+    (globalThis as any).quitChoice = "Cancel";
+    app.quit();
+  });
+  await expect
+    .poll(() => desktop.app!.evaluate(() => (globalThis as any).quitDialog))
+    .toMatchObject({
+      message: "A chat draft may not be saved",
+      buttons: ["Quit Anyway", "Cancel"],
+      defaultButton: "Cancel",
+    });
+  await desktop.app!.evaluate(() => {
+    delete (globalThis as any).quitChoice;
+  });
+}
+
+test("Offline chat edit survives reconnect and quit without another key", async () => {
+  await withChat(true, async (desktop, owner, workspace, relay) => {
+    const { paneId } = await owner.newChat(workspace, "codex");
+    const message = () =>
+      desktop
+        .pane(paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    const saved = async () =>
+      (await owner.cli<AppState>("state")).workspaces.find(
+        (w) => w.id === workspace,
+      )?.chatDrafts?.[paneId]?.text;
+    const link = () =>
+      desktop.page.evaluate(
+        async () =>
+          (await window.cod.invoke<AppState>({ op: "state" })).remoteWorkspace,
+      );
+    await message().fill("Unsent");
+    await expect.poll(saved).toBe("Unsent");
+    await writeFile(relay + ".offline", "");
+    await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
+    await expect.poll(async () => (await link())?.connected).toBe(false);
+    await expect(message()).toBeFocused();
+    await desktop.page.keyboard.type("x");
+    await cancelUnsavedQuit(desktop);
+    await expect(message()).toHaveValue("Unsentx");
+    expect(await saved()).toBe("Unsent");
+    await unlink(relay + ".offline");
+    await expect
+      .poll(link)
+      .toMatchObject({ connected: true, reviewAccess: true });
+    await expect.poll(saved).toBe("Unsentx");
+    await expect(message()).toBeFocused();
+    await desktop.quitWithChoice("Stop");
+    await desktop.start();
+    await expect
+      .poll(link)
+      .toMatchObject({ connected: true, reviewAccess: true });
+    await openHostedWorkspace(desktop, workspace);
+    await expect(message()).toHaveValue("Unsentx");
+    await expect(message()).toBeFocused();
+    await message().press("End");
+    await desktop.page.keyboard.type("y");
+    await expect.poll(saved).toBe("Unsentxy");
+    expect(await owner.prompts()).toHaveLength(0);
+  });
+});
+
 for (const replace of [false, true])
   test(`Initial chat identity on reconnect (${replace ? "changed owner" : "same owner"})`, async () => {
     await withChat(true, async (desktop, owner, workspace, relay) => {
@@ -3892,6 +3956,9 @@ for (const paired of [false, true]) {
       // this composer has ever received a draft snapshot.
       await input.fill("Unsaved first edit");
       await expect(retry).toBeVisible();
+      await cancelUnsavedQuit(desktop);
+      await expect(input).toHaveValue("Unsaved first edit");
+      await expect(input).toBeFocused();
       await owner.cli(
         "conversation",
         "composer",

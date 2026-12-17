@@ -184,6 +184,7 @@ export function combineWorkspaces(
   host: {
     state: AppState;
     alias: string;
+    connection?: RemoteWorkspaceView["connection"];
     connected: boolean;
     reviewAccess: boolean;
     providers: RemoteWorkspaceView["providers"];
@@ -224,6 +225,7 @@ export function combineWorkspaces(
       ? state.reviewPresentation
       : local.reviewPresentation,
     remoteWorkspace: {
+      connection: host.connection,
       alias,
       connected,
       reviewAccess,

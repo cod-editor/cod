@@ -108,7 +108,7 @@ export async function stageWorkspaceHostTarget(
 }
 
 // The same destination key as the one-shot connected-at-quit signal.
-function resumeKey(target: WorkspaceHostSelection) {
+export function resumeKey(target: WorkspaceHostSelection) {
   return createHash("sha256").update(JSON.stringify(target)).digest("hex");
 }
 

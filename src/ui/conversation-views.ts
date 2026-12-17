@@ -340,7 +340,13 @@ export function createConversationViews({
   const versions = new Map<string, string>();
   const seenVersions = new Map<string, string>();
   const dirtyComposers = new Set<string>();
-  const failedComposerSaves = new Set<string>();
+  type PairedSave = {
+    workspace: string;
+    paneId: string;
+    destination: string;
+    serial: number;
+  };
+  const failedComposerSaves = new Map<string, PairedSave | undefined>();
   const composerConflicts = new Map<string, ComposerDraft>();
   let openComposers = new Set<string | undefined>();
   type ComposerSaveResult = {
@@ -619,6 +625,7 @@ export function createConversationViews({
       promise: Promise.resolve(),
     };
     saves.set(key, entry);
+    let attempt = failedComposerSaves.get(key);
     entry.promise = (async () => {
       while (entry.again) {
         const conversation = getState().conversations.find((c) => c.id === key);
@@ -626,7 +633,25 @@ export function createConversationViews({
         const workspace = getState().workspaces.find((w) =>
           w.panes.some((p) => p.id === paneId),
         );
-        if (!workspace) return;
+        if (!workspace) throw new Error("Chat closed");
+        const host = getState().remoteWorkspace;
+        const connection =
+          host?.ids.includes(workspace.id) && host.reviewAccess
+            ? host.connection
+            : undefined;
+        if (
+          attempt &&
+          (attempt.destination !== connection?.destination ||
+            attempt.workspace !== workspace.id ||
+            attempt.paneId !== paneId)
+        )
+          throw new Error("The Linux workspace changed.");
+        const retryConnection = attempt && connection?.serial;
+        attempt = connection && {
+          ...connection,
+          workspace: workspace.id,
+          paneId,
+        };
         const onlyText = entry.textOnly;
         entry.again = false;
         entry.textOnly = true;
@@ -636,6 +661,7 @@ export function createConversationViews({
         const request = {
           workspace: workspace.id,
           paneId,
+          retryConnection,
           text: composerDrafts.get(key) ?? "",
           skills: selectedSkills(key),
           ...(draftProviders.has(paneId)
@@ -719,7 +745,7 @@ export function createConversationViews({
       }
     })()
       .catch(() => {
-        failedComposerSaves.add(key);
+        failedComposerSaves.set(key, attempt);
         invalidate();
       })
       .finally(() => {
@@ -4224,6 +4250,25 @@ export function createConversationViews({
           if (draft.localDraft) composerConflicts.set(key, draft);
         }
       }
+    // A replacement connection can arrive before the old write rejects. Retry
+    // once per verified connection, through the ordinary versioned save only.
+    const host = state.remoteWorkspace;
+    if (host?.connected && host.reviewAccess && host.connection)
+      for (const [key, failed] of failedComposerSaves) {
+        if (
+          !failed ||
+          failed.destination !== host.connection.destination ||
+          failed.serial === host.connection.serial ||
+          !host.ids.includes(failed.workspace) ||
+          !openComposers.has(key) ||
+          saves.has(key) ||
+          recoveringSends.has(key) ||
+          pendingSends.has(key) ||
+          remoteSend(key)
+        )
+          continue;
+        void persistComposer(key);
+      }
     for (const [key, current] of recoveringSends)
       if (!current()) recoveringSends.delete(key);
     for (const key of attachmentDrafts.keys()) releaseClosedDraft(key);
@@ -4299,6 +4344,10 @@ export function createConversationViews({
         linux,
       ),
     send: sendMessage,
+    async draftsSaved() {
+      await Promise.all([...saves.values()].map(({ promise }) => promise));
+      return !dirtyComposers.size && !loadingImages.size;
+    },
     async waitForDraftSave(id: string) {
       await saves.get(id)?.promise;
       if (dirtyComposers.has(id))

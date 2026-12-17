@@ -52,6 +52,7 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  MessageChannelMain,
   Menu,
   session,
   protocol,
@@ -115,6 +116,7 @@ import {
 } from "./remote-workspace/reconnect";
 import {
   readWorkspaceHostTarget,
+  resumeKey,
   readWorkspaceHostRecovery,
   saveWorkspaceHostRecovery,
   stageWorkspaceHostTarget,
@@ -379,6 +381,7 @@ function startReleaseChecks(): void {
 }
 let commandServer: Server | null = null;
 let remoteWorkspace: HostLink | undefined;
+let connectionSerial = 0;
 let workspaceHostRecovery: AppState["workspaceHostRecovery"];
 let savedHost: WorkspaceHostSelection | null = null;
 const connections = new WorkspaceReconnect(connectRemoteWorkspace);
@@ -405,6 +408,10 @@ function displayState(local = operations.snapshot(true)): AppState {
     },
     {
       state: link.state,
+      connection: {
+        destination: resumeKey(link.selection),
+        serial: connectionSerial,
+      },
       alias: link.selection.alias,
       connected: link.connected,
       reviewAccess: link.reviewAccess,
@@ -956,6 +963,7 @@ async function connectRemoteWorkspace(
     pendingWorkspace = undefined;
     previousRemoteView = undefined;
     remoteWorkspace = link;
+    connectionSerial++;
     operations.reconcileRemoteBrowserClosures(
       workspaceHostIdentity(link),
       link.state,
@@ -2287,6 +2295,19 @@ async function start(): Promise<void> {
         request.op === "remote.activate-update"
       )
         requireShellRenderer(event);
+      if (
+        request.op === "conversation.composer" &&
+        request.retryConnection !== undefined
+      ) {
+        if (
+          request.retryConnection !== connectionSerial ||
+          !remoteWorkspace?.connected ||
+          !remoteWorkspace.reviewAccess ||
+          !requestBelongsToHost(remoteWorkspace.state, request)
+        )
+          throw new Error("The Linux workspace changed.");
+        delete request.retryConnection;
+      }
       const tracked = request.op === "pane.close";
       const started = Date.now();
       if (tracked) runtimeJournal?.record("close-tab-request");
@@ -2598,7 +2619,41 @@ function quitSessionLabel(name: string, limit: number): string {
     : characters.join("");
 }
 
+// Only the trusted shell knows which edits still have no durable copy.
+function draftsSaved(shell: WebContents): Promise<boolean> {
+  const { port1, port2 } = new MessageChannelMain();
+  return new Promise((resolve) => {
+    const finish = (saved: boolean) => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(saved);
+    };
+    const timer = setTimeout(() => finish(false), 2000);
+    port1.once("message", (event) => finish(event.data === true));
+    port1.start();
+    shell.postMessage("cod:check-drafts", null, [port2]);
+  });
+}
+
 async function confirmQuit(): Promise<"leave" | "stop" | "cancel"> {
+  if (
+    mainWindow &&
+    mainWindow.webContents.getURL() === rendererUrl &&
+    !(await draftsSaved(mainWindow.webContents))
+  ) {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: "warning",
+      title: "Quit Cod",
+      message: "A chat draft may not be saved",
+      detail:
+        "Cancel to review the draft or retry saving. Quitting now may lose unsaved changes.",
+      buttons: ["Quit Anyway", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response !== 0) return "cancel";
+  }
   const status = operations.quitStatus();
   const count = status.active.length;
   if (!count) return "stop";
