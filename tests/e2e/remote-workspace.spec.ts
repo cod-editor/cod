@@ -262,7 +262,7 @@ async function openHostedWorkspace(desktop: ChatApp, id: string) {
   await expect(row.locator(".overview-host")).toHaveText(
     /\((?:invented|replacement)-linux\)/,
   );
-  const title = await row.locator(".overview-label").innerText();
+  const title = (await row.locator(".overview-label").textContent())!;
   await row.click();
   await expect(overview).toBeHidden();
   // Closing Overview starts the asynchronous switch. Let it finish before changing tabs.
