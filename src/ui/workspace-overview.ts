@@ -148,9 +148,19 @@ export function createWorkspaceOverview(
         { restoreFocus: () => hostMenu.focus() },
       );
     };
+    let connectionError: Element | null = null;
+    function reportConnectionError(error: unknown) {
+      showActionError(error, dialog);
+      if (!getState().remoteWorkspace?.connected)
+        connectionError = dialog.querySelector(".action-error");
+    }
     const reconnect = actionButton("Connect", async () => {
       input.focus();
-      await invoke("remote.reconnect-current", {}, { reportError: false });
+      await invoke(
+        "remote.reconnect-current",
+        {},
+        { reportError: false },
+      ).catch(reportConnectionError);
     });
     const { element: hostStatus, message: hostLabel } = notice(
       "",
@@ -267,7 +277,7 @@ export function createWorkspaceOverview(
           );
         perform(() => activate(item));
       } catch (error) {
-        if (pendingOpen === item && dialog.open) showActionError(error, dialog);
+        if (pendingOpen === item && dialog.open) reportConnectionError(error);
       } finally {
         if (pendingOpen === item) abandonOpen();
       }
@@ -621,6 +631,10 @@ export function createWorkspaceOverview(
         return;
       }
       signature = nextSignature;
+      if (remote?.connected && connectionError) {
+        connectionError.remove();
+        connectionError = null;
+      }
       const emptyHost = remote?.connected && !remote.ids.length;
       const alias = remote?.alias ?? saved?.alias;
       addHost.hidden = !!alias;

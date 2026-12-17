@@ -86,9 +86,7 @@ export class WorkspaceReconnect {
     if (this.active) {
       if (sameDestination(this.active.target, target))
         return this.active.result;
-      throw new WorkspaceHostError(
-        "A Linux workspace connection is in progress",
-      );
+      throw new WorkspaceHostError("A Linux host connection is in progress");
     }
     if (automatic && !sameDestination(this.enabled, target))
       throw new WorkspaceHostError("Reconnect to the Linux workspace first");

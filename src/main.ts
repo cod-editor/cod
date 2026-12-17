@@ -935,7 +935,7 @@ async function connectRemoteWorkspace(
         staged = await stageWorkspaceHostTarget(dataDirectory, selection);
       signal.throwIfAborted();
       if (shutdown || quitting || !link.connected)
-        throw new Error("The Linux workspace connection closed");
+        throw new Error("The Linux host connection closed");
       // Publish the remembered destination and live link in the same turn.
       const workspaces = hostRows(link.state);
       if (staged) staged.commit(workspaces);
@@ -1065,7 +1065,7 @@ async function connectWorkspaceFromCommand(
   let selection: WorkspaceHostSelection;
   if (request.op === "workspace.reconnect") {
     const previous = remoteWorkspace?.selection ?? savedHost;
-    if (!previous) throw new Error("Connect to a Linux workspace first");
+    if (!previous) throw new Error("Connect to a Linux host first");
     selection = previous;
   } else {
     selection = workspaceHostSelection({
@@ -1273,7 +1273,7 @@ async function displayCommand(
       if (link.connected) return;
     }
     const target = link?.selection ?? savedHost;
-    if (!target) throw new Error("Connect to a Linux workspace first");
+    if (!target) throw new Error("Connect to a Linux host first");
     const id = request.selectWorkspace;
     if (
       id !== undefined &&
