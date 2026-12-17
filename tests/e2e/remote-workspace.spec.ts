@@ -258,6 +258,10 @@ async function openHostedWorkspace(desktop: ChatApp, id: string) {
   const row = overview.locator(
     `button.overview-item[data-navigation-key="workspace:${id}"]`,
   );
+  // An offline row can already be visible while the connection is in flight.
+  await expect(row.locator(".overview-host")).toHaveText(
+    /\((?:invented|replacement)-linux\)/,
+  );
   const title = await row.locator(".overview-label").innerText();
   await row.click();
   await expect(overview).toBeHidden();
@@ -1437,8 +1441,6 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     startInstalled();
     await ready();
     await desktop.start();
-    await installWorkspaceRelay(desktop);
-    await desktop.command("Reconnect to Linux host");
     await openHostedWorkspace(
       desktop,
       (await linux.state()).activeWorkspaceId!,
@@ -1488,8 +1490,6 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
     startInstalled();
     await ready();
     await desktop.start();
-    await installWorkspaceRelay(desktop);
-    await desktop.command("Reconnect to Linux host");
     await openHostedWorkspace(
       desktop,
       (await linux.state()).activeWorkspaceId!,
@@ -8317,8 +8317,6 @@ test("Quick Terminal keeps independent Local and Linux PTYs through disconnect a
     }
 
     await desktop.start();
-    await installWorkspaceRelay(desktop);
-    await desktop.command("Reconnect to Linux host");
     await openHostedWorkspace(desktop, workspace);
     await expect(desktop.page.locator("#workspace-selector")).toHaveText(
       "Invented Linux workspace (invented-linux)",
