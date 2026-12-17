@@ -3594,6 +3594,7 @@ test("Offline chat edit survives reconnect and quit without another key", async 
       );
     await message().fill("Unsent");
     await expect.poll(saved).toBe("Unsent");
+    await message().press("End");
     await writeFile(relay + ".offline", "");
     await desktop.app!.evaluate(() => process.emit("cod-test-stop-forward"));
     await expect.poll(async () => (await link())?.connected).toBe(false);
