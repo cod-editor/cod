@@ -32,7 +32,7 @@ Bitwarden setup is optional. Linux needs Electron's system libraries and a graph
 - **Overview** in the title bar finds workspaces and tabs. The pane's **+** opens files, browser tabs, chats or terminals.
 - **Commands** finds actions such as Quick Terminal, Settings and Keyboard shortcuts. Enter sends a chat message. Shift+Enter adds a newline.
 - Enable **Run new sessions detached** in Settings to keep eligible local agents running when you quit. A connected Linux workspace continues running on its host.
-- Use **Connect to Linux workspace** with an existing SSH alias. See [Linux workspace host](#linux-workspace-host) for installation and updates.
+- Choose **Add Linux host** in Commands and enter an existing SSH alias. Pick a workspace in **Overview** when you want to switch. See [Linux workspace host](#linux-workspace-host) for installation and updates.
 - Browser **Home** shows pinned sites. When Google is selected, Cod can send plain search text as you type to fetch suggestions. Inferred HTTPS can offer a one-time **Open over HTTP** choice.
 - While Cod runs, use `npm run codctl -- --help` for automation.
 
@@ -85,6 +85,12 @@ node scripts/install-workspace-host.mjs
 ```
 
 Install and authenticate Codex or Claude Code in the Linux account running the host. Cod does not copy desktop credentials to Linux. See [Claude Code authentication](#claude-code-authentication).
+
+Adding a host leaves the current workspace open. Use **Manage Linux host** to change the saved connection. For private reviews and approvals, expand **Connection options** and choose the public key authorized by the host.
+
+After a temporary outage, Cod keeps known workspace names in Overview and retries the connection in the background. Select a workspace to reconnect and open it. **Disconnect Linux host** stops automatic reconnection across restarts. Use **Reconnect to Linux host** to connect again.
+
+From the desktop CLI, `workspace connect --alias HOST` and `workspace reconnect` leave the current workspace selected. The returned `workspaceId` identifies the host’s active workspace, or is `null` on an empty host. To start a task there, use `workspace prepare --location linux --name NAME`.
 
 To update, build and run the same installer from the updated source. If a service is already running, the installer stages the build. In the connected Cod chat, select **Review host update**, then **Restart host and reconnect** when the host is idle. Avoid starting work from another client during restart. If the chat is already compatible and an update was staged, run `~/.local/bin/cod-workspace-host status`, then `~/.local/bin/cod-workspace-host activate BUILD` with the staged build reported by status. Reconnect in Cod after activation.
 
