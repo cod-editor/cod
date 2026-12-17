@@ -255,10 +255,16 @@ async function openHostDialog(desktop: ChatApp) {
 
 async function openHostedWorkspace(desktop: ChatApp, id: string) {
   const overview = await desktop.overview();
-  await overview
-    .locator(`button.overview-item[data-navigation-key="workspace:${id}"]`)
-    .click();
+  const row = overview.locator(
+    `button.overview-item[data-navigation-key="workspace:${id}"]`,
+  );
+  const title = await row.locator(".overview-label").innerText();
+  await row.click();
   await expect(overview).toBeHidden();
+  // Closing Overview starts the asynchronous switch. Let it finish before changing tabs.
+  await expect(
+    desktop.page.getByRole("button", { name: "Overview", exact: true }),
+  ).toHaveText(title);
 }
 
 async function connectAndOpenWorkspace(
