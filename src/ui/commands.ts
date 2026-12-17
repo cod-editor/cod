@@ -202,7 +202,7 @@ export function createCommands(
       const pane =
         navigation.items().find((row) => row.key === item.key)?.paneId ??
         workspace?.activePaneId;
-      if (pane) await keys.focusPane(pane, intent);
+      if (pane) await keys.focusPane(pane, intent, { preservePaneFocus: true });
     },
     {
       manageHost,

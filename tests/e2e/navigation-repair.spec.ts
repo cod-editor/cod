@@ -296,12 +296,21 @@ test("Overview closes the selected workspace through the existing guard and rout
   const filter = picker.getByRole("button", {
     name: "Show closed workspaces and cancelled reviews",
   });
+  const addHost = picker.getByRole("button", {
+    name: "Add Linux host",
+    exact: true,
+  });
   await search.press("Tab");
+  await expect(addHost).toBeFocused();
+  await addHost.press("Tab");
   await expect(filter).toBeFocused();
   await nativeClose();
   await expect(savedRow).toBeVisible();
   await expect(filter).toBeFocused();
   await filter.press("Shift+Tab");
+  await expect(addHost).toBeFocused();
+  await addHost.press("Shift+Tab");
+  await expect(search).toBeFocused();
   await search.press(`${modifier}+Enter`);
   const rename = picker.getByRole("textbox", {
     name: "Conversation name",
@@ -348,7 +357,13 @@ test("Filter closed workspaces in Overview and reopen the selected older workspa
   await expect(filter).toHaveAttribute("aria-pressed", "false");
   await search.fill("NORTHSTAR");
   await expect(results).toHaveCount(0);
+  const addHost = picker.getByRole("button", {
+    name: "Add Linux host",
+    exact: true,
+  });
   await search.press("Tab");
+  await expect(addHost).toBeFocused();
+  await addHost.press("Tab");
   await expect(filter).toBeFocused();
   await filter.press("Space");
   await expect(filter).toHaveAttribute("aria-pressed", "true");
@@ -364,6 +379,8 @@ test("Filter closed workspaces in Overview and reopen the selected older workspa
   await expect(results).toHaveCount(0);
   await filter.press("Space");
   await filter.press("Shift+Tab");
+  await expect(addHost).toBeFocused();
+  await addHost.press("Shift+Tab");
   await expect(search).toBeFocused();
   await search.fill("");
   await expect(results).toHaveText([
@@ -380,11 +397,15 @@ test("Filter closed workspaces in Overview and reopen the selected older workspa
     const fits = await picker.evaluate((node) => {
       const header = node.querySelector(".picker-search")!;
       const input = header.querySelector("input")!.getBoundingClientRect();
-      const toggle = header.querySelector("button")!.getBoundingClientRect();
+      const [host, toggle] = [
+        ...header.querySelectorAll("button:not([hidden])"),
+      ].map((button) => button.getBoundingClientRect());
       return (
         input.width > 0 &&
         toggle.width > 0 &&
-        input.right <= toggle.left &&
+        host.width > 0 &&
+        input.right <= host.left &&
+        host.right <= toggle.left &&
         toggle.right <= header.getBoundingClientRect().right
       );
     });
