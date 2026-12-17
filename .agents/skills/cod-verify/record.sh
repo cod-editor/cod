@@ -7,6 +7,10 @@ if ! command -v ffmpeg >/dev/null; then
   apt-get update -qq
   apt-get install -y --no-install-recommends ffmpeg
 fi
+if [ "${1:-}" = "--explore" ]; then
+  shift
+  export COD_QA_EXPLORE=1
+fi
 export COD_QA_RECORD=1
 result=0
 sh /input/tests/support/electron/run.sh "$@" || result=$?

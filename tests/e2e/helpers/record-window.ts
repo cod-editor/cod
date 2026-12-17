@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
@@ -168,37 +168,78 @@ export async function recordWindow(page: Page, app: ElectronApplication) {
   };
 }
 
+// Keep each step inside this Xvfb session. Never evaluate a shell command.
+function stepArguments(step: unknown, windowId: string): string[] {
+  if (Array.isArray(step)) {
+    const [op, a, b, button = 1] = step;
+    if (op === "frame" && step.length === 1) return [];
+    if (step.length === 2 && typeof a === "string") {
+      if (op === "type" && a.length <= 200)
+        return ["type", "--delay", "30", "--", a];
+      if (
+        op === "key" &&
+        /^(?:(?:ctrl|shift|alt)\+)*(?:[a-z0-9]|Return|Tab|Escape|BackSpace|Delete|Home|End|Up|Down|Left|Right|space|F[1-9]|F1[0-2])$/.test(
+          a,
+        )
+      )
+        return ["key", a];
+    }
+    if (
+      op === "click" &&
+      (step.length === 3 || step.length === 4) &&
+      Number.isSafeInteger(a) &&
+      Number.isSafeInteger(b) &&
+      a >= 0 &&
+      b >= 0 &&
+      [1, 2, 3, 4, 5].includes(button)
+    )
+      return [
+        "mousemove",
+        "--window",
+        windowId,
+        String(a),
+        String(b),
+        "click",
+        String(button),
+      ];
+  }
+  throw new Error("Expected one click, key, type or frame step");
+}
+
 export async function exploreWindow(page: Page, info: TestInfo) {
-  const { DISPLAY, XAUTHORITY, COD_QA_RECORD, COD_QA_EXPLORE } = process.env;
-  if (COD_QA_RECORD !== "1" || COD_QA_EXPLORE !== "1") return;
-  const WINDOW_ID = recording.get(page);
-  if (!WINDOW_ID || !DISPLAY || !XAUTHORITY)
+  if (process.env.COD_QA_EXPLORE !== "1") return;
+  const id = recording.get(page);
+  if (!id || !process.env.DISPLAY)
     throw new Error("No isolated recording in progress");
   info.setTimeout(info.timeout + 200_000);
-  execFileSync(
-    "ffmpeg",
-    [
-      "-v",
-      "error",
-      "-f",
-      "x11grab",
-      "-window_id",
-      String(WINDOW_ID),
-      "-i",
-      DISPLAY,
-      "-frames:v",
-      "1",
-      "-threads",
-      "1",
-      "/output/step.png",
-    ],
-    { timeout: 10000 },
-  );
-  writeFileSync(
-    "/output/ready",
-    JSON.stringify({ DISPLAY, XAUTHORITY, WINDOW_ID }),
-  );
+  const windowId = String(id);
+  const frame = () =>
+    execFileSync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "x11grab",
+        "-draw_mouse",
+        "0",
+        "-window_id",
+        windowId,
+        "-i",
+        process.env.DISPLAY!,
+        "-frames:v",
+        "1",
+        "-threads",
+        "1",
+        "/output/step.png",
+      ],
+      { timeout: 10000 },
+    );
+  frame();
+  writeFileSync("/output/ready", "");
   const until = Date.now() + 180_000;
+  const step = "/output/step.json";
   while (!existsSync("/output/finish")) {
     if (Date.now() >= until)
       throw new Error(
@@ -206,6 +247,16 @@ export async function exploreWindow(page: Page, info: TestInfo) {
       );
     if (page.isClosed())
       throw new Error("Recorded window closed before finish");
-    await delay(250);
+    if (existsSync(step)) {
+      const args = stepArguments(
+        JSON.parse(readFileSync(step, "utf8")),
+        windowId,
+      );
+      if (args.length) execFileSync("xdotool", args, { timeout: 10000 });
+      await delay(150);
+      frame();
+      unlinkSync(step);
+    }
+    await delay(100);
   }
 }
