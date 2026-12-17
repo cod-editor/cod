@@ -486,7 +486,13 @@ export function createConversationViews({
       while (pending()) {
         const host = hostForSend();
         if (host && !host.connected) {
-          await reconnectForSend(workspace, host.alias, pending);
+          try {
+            await reconnectForSend(workspace, host.alias, pending);
+          } catch (error) {
+            if (pending())
+              setStatus(error instanceof Error ? error.message : String(error));
+            return false;
+          }
           if (!pending()) return false;
         }
         const connected = hostForSend();
@@ -2598,7 +2604,8 @@ export function createConversationViews({
     }
     let previousDay: string | undefined;
     let previousClock:
-      { minute: number; author: ConversationMessage["role"] } | undefined;
+      | { minute: number; author: ConversationMessage["role"] }
+      | undefined;
     const today = new Date();
     const dayFormats = new Map<string, Intl.DateTimeFormat>();
     let clockFormat: Intl.DateTimeFormat | undefined;
@@ -4033,7 +4040,9 @@ export function createConversationViews({
             owner,
             host.alias,
             () => remoteSend(id) === receipt && openComposers.has(id),
-          );
+          ).catch(() => {
+            // Keep the unconfirmed receipt and original send error for manual recovery.
+          });
       }
       sendErrors.set(
         id,
