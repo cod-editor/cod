@@ -563,7 +563,19 @@ export class ApplicationStateStore {
         "The source conversation has no open tab in this workspace",
       );
 
-    const focus = request.focus === true || request.focus === "true";
+    this.presentBeside(
+      workspace,
+      source,
+      pane,
+      request.focus === true || request.focus === "true",
+    );
+  }
+  presentBeside(
+    workspace: WorkspaceState,
+    source: WorkspaceState["groups"][number],
+    pane: PaneState,
+    focus: boolean,
+  ) {
     // Moving an already active file in the background would move focus too.
     if (
       !focus &&

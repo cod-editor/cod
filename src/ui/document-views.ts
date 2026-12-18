@@ -211,8 +211,11 @@ export function createDocumentViews(
     value: string,
     source?: HTMLTextAreaElement,
   ): void {
-    for(const preview of panes.querySelectorAll<HTMLElement>(".markdown-preview"))
-      if(preview.dataset.documentKey===key)preview.dispatchEvent(new Event("cod:refresh-preview"));
+    for (const preview of panes.querySelectorAll<HTMLElement>(
+      ".markdown-preview",
+    ))
+      if (preview.dataset.documentKey === key)
+        preview.dispatchEvent(new Event("cod:refresh-preview"));
     for (const editor of panes.querySelectorAll<HTMLTextAreaElement>(
       "textarea.file-editor",
     )) {
@@ -795,7 +798,17 @@ export function createDocumentViews(
   }
 
   return {
-    buffer:(key:string)=>drafts.get(key)??originals.get(key),
+    previewContent(workspace: string, key: string, sourceId?: string) {
+      const source = getState()
+        .workspaces.find((w) => w.id === workspace)
+        ?.panes.find((p) => isTextDocument(p) && documentKey(p) === key);
+      if (!source) return;
+      if (sourceId && !originals.has(key)) {
+        if (!messages.has(sourceId)) void loadFile(workspace, sourceId);
+        return null;
+      }
+      return drafts.get(key) ?? (sourceId ? originals.get(key) : undefined);
+    },
     save: saveFile,
     modified(pane: PaneState) {
       if (!isTextDocument(pane)) return false;

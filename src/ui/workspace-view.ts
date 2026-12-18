@@ -304,9 +304,11 @@ export function createWorkspaceView(
       ? "remote-review-unavailable"
       : pane.kind === "document" && !pane.filePath
         ? "draft-chat"
-        : pane.kind==="document" && layout.previewing(pane)?"document-preview":pane.kind === "preview"
-          ? `preview:${pane.format ?? "markdown"}`
-          : pane.kind;
+        : pane.kind === "document" && layout.previewing(pane)
+          ? "document-preview"
+          : pane.kind === "preview"
+            ? `preview:${pane.format ?? "markdown"}`
+            : pane.kind;
     if (container?.dataset.viewKind !== kind) {
       container?.firstElementChild?.dispatchEvent(
         new Event("cod:dispose-view"),
@@ -390,12 +392,22 @@ export function createWorkspaceView(
           : "New conversation",
       );
       if (pane.filePath && layout.previewing(pane)) {
-        const filePath=pane.canonicalPath??pane.filePath;
-        if(!container.firstElementChild)content=previewPane(workspace,{kind:"preview",id:pane.id,filePath},invoke,()=>documents.buffer(filePath));
-        else container.firstElementChild.dispatchEvent(new Event("cod:refresh-preview"));
-      }else content = pane.filePath
-        ? documents.view(workspace, pane)
-        : chats.draft(workspace, pane);
+        const filePath = pane.canonicalPath ?? pane.filePath;
+        if (!container.firstElementChild)
+          content = previewPane(
+            workspace,
+            { kind: "preview", id: pane.id, filePath },
+            invoke,
+            () => documents.previewContent(workspace.id, filePath, pane.id),
+          );
+        else
+          container.firstElementChild.dispatchEvent(
+            new Event("cod:refresh-preview"),
+          );
+      } else
+        content = pane.filePath
+          ? documents.view(workspace, pane)
+          : chats.draft(workspace, pane);
     } else if (pane.kind === "review") {
       const previous = container.querySelector<HTMLElement>(".review-body");
       if (previous) updateReview(previous, getState());
@@ -413,7 +425,9 @@ export function createWorkspaceView(
       if (!container.childElementCount)
         content =
           pane.kind === "preview"
-            ? previewPane(workspace, pane, invoke,()=>documents.buffer(pane.filePath))
+            ? previewPane(workspace, pane, invoke, () =>
+                documents.previewContent(workspace.id, pane.filePath),
+              )
             : diffPane(workspace, pane, invoke);
     } else if (pane.kind === "browser") {
       const record = getState().browsers.find((b) => b.id === pane.browserId);
@@ -548,7 +562,12 @@ export function createWorkspaceView(
         return;
       for (const workspace of getState().workspaces)
         for (const pane of workspace.panes) {
-          if (pane.kind !== "preview" && !(pane.kind==="document" && pane.filePath && layout.previewing(pane))) continue;
+          if (
+            !layout.previewing(pane) ||
+            (pane.kind !== "preview" && pane.kind !== "document") ||
+            !pane.filePath
+          )
+            continue;
           const frame = resourcePanes.get(pane.id)?.querySelector("iframe");
           if (frame?.contentWindow !== event.source) continue;
           const href = event.data.href;
@@ -572,7 +591,7 @@ export function createWorkspaceView(
             );
             return;
           }
-          openMarkdownReference(workspace.id, pane.filePath!, href);
+          openMarkdownReference(workspace.id, pane.filePath, href);
           return;
         }
     },

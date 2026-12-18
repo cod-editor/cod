@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- Toggle Markdown preview in the same tab, keeping unsaved edits, selection and scroll position. Choose **Open Preview to the Side** to keep typing beside the live preview.
+
 ## 0.1.24
 
 Cod keeps your Linux workspaces in Overview through connection drops, saves drafts when you reconnect and uses less SSH bandwidth during busy chats.

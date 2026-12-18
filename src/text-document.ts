@@ -11,6 +11,10 @@ export function isTextDocument(pane: PaneState): pane is TextDocument {
   );
 }
 
+export function isMarkdownFile(path: string): boolean {
+  return /\.(?:md|mdown|markdown)$/i.test(path);
+}
+
 export function documentKey(pane: TextDocument): string {
   if (pane.kind === "untitled") return `untitled:${pane.id}`;
   const key = pane.canonicalPath ?? pane.filePath;

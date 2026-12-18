@@ -3416,6 +3416,129 @@ async function withChat(
   }
 }
 
+for (const paired of [false, true])
+  test(`Markdown switches in place with a live side view (${paired ? "paired" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const page = desktop.page;
+      await writeFile(
+        path.join(desktop.data, "keymap.json"),
+        JSON.stringify({ "files.preview": ["Ctrl+Alt+9"] }),
+      );
+      for (const [index, file] of ["Notes.md", "Plan.markdown"].entries()) {
+        const filePath = path.join(owner.folders[0], file);
+        const original = "# Saved";
+        await writeFile(filePath, original);
+        const { paneId } = await owner.cli<{ paneId: string }>(
+          "file",
+          "open",
+          "--workspace",
+          workspace,
+          "--path",
+          filePath,
+          "--source-pane",
+          (await owner.workspace(workspace)).activePaneId,
+          "--focus",
+          "true",
+        );
+        const host = desktop.pane(paneId);
+        const editor = host.locator(".file-editor");
+        await expect(editor).toHaveValue(original);
+        const draft =
+          "# Draft " +
+          file +
+          "\n\n" +
+          Array.from({ length: 120 }, (_, i) => "Line " + i + "\n").join("\n");
+        await editor.fill(draft);
+        await editor.evaluate((e: HTMLTextAreaElement) => {
+          const start = e.value.indexOf("Line 60");
+          e.setSelectionRange(start, start + 7, "backward");
+          e.scrollTop = 2450;
+        });
+        const selection = () =>
+          editor.evaluate((e: HTMLTextAreaElement) => [
+            e.selectionStart,
+            e.selectionEnd,
+            e.selectionDirection,
+            e.scrollTop,
+          ]);
+        const before = await selection();
+        const layout = async () => (await owner.workspace(workspace)).groups;
+        const groups = await layout();
+        expect(groups[index].activePaneId).toBe(paneId);
+        const eye = page.locator(
+          `.tab-group[data-group-id="${groups[index].id}"] [data-action="preview"]`,
+        );
+        await eye.click();
+        await expect(
+          host.frameLocator("iframe").getByRole("heading"),
+        ).toHaveText("Draft " + file);
+        await expect(eye).toHaveAttribute("aria-pressed", "true");
+        expect(await layout()).toEqual(groups);
+        await page.screenshot({
+          path: info.outputPath("reading-" + index + ".png"),
+        });
+        await eye.click();
+        await expect(editor).toBeFocused();
+        expect(await selection()).toEqual(before);
+        await page.keyboard.press("Control+Alt+9");
+        await expect(
+          host.frameLocator("iframe").getByRole("heading"),
+        ).toHaveText("Draft " + file);
+        await desktop.command("Toggle Markdown preview");
+        await expect(editor).toBeFocused();
+        expect(await selection()).toEqual(before);
+        await page.screenshot({
+          path: info.outputPath("selection-" + index + ".png"),
+        });
+        await page.keyboard.type("edited");
+        await expect(editor).toHaveValue(draft.replace("Line 60", "edited"));
+        await page
+          .locator(`[data-tab-id="${paneId}"]`)
+          .click({ button: "right" });
+        const side = page.getByText("Open Preview to the Side", {
+          exact: true,
+        });
+        await expect(side).toBeVisible();
+        await page.screenshot({
+          path: info.outputPath("menu-" + index + ".png"),
+        });
+        await side.click();
+        const preview = page.frameLocator(".markdown-preview iframe");
+        await expect(
+          preview.getByText("edited", { exact: true }),
+        ).toBeVisible();
+        await expect(editor).toBeFocused();
+        const split = await layout();
+        const opposite = split[1 - index].activePaneId;
+        expect(split[index].activePaneId).toBe(paneId);
+        await desktop.command("Open Preview to the Side");
+        await expect(editor).toBeFocused();
+        await preview.locator("body").evaluate(() => window.scrollTo(0, 525));
+        await page.keyboard.type("x");
+        await expect(
+          preview.getByText("editedx", { exact: true }),
+        ).toBeVisible();
+        expect(
+          await preview.locator("body").evaluate(() => window.scrollY),
+        ).toBe(525);
+        expect(await layout()).toEqual(split);
+        expect(await readFile(filePath, "utf8")).toBe(original);
+        await page.screenshot({
+          path: info.outputPath("split-" + index + ".png"),
+        });
+        if (!index)
+          await owner.cli(
+            "pane",
+            "focus",
+            "--workspace",
+            workspace,
+            "--id",
+            opposite,
+          );
+      }
+    });
+  });
+
 // The release pass supplies a trusted previous tag. Regular CI runs only the current build.
 if (existsSync("tests/previous.tar"))
   test.describe("Desktop upgrade", () => {
@@ -6525,9 +6648,22 @@ for (const paired of [false, true]) {
         await checkWidth("paired");
         await checkPreviewFind("paired");
       }
-      expect((await linux.workspace(workspace)).panes.some(p=>p.kind==="preview")).toBe(false);
-      const hostPreview = await desktop.cli<{paneId:string}>("preview","open","--workspace",workspace,"--path",linux.file);
-      await expect(desktop.pane(hostPreview.paneId).locator("iframe")).toBeVisible();
+      expect(
+        (await linux.workspace(workspace)).panes.some(
+          (p) => p.kind === "preview",
+        ),
+      ).toBe(false);
+      const hostPreview = await desktop.cli<{ paneId: string }>(
+        "preview",
+        "open",
+        "--workspace",
+        workspace,
+        "--path",
+        linux.file,
+      );
+      await expect(
+        desktop.pane(hostPreview.paneId).locator("iframe"),
+      ).toBeVisible();
       expect(
         await desktop.cli(
           "preview",
