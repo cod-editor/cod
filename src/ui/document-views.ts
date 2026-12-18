@@ -798,16 +798,33 @@ export function createDocumentViews(
   }
 
   return {
-    previewContent(workspace: string, key: string, sourceId?: string) {
-      const source = getState()
-        .workspaces.find((w) => w.id === workspace)
-        ?.panes.find((p) => isTextDocument(p) && documentKey(p) === key);
-      if (!source) return;
-      if (sourceId && !originals.has(key)) {
-        if (!messages.has(sourceId)) void loadFile(workspace, sourceId);
-        return null;
+    async previewContent(
+      workspace: string,
+      paneId: string,
+      key: string,
+      standalone = false,
+    ) {
+      if (standalone) {
+        const draft = drafts.get(key);
+        if (
+          draft !== undefined &&
+          getState()
+            .workspaces.find((w) => w.id === workspace)
+            ?.panes.some((p) => isTextDocument(p) && documentKey(p) === key)
+        )
+          return draft;
+        return (
+          await invoke<{ content: string }>("preview.read", {
+            workspace,
+            id: paneId,
+          })
+        ).content;
       }
-      return drafts.get(key) ?? (sourceId ? originals.get(key) : undefined);
+      if (!originals.has(key) && !messages.has(paneId))
+        await loadFile(workspace, paneId);
+      const content = drafts.get(key) ?? originals.get(key);
+      if (content === undefined) throw new Error(problems.unavailable);
+      return content;
     },
     save: saveFile,
     modified(pane: PaneState) {

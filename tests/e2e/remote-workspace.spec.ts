@@ -3452,7 +3452,7 @@ for (const paired of [false, true])
         await editor.evaluate((e: HTMLTextAreaElement) => {
           const start = e.value.indexOf("Line 60");
           e.setSelectionRange(start, start + 7, "backward");
-          e.scrollTop = 2450;
+          e.scrollTop = 2820;
         });
         const selection = () =>
           editor.evaluate((e: HTMLTextAreaElement) => [
@@ -3521,6 +3521,20 @@ for (const paired of [false, true])
         expect(
           await preview.locator("body").evaluate(() => window.scrollY),
         ).toBe(525);
+        expect(
+          await desktop.cli(
+            "preview",
+            "open",
+            "--workspace",
+            workspace,
+            "--path",
+            filePath,
+            "--source-pane",
+            paneId,
+            "--beside-source",
+            "true",
+          ),
+        ).toEqual({ paneId: opposite, besideSource: true });
         expect(await layout()).toEqual(split);
         expect(await readFile(filePath, "utf8")).toBe(original);
         await page.screenshot({

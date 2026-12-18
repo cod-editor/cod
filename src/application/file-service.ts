@@ -350,10 +350,7 @@ export class FileApplicationService {
             )
           : undefined;
       if (resource.kind === "preview" && request.besideSource === true) {
-        const source = this.store.pane(
-          workspace,
-          requiredString(request, "sourcePane"),
-        );
+        const source = this.store.openingPane(workspace, request);
         const group = workspace.groups.find((group) =>
           group.paneIds.includes(source.id),
         );
@@ -361,11 +358,16 @@ export class FileApplicationService {
           !group ||
           workspace.activePaneId !== source.id ||
           source.kind !== "document" ||
-          source.filePath !== request.path
+          source.canonicalPath !== resource.filePath
         )
           throw new Error("The source tab changed");
         const pane = existing ?? { id: randomUUID(), ...resource };
-        this.store.presentBeside(workspace, group, pane, false);
+        this.store.presentBeside(
+          workspace,
+          group,
+          pane,
+          request.focus === true || request.focus === "true",
+        );
         return { paneId: pane.id, besideSource: true };
       }
       if (request.besideConversation !== undefined) {

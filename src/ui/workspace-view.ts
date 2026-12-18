@@ -398,7 +398,7 @@ export function createWorkspaceView(
             workspace,
             { kind: "preview", id: pane.id, filePath },
             invoke,
-            () => documents.previewContent(workspace.id, filePath, pane.id),
+            () => documents.previewContent(workspace.id, pane.id, filePath),
           );
         else
           container.firstElementChild.dispatchEvent(
@@ -426,7 +426,12 @@ export function createWorkspaceView(
         content =
           pane.kind === "preview"
             ? previewPane(workspace, pane, invoke, () =>
-                documents.previewContent(workspace.id, pane.filePath),
+                documents.previewContent(
+                  workspace.id,
+                  pane.id,
+                  pane.filePath,
+                  true,
+                ),
               )
             : diffPane(workspace, pane, invoke);
     } else if (pane.kind === "browser") {
