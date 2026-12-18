@@ -96,6 +96,7 @@ const layout = createPaneLayout(() => state, invoke, {
   newTab: (workspace, group) => commands.newTab(workspace, group),
   chooseTabType: (anchor, workspace, group) =>
     commands.chooseTabType(anchor, workspace, group),
+  refreshView: () => {finder.close(false); render();},
   renderPane: (workspace, pane) => workspaceView.pane(workspace, pane),
   saveFile: documents.save,
   documentModified: documents.modified,

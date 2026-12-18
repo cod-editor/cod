@@ -87,6 +87,7 @@ interface CommandFeatures {
     search: () => void;
   };
   layout: {
+    markdownPreview:(workspace:WorkspaceState,pane:PaneState,side?:boolean)=>Promise<void>;
     toggleFiles: () => void;
     toggleSplit: (workspace?: WorkspaceState) => Promise<void>;
     moveTab: (
@@ -279,7 +280,7 @@ export function createCommands(
     },
     { signal: events.signal },
   );
-  // Only the focused Preview may request Find. Never dispatch arbitrary frame commands.
+  // Only the focused Preview may request Find or switch back to source. Never dispatch arbitrary frame commands.
   window.addEventListener(
     "message",
     (event) => {
@@ -295,7 +296,7 @@ export function createCommands(
       )
         return;
       const match = resolveKeybinding(input, keyboardPlatform, "shell");
-      if (match?.command === "content.find" && match.dispatch)
+      if ((match?.command === "content.find" || match?.command==="files.preview") && match.dispatch)
         void execute(match.command);
     },
     { signal: events.signal },
@@ -1231,7 +1232,8 @@ export function createCommands(
         !(pane?.kind === "document" && pane.filePath))
     )
       return "Select an editable file first";
-    if (id === "files.preview") {
+    if (id === "files.preview" || id==="files.previewSide") {
+      if(id==="files.previewSide" && pane?.kind!=="document")return "Select a Markdown file first";
       const target =
         pane?.kind === "review"
           ? getState().reviews?.find((r) => r.id === pane.reviewId)?.target
@@ -1662,6 +1664,7 @@ export function createCommands(
         case "files.search":
           projects.search();
           break;
+        case "files.previewSide":
         case "files.preview": {
           const host = panes.querySelector<HTMLElement>(
             `[data-pane-id="${pane?.id}"]`,
@@ -1676,10 +1679,7 @@ export function createCommands(
             (pane.kind === "document" || pane.kind === "preview") &&
             pane.filePath
           )
-            await invoke(
-              pane.kind === "preview" ? "file.open" : "preview.open",
-              { workspace: w.id, path: pane.filePath },
-            );
+            await layout.markdownPreview(w,pane,id==="files.previewSide");
           break;
         }
         case "files.save":

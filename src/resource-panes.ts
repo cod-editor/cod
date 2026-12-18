@@ -8,10 +8,12 @@ export function previewPane(
   workspace: WorkspaceState,
   pane: PreviewPane,
   invoke: Invoke,
+  buffer: () => string | undefined,
 ): HTMLElement {
   if (pane.format === "image") return imagePreviewPane(workspace, pane, invoke);
   const region = document.createElement("div");
   region.className = "pane-body markdown-preview";
+  region.dataset.documentKey=pane.filePath;
   region.setAttribute("role", "region");
   region.setAttribute("aria-label", "Markdown preview");
   const frame = document.createElement("iframe");
@@ -81,10 +83,11 @@ export function previewPane(
   function refresh() {
     if (!ready) return;
     const request = ++generation;
-    void invoke<{ content: string }>("preview.read", {
+    const content=buffer();
+    void (content!==undefined ? Promise.resolve({content}) : invoke<{ content: string }>("preview.read", {
       workspace: workspace.id,
       id: pane.id,
-    })
+    }))
       .then((result) => {
         if (request !== generation) return;
         message.textContent = "";

@@ -34,6 +34,7 @@ interface LayoutActions {
     workspace: string,
     group: string,
   ) => void;
+  refreshView: () => void;
   renderPane: (workspace: WorkspaceState, pane: PaneState) => HTMLElement;
   saveFile: (workspace: string, pane: string) => Promise<void>;
   documentModified: (pane: PaneState) => boolean;
@@ -298,6 +299,38 @@ export function createPaneLayout(
         paneId,
         direction: "right",
       });
+  }
+  // The editor and its reading mode share one file tab and one draft.
+  const previews = new Map<string, Extract<PaneState,{kind:"document"}>>();
+  function previewing(pane:PaneState) {
+    return pane.kind === "preview" || previews.has(pane.id);
+  }
+  async function markdownPreview(workspace:WorkspaceState, pane:PaneState, side=false) {
+    if(pane.kind === "preview") {
+      if(pane.format!=="image") await invoke("file.open",{workspace:workspace.id,path:pane.filePath});
+      return;
+    }
+    if(pane.kind!=="document" || !pane.filePath)return;
+    const source=workspace.groups.find(group=>group.paneIds.includes(pane.id));
+    if(!source)return;
+    const showing=previews.has(pane.id);
+    if(showing) previews.delete(pane.id);
+    else if(!side)previews.set(pane.id,pane);
+    actions.refreshView();
+    const focusContent=()=>{
+      const host=document.querySelector<HTMLElement>(`[data-pane-id="${pane.id}"]`);
+      host?.querySelector<HTMLElement>("iframe, textarea.file-editor")?.focus({preventScroll:true});
+    };
+    if(workspace.activePaneId!==pane.id) {
+      await invoke("pane.focus",{workspace:workspace.id,id:pane.id});
+      if(!await whenRendered(()=>activeWorkspace()?.activePaneId===pane.id?true:undefined,AbortSignal.timeout(2000)))return;
+    }
+    focusContent();
+    if(!side)return;
+    const {paneId}=await invoke<{paneId:string}>("preview.open",{workspace:workspace.id,path:pane.filePath,sourcePane:pane.id,group:source.id,focus:false});
+    if(activeWorkspace()?.activePaneId!==pane.id)return;
+    await invoke("group.split",{workspace:workspace.id,id:source.id,paneId,direction:"right"});
+    await invoke("pane.focus",{workspace:workspace.id,id:pane.id});
   }
   function paneLabel(pane: PaneState): string {
     if (pane.kind === "untitled") return pane.name;
@@ -748,16 +781,16 @@ export function createPaneLayout(
                 path: pane.filePath,
               }),
           },
-          ...(/\.md$/i.test(pane.filePath)
+          ...(/\.md(?:own|arkdown)?$/i.test(pane.filePath)
             ? [
                 {
-                  label: "Markdown preview",
+                  label: previewing(pane) ? "Show source" : "Preview Markdown",
                   command: "files.preview" as const,
-                  run: () =>
-                    void invoke("preview.open", {
-                      workspace: workspace.id,
-                      path: pane.filePath,
-                    }),
+                  run: () => void markdownPreview(workspace,pane),
+                },{
+                  label:"Open Preview to the Side",
+                  command:"files.previewSide" as const,
+                  run:()=>void markdownPreview(workspace,pane,true),
                 },
               ]
             : []),
@@ -826,18 +859,13 @@ export function createPaneLayout(
           /\.md(?:own|arkdown)?$/i.test(pane.filePath ?? "")))
     ) {
       const label =
-        pane.kind === "preview" ? "Show source" : "Preview Markdown";
+        previewing(pane) ? "Show source" : "Preview Markdown";
       const preview = previousPreview ?? iconButton("eye", label, () => {});
       preview.title = label;
       preview.setAttribute("aria-label", label);
-      preview.onclick = () => {
-        void invoke(pane.kind === "preview" ? "file.open" : "preview.open", {
-          workspace: workspace.id,
-          path: pane.filePath,
-        });
-      };
+      preview.onclick = () => void markdownPreview(workspace,pane);
       preview.dataset.action = "preview";
-      preview.setAttribute("aria-pressed", String(pane.kind === "preview"));
+      preview.setAttribute("aria-pressed", String(previewing(pane)));
       if (preview.nextSibling !== plus) bar.insertBefore(preview, plus);
     } else previousPreview?.remove();
     if (pane) {
@@ -855,6 +883,7 @@ export function createPaneLayout(
     return section;
   }
   return {
+    previewing,markdownPreview,
     documentModified(key: string, modified: boolean) {
       for (const group of groupViews.values())
         for (const tab of group.querySelectorAll<HTMLElement>(
@@ -873,6 +902,10 @@ export function createPaneLayout(
     moveTab,
     reconcile() {
       const workspaces = getState().workspaces;
+      for(const [id, prior] of previews) {
+        const pane=workspaces.flatMap(w=>w.panes).find(p=>p.id===id);
+        if(pane?.kind!=="document" || pane.filePath!==prior.filePath || pane.lineRequestId!==prior.lineRequestId)previews.delete(id);
+      }
       for (const id of groupViews.keys())
         if (!workspaces.some((w) => w.groups?.some((g) => g.id === id)))
           groupViews.delete(id);

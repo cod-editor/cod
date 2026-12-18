@@ -6525,9 +6525,9 @@ for (const paired of [false, true]) {
         await checkWidth("paired");
         await checkPreviewFind("paired");
       }
-      const hostPreview = (await linux.workspace(workspace)).panes.find(
-        (pane) => pane.kind === "preview",
-      )!;
+      expect((await linux.workspace(workspace)).panes.some(p=>p.kind==="preview")).toBe(false);
+      const hostPreview = await desktop.cli<{paneId:string}>("preview","open","--workspace",workspace,"--path",linux.file);
+      await expect(desktop.pane(hostPreview.paneId).locator("iframe")).toBeVisible();
       expect(
         await desktop.cli(
           "preview",
@@ -6537,7 +6537,7 @@ for (const paired of [false, true]) {
           "--path",
           linux.file,
         ),
-      ).toEqual({ paneId: hostPreview.id });
+      ).toEqual({ paneId: hostPreview.paneId });
       const companion = body.getByRole("link", { name: "Companion" });
       await companion.focus();
       await companion.press("Enter");
@@ -6601,7 +6601,7 @@ for (const paired of [false, true]) {
         (await desktop.workspace(local)).panes.filter(
           (pane) => pane.kind === "preview",
         ),
-      ).toHaveLength(1);
+      ).toHaveLength(0);
       await unlink(relayControl + ".offline");
       await desktop.command("Reconnect to Linux host");
       await expect(overview).toHaveText("Remote material (invented-linux)");
