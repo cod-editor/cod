@@ -284,6 +284,7 @@ export const commands = [
   entry("browser.pin", "Pin current site to home", "Browser"),
   entry("folders.add", "Add folder", "Workspace"),
   entry("files.preview", "Toggle Markdown preview", "Files"),
+  entry("files.previewSide", "Open Preview to the Side", "Files"),
   entry("review.document", "Review active document", "Review"),
   entry("chat.stop", "Stop response", "Conversation", [
     key("Escape", {}, ["shell", "composer"]),

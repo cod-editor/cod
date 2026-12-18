@@ -211,6 +211,11 @@ export function createDocumentViews(
     value: string,
     source?: HTMLTextAreaElement,
   ): void {
+    for (const preview of panes.querySelectorAll<HTMLElement>(
+      ".markdown-preview",
+    ))
+      if (preview.dataset.documentKey === key)
+        preview.dispatchEvent(new Event("cod:refresh-preview"));
     for (const editor of panes.querySelectorAll<HTMLTextAreaElement>(
       "textarea.file-editor",
     )) {
@@ -721,8 +726,8 @@ export function createDocumentViews(
     refreshing = true;
     try {
       const checked = new Set<string>();
-      for (const editor of panes.querySelectorAll<HTMLTextAreaElement>(
-        "textarea.file-editor",
+      for (const editor of panes.querySelectorAll<HTMLElement>(
+        'textarea.file-editor, [data-view-kind="document-preview"] .markdown-preview',
       )) {
         if (!editor.getClientRects().length) continue;
         const paneId =
@@ -793,6 +798,34 @@ export function createDocumentViews(
   }
 
   return {
+    async previewContent(
+      workspace: string,
+      paneId: string,
+      key: string,
+      standalone = false,
+    ) {
+      if (standalone) {
+        const draft = drafts.get(key);
+        if (
+          draft !== undefined &&
+          getState()
+            .workspaces.find((w) => w.id === workspace)
+            ?.panes.some((p) => isTextDocument(p) && documentKey(p) === key)
+        )
+          return draft;
+        return (
+          await invoke<{ content: string }>("preview.read", {
+            workspace,
+            id: paneId,
+          })
+        ).content;
+      }
+      if (!originals.has(key) && !messages.has(paneId))
+        await loadFile(workspace, paneId);
+      const content = drafts.get(key) ?? originals.get(key);
+      if (content === undefined) throw new Error(problems.unavailable);
+      return content;
+    },
     save: saveFile,
     modified(pane: PaneState) {
       if (!isTextDocument(pane)) return false;

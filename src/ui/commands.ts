@@ -1,3 +1,4 @@
+import { isMarkdownFile } from "../text-document";
 import { showCodexHookReview } from "./codex-hook-review";
 import { chooseHostPath } from "./host-file-picker";
 import { remoteWorkspaceDialog } from "./remote-workspace";
@@ -87,6 +88,8 @@ interface CommandFeatures {
     search: () => void;
   };
   layout: {
+    previewing: (pane: PaneState) => boolean;
+    setPreview: (pane: PaneState, show: boolean) => void;
     toggleFiles: () => void;
     toggleSplit: (workspace?: WorkspaceState) => Promise<void>;
     moveTab: (
@@ -279,7 +282,7 @@ export function createCommands(
     },
     { signal: events.signal },
   );
-  // Only the focused Preview may request Find. Never dispatch arbitrary frame commands.
+  // Only the focused Preview may request Find or switch back to source. Never dispatch arbitrary frame commands.
   window.addEventListener(
     "message",
     (event) => {
@@ -295,7 +298,11 @@ export function createCommands(
       )
         return;
       const match = resolveKeybinding(input, keyboardPlatform, "shell");
-      if (match?.command === "content.find" && match.dispatch)
+      if (
+        (match?.command === "content.find" ||
+          match?.command === "files.preview") &&
+        match.dispatch
+      )
         void execute(match.command);
     },
     { signal: events.signal },
@@ -1231,7 +1238,9 @@ export function createCommands(
         !(pane?.kind === "document" && pane.filePath))
     )
       return "Select an editable file first";
-    if (id === "files.preview") {
+    if (id === "files.preview" || id === "files.previewSide") {
+      if (id === "files.previewSide" && pane?.kind !== "document")
+        return "Select a Markdown file first";
       const target =
         pane?.kind === "review"
           ? getState().reviews?.find((r) => r.id === pane.reviewId)?.target
@@ -1242,7 +1251,7 @@ export function createCommands(
           : target?.kind === "document"
             ? target.path
             : undefined;
-      if (!path || !/\.md(?:own|arkdown)?$/i.test(path))
+      if (!path || !isMarkdownFile(path))
         return "Select a Markdown document first";
     }
     if (
@@ -1361,6 +1370,80 @@ export function createCommands(
       await keys.focusActiveContent(switching.paneId, focusIntent);
   }
 
+  async function markdownPreview(
+    workspace: WorkspaceState,
+    pane: PaneState,
+    side = false,
+  ) {
+    const intent = keys.beginFocus();
+    if (pane.kind === "preview") {
+      if (pane.format === "image") return;
+      const { paneId } = await invoke<{ paneId: string }>("file.open", {
+        workspace: workspace.id,
+        path: pane.filePath,
+      });
+      const source = activeWorkspace()?.panes.find((p) => p.id === paneId);
+      if (source && layout.previewing(source)) layout.setPreview(source, false);
+      await keys.focusActiveContent(paneId, intent);
+      return;
+    }
+    if (pane.kind !== "document" || !pane.filePath) return;
+    const show = !side && !layout.previewing(pane);
+    layout.setPreview(pane, show);
+    if (workspace.activePaneId !== pane.id)
+      await keys.focusPane(pane.id, intent);
+    else await keys.focusActiveContent(pane.id, intent);
+    if (
+      !side ||
+      activeWorkspace()?.activePaneId !== pane.id ||
+      document.activeElement?.closest<HTMLElement>("[data-pane-id]")?.dataset
+        .paneId !== pane.id
+    )
+      return;
+    const placement = keys.beginFocus();
+    const result = await invoke<{ paneId: string; besideSource?: boolean }>(
+      "preview.open",
+      {
+        workspace: workspace.id,
+        path: pane.filePath,
+        sourcePane: pane.id,
+        besideSource: true,
+        focus: false,
+      },
+    );
+    // Older Linux hosts open a background tab without positioning it.
+    if (
+      result.besideSource ||
+      placement.signal.aborted ||
+      activeWorkspace()?.activePaneId !== pane.id
+    )
+      return;
+    const source = activeWorkspace()?.groups.find((group) =>
+      group.paneIds.includes(pane.id),
+    );
+    if (
+      !source ||
+      activeWorkspace()?.groups.some(
+        (group) =>
+          !group.hidden &&
+          group.id !== source.id &&
+          group.activePaneId === result.paneId,
+      )
+    )
+      return;
+    await invoke("group.split", {
+      workspace: workspace.id,
+      id: source.id,
+      paneId: result.paneId,
+      direction: "right",
+    });
+    if (
+      !placement.signal.aborted &&
+      activeWorkspace()?.id === workspace.id &&
+      [result.paneId, pane.id].includes(activeWorkspace()!.activePaneId)
+    )
+      await keys.focusPane(pane.id, placement);
+  }
   async function execute(
     id: CommandId,
     browserId?: string,
@@ -1662,6 +1745,7 @@ export function createCommands(
         case "files.search":
           projects.search();
           break;
+        case "files.previewSide":
         case "files.preview": {
           const host = panes.querySelector<HTMLElement>(
             `[data-pane-id="${pane?.id}"]`,
@@ -1676,10 +1760,7 @@ export function createCommands(
             (pane.kind === "document" || pane.kind === "preview") &&
             pane.filePath
           )
-            await invoke(
-              pane.kind === "preview" ? "file.open" : "preview.open",
-              { workspace: w.id, path: pane.filePath },
-            );
+            await markdownPreview(w, pane, id === "files.previewSide");
           break;
         }
         case "files.save":
@@ -2245,6 +2326,7 @@ export function createCommands(
     true,
   );
   return {
+    markdownPreview,
     settings: () => execute("settings"),
     execute,
     shortcutOriginSurface,

@@ -114,7 +114,14 @@ export const commands = {
   "git.diff": ["workspace", "repo-root", "base?", "head?"],
   "diff.open": ["workspace", "repo-root", "base?", "head?"],
   "preview.read": ["workspace", "id"],
-  "preview.open": ["workspace", "path", "source-pane?", "group?", "focus?"],
+  "preview.open": [
+    "workspace",
+    "path",
+    "source-pane?",
+    "group?",
+    "focus?",
+    "beside-source?",
+  ],
   "file.draft": [
     "workspace",
     "pane-id",
@@ -361,6 +368,11 @@ export function parseArguments(argv: string[]): OperationRequest | undefined {
         throw new Error(`${name} must be valid JSON`);
       }
     }
+  if (typeof values.besideSource === "string") {
+    if (!["true", "false"].includes(values.besideSource))
+      throw new Error("beside-source must be true or false");
+    values.besideSource = values.besideSource === "true";
+  }
   if (typeof values.reset === "string") {
     if (!["true", "false"].includes(values.reset))
       throw new Error("reset must be true or false");

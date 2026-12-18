@@ -8,10 +8,12 @@ export function previewPane(
   workspace: WorkspaceState,
   pane: PreviewPane,
   invoke: Invoke,
+  read: () => Promise<string>,
 ): HTMLElement {
   if (pane.format === "image") return imagePreviewPane(workspace, pane, invoke);
   const region = document.createElement("div");
   region.className = "pane-body markdown-preview";
+  region.dataset.documentKey = pane.filePath;
   region.setAttribute("role", "region");
   region.setAttribute("aria-label", "Markdown preview");
   const frame = document.createElement("iframe");
@@ -81,18 +83,15 @@ export function previewPane(
   function refresh() {
     if (!ready) return;
     const request = ++generation;
-    void invoke<{ content: string }>("preview.read", {
-      workspace: workspace.id,
-      id: pane.id,
-    })
-      .then((result) => {
+    void read()
+      .then((content) => {
         if (request !== generation) return;
         message.textContent = "";
-        if (shown === result.content) return;
-        shown = result.content;
+        if (shown === content) return;
+        shown = content;
         shownGeneration = request;
         frame.contentWindow?.postMessage(
-          { type: "cod-preview", content: result.content, generation: request },
+          { type: "cod-preview", content, generation: request },
           "*",
         );
       })

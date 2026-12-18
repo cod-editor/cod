@@ -65,7 +65,7 @@ export function createKeyboardNavigation(
       (pane.kind === "document" && !pane.filePath)
         ? ".composer textarea"
         : pane.kind === "document" || pane.kind === "untitled"
-          ? ".file-editor"
+          ? ".file-editor, .markdown-preview iframe"
           : pane.kind === "terminal"
             ? ".xterm-helper-textarea"
             : pane.kind === "browser"

@@ -310,7 +310,7 @@ export class FileApplicationService {
   }
   async openResourcePane(
     request: OperationRequest,
-  ): Promise<{ paneId: string }> {
+  ): Promise<{ paneId: string; besideSource?: boolean }> {
     const workspaceId = requiredString(request, "workspace");
     this.store.workspace(workspaceId);
     let resource:
@@ -349,6 +349,27 @@ export class FileApplicationService {
               (p) => p.kind === "preview" && p.filePath === resource.filePath,
             )
           : undefined;
+      if (resource.kind === "preview" && request.besideSource === true) {
+        const source = this.store.openingPane(workspace, request);
+        const group = workspace.groups.find((group) =>
+          group.paneIds.includes(source.id),
+        );
+        if (
+          !group ||
+          workspace.activePaneId !== source.id ||
+          source.kind !== "document" ||
+          source.canonicalPath !== resource.filePath
+        )
+          throw new Error("The source tab changed");
+        const pane = existing ?? { id: randomUUID(), ...resource };
+        this.store.presentBeside(
+          workspace,
+          group,
+          pane,
+          request.focus === true || request.focus === "true",
+        );
+        return { paneId: pane.id, besideSource: true };
+      }
       if (request.besideConversation !== undefined) {
         const pane = existing ?? { id: randomUUID(), ...resource };
         if (pane.kind === "preview" && resource.kind === "preview")

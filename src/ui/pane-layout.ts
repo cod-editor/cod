@@ -4,7 +4,7 @@ import {
   type CommandId,
   type KeyboardSurface,
 } from "../keyboard";
-import { documentKey, isTextDocument } from "../text-document";
+import { documentKey, isTextDocument, isMarkdownFile } from "../text-document";
 import { createTabDrag } from "./tab-drag";
 import { shortcutTitle } from "./keyboard-ui";
 import { createNavigationWidths } from "./navigation-widths";
@@ -34,6 +34,12 @@ interface LayoutActions {
     workspace: string,
     group: string,
   ) => void;
+  refreshView: () => void;
+  markdownPreview: (
+    workspace: WorkspaceState,
+    pane: PaneState,
+    side?: boolean,
+  ) => Promise<void>;
   renderPane: (workspace: WorkspaceState, pane: PaneState) => HTMLElement;
   saveFile: (workspace: string, pane: string) => Promise<void>;
   documentModified: (pane: PaneState) => boolean;
@@ -53,6 +59,7 @@ export function createPaneLayout(
   actions: LayoutActions,
 ) {
   const {
+    markdownPreview,
     renderPane,
     saveFile,
     conversationActions,
@@ -298,6 +305,17 @@ export function createPaneLayout(
         paneId,
         direction: "right",
       });
+  }
+  // The editor and its reading mode share one file tab and one draft.
+  const previews = new Map<string, Extract<PaneState, { kind: "document" }>>();
+  function previewing(pane: PaneState) {
+    return pane.kind === "preview" || previews.has(pane.id);
+  }
+  function setPreview(pane: PaneState, show: boolean) {
+    if (pane.kind !== "document") return;
+    if (show) previews.set(pane.id, pane);
+    else previews.delete(pane.id);
+    actions.refreshView();
   }
   function paneLabel(pane: PaneState): string {
     if (pane.kind === "untitled") return pane.name;
@@ -748,16 +766,17 @@ export function createPaneLayout(
                 path: pane.filePath,
               }),
           },
-          ...(/\.md$/i.test(pane.filePath)
+          ...(isMarkdownFile(pane.filePath)
             ? [
                 {
-                  label: "Markdown preview",
+                  label: previewing(pane) ? "Show source" : "Preview Markdown",
                   command: "files.preview" as const,
-                  run: () =>
-                    void invoke("preview.open", {
-                      workspace: workspace.id,
-                      path: pane.filePath,
-                    }),
+                  run: () => void markdownPreview(workspace, pane),
+                },
+                {
+                  label: "Open Preview to the Side",
+                  command: "files.previewSide" as const,
+                  run: () => void markdownPreview(workspace, pane, true),
                 },
               ]
             : []),
@@ -822,22 +841,15 @@ export function createPaneLayout(
     if (
       pane &&
       ((pane.kind === "preview" && pane.format !== "image") ||
-        (pane.kind === "document" &&
-          /\.md(?:own|arkdown)?$/i.test(pane.filePath ?? "")))
+        (pane.kind === "document" && isMarkdownFile(pane.filePath ?? "")))
     ) {
-      const label =
-        pane.kind === "preview" ? "Show source" : "Preview Markdown";
+      const label = previewing(pane) ? "Show source" : "Preview Markdown";
       const preview = previousPreview ?? iconButton("eye", label, () => {});
       preview.title = label;
       preview.setAttribute("aria-label", label);
-      preview.onclick = () => {
-        void invoke(pane.kind === "preview" ? "file.open" : "preview.open", {
-          workspace: workspace.id,
-          path: pane.filePath,
-        });
-      };
+      preview.onclick = () => void markdownPreview(workspace, pane);
       preview.dataset.action = "preview";
-      preview.setAttribute("aria-pressed", String(pane.kind === "preview"));
+      preview.setAttribute("aria-pressed", String(previewing(pane)));
       if (preview.nextSibling !== plus) bar.insertBefore(preview, plus);
     } else previousPreview?.remove();
     if (pane) {
@@ -855,6 +867,8 @@ export function createPaneLayout(
     return section;
   }
   return {
+    previewing,
+    setPreview,
     documentModified(key: string, modified: boolean) {
       for (const group of groupViews.values())
         for (const tab of group.querySelectorAll<HTMLElement>(
@@ -873,6 +887,17 @@ export function createPaneLayout(
     moveTab,
     reconcile() {
       const workspaces = getState().workspaces;
+      for (const [id, prior] of previews) {
+        const pane = workspaces
+          .find((w) => w.panes.some((p) => p.id === id))
+          ?.panes.find((p) => p.id === id);
+        if (
+          pane?.kind !== "document" ||
+          pane.filePath !== prior.filePath ||
+          pane.lineRequestId !== prior.lineRequestId
+        )
+          previews.delete(id);
+      }
       for (const id of groupViews.keys())
         if (!workspaces.some((w) => w.groups?.some((g) => g.id === id)))
           groupViews.delete(id);
