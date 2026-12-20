@@ -618,3 +618,163 @@ test(
     assert.match(posts[2], /Recheck blocker #2/);
   },
 );
+
+test("only explicit ready intake cues the bound thread, without private text", (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, "intake.md");
+  const empty = () => [page([])];
+  const quiet =
+    "- private notes\n- [waiting] private decision\n- [paused] private task\n- [ready] \n- quote - [ready] private";
+  writeFileSync(file, quiet);
+  assert.deepEqual(hook(stop, dir, empty), {});
+  writeFileSync(
+    file,
+    quiet + "\n- [ready] private task\n- [ready] private second",
+  );
+  const result = hook(stop, dir, empty);
+  assert.equal(result.decision, "block");
+  assert.doesNotMatch(result.reason, /private/);
+  assert.equal(result.reason.match(/Review ready local intake/g).length, 1);
+  assert.equal(
+    hook(submit, dir, empty).hookSpecificOutput.additionalContext,
+    result.reason,
+  );
+  for (const event of [
+    { ...stop, stop_hook_active: true },
+    { ...stop, agent_id: "child" },
+    { ...stop, session_id: "21111111-2222-3333-4444-555555555555" },
+  ])
+    assert.deepEqual(hook(event, dir, empty), {});
+  assert.deepEqual(
+    hook(stop, dir, () => {
+      writeFileSync(file, quiet);
+      return empty();
+    }),
+    {},
+  );
+});
+
+test(
+  "ready intake and unclaimed work retry independently only while idle and due",
+  linuxOnly,
+  (t) => {
+    const { dir, command, posts, chat } = bound(t);
+    let time = now;
+    t.mock.method(Date, "now", () => time);
+    const intake = path.join(dir, "intake.md");
+    const receipt = path.join(dir, "monitor.json");
+    const checkpoints = path.join(dir, "continuation.json");
+    let items = [];
+    const run = (args) => (args[0] === "api" ? [page(items)] : []);
+    const tick = () => monitor(dir, run, command);
+    writeFileSync(intake, "- [ready] private\n");
+    monitor(dir, run, () => {
+      writeFileSync(intake, "- [paused] private");
+      return chat;
+    });
+    tick();
+    assert.equal(posts.length, 0);
+    writeFileSync(intake, "- [ready] private");
+    tick();
+    tick();
+    assert.equal(posts.length, 1);
+    assert.match(posts[0], /Review ready local intake/);
+    assert.doesNotMatch(posts[0] + readFileSync(receipt, "utf8"), /private/);
+    time += 5 * 60000;
+    items = [
+      item(1),
+      item(2, "In progress", active.names),
+      item(3, "In progress", active.names),
+      item(4),
+    ];
+    writeFileSync(
+      checkpoints,
+      JSON.stringify({
+        ...local,
+        checkpoints: [
+          {
+            issue: 2,
+            owner: "Mira",
+            resume: { ...waiting.resume, state: "ready" },
+          },
+          {
+            issue: 3,
+            owner: "Mira",
+            resume: { ...waiting.resume, state: "working", checkAt: before },
+          },
+          { issue: 4, paused: true },
+        ],
+      }),
+    );
+    tick();
+    assert.equal(posts.length, 2);
+    time += 25 * 60000 - 1;
+    tick();
+    assert.equal(posts.length, 2);
+    time++;
+    monitor(dir, run, () => ({ ...chat, status: "working" }));
+    assert.equal(posts.length, 2);
+    tick();
+    assert.match(posts[2], /Review ready local intake/);
+    assert.doesNotMatch(posts[2], /#/);
+    rmSync(intake);
+    time += 5 * 60000;
+    tick();
+    for (const post of [posts[1], posts[3]]) {
+      assert.match(post, /Todo #1/);
+      assert.match(post, /Reconcile active #2/);
+      assert.match(post, /Reconcile active #3/);
+      assert.doesNotMatch(post, /intake|#4/);
+    }
+    items = [];
+    tick();
+    assert.deepEqual(JSON.parse(readFileSync(receipt)).cues, []);
+    time += 60 * 60000;
+    tick();
+    assert.equal(posts.length, 4);
+  },
+);
+
+test(
+  "linked running checks and paused intake suppress repeats beyond the deadline",
+  linuxOnly,
+  (t) => {
+    const { dir, command, posts } = bound(t);
+    let time = now;
+    t.mock.method(Date, "now", () => time);
+    const intake = path.join(dir, "intake.md");
+    writeFileSync(intake, "- [ready] private");
+    const run = (args) =>
+      args[0] === "api"
+        ? [page([item(1, "In progress", active.names)])]
+        : [
+            {
+              number: 2,
+              headRefOid: "abc",
+              closingIssuesReferences: [
+                {
+                  number: 1,
+                  repository: { name: "cod", owner: { login: "cod-editor" } },
+                },
+              ],
+              statusCheckRollup: [
+                {
+                  workflowName: "Check",
+                  name: "Fast checks",
+                  status: "IN_PROGRESS",
+                },
+              ],
+            },
+          ];
+    monitor(dir, run, command);
+    writeFileSync(intake, "- [paused] private");
+    time += 60 * 60000;
+    monitor(dir, run, command);
+    assert.equal(posts.length, 1);
+    assert.match(posts[0], /Reconcile active #1/);
+    assert.equal(
+      JSON.parse(readFileSync(path.join(dir, "monitor.json"))).nativeTurnId,
+      "turn-1",
+    );
+  },
+);

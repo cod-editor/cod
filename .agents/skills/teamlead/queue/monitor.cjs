@@ -9,6 +9,7 @@ const {
 const path = require("node:path");
 const {
   cues,
+  intakeCue,
   readIssues,
   readPulls,
   gh,
@@ -83,6 +84,11 @@ function tick(dir, run, command) {
   if (!local) return;
   const now = Date.now();
   const keys = new Map();
+  const retryable = new Set();
+  if (local.readyIntake) {
+    keys.set(intakeCue, intakeCue);
+    retryable.add(intakeCue);
+  }
   for (const issue of issues) {
     const due = timestamp(
       local.checkpoints.find((c) => c.issue === issue.number)?.resume?.checkAt,
@@ -93,16 +99,37 @@ function tick(dir, run, command) {
         : due <= now
           ? due
           : null;
-      keys.set(JSON.stringify([cue, revision]), cue);
+      const key = JSON.stringify([cue, revision]);
+      keys.set(key, cue);
+      if (
+        issue.status === "Todo" ||
+        (cue.startsWith("Reconcile active ") &&
+          !pulls.get(issue.number)?.running)
+      )
+        retryable.add(key);
     }
   }
   const known = new Set(
     previous?.id === id && previous.thread === thread ? previous.cues : [],
   );
-  const retained = [...keys.keys()].filter((k) => known.has(k));
-  const fresh = [...keys.keys()].filter((k) => !known.has(k)).slice(0, 100);
+  // A receipt suppresses repeats while its work is being picked up. A
+  // separate deadline per cue keeps unrelated arrivals from extending it.
+  const retryAt = {};
+  const fresh = [],
+    retained = [];
+  for (const key of keys.keys()) {
+    const due = retryable.has(key) && (previous?.retryAt?.[key] ?? 0) <= now;
+    if (fresh.length < 100 && (!known.has(key) || due)) {
+      fresh.push(key);
+      if (retryable.has(key)) retryAt[key] = now + 30 * 60_000;
+    } else if (known.has(key)) {
+      retained.push(key);
+      if (retryable.has(key)) retryAt[key] = previous.retryAt?.[key];
+    }
+  }
   if (!fresh.length) {
-    if (retained.length < known.size) save({ pending: false, cues: retained });
+    if (retained.length < known.size)
+      save({ ...previous, cues: retained, retryAt });
     return;
   }
   const chat = command(["inspect", "--id", id]);
@@ -120,7 +147,7 @@ function tick(dir, run, command) {
   )
     return;
   if (JSON.stringify(state()) !== JSON.stringify(local)) return;
-  const delivery = { cues: [...retained, ...fresh] };
+  const delivery = { cues: [...retained, ...fresh], retryAt };
   // A crash or lost response after this point requires native history review.
   save({ ...delivery, pending: true });
   const receipt = command([
