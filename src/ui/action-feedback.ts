@@ -19,6 +19,8 @@ export function actionIcon(
   button.dataset.focusKey = JSON.stringify(["pane-action", label]);
   return button;
 }
+// Inline questions own their own errors inside the transcript.
+const actionError = ".action-error:not(.transcript *)";
 async function runAction(
   button: HTMLButtonElement,
   action: () => Promise<unknown>,
@@ -27,7 +29,7 @@ async function runAction(
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
   const surface = button.closest("dialog, [data-pane-id]");
-  surface?.querySelector(".action-error")?.remove();
+  surface?.querySelector(actionError)?.remove();
   try {
     await action();
   } catch (error) {
@@ -39,7 +41,7 @@ async function runAction(
 }
 export function showActionError(error: unknown, surface: Element | null): void {
   if (!surface?.isConnected) return;
-  let message = surface.querySelector<HTMLElement>(".action-error");
+  let message = surface.querySelector<HTMLElement>(actionError);
   if (!message) {
     message = document.createElement("div");
     message.className = "action-error";

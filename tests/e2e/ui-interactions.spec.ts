@@ -1381,7 +1381,7 @@ test("Model menu preserves caret, fits above the composer and rolls back a rejec
     await expect(model).toHaveText("Alternate fixture");
     await model.click();
     await expect(menu).toHaveCount(0);
-    await expect(app.page.locator(".composer .action-error")).toContainText(
+    await expect(app.page.locator(".chat-body > .action-error")).toContainText(
       "Native option state unavailable",
     );
     await expect(model).toHaveAttribute("aria-busy", "false");
@@ -1392,6 +1392,9 @@ test("Model menu preserves caret, fits above the composer and rolls back a rejec
       ),
     ).toHaveLength(1);
     await expect(composer).toHaveValue("Keep this draft and caret.");
+    expect(
+      await composer.evaluate((n: HTMLTextAreaElement) => n.selectionStart),
+    ).toBe(1);
     expect(await app.prompts()).toHaveLength(0);
     await app.page.screenshot({
       path: info.outputPath("model-selection-error-rollback.png"),

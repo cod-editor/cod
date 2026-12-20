@@ -4238,6 +4238,77 @@ for (const paired of [false, true]) {
       await expect(status).toContainText("Feedback sent");
     });
   });
+  test(`Chat action errors share the chat column (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const page = desktop.page;
+      await desktop.cli(
+        "settings",
+        "update",
+        "--values",
+        JSON.stringify({ "chat.maxWidth": 480 }),
+      );
+      await owner.configureManagedCodex({
+        options: true,
+        multipleModels: true,
+      });
+      const chat = await owner.newChat(workspace, "codex");
+      const pane = desktop.pane(chat.paneId);
+      const composer = pane.locator(".composer");
+      const alert = pane.getByRole("alert");
+      const model = pane.getByRole("button", { name: "Model", exact: true });
+      await desktop.app!.evaluate(({ ipcMain }) => {
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        const failures = new Set([
+          "conversation.permission",
+          "conversation.option",
+        ]);
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (failures.delete(request.op))
+            throw new Error(
+              "Cannot apply " + request.op + " " + "sample".repeat(16),
+            );
+          return original(event, request);
+        });
+      });
+      const check = async (name: string) => {
+        await expect(alert).toContainText(
+          name === "model" ? "conversation.option" : "conversation.permission",
+        );
+        await page.screenshot({ path: info.outputPath(name + ".png") });
+        const box = await composer.boundingBox();
+        const text = await alert.evaluate((e) => {
+          const range = document.createRange();
+          range.selectNodeContents(e);
+          return {
+            x: range.getClientRects()[0].left,
+            right: range.getBoundingClientRect().right,
+          };
+        });
+        expect(text.x).toBeCloseTo(box!.x, 0);
+        expect(text.right).toBeLessThanOrEqual(box!.x + box!.width + 1);
+      };
+      await expect(model).toHaveText("Fixture model");
+      await model.click();
+      await page
+        .getByRole("dialog", { name: "Actions", exact: true })
+        .getByRole("button", { name: "Alternate fixture", exact: true })
+        .click();
+      await check("model");
+      await owner.send(chat.id, "Synthetic approval [approve]");
+      const allow = pane.getByRole("button", {
+        name: "Allow once",
+        exact: true,
+      });
+      await allow.press("Enter");
+      await check("permission");
+      await page.setViewportSize({ width: 390, height: 700 });
+      await check("narrow");
+      await allow.press("Enter");
+      await expect(allow).toHaveCount(0);
+      await expect(alert).toHaveCount(0);
+    });
+  });
   test(`One Enter recovers failed draft saves beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
     await withChat(paired, async (desktop, owner, workspace, dropReply) => {
       const { paneId } = await owner.cli<{ paneId: string }>(

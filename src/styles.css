@@ -704,8 +704,10 @@ button.chat-image-reference:not(:disabled):hover {
   font-size: var(--font-small);
   line-height: var(--ui-line-height);
 }
+.chat-body > .action-error,
 .conversation-status {
   flex: none;
+  overflow-wrap: anywhere;
   max-width: var(--chat-max-width);
   margin: 0 auto 8px;
   width: calc(100% - 40px);
