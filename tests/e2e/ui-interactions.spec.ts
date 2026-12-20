@@ -587,22 +587,18 @@ test("The release update notice prepares, retries and opens only on explicit act
           const action = node.getBoundingClientRect();
           const parent = node.parentElement!;
           const area = parent.getBoundingClientRect();
-          const peers = Array.from(parent.querySelectorAll(".icon-button"));
+          const shell = document
+            .querySelector(".shell")!
+            .getBoundingClientRect();
           return (
-            peers.length === 2 &&
+            parent.matches(".app-notices") &&
             action.left >= area.left &&
-            action.top >= area.top &&
-            action.bottom <= area.bottom &&
-            peers.every((peer) => {
-              const rect = peer.getBoundingClientRect();
-              return (
-                action.right < rect.left &&
-                rect.right <= area.right &&
-                Math.abs(
-                  action.top + action.height / 2 - rect.top - rect.height / 2,
-                ) < 1
-              );
-            })
+            action.right <= area.right &&
+            action.top >= shell.bottom &&
+            action.bottom <= innerHeight &&
+            Math.abs(
+              action.top + action.height / 2 - area.top - area.height / 2,
+            ) < 1
           );
         }),
       ).toBe(true);
@@ -1878,7 +1874,7 @@ test("Shared picker roles, shortcut columns and menu geometry survive narrow enl
   }
 });
 
-test("Install and restart uses its own title bar action and keeps an explicit installer fallback", async ({}, info) => {
+test("Install and restart uses its own update action and keeps an explicit installer fallback", async ({}, info) => {
   const app = new ChatApp();
   await app.prepare();
   try {

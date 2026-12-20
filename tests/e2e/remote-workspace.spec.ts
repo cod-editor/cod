@@ -474,7 +474,8 @@ for (const paired of [false, true]) {
       if (paired) await writeFile(relay, "file.save");
       await save();
       await expect.poll(disk).toBe("Lost replyx");
-      await expect(desktop.page.locator("#status")).toContainText("File saved");
+      await expect(tab).toHaveAttribute("data-modified", "false");
+      await expect(desktop.page.locator("#status")).toBeEmpty();
       await desktop.page.keyboard.press("End");
       await desktop.page.keyboard.press("y");
       await save();
@@ -3550,6 +3551,72 @@ for (const paired of [false, true])
             opposite,
           );
       }
+    });
+  });
+
+for (const paired of [false, true])
+  test(`Overview stays clickable after Save (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const page = desktop.page;
+      await owner.cli(
+        "workspace",
+        "create",
+        "--name",
+        "Next task",
+        "--focus",
+        "false",
+      );
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "file",
+        "open",
+        "--workspace",
+        workspace,
+        "--path",
+        owner.file,
+      );
+      const editor = desktop.pane(paneId).locator(".file-editor");
+      await editor.fill("Saved text");
+      const tab = page.locator(`[data-tab-id="${paneId}"]`);
+      await expect(tab).toHaveAccessibleDescription("Unsaved changes");
+      const selector = page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      const box = (await selector.boundingBox())!;
+      const click = () =>
+        page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      const bounds = await editor.boundingBox();
+      await editor.press(modifier + "+s");
+      await expect(tab).toHaveAttribute("data-modified", "false");
+      await click();
+      const search = page
+        .getByRole("dialog", { name: "Overview", exact: true })
+        .getByRole("combobox");
+      await expect(search).toBeFocused();
+      expect(await readFile(owner.file, "utf8")).toBe("Saved text");
+      await desktop.row("Next task").click();
+      await expect(selector).toContainText("Next task");
+      await page.keyboard.press(modifier + "+Shift+O");
+      await desktop.row("Draft recovery").click();
+      await expect(editor).toBeFocused();
+      expect(await editor.boundingBox()).toEqual(bounds);
+      await page.keyboard.press("End");
+      await page.keyboard.press("x");
+      await expect(editor).toHaveValue("Saved textx");
+      await page.keyboard.press(modifier + "+s");
+      await expect(tab).toHaveAttribute("data-modified", "false");
+      await expect(page.locator(".app-notices")).toBeHidden();
+      await page.screenshot({ path: info.outputPath("quiet-save.png") });
+      await desktop.command("Reopen closed workspace");
+      await search.press("Escape");
+      const notice = page.locator(".app-notices #status");
+      await expect(notice).toContainText("No closed workspace");
+      expect(await selector.boundingBox()).toEqual(box);
+      await page.screenshot({ path: info.outputPath("overview-notice.png") });
+      await click();
+      await expect(search).toBeFocused();
+      await desktop.row("Next task").click();
+      await expect(selector).toContainText("Next task");
     });
   });
 

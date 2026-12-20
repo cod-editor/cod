@@ -23,21 +23,6 @@ body {
   min-width: 0;
   text-align: center;
 }
-.titlebar-center:has(#status:not(:empty, .with-overview)) #workspace-selector {
-  display: none;
-}
-.app-header:has(#status.with-overview:not(:empty)) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
-}
-.titlebar-center:has(#status.with-overview:not(:empty)) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-}
-.titlebar-center:has(#status.with-overview:not(:empty)) > * {
-  min-width: 0;
-}
 .app-header button {
   -webkit-app-region: no-drag;
 }
@@ -423,17 +408,27 @@ body {
 #pane-visibility::-webkit-scrollbar {
   display: none;
 }
-#status {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
-  font-size: calc(var(--ui-font-size) - 2px);
-  -webkit-app-region: no-drag;
+.app-notices {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--surface-raised);
 }
-#status:empty {
-  display: none;
+.app-notices:has(#status:not(:empty), .release-update:not([hidden])) {
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+}
+.app-notices .release-update {
+  flex: none;
+  margin-inline-start: auto;
+}
+#status {
+  max-height: 20vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-size: var(--font-small);
 }
 .chat-body {
   overflow: hidden;
