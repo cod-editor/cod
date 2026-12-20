@@ -1,7 +1,7 @@
 import {
   acknowledgedTaskCompletion,
   hasRunningBackground,
-  isNativeClaudeApprovalReport,
+  isNativeApprovalReport,
 } from "../conversation-actions.ts";
 import type { AppState, ConversationState, ReviewSummary } from "../types";
 import { conversationLabel } from "../message-label.ts";
@@ -85,7 +85,7 @@ export function describeNavigationStatus(
 function obsoleteApprovalReport(conversation: ConversationState): boolean {
   return (
     conversation.taskStatusSource !== "explicit" &&
-    isNativeClaudeApprovalReport(
+    isNativeApprovalReport(
       conversation,
       conversation.taskStatus,
       conversation.taskStatusContext,

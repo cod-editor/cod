@@ -4,6 +4,7 @@
 
 - Chat tabs and Overview keep showing activity colors when an update changes only the bundled agent instructions. No reinstall is needed.
 - Toggle Markdown preview in the same tab, keeping unsaved edits, selection and scroll position. Choose **Open Preview to the Side** to keep typing beside the live preview.
+- Codex chats and workspaces stop showing a pending approval in Overview after you answer the last request, even if a hook reports it late.
 
 ## 0.1.24
 

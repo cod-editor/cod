@@ -34,6 +34,18 @@ test("Icon writers reconcile overlapping approvals and cannot target a replaceme
     return color;
   };
   assert.equal(conversationIcon(state, chat, false), null);
+  // A restored hook report alone cannot hold the icon in the waiting state.
+  chat.taskStatus = "waiting";
+  chat.taskStatusSource = "hook";
+  chat.taskStatusContext = "Approval requested";
+  assert.equal(read().report, null);
+  assert.equal(icon(), "#85b7ff");
+  chat.handoffTerminalId = "terminal";
+  assert.equal(icon(), "#d9bd85");
+  delete chat.handoffTerminalId;
+  chat.taskStatusSource = "explicit";
+  assert.equal(icon(), "#d9bd85");
+  chat.taskStatusSource = "hook";
   for (const id of ["private-request-a", "private-request-b"]) {
     chat.pendingPermissions.push({
       id,

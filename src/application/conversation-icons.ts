@@ -3,7 +3,7 @@ import { attentionIcon } from "../../plugins/cod/attention.ts";
 import {
   acknowledgedTaskCompletion,
   hasRunningBackground,
-  isNativeClaudeApprovalReport,
+  isNativeApprovalReport,
 } from "../conversation-actions.ts";
 import type { AppState, ConversationState } from "../types";
 
@@ -35,11 +35,7 @@ function facts(state: Pick<AppState, "reviews">, chat: ConversationState) {
     report:
       acknowledgedTaskCompletion(chat) ||
       (chat.taskStatusSource !== "explicit" &&
-        isNativeClaudeApprovalReport(
-          chat,
-          chat.taskStatus,
-          chat.taskStatusContext,
-        ))
+        isNativeApprovalReport(chat, chat.taskStatus, chat.taskStatusContext))
         ? null
         : (chat.taskStatus ?? null),
   };
