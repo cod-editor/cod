@@ -140,7 +140,7 @@ downloadUpdate.onclick = async () => {
 };
 downloadUpdate.classList.add("release-update", "compact-text");
 downloadUpdate.hidden = true;
-document.querySelector("#pane-visibility")!.prepend(downloadUpdate);
+document.querySelector(".app-notices")!.append(downloadUpdate);
 window.cod.onReleaseUpdate((notice) => {
   const installerReady = manualInstallerReady(notice);
   if (installerReady && !manualInstallerReady(releaseNotice)) {
@@ -285,17 +285,19 @@ function activeWorkspace(): WorkspaceState | undefined {
 }
 
 let statusTimeout: number | undefined;
-function renderStatus(message = "", keepOverview = false): void {
+function renderStatus(message = ""): void {
   const fallback = manualInstallerReady(releaseNotice)
     ? manualReplacementHint
     : "";
-  status.classList.toggle("with-overview", message ? keepOverview : !!fallback);
   status.textContent = message || fallback;
   status.title = message || fallback;
 }
-function setStatus(message: string, { keepOverview = false } = {}): void {
+let statusSource: string | undefined;
+function setStatus(message: string, source?: string): void {
+  if (!message && source !== statusSource) return;
+  statusSource = source;
   window.clearTimeout(statusTimeout);
-  renderStatus(message, keepOverview);
+  renderStatus(message);
   statusTimeout = window.setTimeout(() => {
     statusTimeout = undefined;
     renderStatus();

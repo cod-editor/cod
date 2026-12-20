@@ -474,7 +474,8 @@ for (const paired of [false, true]) {
       if (paired) await writeFile(relay, "file.save");
       await save();
       await expect.poll(disk).toBe("Lost replyx");
-      await expect(desktop.page.locator("#status")).toContainText("File saved");
+      await expect(tab).toHaveAttribute("data-modified", "false");
+      await expect(desktop.page.locator("#status")).toBeEmpty();
       await desktop.page.keyboard.press("End");
       await desktop.page.keyboard.press("y");
       await save();
@@ -3553,6 +3554,72 @@ for (const paired of [false, true])
     });
   });
 
+for (const paired of [false, true])
+  test(`Overview stays clickable after Save (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const page = desktop.page;
+      await owner.cli(
+        "workspace",
+        "create",
+        "--name",
+        "Next task",
+        "--focus",
+        "false",
+      );
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "file",
+        "open",
+        "--workspace",
+        workspace,
+        "--path",
+        owner.file,
+      );
+      const editor = desktop.pane(paneId).locator(".file-editor");
+      await editor.fill("Saved text");
+      const tab = page.locator(`[data-tab-id="${paneId}"]`);
+      await expect(tab).toHaveAccessibleDescription("Unsaved changes");
+      const selector = page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      const box = (await selector.boundingBox())!;
+      const click = () =>
+        page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      const bounds = await editor.boundingBox();
+      await editor.press(modifier + "+s");
+      await expect(tab).toHaveAttribute("data-modified", "false");
+      await click();
+      const search = page
+        .getByRole("dialog", { name: "Overview", exact: true })
+        .getByRole("combobox");
+      await expect(search).toBeFocused();
+      expect(await readFile(owner.file, "utf8")).toBe("Saved text");
+      await desktop.row("Next task").click();
+      await expect(selector).toContainText("Next task");
+      await page.keyboard.press(modifier + "+Shift+O");
+      await desktop.row("Draft recovery").click();
+      await expect(editor).toBeFocused();
+      expect(await editor.boundingBox()).toEqual(bounds);
+      await page.keyboard.press("End");
+      await page.keyboard.press("x");
+      await expect(editor).toHaveValue("Saved textx");
+      await page.keyboard.press(modifier + "+s");
+      await expect(tab).toHaveAttribute("data-modified", "false");
+      await expect(page.locator(".app-notices")).toBeHidden();
+      await page.screenshot({ path: info.outputPath("quiet-save.png") });
+      await desktop.command("Reopen closed workspace");
+      await search.press("Escape");
+      const notice = page.locator(".app-notices #status");
+      await expect(notice).toContainText("No closed workspace");
+      expect(await selector.boundingBox()).toEqual(box);
+      await page.screenshot({ path: info.outputPath("overview-notice.png") });
+      await click();
+      await expect(search).toBeFocused();
+      await desktop.row("Next task").click();
+      await expect(selector).toContainText("Next task");
+    });
+  });
+
 // The release pass supplies a trusted previous tag. Regular CI runs only the current build.
 if (existsSync("tests/previous.tar"))
   test.describe("Desktop upgrade", () => {
@@ -4169,6 +4236,77 @@ for (const paired of [false, true]) {
       await expect(input).toHaveValue("Another draftx");
       await owner.cli("review", "show", "--id", review.id);
       await expect(status).toContainText("Feedback sent");
+    });
+  });
+  test(`Chat action errors share the chat column (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const page = desktop.page;
+      await desktop.cli(
+        "settings",
+        "update",
+        "--values",
+        JSON.stringify({ "chat.maxWidth": 480 }),
+      );
+      await owner.configureManagedCodex({
+        options: true,
+        multipleModels: true,
+      });
+      const chat = await owner.newChat(workspace, "codex");
+      const pane = desktop.pane(chat.paneId);
+      const composer = pane.locator(".composer");
+      const alert = pane.getByRole("alert");
+      const model = pane.getByRole("button", { name: "Model", exact: true });
+      await desktop.app!.evaluate(({ ipcMain }) => {
+        const original = (ipcMain as any)._invokeHandlers.get("cod:invoke");
+        const failures = new Set([
+          "conversation.permission",
+          "conversation.option",
+        ]);
+        ipcMain.removeHandler("cod:invoke");
+        ipcMain.handle("cod:invoke", async (event, request) => {
+          if (failures.delete(request.op))
+            throw new Error(
+              "Cannot apply " + request.op + " " + "sample".repeat(16),
+            );
+          return original(event, request);
+        });
+      });
+      const check = async (name: string) => {
+        await expect(alert).toContainText(
+          name === "model" ? "conversation.option" : "conversation.permission",
+        );
+        await page.screenshot({ path: info.outputPath(name + ".png") });
+        const box = await composer.boundingBox();
+        const text = await alert.evaluate((e) => {
+          const range = document.createRange();
+          range.selectNodeContents(e);
+          return {
+            x: range.getClientRects()[0].left,
+            right: range.getBoundingClientRect().right,
+          };
+        });
+        expect(text.x).toBeCloseTo(box!.x, 0);
+        expect(text.right).toBeLessThanOrEqual(box!.x + box!.width + 1);
+      };
+      await expect(model).toHaveText("Fixture model");
+      await model.click();
+      await page
+        .getByRole("dialog", { name: "Actions", exact: true })
+        .getByRole("button", { name: "Alternate fixture", exact: true })
+        .click();
+      await check("model");
+      await owner.send(chat.id, "Synthetic approval [approve]");
+      const allow = pane.getByRole("button", {
+        name: "Allow once",
+        exact: true,
+      });
+      await allow.press("Enter");
+      await check("permission");
+      await page.setViewportSize({ width: 390, height: 700 });
+      await check("narrow");
+      await allow.press("Enter");
+      await expect(allow).toHaveCount(0);
+      await expect(alert).toHaveCount(0);
     });
   });
   test(`One Enter recovers failed draft saves beside the composer (${paired ? "paired Linux" : "local"})`, async ({}, info) => {

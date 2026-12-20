@@ -48,7 +48,7 @@ Keep simple tasks with one owner. For these decisions give a separate agent fres
 
 - For an open interaction design, use [cod-designer](../cod-designer/SKILL.md) to compare alternatives on the actual surface and recommend a working prototype with its tradeoffs.
 - For recurring defects or a proposed workaround, have an architect test competing causes and simpler solutions first. Use [cod-feasibility](../cod-feasibility/SKILL.md) for unproven integrations. Give any workaround a removal condition.
-- For interaction changes and risky recovery paths, give independent QA the candidate and original task. Use [cod-verify](../cod-verify/SKILL.md) to exercise the normal path, explore neighboring behavior and test failures before sharing the engineer’s conclusions. Return gaps to the owner.
+- For interaction changes and risky recovery paths, give independent QA the candidate and original task. Before sharing developer results, have QA choose a neighboring action and follow [cod-verify](../cod-verify/SKILL.md) through failure and recovery. Review the internal action, focus, layout and coverage report. Return in-scope defects to the owner for repair and independent recheck before merge.
 
 For transient failures capture minimal read-only flags, opaque IDs and timings privately before state disappears. Reproduce with invented data. Test a diagnostic page with synthetic input in isolation before asking the user to try it. Before asking for Linux pairing or a transfer wait, verify format and size of the exact provider-selected history against the running build.
 

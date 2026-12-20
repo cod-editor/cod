@@ -1169,6 +1169,20 @@ test("Two-group keyboard mode keeps a real terminal process alive while switchin
   });
   await expect(split).toHaveAttribute("aria-pressed", "true");
   await input(terminal.paneId).focus();
+  await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.send("cod:release-update", {
+      version: "0.1.1",
+      status: "available",
+    }),
+  );
+  const notice = shell.page.locator(".app-notices");
+  await expect(notice).toBeVisible();
+  await expect(input(terminal.paneId)).toBeFocused();
+  const top = (await notice.boundingBox())!.y;
+  for (const id of [file.paneId, terminal.paneId]) {
+    const box = (await shell.pane(id).boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(top);
+  }
   await input(terminal.paneId).press("Shift+Escape");
   await expect(split).toHaveAttribute("aria-pressed", "false");
   await expect(input(terminal.paneId)).toBeFocused();

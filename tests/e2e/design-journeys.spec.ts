@@ -44,7 +44,7 @@ test("New task stays a compact bottom-composer chat at normal and wide window si
     await expect
       .poll(async () => (await composer.boundingBox())?.y ?? 0)
       .toBeGreaterThan(600);
-    await expect(shell.page.locator("footer")).toHaveCount(0);
+    await expect(shell.page.locator(".app-notices")).toBeHidden();
     const header = shell.page.locator(".app-header");
     const selector = header.getByRole("button", {
       name: "Overview",
@@ -789,7 +789,7 @@ test("Workspace status icons match their chats and prioritize actual failures", 
   await expect(workingRow).toBeVisible();
 });
 
-test("Header navigation and single-group view preserve the Files panel and expose errors above native content", async ({}, info) => {
+test("Header navigation and single-group view preserve the Files panel and expose errors below native content", async ({}, info) => {
   const server = createServer((_req, res) =>
     res.end(
       "<!doctype html><title>Invented zoom page</title><h1>Invented native browser</h1><p>Visible page remains usable after restoring the layout.</p>",
@@ -951,7 +951,9 @@ test("Header navigation and single-group view preserve the Files panel and expos
     await shell.page.keyboard.press("Escape");
     await expect.poll(panelWidths).toEqual(widths);
     expect((await state()).groupLayout).toEqual(before.groupLayout);
-    // An enabled global command reports its empty result in the header.
+    await splitToggle.click();
+    await expect.poll(async () => (await nativeBounds())?.visible).toBe(true);
+    // An enabled global command reports its empty result below the workspace.
     await shell.command("Reopen closed workspace");
     await expect(
       overview.getByRole("button", {
@@ -963,10 +965,18 @@ test("Header navigation and single-group view preserve the Files panel and expos
     await expect(error).toContainText("No closed workspace");
     await expect(error).toBeVisible();
     const errorBox = (await error.boundingBox())!;
-    expect(errorBox.y + errorBox.height).toBeLessThanOrEqual(
-      (await nativeBounds())!.bounds.y,
-    );
-    await captureNative("header-error-above-native-content.png");
+    expect(errorBox.y).toBeGreaterThan(headerBox.y + headerBox.height);
+    await expect
+      .poll(async () => {
+        const native = await nativeBounds();
+        return (
+          native?.visible &&
+          native.bounds.y + native.bounds.height <= errorBox.y
+        );
+      })
+      .toBe(true);
+    await captureNative("footer-error-below-native-content.png");
+    await splitToggle.click();
     // Header controls are real keyboard buttons; saved hidden state survives zoom.
     await tabTo(shell.page, filesToggle);
     await shell.page.keyboard.press("Space");
@@ -1038,6 +1048,19 @@ test("Header participates in keyboard area traversal and its controls remain seq
   await expect(
     header.getByRole("button", { name: "Toggle split view", exact: true }),
   ).toBeFocused();
+  await shell.page.keyboard.press("Control+Alt+Shift+F6");
+  await expect(composer).toBeFocused();
+  await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.send("cod:release-update", {
+      version: "0.1.1",
+      status: "available",
+    }),
+  );
+  const update = shell.page.locator(".app-notices .release-update");
+  await expect(update).toBeVisible();
+  await expect(composer).toBeFocused();
+  await shell.page.keyboard.press("Control+Alt+F6");
+  await expect(update).toBeFocused();
   await shell.page.keyboard.press("Control+Alt+Shift+F6");
   await expect(composer).toBeFocused();
   const active = (await shell.state()).activeWorkspaceId!;
