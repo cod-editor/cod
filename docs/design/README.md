@@ -6,7 +6,11 @@
 
 From the repository root with Node.js 24+ and npm, install dependencies once with `npm ci --ignore-scripts`. Run `node scripts/build-ui-preview.mjs gallery` and open `artifacts/ui-preview/gallery.html` in a browser. Rebuild and reload after edits. The [gallery source](../../tests/support/ui-preview/gallery.ts) imports production controls. The [pilot](pilot.md) explains the choice of tools.
 
-Start at **Choosing a control**. In **Segmented control**, try Tab, arrows and a click at 160 px with larger text. Check that you can tell which option is selected after Tab moves away. In **Warnings and errors**, open the changed file, retry a failed save and reconnect a workspace. Check where typing goes and what survived.
+Start at **Overview** with a failed save. **Foundations** explains how color and language signal failure. **Components → Notices** lets you compare states. **Patterns → Warnings and errors** shows how to retry and keep typing. Search for a task such as “Save and send” to open the corresponding **In Cod** example. Expand **Source and verification** for the relevant application tests. All actions use sample data.
+
+**Do less** means fewer steps to use Cod and fewer implementations to maintain. Check whether an existing interaction solves the problem. Refactor callers to share behavior, remove the old paths and keep feature-specific decisions with the feature.
+
+In **Choosing a component**, compare a switch and a segmented control. In **Segmented control**, try Tab, arrows and a click at 160 px with larger text. Check that you can tell which option is selected after Tab moves away. In **Warnings and errors**, open the changed file, retry a failed save and reconnect a workspace. Check where typing goes and what survived.
 
 ## Find the closest task
 
@@ -54,3 +58,5 @@ For example, to add retry to a failed save, find a recovery action in the galler
 Mira maintains shared controls and layout, Iris reviews interaction decisions and the task owners above maintain their consumers. Ilya maintains the preview build. Extend a shared pattern when real callers need the same change. Record the failing task and why existing behavior falls short for any local exception. Migrate affected callers and remove obsolete variants, overrides, handlers and dependencies. Review the example, guidance and implementation together.
 
 Use [isolated Electron](../../.agents/skills/cod-verify/SKILL.md) for the corresponding task and a neighboring consumer. For example, run `scripts/verify-electron-linux.sh tests/e2e/ui-segments.spec.ts` with the documented Linux test image. Check narrow and wide layouts, pointer, keyboard, accessible names, visible focus, failure and the next action. Repeat workspace tasks locally and paired. Nora checks acceptance independently. Alex tracks remaining migrations on [#993](https://github.com/cod-editor/cod/issues/993).
+
+The [guide builder](../../scripts/gallery-data.mjs) reads the workflow tables above and embeds source examples in the offline HTML. When adding or renaming a task, update its [page mapping](../../tests/support/ui-preview/workflows.ts). Build the separate workspace preview with `node scripts/build-ui-preview.mjs workspace`.

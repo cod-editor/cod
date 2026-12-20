@@ -36,6 +36,9 @@ const icons: Record<string, string> = {
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>',
   stop: '<rect x="5" y="5" width="14" height="14" rx="1"/>',
 };
+export function iconNames() {
+  return Object.keys(icons);
+}
 export function icon(name: string): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");

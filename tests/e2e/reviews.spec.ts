@@ -2638,10 +2638,22 @@ test("Git Review resizes around deeply nested filenames without crowding the dif
     await expect(
       tree.getByRole("treeitem", { name: "src", exact: true }),
     ).toHaveCSS("padding-left", "24px");
-    await expect(tree.getByRole("treeitem", { name, exact: true })).toHaveCSS(
-      "padding-left",
-      `${Math.min(216, Math.max(8, (await tree.getByRole("treeitem", { name, exact: true }).evaluate((el) => el.clientWidth)) - 104))}px`,
-    );
+    const deepRow = tree.getByRole("treeitem", { name, exact: true });
+    await expect(deepRow).toBeVisible();
+    const guides = await tree
+      .locator(".file-children:visible")
+      .evaluateAll((nodes) =>
+        [
+          ...new Set(
+            nodes.map((node) =>
+              parseFloat(getComputedStyle(node, "::before").left),
+            ),
+          ),
+        ].sort((a, b) => a - b),
+      );
+    expect(guides.length).toBeGreaterThanOrEqual(2);
+    expect(guides).toEqual(guides.map((_, index) => (index + 1) * 16));
+    await expect(deepRow).toHaveCSS("padding-left", `${guides.at(-1)! + 8}px`);
   };
   const dragSeparator = async (delta: number) => {
     const bounds = (await separator.boundingBox())!;

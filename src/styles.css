@@ -53,7 +53,9 @@ body {
 }
 .file-row,
 .file-children {
-  --tree-indent: calc(8px + var(--tree-depth) * 16px);
+  /* Reserve room for the name and badges. Fit only whole guide columns. */
+  --tree-limit: max(48px, round(down, 100% - 104px, 16px));
+  --tree-indent: calc(var(--tree-depth) * 16px);
 }
 .file-row {
   position: relative;
@@ -63,8 +65,8 @@ body {
   gap: 6px;
   align-items: center;
   border-radius: 3px;
-  padding: 0 7px;
-  padding-inline-start: min(var(--tree-indent), max(8px, 100% - 104px));
+  padding: 0 6px;
+  padding-inline-start: calc(8px + min(var(--tree-indent), var(--tree-limit)));
   white-space: nowrap;
   cursor: default;
 }
@@ -130,7 +132,7 @@ body {
 .file-children::before {
   content: "";
   position: absolute;
-  left: min(calc(var(--tree-indent) + 8px), max(0px, 100% - 112px));
+  left: min(calc(var(--tree-indent) + 16px), var(--tree-limit));
   top: 0;
   bottom: 0;
   width: 1px;
