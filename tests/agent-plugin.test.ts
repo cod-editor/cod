@@ -1213,7 +1213,7 @@ test("Only a guidance update preserves a verified bundled integration", async ()
       (
         await discoverIntegrationProfiles({ home, env: {}, bundleRoot: home })
       )[0];
-    assert.ok(!(await discover()).guidanceOnly);
+    assert.ok(!("guidanceOnly" in (await discover())));
     await installIntegration({
       ...options,
       expectedPreviewHash: (await inspectIntegration(options)).previewHash,
@@ -1222,17 +1222,17 @@ test("Only a guidance update preserves a verified bundled integration", async ()
     await writeFile(skill, "New guidance");
     const profile = await discover();
     assert.equal(profile.installed, false);
-    assert.equal(profile.guidanceOnly, true);
+    assert.ok("guidanceOnly" in profile && profile.guidanceOnly);
     assert.equal((await inspectIntegration(options)).installed, false);
     const marker = nativeMarker("codex", profilePath);
     await writeFile(marker, "native\n", { mode: 0o600 });
-    assert.ok(!(await discover()).guidanceOnly);
+    assert.ok(!("guidanceOnly" in (await discover())));
     await rm(marker);
     await writeFile(hook, "Updated runner");
-    assert.ok(!(await discover()).guidanceOnly);
+    assert.ok(!("guidanceOnly" in (await discover())));
     await writeFile(hook, "Original runner");
     await rm(path.join(profilePath, "hooks.json"));
-    assert.ok(!(await discover()).guidanceOnly);
+    assert.ok(!("guidanceOnly" in (await discover())));
   } finally {
     await rm(home, { recursive: true, force: true });
   }
