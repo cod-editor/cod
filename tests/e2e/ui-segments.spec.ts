@@ -22,6 +22,51 @@ test("Segmented switches share an outline and keep equal targets through mouse a
       await preview.loadFile(file);
     }, gallery);
     const page = await opened;
+    const nav = page.getByRole("navigation");
+    await expect(
+      page.getByRole("heading", { name: "How Cod works" }),
+    ).toBeVisible();
+    await expect(nav.locator(".index .group")).toHaveText([
+      "Foundations",
+      "Components",
+      "Patterns",
+    ]);
+    const search = nav.getByRole("searchbox");
+    await search.fill("Save and send");
+    await search.press("Enter");
+    await expect(
+      page.getByRole("main").getByText("Save and send", { exact: true }),
+    ).toBeFocused();
+    await nav.getByRole("link", { name: "File tree" }).click();
+    const separator = page.getByRole("separator", { name: "Resize files" });
+    const guides = () =>
+      page
+        .locator("#tree-panel .file-children")
+        .evaluateAll((nodes) =>
+          nodes.map((node) => getComputedStyle(node, "::before").left),
+        );
+    await expect(
+      page.getByRole("treeitem", { name: "client.ts" }),
+    ).toBeVisible();
+    await search.fill("File tree");
+    await search.press("Enter");
+    await expect(search).toHaveValue("");
+    const original = await guides();
+    expect(original.slice(0, 3)).toEqual(["16px", "32px", "48px"]);
+    await separator.press("Home");
+    await expect(separator).toHaveAttribute("aria-valuenow", "160");
+    expect(await guides()).toEqual(original);
+    await separator.press("ArrowRight");
+    expect(await guides()).toEqual(original);
+    await nav.getByRole("link", { name: "Dialog", exact: true }).click();
+    const preferences = page.getByRole("button", {
+      name: "Preferences",
+      exact: true,
+    });
+    await preferences.click();
+    await page.keyboard.press("Escape");
+    await expect(preferences).toBeFocused();
+    await nav.getByRole("link", { name: "Segmented control" }).click();
     const files = page.getByRole("radiogroup", { name: "Review files" });
     const layout = page.getByRole("radiogroup", { name: "Review layout" });
     await expect(files).toBeVisible();
@@ -80,20 +125,23 @@ test("Segmented switches share an outline and keep equal targets through mouse a
 
       await page.screenshot({ path: info.outputPath(`segments-${width}.png`) });
     }
-    await page.getByRole("link", { name: "Choosing a control" }).press("Enter");
+    await page
+      .getByRole("link", { name: "Choosing a component", exact: true })
+      .press("Enter");
     await page
       .getByRole("main")
-      .getByRole("link", { name: "Warnings and errors" })
+      .getByRole("link", { name: /Recover from a failure/ })
       .press("Enter");
     await page.getByLabel("Preview width").selectOption("narrow");
     await page.getByLabel("Interface font size").selectOption("18");
-    const review = page.getByLabel("Review comment");
+    const recovery = page.locator("#warnings-and-errors");
+    const review = recovery.getByLabel("Review comment");
     await review.fill("My private comment");
     await page.keyboard.press("Tab");
     const open = page.getByRole("button", { name: "Open File" });
     await expect(open).toBeFocused();
-    await expect(page.locator(".ui-notice")).toHaveCount(3);
-    for (const notice of await page.locator(".ui-notice").all()) {
+    await expect(recovery.locator(".ui-notice")).toHaveCount(3);
+    for (const notice of await recovery.locator(".ui-notice").all()) {
       await expect(notice.getByRole("status")).toHaveCount(1);
       expect(
         await notice.evaluate((el) => el.scrollWidth <= el.clientWidth),
