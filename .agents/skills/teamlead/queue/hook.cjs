@@ -3,6 +3,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 
 const repository = "cod-editor/cod";
+const intakeCue = "Review ready local intake";
 const active = /^In (progress|review)$/i;
 const owners = /^agent: (Alex|Ada|Ilya|Iris|Leo|Mira|Nora)$/i;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -187,6 +188,17 @@ function cues(issues, pulls, local, now) {
   return [...lines];
 }
 
+function readyIntake(dir) {
+  try {
+    return /^- \[ready\] \S/m.test(
+      readFileSync(path.join(dir, "intake.md"), "utf8"),
+    );
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return false;
+  }
+}
+
 function localState(dir, thread) {
   if (readFileSync(path.join(dir, "target-thread"), "utf8").trim() !== thread)
     return;
@@ -200,7 +212,7 @@ function localState(dir, thread) {
       Array.isArray(state.checkpoints) &&
       state.checkpoints.every((item) => validId(item?.issue))
     )
-      return state;
+      return { ...state, readyIntake: readyIntake(dir) };
   } catch {}
   return { invalid: true, checkpoints: [] };
 }
@@ -237,6 +249,7 @@ function hook(input, dir, run = gh) {
     return {};
   }
   if (!local) return {};
+  if (local.readyIntake) notes.push(intakeCue);
   if (local.invalid)
     notes.push(
       "Missing or invalid local checkpoints. Restore them and verify pauses before assigning work",
@@ -271,6 +284,7 @@ if (require.main === module) {
   process.stdout.write(JSON.stringify(reply));
 }
 module.exports = {
+  intakeCue,
   hook,
   cues,
   readIssues,
