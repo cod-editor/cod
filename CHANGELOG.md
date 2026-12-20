@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Chat tabs and Overview keep showing activity colors when an update changes only the bundled agent instructions. No reinstall is needed.
 - Toggle Markdown preview in the same tab, keeping unsaved edits, selection and scroll position. Choose **Open Preview to the Side** to keep typing beside the live preview.
 
 ## 0.1.24

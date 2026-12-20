@@ -11773,6 +11773,56 @@ for (const paired of [false, true])
   });
 
 for (const paired of [false, true]) {
+  test(`Automatic chat colors survive guidance updates (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(
+      paired,
+      async (desktop, owner, workspace, _relay, restartOwner) => {
+        const directory = path.join(
+          owner.environment.CODEX_HOME!,
+          "cod-integration",
+        );
+        const manifest = path.join(directory, "manifest.json");
+        const receipt = JSON.parse(await readFile(manifest, "utf8"));
+        const prior = "Previous Cod skill instructions\n";
+        receipt.hashes["SKILL.md"] = createHash("sha256")
+          .update(prior)
+          .digest("hex");
+        await writeFile(path.join(directory, "SKILL.md"), prior);
+        await writeFile(manifest, JSON.stringify(receipt, null, 2) + "\n");
+        await owner.configureManagedCodex({
+          options: true,
+          finalDelayMs: 3000,
+        });
+        await restartOwner();
+        const { id, paneId } = await owner.newChat(workspace, "codex");
+        const page = desktop.page;
+        const tab = page.locator(`[data-tab-id="${paneId}"]`);
+        const icon = tab.locator(".navigation-item-icon");
+        const overview = async (color: string) => {
+          await expect(icon).toHaveCSS("color", color);
+          await desktop.overview();
+          await expect(
+            page.locator(
+              `button[data-navigation-key="conversation:${id}"] .navigation-item-icon`,
+            ),
+          ).toHaveCSS("color", color);
+          await page.screenshot({
+            path: info.outputPath("icon-" + color + ".png"),
+          });
+          await page.keyboard.press("Escape");
+        };
+        await owner.send(id, "Check the budget");
+        await overview("rgb(133, 183, 255)");
+        await overview("rgb(152, 195, 121)");
+        await tab.click();
+        await expect(icon).not.toHaveCSS("color", "rgb(152, 195, 121)");
+        expect(await readFile(path.join(directory, "SKILL.md"), "utf8")).toBe(
+          prior,
+        );
+        expect(await owner.prompts()).toHaveLength(1);
+      },
+    );
+  });
   test(`Conversation icon public approval script (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
     await withChat(
       paired,

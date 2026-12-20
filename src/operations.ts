@@ -359,7 +359,8 @@ export class ApplicationOperations {
     const profiles = await discoverIntegrationProfiles();
     this.store.bundledProviders.clear();
     for (const profile of profiles)
-      if (profile.installed) this.store.bundledProviders.add(profile.provider);
+      if (profile.installed || profile.guidanceOnly)
+        this.store.bundledProviders.add(profile.provider);
   }
   async initialize(): Promise<void> {
     await this.settings.load();

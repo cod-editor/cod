@@ -81,6 +81,7 @@ type LinkedWrite = {
   after: string;
 };
 type IntegrationPlan = {
+  guidanceOnly?: boolean;
   preview: IntegrationPreview;
   writes: FileWrite[];
   linkedWrite?: LinkedWrite;
@@ -694,6 +695,20 @@ async function planIntegration(
     ...(stopCommand ? { stopCommand } : {}),
     ...(block ? { block } : {}),
   };
+  // Installed files were checked against the previous receipt above. A skill
+  // update changes the receipt too, but leaves the enabled hooks untouched.
+  const guidanceOnly =
+    !!previous &&
+    !target &&
+    !linkedWrite &&
+    previous.command === command &&
+    previous.stopCommand === stopCommand &&
+    previous.block === block &&
+    writes.length > 0 &&
+    writes.every(
+      (write) =>
+        write.before !== null && path.basename(write.path) === "SKILL.md",
+    );
   const manifestText = JSON.stringify(manifest, null, 2) + "\n";
   if (target !== "native" && previousText !== manifestText)
     writes.push({
@@ -732,6 +747,7 @@ async function planIntegration(
     },
     writes,
     linkedWrite,
+    guidanceOnly,
   };
 }
 export async function installIntegration(
@@ -928,7 +944,7 @@ export async function discoverIntegrationProfiles(
             installed: false,
             workflow: "native" as const,
           };
-        const preview = await inspectIntegration({
+        const { preview, guidanceOnly } = await planIntegration({
           provider,
           profilePath,
           bundleRoot: options.bundleRoot,
@@ -940,6 +956,7 @@ export async function discoverIntegrationProfiles(
           profilePath,
           exists,
           installed: preview.installed,
+          ...(guidanceOnly ? { guidanceOnly: true } : {}),
           ...(preview.linkedSettings ? { linked: true } : {}),
         };
       } catch (error) {
