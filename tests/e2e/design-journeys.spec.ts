@@ -1050,6 +1050,19 @@ test("Header participates in keyboard area traversal and its controls remain seq
   ).toBeFocused();
   await shell.page.keyboard.press("Control+Alt+Shift+F6");
   await expect(composer).toBeFocused();
+  await shell.app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.send("cod:release-update", {
+      version: "0.1.1",
+      status: "available",
+    }),
+  );
+  const update = shell.page.locator(".app-notices .release-update");
+  await expect(update).toBeVisible();
+  await expect(composer).toBeFocused();
+  await shell.page.keyboard.press("Control+Alt+F6");
+  await expect(update).toBeFocused();
+  await shell.page.keyboard.press("Control+Alt+Shift+F6");
+  await expect(composer).toBeFocused();
   const active = (await shell.state()).activeWorkspaceId!;
   await shell.cli("workspace", "close", "--id", active);
   await expect(

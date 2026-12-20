@@ -31,7 +31,7 @@ cod_qa_step '["frame"]'
 
 Reopen `step.png` after every action. Use `["click",x,y]` with integer pixel coordinates in that frame. A fourth number selects left, middle or right click (1–3) or scroll up or down (4–5). Use `["type","Invented text"]` for up to 200 characters, `["key","Escape"]` for a key or chord and `["frame"]` to refresh after a delayed response. Ordinary typing appears in the field. Check that the pointer, mouse button and shortcut badges show the actions that matter.
 
-Save an edit and immediately click the workspace name to switch. Repeat while feedback is visible. In a wide chat with generous margins, trigger a real draft save error, check the alignment of the message, choose Retry and verify the next keystroke.
+Save an edit and immediately click the workspace name to switch. Repeat while feedback is visible. In a wide chat and a narrow split, force a failed Deny action on an approval and a draft save failure. Compare both messages with the left edge of the composer, retry and check the next keystroke.
 
 For example, find the browser tab, interact with its page, close it and compare Overview with the actual open tabs. Reopen the page, then check both drafts and where the next keystroke lands. Choose a different path based on what happened. To start earlier or investigate a different workflow, move the `exploreWindow` call inside the existing recording block in a disposable test copy. For another scenario wrap the relevant actions in `try/finally` as in the [journey](../../../tests/e2e/remote-workspace.spec.ts). Only add input overlays to fixtures you authored.
 
