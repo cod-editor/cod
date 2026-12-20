@@ -255,6 +255,7 @@ export function createKeyboardNavigation(
           ...(pane.kind === "browser" ? { browserId: pane.browserId } : {}),
         });
     }
+    add(document.querySelector<HTMLElement>(".app-notices .release-update"));
     if (!regions.length) return;
     const index = regions.findIndex((r) =>
       browserId

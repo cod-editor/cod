@@ -344,6 +344,10 @@ export function createPaneLayout(
     tab.dataset.modified = String(modified);
     const marker = tab.querySelector<HTMLElement>(".tab-modified");
     if (marker) marker.hidden = !modified;
+    if (tab.dataset.documentKey) {
+      if (modified) tab.setAttribute("aria-description", "Unsaved changes");
+      else tab.removeAttribute("aria-description");
+    }
     tab.title = tab.dataset.baseTitle! + (modified ? " - Unsaved changes" : "");
   }
   function renameConversationTab(

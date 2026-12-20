@@ -1881,7 +1881,7 @@ export function createConversationViews({
             if (result.warning && result.warning !== gatewayChoiceChanged)
               showActionError(
                 new Error(result.warning),
-                current.closest(".composer") ?? current,
+                current.closest(".chat-body") ?? current,
               );
             reconcileView(
               current,
@@ -1989,7 +1989,10 @@ export function createConversationViews({
                     }
                   })
                   .catch((error) =>
-                    showActionError(error, button.closest(".composer") ?? host),
+                    showActionError(
+                      error,
+                      button.closest(".chat-body") ?? host,
+                    ),
                   )
                   .finally(() => {
                     pendingOptions.delete(optionKey);

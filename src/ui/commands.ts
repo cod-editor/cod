@@ -130,7 +130,7 @@ export function createCommands(
   getState: () => AppState,
   invoke: Invoke,
   panes: HTMLElement,
-  setStatus: (message: string, options?: { keepOverview?: boolean }) => void,
+  setStatus: (message: string) => void,
   features: CommandFeatures,
 ) {
   const { focus, files: projects, layout, chat: chats, navigation } = features;
@@ -177,10 +177,7 @@ export function createCommands(
       ({ alias, reviewAccess }, selectedKey) => {
         connected();
         if (selectedKey && !reviewAccess)
-          setStatus(
-            `Private review on ${alias} is unavailable with this key.`,
-            { keepOverview: true },
-          );
+          setStatus(`Private review on ${alias} is unavailable with this key.`);
       },
     );
   }

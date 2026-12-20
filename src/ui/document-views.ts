@@ -75,7 +75,7 @@ export function createDocumentViews(
   panes: HTMLElement,
   invoke: Invoke,
   invalidate: () => void,
-  setStatus: (message: string) => void,
+  setStatus: (message: string, source?: string) => void,
   modifiedChanged: (key: string, modified: boolean) => void,
 ) {
   const drafts = new Map<string, string>();
@@ -329,7 +329,10 @@ export function createDocumentViews(
   async function saveFile(workspaceId: string, paneId: string): Promise<void> {
     const key = fileKey(paneId);
     if (savingFiles.has(key)) {
-      setStatus("Save in progress; newer edits remain in the shared draft");
+      setStatus(
+        "Save in progress; newer edits remain in the shared draft",
+        paneId,
+      );
       return;
     }
     if (!originals.has(key)) await loadFile(workspaceId, paneId);
@@ -385,7 +388,8 @@ export function createDocumentViews(
           setStatus(
             newer !== undefined && newer !== latest
               ? "Saved previous revision; newer edits remain unsaved"
-              : "File saved",
+              : "",
+            paneId,
           );
         }
         invalidate();
@@ -496,7 +500,7 @@ export function createDocumentViews(
         const newer = drafts.get(key);
         if (newer === undefined || newer === content) {
           drafts.delete(key);
-          setStatus("File saved");
+          setStatus("", paneId);
         } else {
           // The save wrote the captured revision. Keep and rebase subsequent typing.
           await invoke("file.draft", {
@@ -506,7 +510,10 @@ export function createDocumentViews(
             expectedContent: content,
           });
           failedDraftWrites.delete(key);
-          setStatus("Saved previous revision; newer edits remain unsaved");
+          setStatus(
+            "Saved previous revision; newer edits remain unsaved",
+            paneId,
+          );
         }
       }
       invalidate();

@@ -2,10 +2,12 @@
 
 ## Unreleased
 
+- The workspace name stays clickable after saving. The tab’s unsaved marker clears on success, and notices and update actions appear below the workspace.
 - Chat tabs and Overview keep showing activity colors when an update changes only the bundled agent instructions. No reinstall is needed.
 - Files and Review keep tree guides evenly spaced while you resize the sidebar. Explore the shared controls, design principles and interaction patterns in the [interactive design guide](docs/design/README.md).
 - Toggle Markdown preview in the same tab, keeping unsaved edits, selection and scroll position. Choose **Open Preview to the Side** to keep typing beside the live preview.
 - Codex chats and workspaces stop showing a pending approval in Overview after you answer the last request, even if a hook reports it late.
+- Errors when changing models or answering approvals now line up with chat messages and wrap in narrow panes.
 
 ## 0.1.24
 
