@@ -7,6 +7,8 @@ description: Verify a Cod change in isolated Electron or service tests, includin
 
 Check the original request against the candidate, including outcomes carried across issues. Challenge acceptance criteria that insist on an implementation or fixture detail when a simpler solution meets the need. Use invented data and record the exact revision, environment and results. Test the relevant neighboring path and distinguish automated behavior from native live-account evidence.
 
+For UI acceptance, independent QA chooses a neighboring action before reading developer results. While feedback is visible, click the original target at its previous position and try the keyboard path. Force a relevant failure, recover and check where the next key goes. Inspect the whole window using the [visual review guidance](../../../AGENTS.md#delivery). Report the action, focus, layout and untested gaps internally.
+
 Record the result and delete spent evidence after the last required review of each run, including failed and superseded runs. Apply [worktree cleanup](../../../AGENTS.md#worktrees-and-cleanup) to each baseline and candidate.
 
 ## Run
