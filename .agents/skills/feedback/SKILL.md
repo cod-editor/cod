@@ -18,13 +18,13 @@ Run all six checks for each new user message, even a short acknowledgment. Reche
 
 In the first reply covering each message, include one short line in the user's language. For work that changes something, give it before acting. Use the existing reply or progress post. If several messages arrived together, cover each in the same post. Do not repeat the confirmation in later updates.
 
-> **Checked** · [Specific verdict, correction or uncertainty that matters for this message.]
+> **Vibe-checked** · [Specific verdict, correction or uncertainty that matters for this message.]
 
-For quick exchanges the line can be the whole answer. For example, “**Checked** · Yes, the draft survives cancellation.” For a simple acknowledgment, “**Checked** · Keeping the current layout.” Never invent a task or infer broad approval from praise.
+For quick exchanges the line can be the whole answer. For example, “**Vibe-checked** · Yes, the draft survives cancellation.” For a simple acknowledgment, “**Vibe-checked** · Keeping the current layout.” Never invent a task or infer broad approval from praise.
 
 For substantial work, follow the line with the evidence for each material finding, what you will change or preserve and how you will verify it. Here is a sample response.
 
-> **Checked** · I recommend keeping Retry visible. Reconnecting can fail twice.
+> **Vibe-checked** · I recommend keeping Retry visible. Reconnecting can fail twice.
 >
 > The second failure currently leaves the draft intact but hides the action. I’ll keep Retry beside the draft and test two failures followed by a successful save.
 
