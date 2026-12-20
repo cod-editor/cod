@@ -3448,6 +3448,7 @@ for (const paired of [false, true])
           "# Draft " +
           file +
           "\n\n" +
+          "| Station | Platform | Stops |\n| :--- | :---: | ---: |\n| Harbor | A | 12 |\n| Lake | B | 4 |\n\n" +
           Array.from({ length: 120 }, (_, i) => "Line " + i + "\n").join("\n");
         await editor.fill(draft);
         await editor.evaluate((e: HTMLTextAreaElement) => {
@@ -3478,6 +3479,25 @@ for (const paired of [false, true])
         await page.screenshot({
           path: info.outputPath("reading-" + index + ".png"),
         });
+        const table = host.frameLocator("iframe").getByRole("table");
+        await expect(table).toHaveCSS("border-collapse", "collapse");
+        await expect(table.getByRole("cell", { name: "12" })).toHaveCSS(
+          "text-align",
+          /right$/,
+        );
+        const cells = table.locator("th, td");
+        await expect(cells).toHaveCount(9);
+        expect(
+          await cells.evaluateAll((nodes) =>
+            nodes.every((cell) => {
+              const style = getComputedStyle(cell);
+              return (
+                style.border === "1px solid rgb(69, 75, 87)" &&
+                parseFloat(style.paddingLeft) > 0
+              );
+            }),
+          ),
+        ).toBe(true);
         await eye.click();
         await expect(editor).toBeFocused();
         expect(await selection()).toEqual(before);

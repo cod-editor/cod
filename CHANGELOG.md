@@ -7,6 +7,7 @@
 - Toggle Markdown preview in the same tab, keeping unsaved edits, selection and scroll position. Choose **Open Preview to the Side** to keep typing beside the live preview.
 - Codex chats and workspaces stop showing a pending approval in Overview after you answer the last request, even if a hook reports it late.
 - Errors when changing models or answering approvals now line up with chat messages and wrap in narrow panes.
+- Markdown previews show table borders and cell dividers, matching chat and Review.
 
 ## 0.1.24
 
