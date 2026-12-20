@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { galleryData } from "./gallery-data.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const [name = "gallery", ...rest] = process.argv.slice(2);
@@ -22,9 +23,15 @@ const output = path.join(root, "artifacts", "ui-preview");
 const { outputFiles } = await build({
   entryPoints: [
     path.join(root, "tests/support/ui-preview", `${name}.ts`),
-    path.join(root, "tests/support/ui-preview/preview.css"),
+    path.join(
+      root,
+      "tests/support/ui-preview",
+      name === "gallery" ? "gallery.css" : "preview.css",
+    ),
   ],
   outdir: output,
+  define:
+    name === "gallery" ? { BOOK_DATA: JSON.stringify(galleryData()) } : {},
   bundle: true,
   write: false,
   platform: "browser",

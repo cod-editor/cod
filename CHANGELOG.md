@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Files and Review keep tree guides evenly spaced while you resize the sidebar. Explore the shared controls, design principles and interaction patterns in the [interactive design guide](docs/design/README.md).
+
 - Toggle Markdown preview in the same tab, keeping unsaved edits, selection and scroll position. Choose **Open Preview to the Side** to keep typing beside the live preview.
 
 ## 0.1.24
