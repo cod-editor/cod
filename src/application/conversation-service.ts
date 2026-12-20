@@ -11,7 +11,7 @@ import {
   hasOnlyCodexPosts,
   hasRunningBackground,
   isPausedCodexPost,
-  isNativeClaudeApprovalReport,
+  isNativeApprovalReport,
   maximumMessageLength,
 } from "../conversation-actions";
 import { conversationLabel } from "../message-label";
@@ -5778,11 +5778,7 @@ export class ConversationApplicationService {
           if (
             hook &&
             (conversation.taskStatus === "review" ||
-              isNativeClaudeApprovalReport(
-                conversation,
-                status,
-                request.context,
-              ))
+              isNativeApprovalReport(conversation, status, request.context))
           )
             return { id: conversation.id, taskStatus: conversation.taskStatus };
           this.store.edit(conversation, () => {

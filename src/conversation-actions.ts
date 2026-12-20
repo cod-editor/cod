@@ -2,13 +2,13 @@ import type { AppState, ConversationState, QueuedMessage } from "./types";
 
 export const maximumMessageLength = 1_000_000;
 
-export function isNativeClaudeApprovalReport(
+export function isNativeApprovalReport(
   conversation: ConversationState,
   status: unknown,
   context: unknown,
 ): boolean {
   return (
-    conversation.provider === "claude" &&
+    (conversation.provider === "claude" || conversation.provider === "codex") &&
     !conversation.handoffTerminalId &&
     status === "waiting" &&
     context === "Approval requested"

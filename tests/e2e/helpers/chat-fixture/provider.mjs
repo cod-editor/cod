@@ -2347,6 +2347,24 @@ function receive(message, external = false) {
       persist();
     }
     if (prompt.includes("[approve]")) {
+      if (provider === "codex" && configuration().permissionHook)
+        execFileSync(
+          process.execPath,
+          [
+            path.join(
+              process.env.CODEX_HOME,
+              "cod-integration/status-hook.mjs",
+            ),
+            "codex",
+          ],
+          {
+            input: JSON.stringify({
+              hook_event_name: "PermissionRequest",
+              session_id: nativeId,
+              turn_id: active.turnId,
+            }),
+          },
+        );
       // Only the final request completes this fixture turn.
       if (provider === "codex" && prompt.includes("[overlap]"))
         write({
