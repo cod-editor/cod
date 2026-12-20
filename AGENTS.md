@@ -54,7 +54,7 @@ When the user addresses you by name or a handoff assigns you a role, take that r
 
 ## Skills
 
-- All roles run the [feedback check](.agents/skills/feedback/SKILL.md) for every user message, including mid-task replies. Confirm the outcome in the first reply as the skill specifies. If the skill text is missing from the current context, including after compaction, read it before acting.
+- All roles run the [feedback check](.agents/skills/feedback/SKILL.md) for every user message, including mid-task replies. If the skill text is missing from the current context, including after compaction, read it before acting.
 
 - Use the [Ponytail skill](.agents/skills/ponytail/SKILL.md) when implementing, fixing, refactoring, or reviewing Cod code. Follow Cod’s existing acceptance and delivery requirements. [Upstream revision](https://github.com/DietrichGebert/ponytail/tree/2f9ecb8af28c4a9382bf2004710a1b1078dc1ffb)
 
