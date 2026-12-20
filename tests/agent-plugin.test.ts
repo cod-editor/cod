@@ -1192,6 +1192,52 @@ if (check) {
   }
 });
 
+test("Only a guidance update preserves a verified bundled integration", async () => {
+  const home = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "cod-guidance-")),
+  );
+  try {
+    const profilePath = path.join(home, ".codex");
+    const options = {
+      provider: "codex" as const,
+      profilePath,
+      bundleRoot: home,
+    };
+    const skill = path.join(home, "plugins/cod/skills/cod/SKILL.md");
+    const hook = path.join(home, "plugins/cod/hooks/status-hook.mjs");
+    for (const file of [skill, hook])
+      await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(skill, "Old guidance");
+    await writeFile(hook, "Original runner");
+    const discover = async () =>
+      (
+        await discoverIntegrationProfiles({ home, env: {}, bundleRoot: home })
+      )[0];
+    assert.ok(!("guidanceOnly" in (await discover())));
+    await installIntegration({
+      ...options,
+      expectedPreviewHash: (await inspectIntegration(options)).previewHash,
+    });
+    assert.equal((await discover()).installed, true);
+    await writeFile(skill, "New guidance");
+    const profile = await discover();
+    assert.equal(profile.installed, false);
+    assert.ok("guidanceOnly" in profile && profile.guidanceOnly);
+    assert.equal((await inspectIntegration(options)).installed, false);
+    const marker = nativeMarker("codex", profilePath);
+    await writeFile(marker, "native\n", { mode: 0o600 });
+    assert.ok(!("guidanceOnly" in (await discover())));
+    await rm(marker);
+    await writeFile(hook, "Updated runner");
+    assert.ok(!("guidanceOnly" in (await discover())));
+    await writeFile(hook, "Original runner");
+    await rm(path.join(profilePath, "hooks.json"));
+    assert.ok(!("guidanceOnly" in (await discover())));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("profile discovery respects native homes without creating or exposing configuration", async () => {
   const home = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "cod-profile-discovery-")),

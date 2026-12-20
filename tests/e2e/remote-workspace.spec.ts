@@ -11773,6 +11773,56 @@ for (const paired of [false, true])
   });
 
 for (const paired of [false, true]) {
+  test(`Automatic chat colors survive guidance updates (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(
+      paired,
+      async (desktop, owner, workspace, _relay, restartOwner) => {
+        const directory = path.join(
+          owner.environment.CODEX_HOME!,
+          "cod-integration",
+        );
+        const manifest = path.join(directory, "manifest.json");
+        const receipt = JSON.parse(await readFile(manifest, "utf8"));
+        const prior = "Previous Cod skill instructions\n";
+        receipt.hashes["SKILL.md"] = createHash("sha256")
+          .update(prior)
+          .digest("hex");
+        await writeFile(path.join(directory, "SKILL.md"), prior);
+        await writeFile(manifest, JSON.stringify(receipt, null, 2) + "\n");
+        await owner.configureManagedCodex({
+          options: true,
+          finalDelayMs: 3000,
+        });
+        await restartOwner();
+        const { id, paneId } = await owner.newChat(workspace, "codex");
+        const page = desktop.page;
+        const tab = page.locator(`[data-tab-id="${paneId}"]`);
+        const icon = tab.locator(".navigation-item-icon");
+        const overview = async (color: string) => {
+          await expect(icon).toHaveCSS("color", color);
+          await desktop.overview();
+          await expect(
+            page.locator(
+              `button[data-navigation-key="conversation:${id}"] .navigation-item-icon`,
+            ),
+          ).toHaveCSS("color", color);
+          await page.screenshot({
+            path: info.outputPath("icon-" + color + ".png"),
+          });
+          await page.keyboard.press("Escape");
+        };
+        await owner.send(id, "Check the budget");
+        await overview("rgb(133, 183, 255)");
+        await overview("rgb(152, 195, 121)");
+        await tab.click();
+        await expect(icon).not.toHaveCSS("color", "rgb(152, 195, 121)");
+        expect(await readFile(path.join(directory, "SKILL.md"), "utf8")).toBe(
+          prior,
+        );
+        expect(await owner.prompts()).toHaveLength(1);
+      },
+    );
+  });
   test(`Conversation icon public approval script (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
     await withChat(
       paired,
@@ -11968,6 +12018,77 @@ for (const paired of [false, true]) {
     );
   });
 }
+
+for (const paired of [false, true])
+  test(`Codex approval attention follows the last native request (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      await owner.configureManagedCodex({ permissionHook: true });
+      const chat = await owner.newChat(workspace, "codex");
+      const events = () =>
+        owner.cli<{
+          report: string | null;
+          pendingApprovals: number;
+          state: string;
+        }>("conversation", "events", "--id", chat.id);
+      const attention = async (waiting: boolean, label: string) => {
+        const overview = await desktop.overview();
+        for (const key of [
+          "workspace:" + workspace,
+          "conversation:" + chat.id,
+        ]) {
+          const icon = overview.locator(
+            `[data-navigation-key="${key}"] .navigation-item-icon`,
+          );
+          await expect(icon).toBeVisible();
+          if (waiting)
+            await expect(icon).toHaveCSS("color", "rgb(217, 189, 133)");
+          else await expect(icon).not.toHaveCSS("color", "rgb(217, 189, 133)");
+        }
+        await desktop.page.screenshot({
+          path: info.outputPath(label + ".png"),
+        });
+        await desktop.page.keyboard.press("Escape");
+      };
+      await owner.send(chat.id, "Synthetic [overlap] [approve]");
+      const pane = desktop.pane(chat.paneId);
+      const deny = pane.getByRole("button", { name: "Deny", exact: true });
+      await expect(deny).toHaveCount(2);
+      await attention(true, "pending");
+      await deny.first().press("Enter");
+      await expect(deny).toHaveCount(1);
+      await attention(true, "remaining");
+      await pane
+        .getByRole("button", { name: "Allow once", exact: true })
+        .press("Enter");
+      await expect
+        .poll(events)
+        .toMatchObject({ pendingApprovals: 0, state: "ready" });
+      await attention(false, "resolved");
+      const report = (hook: boolean) =>
+        owner.cli(
+          "conversation",
+          "report-status",
+          "--id",
+          chat.id,
+          "--status",
+          "waiting",
+          "--context",
+          "Approval requested",
+          ...(hook ? ["--source", "hook"] : []),
+        );
+      await report(true);
+      expect((await events()).report).not.toBe("waiting");
+      await attention(false, "late");
+      await report(false);
+      await report(true);
+      expect((await events()).report).toBe("waiting");
+      await attention(true, "explicit");
+      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      await input.press("x");
+      await expect(input).toHaveValue("x");
+      expect(await owner.prompts()).toHaveLength(1);
+    });
+  });
 
 for (const paired of [false, true])
   test(`Workspace journey ${paired ? "paired Linux" : "local"}`, async ({}, info) => {
