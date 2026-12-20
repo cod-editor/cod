@@ -1399,7 +1399,7 @@ test("Model menu preserves caret, fits above the composer and rolls back a rejec
     await app.page.screenshot({
       path: info.outputPath("model-selection-error-rollback.png"),
     });
-    await app.page.locator(".composer").click({ button: "right" });
+    await app.page.locator(".composer-actions").click({ button: "right" });
     await app.page
       .getByRole("dialog", { name: "Actions" })
       .getByRole("button", { name: "Session info...", exact: true })
