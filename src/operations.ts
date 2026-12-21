@@ -433,6 +433,9 @@ export class ApplicationOperations {
     return this.browsers.diagnosticContext(contentsId);
   }
 
+  conversationWorkspace(id: string) {
+    return this.store.workspace(this.store.conversation(id).workspaceId);
+  }
   get activeWorkspaceId(): string | null {
     return this.store.data.activeWorkspaceId;
   }

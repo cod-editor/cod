@@ -10,6 +10,11 @@ export function workspacePreparation(
     request.location === undefined ? defaultLocation : request.location;
   if (location !== "local" && location !== "linux")
     throw new Error("location must be local or linux");
+  if (
+    request.focus !== undefined &&
+    ![true, false, "true", "false"].includes(request.focus as boolean | string)
+  )
+    throw new Error("focus must be true or false");
   const name = requiredName(request);
   const folders = request.folders === undefined ? [] : request.folders;
   if (
@@ -27,6 +32,10 @@ export function workspacePreparation(
       : requiredString(request, "conversation");
   return {
     location,
+    focus:
+      request.focus === undefined
+        ? undefined
+        : request.focus === true || request.focus === "true",
     name,
     folders: folders as string[],
     conversation,

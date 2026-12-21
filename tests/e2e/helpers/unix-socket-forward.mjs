@@ -17,6 +17,7 @@ createServer((client) => {
     let watch = false;
     let withheld;
     let pendingState;
+    let pendingFollow = "";
     let snapshot;
     let releaseState;
     forward(client, host, (line) => {
@@ -93,23 +94,23 @@ createServer((client) => {
         withholding = true;
         unlinkSync(dropReply + ".starting");
       }
-      if (holdState && existsSync(holdState)) {
-        pendingState = JSON.stringify(snapshot);
+      if (releaseState || (holdState && existsSync(holdState))) {
+        // A follow instruction stays ordered even when newer state is coalesced.
+        if (frame.follow) {
+          pendingFollow = line + "\n";
+          pendingState = "";
+          writeFileSync(holdState + ".seen", "");
+        } else pendingState = JSON.stringify(snapshot) + "\n";
         if (!releaseState) {
           releaseState = setInterval(() => {
             if (existsSync(holdState)) return;
             clearInterval(releaseState);
             releaseState = undefined;
-            client.write(pendingState + "\n");
+            client.write(pendingFollow + pendingState);
+            pendingFollow = "";
           }, 25);
           host.once("close", () => clearInterval(releaseState));
         }
-        return false;
-      }
-      if (releaseState) {
-        clearInterval(releaseState);
-        releaseState = undefined;
-        client.write(JSON.stringify(snapshot) + "\n");
         return false;
       }
       return true;

@@ -930,6 +930,8 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
       "prepare",
       "--name",
       "Invented artifact host",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
@@ -1328,6 +1330,8 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
       "prepare",
       "--name",
       "Invented Claude workspace",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
@@ -1634,6 +1638,8 @@ test("An installed Linux workspace opens saved Kimi history with in-app messages
       "prepare",
       "--name",
       "Invented Kimi workspace",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
@@ -3419,6 +3425,134 @@ async function withChat(
     if (paired) await owner.cleanup();
   }
 }
+
+for (const paired of [false, true])
+  test(`Background chat draft keeps the active composer and selection (${paired ? "paired" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const { paneId } = await owner.newChat(workspace, "codex");
+      const pane = desktop.pane(paneId);
+      await expect(pane).toHaveAttribute("data-view-kind", "conversation");
+      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      await input.fill("Keep old text");
+      await input.evaluate((e: HTMLTextAreaElement) =>
+        e.setSelectionRange(5, 8, "backward"),
+      );
+      const selection = () =>
+        input.evaluate((e: HTMLTextAreaElement) => [
+          e.selectionStart,
+          e.selectionEnd,
+        ]);
+      expect(await selection()).toEqual([5, 8]);
+      const draft = async (...flags: string[]) =>
+        owner.cli<{ paneId: string }>(
+          "conversation",
+          "draft",
+          "--workspace",
+          workspace,
+          ...flags,
+        );
+      for (const flags of [[], ["--source-pane", paneId]]) {
+        const background = await draft(...flags, "--focus", "false");
+        await expect(
+          desktop.page.locator(`[data-tab-id="${background.paneId}"]`),
+        ).toBeVisible();
+        expect((await owner.workspace(workspace)).activePaneId).toBe(paneId);
+        await expect(input).toBeFocused();
+        expect(await selection()).toEqual([5, 8]);
+      }
+      if (process.platform === "linux")
+        await promisify(execFile)("xdotool", ["type", "new"]);
+      else await desktop.page.keyboard.type("new");
+      await expect(input).toHaveValue("Keep new text");
+      await expect
+        .poll(
+          async () =>
+            (await owner.cli<AppState>("state")).workspaces.find(
+              (w) => w.id === workspace,
+            )?.chatDrafts?.[paneId]?.text,
+        )
+        .toBe("Keep new text");
+      const foreground = await draft();
+      await expect(
+        desktop.pane(foreground.paneId).locator(".composer textarea"),
+      ).toBeVisible();
+      expect((await owner.workspace(workspace)).activePaneId).toBe(
+        foreground.paneId,
+      );
+      expect(await owner.prompts()).toHaveLength(0);
+    });
+  });
+
+for (const paired of [false, true])
+  test(`Background file open keeps the chat selected (${paired ? "paired Linux" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const current = await owner.newChat(workspace, "codex");
+      const input = desktop
+        .pane(current.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+      const open = (file: string, ...options: string[]) =>
+        owner.cli<{ paneId: string }>(
+          "file",
+          "open",
+          "--workspace",
+          workspace,
+          "--path",
+          file,
+          ...options,
+        );
+      const chart = path.join(owner.folders[0], "chart.png");
+      const report = path.join(owner.folders[0], "report.pdf");
+      await writeFile(owner.file, "File content");
+      await writeFile(chart, messengerChart);
+      await writeFile(report, fixturePdf());
+      await input.fill("Keep editing");
+      await input.press("Home");
+      await input.press("Shift+ArrowRight");
+      const background = async (file: string) => {
+        const { paneId } = await open(file, "--focus", "false");
+        await expect(
+          desktop.page.locator(`[role="tab"][data-tab-id="${paneId}"]`),
+        ).toHaveAttribute("aria-selected", "false");
+        expect((await owner.workspace(workspace)).activePaneId).toBe(
+          current.paneId,
+        );
+        await expect(input).toBeFocused();
+        expect(
+          await input.evaluate((e: HTMLTextAreaElement) => [
+            e.selectionStart,
+            e.selectionEnd,
+          ]),
+        ).toEqual([0, 1]);
+        return paneId;
+      };
+      for (const file of [owner.file, chart]) {
+        const paneId = await background(file);
+        expect(await background(file)).toBe(paneId);
+      }
+      await background(report);
+      if (process.platform === "linux")
+        await promisify(execFile)("xdotool", ["type", "x"]);
+      else await desktop.page.keyboard.type("x");
+      await expect(input).toHaveValue("xeep editing");
+
+      const launcher = await owner.cli<{ paneId: string }>(
+        "pane",
+        "new",
+        "--workspace",
+        workspace,
+      );
+      await open(owner.file, "--focus", "false");
+      await open(chart, "--focus", "false");
+      expect((await owner.workspace(workspace)).activePaneId).toBe(
+        launcher.paneId,
+      );
+      const { paneId } = await open(owner.file, "--focus", "true");
+      expect((await owner.workspace(workspace)).activePaneId).toBe(paneId);
+      await expect(desktop.pane(paneId).locator(".file-editor")).toHaveValue(
+        "File content",
+      );
+    });
+  });
 
 for (const paired of [false, true])
   test(`Markdown switches in place with a live side view (${paired ? "paired" : "local"})`, async ({}, info) => {
@@ -5587,6 +5721,140 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
   }
 });
 
+for (const paired of [false, true])
+  test(`Background task preparation keeps the selected draft (${paired ? "paired Linux" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace, relay) => {
+      const other = await owner.newChat(workspace, "codex");
+      const current = await owner.newChat(workspace, "codex");
+      const input = desktop
+        .pane(current.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+      await input.fill("Keep editing");
+      await input.press("Home");
+      await input.press("Shift+ArrowRight");
+      const prepare = [
+        "workspace",
+        "prepare",
+        "--location",
+        paired ? "linux" : "local",
+        "--name",
+        "Another task",
+      ];
+      const header = desktop.page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      const retained = async () => {
+        await expect(header).toContainText("Draft recovery");
+        await expect(input).toBeFocused();
+        expect(
+          await input.evaluate((node: HTMLTextAreaElement) => [
+            node.selectionStart,
+            node.selectionEnd,
+          ]),
+        ).toEqual([0, 1]);
+      };
+      if (paired) {
+        const tab = (id: string) =>
+          desktop.page.locator(`[role="tab"][data-tab-id="${id}"]`);
+        await tab(other.paneId).click();
+        const hold = relay + ".hold";
+        await writeFile(hold, "workspace.prepare");
+        const delayed = desktop.cli(...prepare);
+        try {
+          await expect.poll(() => existsSync(hold + ".seen")).toBe(true);
+          await tab(current.paneId).click();
+          await input.click();
+          await expect(input).toBeFocused();
+          await input.press("End");
+          await desktop.page.keyboard.press("!");
+          await input.press("Home");
+          await input.press("Shift+ArrowRight");
+        } finally {
+          await unlink(hold);
+        }
+        await delayed;
+        await retained();
+      }
+      const target = await desktop.cli<{ id: string }>(...prepare);
+      await retained();
+      expect(await desktop.cli(...prepare)).toMatchObject({ id: target.id });
+      await retained();
+      await owner.cli(...prepare, "--conversation", other.id);
+      await expect
+        .poll(async () =>
+          (await owner.workspace(target.id)).panes.some(
+            (p) => p.id === other.paneId,
+          ),
+        )
+        .toBe(true);
+      await retained();
+      if (paired) {
+        // A host-side selection is independent of the desktop's visible chat.
+        await owner.cli("conversation", "show", "--id", other.id);
+        expect(
+          await desktop.cli(
+            "conversation",
+            "move",
+            "--id",
+            other.id,
+            "--workspace",
+            workspace,
+          ),
+        ).toMatchObject({ followed: false });
+        await retained();
+        await owner.cli(...prepare, "--conversation", other.id);
+        await owner.cli("conversation", "show", "--id", other.id);
+        await owner.cli(
+          "workspace",
+          "prepare",
+          "--name",
+          "Draft recovery",
+          "--conversation",
+          other.id,
+        );
+        await retained();
+        await owner.cli(...prepare, "--conversation", other.id);
+        await owner.cli("workspace", "focus", "--id", target.id);
+      }
+      await desktop.page.keyboard.press("k");
+      const draft = paired ? "keep editing!" : "keep editing";
+      await expect(input).toHaveValue(draft);
+      await owner.cli(...prepare, "--conversation", current.id);
+      await expect(header).toContainText("Another task");
+      await expect(input).toHaveValue(draft);
+      await expect(input).toBeFocused();
+      if (paired) {
+        await beforeNextWorkspaceSnapshot(relay, async () => {
+          await owner.cli(
+            "workspace",
+            "prepare",
+            "--name",
+            "Relocated",
+            "--conversation",
+            current.id,
+          );
+          await expect
+            .poll(() => existsSync(relay + ".hold-state.seen"))
+            .toBe(true);
+          await desktop.page
+            .locator(`[role="tab"][data-tab-id="${other.paneId}"]`)
+            .click();
+          await expect
+            .poll(async () => (await owner.workspace(target.id)).activePaneId)
+            .toBe(other.paneId);
+        });
+        const next = desktop
+          .pane(other.paneId)
+          .getByRole("textbox", { name: "Message", exact: true });
+        await next.click();
+        await desktop.page.keyboard.press("x");
+        await expect(next).toHaveValue("x");
+        await expect(header).toContainText("Another task");
+      }
+    });
+  });
+
 test("agents prepare a task on the explicit host and follow the existing Linux chat", async () => {
   test.skip(
     process.platform !== "linux",
@@ -5656,6 +5924,8 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
 
     const local = await desktop.cli<{ id: string }>(
       ...prepare("local", "Desktop intake", [desktop.folders[0]]),
+      "--focus",
+      "true",
     );
     await expect(header()).toHaveText("Desktop intake");
     const origin = await desktop.newChat(local.id, "codex");
@@ -5687,7 +5957,11 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
     await installWorkspaceRelay(desktop, dropReply);
 
     const remoteFolders = [linux.folders[0], linux.folders[1]];
-    const request = prepare("linux", "Linux task", remoteFolders);
+    const request = [
+      ...prepare("linux", "Linux task", remoteFolders),
+      "--focus",
+      "true",
+    ];
     const prepared = await desktop.cli<{
       id: string;
       location: string;
@@ -5735,6 +6009,8 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
     await writeFile(hold, "workspace.prepare");
     const delayed = desktop.cli<{ id: string }>(
       ...prepare("linux", "Delayed Linux task"),
+      "--focus",
+      "true",
     );
     try {
       await expect
@@ -5773,7 +6049,11 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
         }),
       )
       .toBe(false);
-    const retry = await desktop.cli<{ id: string }>(...uncertain);
+    const retry = await desktop.cli<{ id: string }>(
+      ...uncertain,
+      "--focus",
+      "true",
+    );
     expect(retry.id).toBe(committed[0]!.id);
     await expect(header()).toHaveText("Reply lost once (invented-linux)");
     expect(
@@ -5960,7 +6240,14 @@ test("Default task host applies from either selected workspace and fails without
     await exited;
     host = undefined;
   };
-  const prepare = (name: string) => ["workspace", "prepare", "--name", name];
+  const prepare = (name: string) => [
+    "workspace",
+    "prepare",
+    "--name",
+    name,
+    "--focus",
+    "true",
+  ];
   const header = () =>
     desktop.page.getByRole("button", { name: "Overview", exact: true });
   const desktopState = () =>
@@ -6455,6 +6742,8 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
       "prepare",
       "--name",
       "Remote task from non-General",
+      "--focus",
+      "true",
       "--location",
       "linux",
     );
@@ -9174,6 +9463,8 @@ test("Paired desktop answers the installed host native Codex question once acros
       "prepare",
       "--name",
       "Invented question workspace",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
@@ -9624,6 +9915,8 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       "prepare",
       "--name",
       "Invented Claude message workspace",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
