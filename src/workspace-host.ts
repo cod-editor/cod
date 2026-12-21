@@ -521,22 +521,23 @@ async function main(): Promise<void> {
       ...task,
     })) as PreparedWorkspace;
     if (origin && task.conversation) {
-      await runtime.dispatch({
+      const moved = (await runtime.dispatch({
         op: "conversation.move",
         id: task.conversation,
         workspace: prepared.id,
-        follow: true,
-      });
-      sendState({
-        type: "state",
-        value: watchState(runtime.snapshot(true)),
-        follow: {
-          fromWorkspace: origin,
-          workspace: prepared.id,
-          conversation: task.conversation,
-        },
-      });
-    } else {
+        follow: task.focus,
+      })) as { followed: boolean };
+      if (moved.followed)
+        sendState({
+          type: "state",
+          value: watchState(runtime.snapshot(true)),
+          follow: {
+            fromWorkspace: origin,
+            workspace: prepared.id,
+            conversation: task.conversation,
+          },
+        });
+    } else if (task.focus || !runtime.activeWorkspaceId) {
       await runtime.dispatch({ op: "workspace.focus", id: prepared.id });
     }
     return { ...prepared, location: task.location };

@@ -5587,6 +5587,99 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
   }
 });
 
+for (const paired of [false, true])
+  test(`Background task preparation keeps the selected draft (${paired ? "paired Linux" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace, relay) => {
+      const other = await owner.newChat(workspace, "codex");
+      const current = await owner.newChat(workspace, "codex");
+      const input = desktop
+        .pane(current.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+      await input.fill("Keep editing");
+      await input.press("Home");
+      await input.press("Shift+ArrowRight");
+      const prepare = [
+        "workspace",
+        "prepare",
+        "--location",
+        paired ? "linux" : "local",
+        "--name",
+        "Another task",
+      ];
+      const header = desktop.page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      const retained = async () => {
+        await expect(header).toContainText("Draft recovery");
+        await expect(input).toBeFocused();
+        expect(
+          await input.evaluate((node: HTMLTextAreaElement) => [
+            node.selectionStart,
+            node.selectionEnd,
+          ]),
+        ).toEqual([0, 1]);
+      };
+      if (paired) {
+        const tab = (id: string) =>
+          desktop.page.locator(`[role="tab"][data-tab-id="${id}"]`);
+        await tab(other.paneId).click();
+        const hold = relay + ".hold";
+        await writeFile(hold, "workspace.prepare");
+        const delayed = desktop.cli(...prepare);
+        try {
+          await expect.poll(() => existsSync(hold + ".seen")).toBe(true);
+          await tab(current.paneId).click();
+          await expect(input).toBeFocused();
+          await input.press("End");
+          await desktop.page.keyboard.press("!");
+          await input.press("Home");
+          await input.press("Shift+ArrowRight");
+        } finally {
+          await unlink(hold);
+        }
+        await delayed;
+        await retained();
+      }
+      const target = await desktop.cli<{ id: string }>(...prepare);
+      await retained();
+      expect(await desktop.cli(...prepare)).toMatchObject({ id: target.id });
+      await retained();
+      await owner.cli(...prepare, "--conversation", other.id);
+      await expect
+        .poll(async () =>
+          (await owner.workspace(target.id)).panes.some(
+            (p) => p.id === other.paneId,
+          ),
+        )
+        .toBe(true);
+      await retained();
+      if (paired) {
+        // A host-side selection is independent of the desktop's visible chat.
+        await owner.cli("conversation", "show", "--id", other.id);
+        expect(
+          await desktop.cli(
+            "conversation",
+            "move",
+            "--id",
+            other.id,
+            "--workspace",
+            workspace,
+          ),
+        ).toMatchObject({ followed: false });
+        await retained();
+        await owner.cli("workspace", "focus", "--id", workspace);
+      }
+      await desktop.page.keyboard.press("k");
+      const draft = paired ? "keep editing!" : "keep editing";
+      await expect(input).toHaveValue(draft);
+      await owner.cli(...prepare, "--conversation", current.id);
+      await expect(header).toContainText("Another task");
+      await expect(input).toHaveValue(draft);
+      await expect(input).toBeFocused();
+    });
+  });
+
 test("agents prepare a task on the explicit host and follow the existing Linux chat", async () => {
   test.skip(
     process.platform !== "linux",
@@ -5656,6 +5749,8 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
 
     const local = await desktop.cli<{ id: string }>(
       ...prepare("local", "Desktop intake", [desktop.folders[0]]),
+      "--focus",
+      "true",
     );
     await expect(header()).toHaveText("Desktop intake");
     const origin = await desktop.newChat(local.id, "codex");
@@ -5687,7 +5782,11 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
     await installWorkspaceRelay(desktop, dropReply);
 
     const remoteFolders = [linux.folders[0], linux.folders[1]];
-    const request = prepare("linux", "Linux task", remoteFolders);
+    const request = [
+      ...prepare("linux", "Linux task", remoteFolders),
+      "--focus",
+      "true",
+    ];
     const prepared = await desktop.cli<{
       id: string;
       location: string;
@@ -5735,6 +5834,8 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
     await writeFile(hold, "workspace.prepare");
     const delayed = desktop.cli<{ id: string }>(
       ...prepare("linux", "Delayed Linux task"),
+      "--focus",
+      "true",
     );
     try {
       await expect
@@ -5773,7 +5874,11 @@ test("agents prepare a task on the explicit host and follow the existing Linux c
         }),
       )
       .toBe(false);
-    const retry = await desktop.cli<{ id: string }>(...uncertain);
+    const retry = await desktop.cli<{ id: string }>(
+      ...uncertain,
+      "--focus",
+      "true",
+    );
     expect(retry.id).toBe(committed[0]!.id);
     await expect(header()).toHaveText("Reply lost once (invented-linux)");
     expect(
@@ -5960,7 +6065,14 @@ test("Default task host applies from either selected workspace and fails without
     await exited;
     host = undefined;
   };
-  const prepare = (name: string) => ["workspace", "prepare", "--name", name];
+  const prepare = (name: string) => [
+    "workspace",
+    "prepare",
+    "--name",
+    name,
+    "--focus",
+    "true",
+  ];
   const header = () =>
     desktop.page.getByRole("button", { name: "Overview", exact: true });
   const desktopState = () =>
@@ -6455,6 +6567,8 @@ test("Desktop connects by SSH alias from Commands and codctl, then reconnects to
       "prepare",
       "--name",
       "Remote task from non-General",
+      "--focus",
+      "true",
       "--location",
       "linux",
     );

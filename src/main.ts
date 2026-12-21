@@ -998,7 +998,7 @@ async function prepareDesktopWorkspace(request: OperationRequest) {
     request,
     operations.settings.state.values["workspace.defaultHost"],
   );
-  const navigation = ++workspaceNavigation;
+  const navigation = task.focus ? ++workspaceNavigation : workspaceNavigation;
   if (task.location === "linux") {
     if (task.conversation)
       throw new Error(
@@ -1025,7 +1025,11 @@ async function prepareDesktopWorkspace(request: OperationRequest) {
       op: "workspace.prepare",
       ...task,
     })) as PreparedWorkspace;
-    if (remoteWorkspace === link && navigation === workspaceNavigation) {
+    if (
+      task.focus &&
+      remoteWorkspace === link &&
+      navigation === workspaceNavigation
+    ) {
       pendingWorkspace = { link, id: prepared.id, navigation };
       followPreparedWorkspace(link);
       showWorkspaceState();
@@ -1047,20 +1051,16 @@ async function prepareDesktopWorkspace(request: OperationRequest) {
       op: "conversation.move",
       id: task.conversation,
       workspace: prepared.id,
-      follow: false,
+      follow:
+        navigation !== workspaceNavigation
+          ? false
+          : (task.focus ?? (remoteView ? false : undefined)),
     });
-  }
-  if (navigation === workspaceNavigation) {
-    if (task.conversation)
-      await operations.dispatch({
-        op: "conversation.show",
-        id: task.conversation,
-      });
-    else await operations.dispatch({ op: "workspace.focus", id: prepared.id });
-    if (remoteView && navigation === workspaceNavigation) {
-      remoteView = undefined;
-      showWorkspaceState();
-    }
+  } else if (task.focus && navigation === workspaceNavigation)
+    await operations.dispatch({ op: "workspace.focus", id: prepared.id });
+  if (task.focus && remoteView && navigation === workspaceNavigation) {
+    remoteView = undefined;
+    showWorkspaceState();
   }
   return { ...prepared, location: task.location };
 }
@@ -1158,6 +1158,8 @@ async function displayCommand(
   // Renderer state represents its visible workspaces. The socket's state is
   // the observation endpoint for the process it is attached to.
   if (request.op === "state" && trustedUi) return displayState();
+  // A tab choice also supersedes an in-flight request to open a workspace.
+  if (trustedUi && request.op === "pane.focus") workspaceNavigation++;
   if (request.op === "workspace.prepare")
     return prepareDesktopWorkspace(request);
   if (request.op === "conversation.accept-transfer")
@@ -1396,7 +1398,17 @@ async function displayCommand(
     );
     if (request.op === "conversation.move") {
       const navigation = workspaceNavigation;
-      const moved = (await link.invoke(request)) as {
+      const visible = link.state.workspaces.find(({ id }) => id === remoteView);
+      const active = visible?.panes.find(
+        ({ id }) => id === visible.activePaneId,
+      );
+      const moved = (await link.invoke({
+        ...request,
+        follow:
+          request.follow ??
+          (active?.kind === "conversation" &&
+            active.conversationId === request.id),
+      })) as {
         followed: boolean;
         workspaceId: string;
       };
