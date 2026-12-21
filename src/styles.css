@@ -2321,9 +2321,6 @@ browser-action-list::part(action):focus-visible {
 .review-markdown::highlight(cod-review-draft) {
   text-decoration: underline var(--focus);
 }
-.review-markdown .review-anchor-label {
-  display: none;
-}
 .review-markdown > [data-review-annotation] {
   margin: var(--space-2) 0 var(--space-3);
 }

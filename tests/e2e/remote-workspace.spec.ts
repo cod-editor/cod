@@ -4219,6 +4219,7 @@ for (const paired of [false, true]) {
       await card.click();
       await expect(input).toBeFocused();
       await input.fill("Please add an owner.");
+      await expect(card).toHaveCount(0);
       await input.press(modifier + "+Enter");
       await expect(card).toBeFocused();
       await pane.locator("[data-preview-toggle]").click();

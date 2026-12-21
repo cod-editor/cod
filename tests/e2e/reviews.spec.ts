@@ -1764,7 +1764,7 @@ test("Markdown review eye switches source and Mermaid preview and preserves exac
   await expect(
     rendered.getByRole("heading", { name: "Review fixture" }),
   ).toBeVisible();
-  await expect(rendered.locator("svg")).toBeVisible();
+  await expect(rendered.locator("[data-diagram] svg")).toBeVisible();
   await rendered.locator("strong").evaluate((node) => {
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -2265,7 +2265,8 @@ test("Reopening a saved comment preserves its unfinished rewrite and Escape leav
   const card = () => host.getByLabel("Draft comment", { exact: true });
   await card().click();
   await input().fill("Carefully rewritten unfinished comment");
-  await card().click();
+  await expect(card()).toHaveCount(0);
+  await input().click();
   await expect(input()).toHaveValue("Carefully rewritten unfinished comment");
   await input().press("Escape");
   await expect(input()).toBeVisible();
@@ -2278,7 +2279,9 @@ test("Reopening a saved comment preserves its unfinished rewrite and Escape leav
   await expect(
     host.getByRole("button", { name: "Send feedback", exact: true }),
   ).toBeDisabled();
-  await card().click();
+  await expect(card()).toHaveCount(0);
+  await input().click();
+  await expect(input()).toBeFocused();
   await expect(input()).toHaveValue("Carefully rewritten unfinished comment");
   await shell.stop();
   await shell.start();

@@ -171,6 +171,7 @@ export function reviewPane(
     gitError = "",
     changeIndex = -1,
     lastGitRound = "";
+  let savedCommentFocus: string | undefined;
   let deletingComment:
     | { id: string; roundId: string; anchor: Range; focused: Element }
     | undefined;
@@ -434,8 +435,16 @@ export function reviewPane(
       forget();
       editing = undefined;
       input.value = "";
-      await reload();
-      if (restoreSelection && !focusInlineComment(edited)) focusSelection();
+      // A newer state notification can supersede this reload. Restore focus
+      // when the updated card is actually drawn.
+      if (restoreSelection) savedCommentFocus = edited;
+      try {
+        await reload();
+      } catch (error) {
+        savedCommentFocus = undefined;
+        throw error;
+      }
+      if (restoreSelection && !edited) focusSelection();
       status.textContent = "";
     } finally {
       document.removeEventListener("focusin", movedFocus, true);
@@ -1434,7 +1443,8 @@ export function reviewPane(
           ? gitAnchorIndex(comment.anchor)
           : -1;
       const inline = anchorIndex >= 0 || (!!documentView && !comment.outdated);
-      if (anchorIndex >= 0 && !form.hidden && editing === comment.id) continue;
+      if (inline && !form.hidden && !staleEditor && editing === comment.id)
+        continue;
       const item = document.createElement("div"),
         body = document.createElement("p");
       item.className = "review-comment review-annotation";
@@ -1502,7 +1512,6 @@ export function reviewPane(
         };
         if (inline) {
           const remove = iconButton("close", "Delete comment", removeComment);
-          remove.disabled = editing === comment.id;
           remove.addEventListener("click", (event) => event.stopPropagation());
           item.classList.add("editable");
           item.append(remove);
@@ -1534,7 +1543,6 @@ export function reviewPane(
             },
             {
               label: "Delete comment",
-              disabled: editing === comment.id,
               run: removeComment,
             },
             {
@@ -1648,6 +1656,14 @@ export function reviewPane(
       deliveryState === "uncertain"
         ? "Reconcile native history"
         : "Deliver queued feedback";
+    if (savedCommentFocus) {
+      if (
+        document.activeElement === document.body ||
+        form.contains(document.activeElement)
+      )
+        focusInlineComment(savedCommentFocus);
+      savedCommentFocus = undefined;
+    }
     const deletion = deletingComment;
     if (deletion && deletion.roundId !== round.id) deletingComment = undefined;
     else if (deletion && !round.comments.some(({ id }) => id === deletion.id)) {
@@ -1676,6 +1692,8 @@ export function reviewPane(
       if (target?.getClientRects().length)
         target.focus({ preventScroll: true });
       else if (focusedSource) documentView?.focus(textRange);
+      else if (focused.dataset.commentId)
+        focusInlineComment(focused.dataset.commentId);
     }
     if (detail.target.kind === "diff")
       fileNavigation.update(
