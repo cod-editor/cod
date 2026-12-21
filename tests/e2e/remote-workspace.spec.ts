@@ -5748,9 +5748,7 @@ for (const paired of [false, true])
       await expect(input).toHaveValue(draft);
       await expect(input).toBeFocused();
       if (paired) {
-        const hold = relay + ".hold-state";
-        await writeFile(hold, "");
-        try {
+        await beforeNextWorkspaceSnapshot(relay, async () => {
           await owner.cli(
             "workspace",
             "prepare",
@@ -5759,16 +5757,16 @@ for (const paired of [false, true])
             "--conversation",
             current.id,
           );
-          await expect.poll(() => existsSync(hold + ".seen")).toBe(true);
+          await expect
+            .poll(() => existsSync(relay + ".hold-state.seen"))
+            .toBe(true);
           await desktop.page
             .locator(`[role="tab"][data-tab-id="${other.paneId}"]`)
             .click();
           await expect
             .poll(async () => (await owner.workspace(target.id)).activePaneId)
             .toBe(other.paneId);
-        } finally {
-          await unlink(hold);
-        }
+        });
         const next = desktop
           .pane(other.paneId)
           .getByRole("textbox", { name: "Message", exact: true });
