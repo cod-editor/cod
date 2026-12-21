@@ -56,7 +56,7 @@ For discovery and recovery start where the user looks for the object. Verify the
 
 ## Delivery
 
-For interactions, put one concrete example of the original user outcome in issue acceptance. Include the starting state, shortest path, visible result and any intended differences. For example, select “blue” in “blue sky” and add a comment by shortcut or right-click. After Save and reopen, both should quote just “blue”.
+For interactions, put one concrete example of the original user outcome in issue acceptance. Include the starting state, shortest path, visible result and any intended differences. For example, in rendered Review use both the shortcut and right-click to comment on the paragraph “blue sky”. With just a caret, both should target the paragraph. With “blue” selected, both should quote only “blue” after Save and reopen.
 
 Keep one owner through merge readiness, including independent review where required. For agreed batches, name an integration owner and branch up front. Contributors supply their issue, commit and focused results. The integration owner runs protected CI on the combined candidate.
 
