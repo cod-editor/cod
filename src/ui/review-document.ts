@@ -208,7 +208,7 @@ export function reviewDocument(
     changed(selected);
     return selected;
   }
-  function capture(): CapturedSelection {
+  function capture(allowCaret = false): CapturedSelection {
     if (!preview) {
       const range =
         sourceView.readSelection() ?? selected ?? sourceView.firstRange();
@@ -219,13 +219,24 @@ export function reviewDocument(
       return range ? { range } : noSelection;
     }
     const selection = window.getSelection();
-    const range =
-      selection?.rangeCount && !selection.isCollapsed
-        ? selection.getRangeAt(0)
-        : undefined;
-    if (!range || !rendered.contains(range.commonAncestorContainer))
-      return noSelection;
-    return captureRendered(range);
+    if (!selection?.rangeCount) return noSelection;
+    const range = selection.getRangeAt(0);
+    if (!rendered.contains(range.commonAncestorContainer)) return noSelection;
+    if (!range.collapsed) return captureRendered(range);
+    // A caret targets its passage only on Add comment, never on a view toggle.
+    return allowCaret && document.activeElement === rendered
+      ? capturePassage(range.startContainer)
+      : noSelection;
+  }
+  function capturePassage(node: Node): CapturedSelection {
+    const target = node instanceof Element ? node : node.parentElement;
+    const block = target?.closest(
+      "td, th, p, h1, h2, h3, h4, h5, h6, li, pre, .markdown-block",
+    );
+    if (!block || !rendered.contains(block)) return noSelection;
+    const passage = document.createRange();
+    passage.selectNodeContents(block);
+    return captureRendered(passage);
   }
   function captureRendered(range: Range): CapturedSelection {
     const blockFor = (node: Node) =>
@@ -324,13 +335,7 @@ export function reviewDocument(
         const row = event.target.closest<HTMLElement>("[data-source-line]");
         if (row) range = sourceView.lineRange(Number(row.dataset.sourceLine));
       } else {
-        const block = event.target.closest(
-          "td, th, p, h1, h2, h3, h4, h5, h6, li, pre, .markdown-block",
-        );
-        if (!block || !rendered.contains(block)) return;
-        const passage = document.createRange();
-        passage.selectNodeContents(block);
-        const selection = captureRendered(passage);
+        const selection = capturePassage(event.target);
         if (selection === diagramSelection) report(diagramSelection.message);
         range = selection.range;
       }
@@ -383,7 +388,7 @@ export function reviewDocument(
       disposed = true;
       sourceView.dispose();
     },
-    capture,
+    capture: () => capture(true),
     focus,
     setCommenting(enabled: boolean) {
       commenting = enabled;

@@ -530,6 +530,7 @@ export function reviewPane(
     if (!commentId && documentView) {
       textRange = captureCommentRange(anchor);
       if (!textRange) return;
+      status.textContent = "";
     }
     const existingComment = detail?.rounds
       .find((r) => r.id === selectedRound)
