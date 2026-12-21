@@ -69,6 +69,9 @@ import { questionAnswers } from "../../src/codex-questions";
 import { invokeCommand } from "../../src/command-client";
 import { signWorkspaceReview } from "../../src/remote-workspace/review-signature";
 
+// Let Playwright split independent tests across shards. Each display still uses one worker.
+test.describe.configure({ mode: "parallel" });
+
 async function readUnpairedWatch(socketPath: string): Promise<AppState> {
   const peer = connect(socketPath);
   peer.setEncoding("utf8");
@@ -3448,6 +3451,7 @@ for (const paired of [false, true])
           "# Draft " +
           file +
           "\n\n" +
+          "| Station | Platform | Stops |\n| :--- | :---: | ---: |\n| Harbor | A | 12 |\n| Lake | B | 4 |\n\n" +
           Array.from({ length: 120 }, (_, i) => "Line " + i + "\n").join("\n");
         await editor.fill(draft);
         await editor.evaluate((e: HTMLTextAreaElement) => {
@@ -3478,6 +3482,25 @@ for (const paired of [false, true])
         await page.screenshot({
           path: info.outputPath("reading-" + index + ".png"),
         });
+        const table = host.frameLocator("iframe").getByRole("table");
+        await expect(table).toHaveCSS("border-collapse", "collapse");
+        await expect(table.getByRole("cell", { name: "12" })).toHaveCSS(
+          "text-align",
+          /right$/,
+        );
+        const cells = table.locator("th, td");
+        await expect(cells).toHaveCount(9);
+        expect(
+          await cells.evaluateAll((nodes) =>
+            nodes.every((cell) => {
+              const style = getComputedStyle(cell);
+              return (
+                style.border === "1px solid rgb(69, 75, 87)" &&
+                parseFloat(style.paddingLeft) > 0
+              );
+            }),
+          ),
+        ).toBe(true);
         await eye.click();
         await expect(editor).toBeFocused();
         expect(await selection()).toEqual(before);
@@ -3623,6 +3646,8 @@ for (const paired of [false, true])
 // The release pass supplies a trusted previous tag. Regular CI runs only the current build.
 if (existsSync("tests/previous.tar"))
   test.describe("Desktop upgrade", () => {
+    // Both journeys share the previous release built in beforeAll.
+    test.describe.configure({ mode: "default" });
     let root: string;
     test.beforeAll(async () => {
       root = await mkdtemp(path.resolve("previous-release-"));
@@ -4159,6 +4184,63 @@ for (const paired of [false, true]) {
     }
   });
 
+  test(`Inline file comments keep the anchor without repeating the line (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const chat = await owner.newChat(workspace, "codex");
+      const file = path.join(owner.folders[0], "notes.md");
+      await writeFile(file, "# Scope\r\n\r\nConfirm the next step.\r\n");
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "review",
+        "open-document",
+        "--workspace",
+        workspace,
+        "--path",
+        file,
+        "--conversation",
+        chat.id,
+      );
+      const pane = desktop.pane(paneId);
+      const line = pane.locator('[data-source-line="3"]');
+      await line.hover();
+      await pane
+        .getByRole("button", { name: "Add comment to line 3", exact: true })
+        .click();
+      const input = pane.getByRole("textbox", { name: "Comment", exact: true });
+      await input.fill("Who owns this?");
+      await input.press(modifier + "+Enter");
+      const card = pane.getByLabel("Draft comment", { exact: true });
+      await expect(line.locator("+ .review-comment")).toHaveText(
+        "Who owns this?",
+      );
+      await expect(card).toHaveAccessibleDescription("Line 3");
+      await desktop.page.screenshot({
+        path: info.outputPath("compact-source.png"),
+      });
+      await card.click();
+      await expect(input).toBeFocused();
+      await input.fill("Please add an owner.");
+      await expect(card).toHaveCount(0);
+      await input.press(modifier + "+Enter");
+      await expect(card).toBeFocused();
+      await pane.locator("[data-preview-toggle]").click();
+      const preview = pane.getByRole("document", { name: "Review preview" });
+      await expect(
+        preview.getByLabel("Draft comment", { exact: true }),
+      ).toHaveText("Please add an owner.");
+      await desktop.page.screenshot({
+        path: info.outputPath("compact-preview.png"),
+      });
+      await card.press("Enter");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue("Please add an owner.");
+      await pane.getByRole("button", { name: "Cancel comment" }).click();
+      await expect(card).toBeFocused();
+      await card.getByRole("button", { name: "Delete comment" }).press("Enter");
+      await expect(card).toHaveCount(0);
+      await expect(preview).toBeFocused();
+      await expect(input).toBeHidden();
+    });
+  });
   test(`Busy Review feedback follows normal completion once (${paired ? "paired Linux" : "local"})`, async () => {
     await withChat(paired, async (desktop, owner, workspace) => {
       const chat = await owner.newChat(workspace, "codex");

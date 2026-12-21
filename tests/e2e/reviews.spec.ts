@@ -1764,7 +1764,7 @@ test("Markdown review eye switches source and Mermaid preview and preserves exac
   await expect(
     rendered.getByRole("heading", { name: "Review fixture" }),
   ).toBeVisible();
-  await expect(rendered.locator("svg")).toBeVisible();
+  await expect(rendered.locator("[data-diagram] svg")).toBeVisible();
   await rendered.locator("strong").evaluate((node) => {
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -2265,7 +2265,8 @@ test("Reopening a saved comment preserves its unfinished rewrite and Escape leav
   const card = () => host.getByLabel("Draft comment", { exact: true });
   await card().click();
   await input().fill("Carefully rewritten unfinished comment");
-  await card().click();
+  await expect(card()).toHaveCount(0);
+  await input().click();
   await expect(input()).toHaveValue("Carefully rewritten unfinished comment");
   await input().press("Escape");
   await expect(input()).toBeVisible();
@@ -2278,7 +2279,9 @@ test("Reopening a saved comment preserves its unfinished rewrite and Escape leav
   await expect(
     host.getByRole("button", { name: "Send feedback", exact: true }),
   ).toBeDisabled();
-  await card().click();
+  await expect(card()).toHaveCount(0);
+  await input().click();
+  await expect(input()).toBeFocused();
   await expect(input()).toHaveValue("Carefully rewritten unfinished comment");
   await shell.stop();
   await shell.start();
@@ -3879,9 +3882,7 @@ test("Inline source comments keep their anchor, quote and caret when a pane narr
   await shell.page.keyboard.press("Enter");
   const card = host.getByLabel("Draft comment", { exact: true });
   await expect(card).toContainText("Private anchored draft");
-  await expect(card.locator(".review-anchor-label")).toHaveText(
-    " / Lines 35-36",
-  );
+  await expect(card).toHaveAccessibleDescription("Lines 35-36");
   await expectQuote(card.locator("blockquote"));
   await expect(lastAnchor.locator("+ .review-comment")).toContainText(
     "Private anchored draft",
@@ -4029,7 +4030,7 @@ test("Markdown document Review wraps long source at the pane edge and keeps logi
     .fill("Keep this phrase together");
   await form.getByRole("button", { name: "Save comment", exact: true }).click();
   const card = editor.locator('[data-source-line="3"] + .review-comment');
-  await expect(card.locator(".review-anchor-label")).toHaveText(" / Line 3");
+  await expect(card).toHaveAccessibleDescription("Line 3");
   await expect(card.locator("blockquote")).toHaveText(quote);
   await expect(card).toContainText("Keep this phrase together");
   await shell.page.setViewportSize({ width: 800, height: 710 });
@@ -4129,7 +4130,7 @@ test("Document Review scrolls long lines at the bottom and opens comments from t
   await save.click();
   const card = line.locator("+ .review-comment");
   await expect(card).toContainText("Comment tied to the long line");
-  await expect(card.locator("blockquote")).toHaveText(lines[3].trim());
+  await expect(card).toHaveText("Comment tied to the long line");
   await expect(
     host.getByRole("button", { name: "Send feedback" }),
   ).toBeVisible();
@@ -4208,9 +4209,7 @@ test("Review follows the current round, respects deliberate history, and preserv
   await expect(comment).toContainText(
     "Updated unfinished text after refreshing",
   );
-  await expect(comment.locator("blockquote")).toHaveText(
-    "Third invented revision",
-  );
+  await expect(comment.locator("blockquote")).toHaveCount(0);
   expect(await shell.prompts()).toHaveLength(0);
 });
 

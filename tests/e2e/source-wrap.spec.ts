@@ -272,7 +272,7 @@ test("Editor wrap fits Document Review and keeps its continuation in the origina
     .fill("Preserve this fragment");
   await form.getByRole("button", { name: "Save comment", exact: true }).click();
   const comment = source.locator('[data-source-line="3"] + .review-comment');
-  await expect(comment.locator(".review-anchor-label")).toHaveText(" / Line 3");
+  await expect(comment).toHaveAccessibleDescription("Line 3");
   await expect(comment.locator("blockquote")).toHaveText(quote);
   await setting(false);
   await expect.poll(() => horizontalOverflow(viewport)).toBeGreaterThan(0);
@@ -350,17 +350,17 @@ test("Editor wrap aligns Git Review Inline and Split and preserves diff anchors"
   await column
     .getByRole("button", { name: "Save comment", exact: true })
     .click();
-  await expect(
-    column.locator(".review-inline-git-comment blockquote"),
-  ).toHaveText(quote);
+  await expect(column.locator(".review-inline-comment blockquote")).toHaveText(
+    quote,
+  );
   await expect(afterToken).toHaveCount(1);
-  await column.locator(".review-inline-git-comment").scrollIntoViewIfNeeded();
+  await column.locator(".review-inline-comment").scrollIntoViewIfNeeded();
   await screenshot(info, "git-review-split-anchored-comment");
   await layout("Inline");
   await setting(false);
   await expect.poll(() => horizontalOverflow(viewport)).toBeGreaterThan(0);
   await expect(
-    afterToken.locator("+ .review-inline-git-comment blockquote"),
+    afterToken.locator("+ .review-inline-comment blockquote"),
   ).toHaveText(quote);
   await screenshot(info, "git-review-inline-unwrapped-narrow");
   expect(await readFile(file, "utf8")).toBe(after);

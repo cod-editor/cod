@@ -12,6 +12,14 @@ main {
   overflow-x: auto;
   overflow-wrap: normal;
 }
+table {
+  border-collapse: collapse;
+}
+th,
+td {
+  border: 1px solid #454b57;
+  padding: 6px 10px;
+}
 pre {
   overflow: auto;
   padding: 12px;
