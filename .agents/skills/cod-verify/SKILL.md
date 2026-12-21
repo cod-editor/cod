@@ -5,9 +5,11 @@ description: Verify a Cod change in isolated Electron or service tests, includin
 
 # Verify a Cod change
 
-Check the original request against the candidate, including outcomes carried across issues. Challenge acceptance criteria that insist on an implementation or fixture detail when a simpler solution meets the need. Use invented data and record the exact revision, environment and results. Test the relevant neighboring path and distinguish automated behavior from native live-account evidence.
+Check the original request against the candidate, including outcomes carried across issues. Challenge old assertions, fixture shortcuts and unnecessary implementation constraints against the requested outcome. Use invented data and record the exact revision, environment and results. Test the relevant neighboring path and distinguish automated behavior from native live-account evidence.
 
-For UI acceptance, independent QA chooses a neighboring action before reading developer results. While feedback is visible, click the original target at its previous position and try the keyboard path. Force a relevant failure, recover and check where the next key goes. Inspect the whole window using the [visual review guidance](../../../AGENTS.md#delivery). Report the action, focus, layout and untested gaps internally.
+For UI acceptance, independent QA chooses a neighboring action before reading developer results. Replay the issue example through equivalent entry points on the same target. Check exact values after Save and reopen where applicable. For background work, delay completion across a newer user action, such as switching tabs and typing. Then check focus, selection, draft and where the next key lands.
+
+While feedback is visible, click the original target at its previous position and try the keyboard path. Force a relevant failure, recover and check where the next key goes. Inspect the whole window using the [visual review guidance](../../../AGENTS.md#delivery). Report the action, focus, layout and gaps internally. In the PR handoff, give the observed outcome for each applicable case. For the [comment example](../teamlead/SKILL.md#delivery), “After reopening, both shortcut and right-click comments quoted only ‘blue’ on local and paired Linux.”
 
 Record the result and delete spent evidence after the last required review of each run, including failed and superseded runs. Apply [worktree cleanup](../../../AGENTS.md#worktrees-and-cleanup) to each baseline and candidate.
 
