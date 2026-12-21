@@ -181,11 +181,29 @@ export class FileApplicationService {
     const filePath = await realpath(
       path.resolve(requiredString(request, "path")),
     );
+    const background =
+      (request.focus === false || request.focus === "false") &&
+      request.sourcePane === undefined &&
+      request.replacePane === undefined &&
+      request.besideConversation === undefined;
     if (/\.pdf$/i.test(filePath)) {
       if (request.line !== undefined)
         throw new Error("PDF documents do not have editable source lines");
       if (!(await stat(filePath)).isFile())
         throw new Error("File path is not a regular file");
+      if (background) {
+        const workspace = this.store.workspace(
+          requiredString(request, "workspace"),
+        );
+        // Browser tabs use the source pane to select the insertion group.
+        const group = workspace.groups.find(
+          (item) => item.id === request.group,
+        );
+        request = {
+          ...request,
+          sourcePane: group?.activePaneId ?? workspace.activePaneId,
+        };
+      }
       return this.openBrowser({
         ...request,
         op: "browser.open",
@@ -193,15 +211,19 @@ export class FileApplicationService {
       });
     }
     if (/\.(png|jpe?g|gif|webp|apng)$/i.test(filePath))
-      return this.openResourcePane({
-        ...request,
-        op: "preview.open",
-        path: filePath,
-      });
-    return this.store.change(() => this.openTextFile(request));
+      return this.openResourcePane(
+        {
+          ...request,
+          op: "preview.open",
+          path: filePath,
+        },
+        background,
+      );
+    return this.store.change(() => this.openTextFile(request, background));
   }
   private async openTextFile(
     request: OperationRequest,
+    background: boolean,
   ): Promise<{ paneId: string }> {
     const workspace = this.store.workspace(
       requiredString(request, "workspace"),
@@ -243,6 +265,7 @@ export class FileApplicationService {
     const opening = this.store.openingPane(workspace, request);
     if (existing && existing.kind === "document") {
       Object.assign(existing, location);
+      if (background) return { paneId: existing.id };
       if (opening.kind === "empty" && opening.launcher) {
         if (opening.pinned) existing.pinned = true;
         workspace.panes = workspace.panes.filter(
@@ -257,7 +280,7 @@ export class FileApplicationService {
         workspace.activePaneId = existing.id;
       return { paneId: existing.id };
     }
-    if (request.sourcePane !== undefined) {
+    if (background || request.sourcePane !== undefined) {
       const id = randomUUID();
       this.store.insertPane(
         workspace,
@@ -310,6 +333,7 @@ export class FileApplicationService {
   }
   async openResourcePane(
     request: OperationRequest,
+    background = false,
   ): Promise<{ paneId: string; besideSource?: boolean }> {
     const workspaceId = requiredString(request, "workspace");
     this.store.workspace(workspaceId);
@@ -381,6 +405,7 @@ export class FileApplicationService {
       if (existing) {
         if (existing.kind === "preview" && resource.kind === "preview")
           existing.format = resource.format;
+        if (background) return { paneId: existing.id };
         if (opening.kind === "empty" && opening.launcher) {
           if (opening.pinned) existing.pinned = true;
           workspace.panes = workspace.panes.filter(
@@ -397,7 +422,7 @@ export class FileApplicationService {
       }
       const launcher =
         opening.kind === "empty" && opening.launcher ? opening : undefined;
-      if (request.sourcePane !== undefined) {
+      if (background || request.sourcePane !== undefined) {
         const id = randomUUID();
         this.store.insertPane(workspace, { id, ...resource }, request);
         return { paneId: id };

@@ -3484,6 +3484,77 @@ for (const paired of [false, true])
   });
 
 for (const paired of [false, true])
+  test(`Background file open keeps the chat selected (${paired ? "paired Linux" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const current = await owner.newChat(workspace, "codex");
+      const input = desktop
+        .pane(current.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+      const open = (file: string, ...options: string[]) =>
+        owner.cli<{ paneId: string }>(
+          "file",
+          "open",
+          "--workspace",
+          workspace,
+          "--path",
+          file,
+          ...options,
+        );
+      const chart = path.join(owner.folders[0], "chart.png");
+      const report = path.join(owner.folders[0], "report.pdf");
+      await writeFile(owner.file, "File content");
+      await writeFile(chart, messengerChart);
+      await writeFile(report, fixturePdf());
+      await input.fill("Keep editing");
+      await input.press("Home");
+      await input.press("Shift+ArrowRight");
+      const background = async (file: string) => {
+        const { paneId } = await open(file, "--focus", "false");
+        await expect(
+          desktop.page.locator(`[role="tab"][data-tab-id="${paneId}"]`),
+        ).toHaveAttribute("aria-selected", "false");
+        expect((await owner.workspace(workspace)).activePaneId).toBe(
+          current.paneId,
+        );
+        await expect(input).toBeFocused();
+        expect(
+          await input.evaluate((e: HTMLTextAreaElement) => [
+            e.selectionStart,
+            e.selectionEnd,
+          ]),
+        ).toEqual([0, 1]);
+        return paneId;
+      };
+      for (const file of [owner.file, chart]) {
+        const paneId = await background(file);
+        expect(await background(file)).toBe(paneId);
+      }
+      await background(report);
+      if (process.platform === "linux")
+        await promisify(execFile)("xdotool", ["type", "x"]);
+      else await desktop.page.keyboard.type("x");
+      await expect(input).toHaveValue("xeep editing");
+
+      const launcher = await owner.cli<{ paneId: string }>(
+        "pane",
+        "new",
+        "--workspace",
+        workspace,
+      );
+      await open(owner.file, "--focus", "false");
+      await open(chart, "--focus", "false");
+      expect((await owner.workspace(workspace)).activePaneId).toBe(
+        launcher.paneId,
+      );
+      const { paneId } = await open(owner.file, "--focus", "true");
+      expect((await owner.workspace(workspace)).activePaneId).toBe(paneId);
+      await expect(desktop.pane(paneId).locator(".file-editor")).toHaveValue(
+        "File content",
+      );
+    });
+  });
+
+for (const paired of [false, true])
   test(`Markdown switches in place with a live side view (${paired ? "paired" : "local"})`, async ({}, info) => {
     await withChat(paired, async (desktop, owner, workspace) => {
       const page = desktop.page;
