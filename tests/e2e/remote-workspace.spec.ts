@@ -4373,6 +4373,21 @@ for (const paired of [false, true]) {
       await expect(card).toHaveCount(0);
       await expect(preview).toBeFocused();
       await expect(input).toBeHidden();
+
+      await preview.getByText("Confirm the next step.").click();
+      await preview.press("Home");
+      await preview.press("ArrowUp");
+      await preview.press(modifier + "+Shift+M");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveAccessibleDescription("Scope");
+      await desktop.page.keyboard.type("Clarify scope");
+      await input.press(modifier + "+Enter");
+      await expect(preview).toBeFocused();
+      await expect(card).toHaveAccessibleDescription("Line 1");
+      await expect(card).toContainText("Clarify scope");
+      await card.press("Enter");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue("Clarify scope");
     });
   });
   test(`Busy Review feedback follows normal completion once (${paired ? "paired Linux" : "local"})`, async () => {

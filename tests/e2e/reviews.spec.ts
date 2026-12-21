@@ -4705,7 +4705,9 @@ test("Rendered Review guides diagram selections to Source and keeps ordinary com
   });
   await expect(plain).toBeVisible();
   await expect(preview.locator("svg")).toBeVisible();
-  await preview.focus();
+  // A caret between blocks has no passage. Do not reuse the previous one.
+  await plain.click();
+  await preview.evaluate((node) => window.getSelection()!.collapse(node, 1));
   await shell.page.keyboard.press(`${modifier}+Shift+M`);
   await expect(
     host.getByText("Select a text fragment first", { exact: true }),
@@ -4764,12 +4766,13 @@ test("Rendered Review guides diagram selections to Source and keeps ordinary com
 
   const position = { x: 15, y: 8 };
   await plain.click({ position });
-  await preview.focus();
   await shell.page.keyboard.press(`${modifier}+Shift+M`);
-  await expect(
-    host.getByText("Select a text fragment first", { exact: true }),
-  ).toBeVisible();
-  await expect(editor).toBeHidden();
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveAccessibleDescription(
+    "Anchor one plain paragraph.",
+  );
+  await expect(diagramStatus).toBeHidden();
+  await host.getByRole("button", { name: "Cancel comment" }).click();
 
   async function selectWord() {
     await plain.dblclick({ position });
