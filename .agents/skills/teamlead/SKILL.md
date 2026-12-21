@@ -56,7 +56,7 @@ For discovery and recovery start where the user looks for the object. Verify the
 
 ## Delivery
 
-For interactions, include the shortest normal path from the user's starting point through the visible result in the issue or handoff.
+For interactions, put one concrete example of the original user outcome in issue acceptance. Include the starting state, shortest path, visible result and any intended differences. For example, in rendered Review use both the shortcut and right-click to comment on the paragraph “blue sky”. With just a caret, both should target the paragraph. With “blue” selected, both should quote only “blue” after Save and reopen.
 
 Keep one owner through merge readiness, including independent review where required. For agreed batches, name an integration owner and branch up front. Contributors supply their issue, commit and focused results. The integration owner runs protected CI on the combined candidate.
 
@@ -72,7 +72,7 @@ Immediately before each wait for CI or a teammate, and whenever an agent finishe
 
 In interaction QA, check placement, timing and the normal keyboard path with defaults and relevant local overrides. Check whether frequency justifies a persistent control or direct shortcut.
 
-Review the PR link, verified head, CI, acceptance results, release notes and limitations. For each agreed state, have the reviewer compare the candidate with its approved reference when available. Mark missing evidence unverified. Merge only the verified head through the GitHub gate. Return rejections to the owner.
+Review the PR link, verified head, CI, acceptance results, release notes and limitations. Match each applicable issue outcome to an observation in the PR handoff and compare with the approved reference when available. Missing evidence or an unexplained difference blocks merge even with green CI. Return gaps to the owner for recheck. Merge only the verified head through the GitHub gate.
 
 Before tagging, assign independent QA the [exploratory release pass](../cod-verify/SKILL.md#exploratory-release-pass) on the proposed revision. Confirm both local and paired Linux results, the variations tried and the next action after recovery. Keep exploratory observations private until triage. Report only demonstrated critical impact, including related symptoms that become critical together. Require a reviewed synthetic video on every issue reported from this pass.
 
