@@ -122,9 +122,11 @@ test("Review keeps the clicked JSON line and exact passage in its round", async 
   );
   await expect(round).not.toHaveValue(first);
   await round.selectOption(first);
-  await expect(line.locator("+ .review-comment")).toContainText(
-    "Check the units",
-  );
+  const historical = line.locator("+ .review-comment");
+  await expect(historical).toHaveText("Check the units");
+  await expect(historical.getByRole("button")).toHaveCount(0);
+  await historical.press("Enter");
+  await expect(input).toBeHidden();
   await expect(
     source.locator('[data-source-line="3"] + .review-comment'),
   ).toContainText("Check the label");

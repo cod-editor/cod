@@ -4184,6 +4184,62 @@ for (const paired of [false, true]) {
     }
   });
 
+  test(`Inline file comments keep the anchor without repeating the line (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const chat = await owner.newChat(workspace, "codex");
+      const file = path.join(owner.folders[0], "notes.md");
+      await writeFile(file, "# Scope\r\n\r\nConfirm the next step.\r\n");
+      const { paneId } = await owner.cli<{ paneId: string }>(
+        "review",
+        "open-document",
+        "--workspace",
+        workspace,
+        "--path",
+        file,
+        "--conversation",
+        chat.id,
+      );
+      const pane = desktop.pane(paneId);
+      const line = pane.locator('[data-source-line="3"]');
+      await line.hover();
+      await pane
+        .getByRole("button", { name: "Add comment to line 3", exact: true })
+        .click();
+      const input = pane.getByRole("textbox", { name: "Comment", exact: true });
+      await input.fill("Who owns this?");
+      await input.press(modifier + "+Enter");
+      const card = pane.getByLabel("Draft comment", { exact: true });
+      await expect(line.locator("+ .review-comment")).toHaveText(
+        "Who owns this?",
+      );
+      await expect(card).toHaveAccessibleDescription("Line 3");
+      await desktop.page.screenshot({
+        path: info.outputPath("compact-source.png"),
+      });
+      await card.click();
+      await expect(input).toBeFocused();
+      await input.fill("Please add an owner.");
+      await input.press(modifier + "+Enter");
+      await expect(card).toBeFocused();
+      await pane.locator("[data-preview-toggle]").click();
+      const preview = pane.getByRole("document", { name: "Review preview" });
+      await expect(
+        preview.getByLabel("Draft comment", { exact: true }),
+      ).toHaveText("Please add an owner.");
+      await desktop.page.screenshot({
+        path: info.outputPath("compact-preview.png"),
+      });
+      await card.press("Enter");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue("Please add an owner.");
+      await pane.getByRole("button", { name: "Cancel comment" }).click();
+      await expect(card).toBeFocused();
+      await card.getByRole("button", { name: "Delete comment" }).press("Enter");
+      await expect(card).toHaveCount(0);
+      await expect(preview).toBeFocused();
+      await expect(input).toBeHidden();
+    });
+  });
   test(`Busy Review feedback follows normal completion once (${paired ? "paired Linux" : "local"})`, async () => {
     await withChat(paired, async (desktop, owner, workspace) => {
       const chat = await owner.newChat(workspace, "codex");

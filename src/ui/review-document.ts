@@ -141,6 +141,12 @@ export function reviewDocument(
     marked = [];
   }
 
+  function wholeLine(range: CommentRange, quote: string) {
+    if (range.startLine !== range.endLine) return false;
+    const line = sourceView.lineRange(range.startLine)?.fragment;
+    return line ? quote === source.slice(line.start, line.end) : !quote;
+  }
+
   function updateDraftMark() {
     clearMark();
     if (!draft) return;
@@ -372,6 +378,7 @@ export function reviewDocument(
   show();
   return {
     element,
+    wholeLine,
     dispose() {
       disposed = true;
       sourceView.dispose();
@@ -424,21 +431,13 @@ export function reviewDocument(
         draft = {
           context,
           fragment: range.fragment,
-          wholeLine:
-            range.startLine === range.endLine &&
-            context.lastElementChild!.textContent ===
-              source.split("\n")[range.startLine - 1]?.replace(/\r$/, ""),
+          wholeLine: wholeLine(
+            range,
+            context.lastElementChild!.textContent ?? "",
+          ),
         };
         updateDraftMark();
-      } else {
-        const caption = node.querySelector(".review-comment-caption");
-        if (caption && !caption.querySelector(".review-anchor-label")) {
-          const anchor = document.createElement("span");
-          anchor.className = "review-anchor-label";
-          anchor.textContent = ` / ${label}`;
-          caption.append(anchor);
-        }
-      }
+      } else node.setAttribute("aria-description", label);
       anchored.set(node, range);
       positionAnnotations();
     },

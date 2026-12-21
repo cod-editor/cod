@@ -1551,28 +1551,27 @@ dialog .form-field {
   font-size: var(--font-small);
   font-weight: 600;
 }
-.review-comment-caption,
-.review-anchor-label {
+.review-comment-caption {
   color: var(--text-muted);
 }
 .review-comment p {
   margin: var(--space-1) 0 0;
   white-space: pre-wrap;
 }
-.review-inline-git-comment {
+.review-inline-comment {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
   column-gap: var(--space-2);
 }
-.review-inline-git-comment > :is(blockquote, p) {
+.review-inline-comment > :is(blockquote, p) {
   grid-column: 1;
 }
-.review-inline-git-comment > .icon-button {
+.review-inline-comment > .icon-button {
   grid-column: 2;
   grid-row: 1 / span 2;
 }
-.review-inline-git-comment.editable > p {
+.review-inline-comment.editable > p {
   cursor: text;
 }
 .review-git-text {

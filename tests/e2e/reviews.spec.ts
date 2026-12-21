@@ -3879,9 +3879,7 @@ test("Inline source comments keep their anchor, quote and caret when a pane narr
   await shell.page.keyboard.press("Enter");
   const card = host.getByLabel("Draft comment", { exact: true });
   await expect(card).toContainText("Private anchored draft");
-  await expect(card.locator(".review-anchor-label")).toHaveText(
-    " / Lines 35-36",
-  );
+  await expect(card).toHaveAccessibleDescription("Lines 35-36");
   await expectQuote(card.locator("blockquote"));
   await expect(lastAnchor.locator("+ .review-comment")).toContainText(
     "Private anchored draft",
@@ -4029,7 +4027,7 @@ test("Markdown document Review wraps long source at the pane edge and keeps logi
     .fill("Keep this phrase together");
   await form.getByRole("button", { name: "Save comment", exact: true }).click();
   const card = editor.locator('[data-source-line="3"] + .review-comment');
-  await expect(card.locator(".review-anchor-label")).toHaveText(" / Line 3");
+  await expect(card).toHaveAccessibleDescription("Line 3");
   await expect(card.locator("blockquote")).toHaveText(quote);
   await expect(card).toContainText("Keep this phrase together");
   await shell.page.setViewportSize({ width: 800, height: 710 });
@@ -4129,7 +4127,7 @@ test("Document Review scrolls long lines at the bottom and opens comments from t
   await save.click();
   const card = line.locator("+ .review-comment");
   await expect(card).toContainText("Comment tied to the long line");
-  await expect(card.locator("blockquote")).toHaveText(lines[3].trim());
+  await expect(card).toHaveText("Comment tied to the long line");
   await expect(
     host.getByRole("button", { name: "Send feedback" }),
   ).toBeVisible();
@@ -4208,9 +4206,7 @@ test("Review follows the current round, respects deliberate history, and preserv
   await expect(comment).toContainText(
     "Updated unfinished text after refreshing",
   );
-  await expect(comment.locator("blockquote")).toHaveText(
-    "Third invented revision",
-  );
+  await expect(comment.locator("blockquote")).toHaveCount(0);
   expect(await shell.prompts()).toHaveLength(0);
 });
 

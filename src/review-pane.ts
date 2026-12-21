@@ -171,7 +171,7 @@ export function reviewPane(
     gitError = "",
     changeIndex = -1,
     lastGitRound = "";
-  let deletingGitComment:
+  let deletingComment:
     | { id: string; roundId: string; anchor: Range; focused: Element }
     | undefined;
   type Change = { file: string; line: number; side: "old" | "new" };
@@ -435,7 +435,7 @@ export function reviewPane(
       editing = undefined;
       input.value = "";
       await reload();
-      if (restoreSelection && !focusGitComment(edited)) focusSelection();
+      if (restoreSelection && !focusInlineComment(edited)) focusSelection();
       status.textContent = "";
     } finally {
       document.removeEventListener("focusin", movedFocus, true);
@@ -449,7 +449,7 @@ export function reviewPane(
     form.hidden = true;
     status.textContent = "";
     draw();
-    if (!focusGitComment(edited)) focusSelection();
+    if (!focusInlineComment(edited)) focusSelection();
   });
   cancel.setAttribute("aria-label", "Cancel comment");
   save.setAttribute("aria-label", "Save comment");
@@ -540,15 +540,8 @@ export function reviewPane(
     form.hidden = false;
     formHeading.textContent = editing ? "Edit comment" : "Add comment";
     if (existingComment?.outdated) comments.after(form);
-    else if (documentView)
-      documentView.place(
-        form,
-        commentId
-          ? detail!.rounds
-              .find((r) => r.id === selectedRound)!
-              .comments.find((c) => c.id === commentId)!.anchor
-          : selectedRange(),
-      );
+    else if (documentView && !commentId)
+      documentView.place(form, selectedRange());
     else draw();
     input.focus();
   }
@@ -567,10 +560,10 @@ export function reviewPane(
     line.focus({ preventScroll: true });
     delete line.dataset.rangeMove;
   }
-  function focusGitComment(commentId?: string) {
+  function focusInlineComment(commentId?: string) {
     if (!commentId) return false;
     const item = host.querySelector<HTMLElement>(
-      `.review-inline-git-comment[data-comment-id="${CSS.escape(commentId)}"]`,
+      `.review-inline-comment[data-comment-id="${CSS.escape(commentId)}"]`,
     );
     if (!item) return false;
     item.focus({ preventScroll: true });
@@ -1440,8 +1433,8 @@ export function reviewPane(
         detail.target.kind === "diff" && !comment.outdated
           ? gitAnchorIndex(comment.anchor)
           : -1;
-      const gitInline = anchorIndex >= 0;
-      if (gitInline && !form.hidden && editing === comment.id) continue;
+      const inline = anchorIndex >= 0 || (!!documentView && !comment.outdated);
+      if (anchorIndex >= 0 && !form.hidden && editing === comment.id) continue;
       const item = document.createElement("div"),
         body = document.createElement("p");
       item.className = "review-comment review-annotation";
@@ -1463,26 +1456,32 @@ export function reviewPane(
         ? `${commentState} · Outdated anchor`
         : commentState;
       body.textContent = comment.body;
-      if (!gitInline) {
+      if (!inline) {
         commentHeader.append(caption);
         item.append(commentHeader, body);
       }
-      if (comment.quote && (!gitInline || comment.anchor.columns)) {
+      if (
+        comment.quote &&
+        (!inline ||
+          comment.anchor.columns ||
+          (documentView &&
+            !documentView.wholeLine(comment.anchor, comment.quote)))
+      ) {
         const quote = document.createElement("blockquote");
         quote.textContent = comment.quote;
         item.append(quote);
       }
-      if (gitInline) {
-        item.classList.add("review-inline-git-comment");
+      if (inline) {
+        item.classList.add("review-inline-comment");
         item.dataset.commentId = comment.id;
         item.append(body);
-        markGitAnchor(gitSourceFragments(comment.anchor));
+        if (anchorIndex >= 0) markGitAnchor(gitSourceFragments(comment.anchor));
       }
       if (round.status === "draft" && round.id === detail.currentRoundId) {
         const removeComment = () => {
           const focused = document.activeElement;
-          if (gitInline && focused && item.contains(focused))
-            deletingGitComment = {
+          if (inline && focused && item.contains(focused))
+            deletingComment = {
               id: comment.id,
               roundId: round.id,
               anchor: comment.anchor,
@@ -1496,13 +1495,14 @@ export function reviewPane(
           })
             .then(reload)
             .catch((error) => {
-              if (deletingGitComment?.id === comment.id)
-                deletingGitComment = undefined;
+              if (deletingComment?.id === comment.id)
+                deletingComment = undefined;
               showError(error);
             });
         };
-        if (gitInline) {
+        if (inline) {
           const remove = iconButton("close", "Delete comment", removeComment);
+          remove.disabled = editing === comment.id;
           remove.addEventListener("click", (event) => event.stopPropagation());
           item.classList.add("editable");
           item.append(remove);
@@ -1534,6 +1534,7 @@ export function reviewPane(
             },
             {
               label: "Delete comment",
+              disabled: editing === comment.id,
               run: removeComment,
             },
             {
@@ -1647,18 +1648,20 @@ export function reviewPane(
       deliveryState === "uncertain"
         ? "Reconcile native history"
         : "Deliver queued feedback";
-    const deletion = deletingGitComment;
-    if (deletion && deletion.roundId !== round.id)
-      deletingGitComment = undefined;
+    const deletion = deletingComment;
+    if (deletion && deletion.roundId !== round.id) deletingComment = undefined;
     else if (deletion && !round.comments.some(({ id }) => id === deletion.id)) {
-      deletingGitComment = undefined;
+      deletingComment = undefined;
       if (
         document.activeElement === deletion.focused ||
         document.activeElement === document.body
-      )
-        buttons[gitAnchorIndex(deletion.anchor)]?.focus({
-          preventScroll: true,
-        });
+      ) {
+        if (documentView) documentView.focus(deletion.anchor);
+        else
+          buttons[gitAnchorIndex(deletion.anchor)]?.focus({
+            preventScroll: true,
+          });
+      }
     }
     // Refreshing saved comments can replace diff rows or temporarily detach the
     // retained comment form. Keep keyboard focus on the same visible control.

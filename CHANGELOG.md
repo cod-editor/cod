@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Inline file Review comments no longer repeat the whole line or show a separate Edit button. Click a draft or press Enter to edit it. Selected passages still appear with the comment.
 - The workspace name stays clickable after saving. The tab’s unsaved marker clears on success, and notices and update actions appear below the workspace.
 - Chat tabs and Overview keep showing activity colors when an update changes only the bundled agent instructions. No reinstall is needed.
 - Files and Review keep tree guides evenly spaced while you resize the sidebar. Explore the shared controls, design principles and interaction patterns in the [interactive design guide](docs/design/README.md).
