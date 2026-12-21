@@ -3461,7 +3461,9 @@ for (const paired of [false, true])
       await expect
         .poll(
           async () =>
-            (await owner.workspace(workspace)).chatDrafts?.[paneId]?.text,
+            (await owner.cli<AppState>("state")).workspaces.find(
+              (w) => w.id === workspace,
+            )?.chatDrafts?.[paneId]?.text,
         )
         .toBe("Keep new text");
       const foreground = await draft();

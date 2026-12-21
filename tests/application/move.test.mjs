@@ -338,6 +338,17 @@ test("global new chat starts from no workspaces and preserves closed tasks", asy
     store.workspace(second.workspaceId).activePaneId,
     explicit.paneId,
   );
+  const blank = await service.handle({
+    op: "pane.new",
+    workspace: second.workspaceId,
+  });
+  const passive = await service.handle({
+    op: "conversation.draft",
+    workspace: second.workspaceId,
+    focus: false,
+  });
+  assert.notEqual(passive.paneId, blank.paneId);
+  assert.equal(store.workspace(second.workspaceId).activePaneId, blank.paneId);
   assert.equal(store.data.workspaces.length, 1);
   const restored = new Store(store.directory);
   stores.add(restored);
