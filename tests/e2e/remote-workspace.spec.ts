@@ -930,6 +930,8 @@ test("Paired installed host opens an ordinary confined HTML artifact", async ({}
       "prepare",
       "--name",
       "Invented artifact host",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
@@ -1328,6 +1330,8 @@ test("An installed Linux workspace starts and resumes Claude Code from the deskt
       "prepare",
       "--name",
       "Invented Claude workspace",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
@@ -1634,6 +1638,8 @@ test("An installed Linux workspace opens saved Kimi history with in-app messages
       "prepare",
       "--name",
       "Invented Kimi workspace",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
@@ -9386,6 +9392,8 @@ test("Paired desktop answers the installed host native Codex question once acros
       "prepare",
       "--name",
       "Invented question workspace",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
@@ -9836,6 +9844,8 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       "prepare",
       "--name",
       "Invented Claude message workspace",
+      "--focus",
+      "true",
       "--folders",
       JSON.stringify(linux.folders),
     );
