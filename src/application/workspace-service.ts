@@ -1199,8 +1199,14 @@ export class WorkspaceApplicationService {
               );
             return { workspaceId: workspace.id, paneId: id };
           }
+          const background =
+            request.focus === false || request.focus === "false";
           const launcher =
-            target.kind === "empty" && target.launcher ? target : undefined;
+            target.kind === "empty" &&
+            target.launcher &&
+            (!background || request.replacePane !== undefined)
+              ? target
+              : undefined;
           const empty =
             launcher ??
             (implicit
@@ -1230,16 +1236,11 @@ export class WorkspaceApplicationService {
             };
           else if (!empty)
             workspace.panes.push({ id, kind: "document", draftChat: true });
-          workspace.activePaneId = id;
-          if (implicit) this.store.data.activeWorkspaceId = workspace.id;
-          normalizeGroups(workspace);
-          const group = workspace.groups!.find((item) =>
-            item.paneIds.includes(id),
-          );
-          if (group) {
-            group.activePaneId = id;
-            selectGroup(workspace, group);
+          if (!background) {
+            workspace.activePaneId = id;
+            if (implicit) this.store.data.activeWorkspaceId = workspace.id;
           }
+          normalizeGroups(workspace);
           return { workspaceId: workspace.id, paneId: id };
         });
 

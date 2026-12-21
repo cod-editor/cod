@@ -3421,6 +3421,61 @@ async function withChat(
 }
 
 for (const paired of [false, true])
+  test(`Background chat draft keeps the active composer and selection (${paired ? "paired" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const { paneId } = await owner.newChat(workspace, "codex");
+      const pane = desktop.pane(paneId);
+      await expect(pane).toHaveAttribute("data-view-kind", "conversation");
+      const input = pane.getByRole("textbox", { name: "Message", exact: true });
+      await input.fill("Keep old text");
+      await input.evaluate((e: HTMLTextAreaElement) =>
+        e.setSelectionRange(5, 8, "backward"),
+      );
+      const selection = () =>
+        input.evaluate((e: HTMLTextAreaElement) => [
+          e.selectionStart,
+          e.selectionEnd,
+        ]);
+      expect(await selection()).toEqual([5, 8]);
+      const draft = async (...flags: string[]) =>
+        owner.cli<{ paneId: string }>(
+          "conversation",
+          "draft",
+          "--workspace",
+          workspace,
+          ...flags,
+        );
+      for (const flags of [[], ["--source-pane", paneId]]) {
+        const background = await draft(...flags, "--focus", "false");
+        await expect(
+          desktop.page.locator(`[data-tab-id="${background.paneId}"]`),
+        ).toBeVisible();
+        expect((await owner.workspace(workspace)).activePaneId).toBe(paneId);
+        await expect(input).toBeFocused();
+        expect(await selection()).toEqual([5, 8]);
+      }
+      if (process.platform === "linux")
+        await promisify(execFile)("xdotool", ["type", "new"]);
+      else await desktop.page.keyboard.type("new");
+      await expect(input).toHaveValue("Keep new text");
+      await expect
+        .poll(
+          async () =>
+            (await owner.workspace(workspace)).chatDrafts?.[paneId]?.text,
+        )
+        .toBe("Keep new text");
+      const foreground = await draft();
+      await expect(
+        desktop.pane(foreground.paneId).locator(".composer textarea"),
+      ).toBeVisible();
+      expect((await owner.workspace(workspace)).activePaneId).toBe(
+        foreground.paneId,
+      );
+      expect(await owner.prompts()).toHaveLength(0);
+    });
+  });
+
+for (const paired of [false, true])
   test(`Markdown switches in place with a live side view (${paired ? "paired" : "local"})`, async ({}, info) => {
     await withChat(paired, async (desktop, owner, workspace) => {
       const page = desktop.page;

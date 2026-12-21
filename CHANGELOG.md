@@ -11,6 +11,7 @@
 - Codex chats and workspaces stop showing a pending approval in Overview after you answer the last request, even if a hook reports it late.
 - Errors when changing models or answering approvals now line up with chat messages and wrap in narrow panes.
 - Markdown previews show table borders and cell dividers, matching chat and Review.
+- Creating a background chat draft with `--focus false` keeps your current tab and text selection in place.
 
 ## 0.1.24
 

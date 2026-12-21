@@ -310,7 +310,17 @@ test("global new chat starts from no workspaces and preserves closed tasks", asy
     archive.workspace.chatDrafts[first.paneId].text,
     "Keep this unfinished task",
   );
+  const background = await service.handle({
+    op: "conversation.draft",
+    focus: false,
+  });
+  assert.equal(store.data.workspaces.length, 1);
+  assert.equal(
+    store.workspace(background.workspaceId).activePaneId,
+    background.paneId,
+  );
   const second = await service.handle({ op: "conversation.draft" });
+  assert.deepEqual(second, background);
   assert.notEqual(second.workspaceId, first.workspaceId);
   assert.deepEqual(await store.archivedWorkspace(), archive);
   assert.equal(store.data.conversations.length, 0);
@@ -319,6 +329,15 @@ test("global new chat starts from no workspaces and preserves closed tasks", asy
     workspace: second.workspaceId,
   });
   assert.notEqual(explicit.paneId, second.paneId);
+  await service.handle({
+    op: "conversation.draft",
+    workspace: second.workspaceId,
+    focus: false,
+  });
+  assert.equal(
+    store.workspace(second.workspaceId).activePaneId,
+    explicit.paneId,
+  );
   assert.equal(store.data.workspaces.length, 1);
   const restored = new Store(store.directory);
   stores.add(restored);
