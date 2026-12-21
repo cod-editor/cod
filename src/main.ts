@@ -388,6 +388,7 @@ let remoteView: string | undefined;
 let previousRemoteView: string | undefined;
 let displayedWorkspace: string | null = null;
 let workspaceNavigation = 0;
+let pendingRemoteTab: string | undefined;
 let pendingWorkspace:
   | { link: HostLink; id: string; navigation: number; paneId?: string }
   | undefined;
@@ -429,6 +430,13 @@ function showWorkspaceState(local?: AppState) {
   const workspace = link?.state.workspaces.find(
     (item) => item.id === remoteView,
   );
+  if (
+    pendingRemoteTab &&
+    (!link?.connected ||
+      workspace?.activePaneId === pendingRemoteTab ||
+      !workspace?.panes.some(({ id }) => id === pendingRemoteTab))
+  )
+    pendingRemoteTab = undefined;
   operations.showRemoteBrowserWorkspace(
     link && workspace
       ? { host: workspaceHostIdentity(link), workspace }
@@ -893,7 +901,11 @@ async function connectRemoteWorkspace(
                 p.kind === "conversation" &&
                 p.conversationId === follow.conversation,
             );
-            if (target && pane) {
+            if (
+              target &&
+              pane &&
+              (!pendingRemoteTab || pendingRemoteTab === pane.id)
+            ) {
               const pending = {
                 link,
                 id: target.id,
@@ -1417,6 +1429,21 @@ async function displayCommand(
         providers: link.providers,
       },
     );
+    if (
+      trustedUi &&
+      request.op === "pane.focus" &&
+      request.workspace === remoteView
+    ) {
+      // The command reply can arrive before an older follow on the watch socket.
+      const navigation = workspaceNavigation;
+      pendingRemoteTab = requiredString(request, "id");
+      try {
+        return await link.invoke(request);
+      } catch (error) {
+        if (navigation === workspaceNavigation) pendingRemoteTab = undefined;
+        throw error;
+      }
+    }
     if (request.op === "conversation.move") {
       const navigation = workspaceNavigation;
       const visible = link.state.workspaces.find(({ id }) => id === remoteView);
