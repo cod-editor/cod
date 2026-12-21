@@ -69,6 +69,9 @@ import { questionAnswers } from "../../src/codex-questions";
 import { invokeCommand } from "../../src/command-client";
 import { signWorkspaceReview } from "../../src/remote-workspace/review-signature";
 
+// Let Playwright split independent tests across shards. Each display still uses one worker.
+test.describe.configure({ mode: "parallel" });
+
 async function readUnpairedWatch(socketPath: string): Promise<AppState> {
   const peer = connect(socketPath);
   peer.setEncoding("utf8");
@@ -3643,6 +3646,8 @@ for (const paired of [false, true])
 // The release pass supplies a trusted previous tag. Regular CI runs only the current build.
 if (existsSync("tests/previous.tar"))
   test.describe("Desktop upgrade", () => {
+    // Both journeys share the previous release built in beforeAll.
+    test.describe.configure({ mode: "default" });
     let root: string;
     test.beforeAll(async () => {
       root = await mkdtemp(path.resolve("previous-release-"));
