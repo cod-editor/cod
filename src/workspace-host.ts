@@ -509,30 +509,28 @@ async function main(): Promise<void> {
       throw new Error("This command runs on the Linux workspace host");
 
     const origin = task.conversation
-      ? (
-          (await runtime.dispatch({
-            op: "context",
-            conversation: task.conversation,
-          })) as { workspace: { id: string } }
-        ).workspace.id
+      ? runtime.conversationWorkspace(task.conversation)
       : undefined;
     const prepared = (await runtime.dispatch({
       op: "workspace.prepare",
       ...task,
     })) as PreparedWorkspace;
     if (origin && task.conversation) {
+      // Only a desktop showing this chat should select its new workspace.
+      // The host's active workspace can differ from what a desktop displays.
+      const activePane = origin.activePaneId;
       const moved = (await runtime.dispatch({
         op: "conversation.move",
         id: task.conversation,
         workspace: prepared.id,
-        follow: task.focus,
-      })) as { followed: boolean };
-      if (moved.followed)
+        follow: task.focus ?? false,
+      })) as { paneId: string };
+      if (task.focus ?? activePane === moved.paneId)
         sendState({
           type: "state",
           value: watchState(runtime.snapshot(true)),
           follow: {
-            fromWorkspace: origin,
+            fromWorkspace: origin.id,
             workspace: prepared.id,
             conversation: task.conversation,
           },

@@ -5630,6 +5630,7 @@ for (const paired of [false, true])
         try {
           await expect.poll(() => existsSync(hold + ".seen")).toBe(true);
           await tab(current.paneId).click();
+          await input.click();
           await expect(input).toBeFocused();
           await input.press("End");
           await desktop.page.keyboard.press("!");
@@ -5668,7 +5669,19 @@ for (const paired of [false, true])
           ),
         ).toMatchObject({ followed: false });
         await retained();
-        await owner.cli("workspace", "focus", "--id", workspace);
+        await owner.cli(...prepare, "--conversation", other.id);
+        await owner.cli("conversation", "show", "--id", other.id);
+        await owner.cli(
+          "workspace",
+          "prepare",
+          "--name",
+          "Draft recovery",
+          "--conversation",
+          other.id,
+        );
+        await retained();
+        await owner.cli(...prepare, "--conversation", other.id);
+        await owner.cli("workspace", "focus", "--id", target.id);
       }
       await desktop.page.keyboard.press("k");
       const draft = paired ? "keep editing!" : "keep editing";

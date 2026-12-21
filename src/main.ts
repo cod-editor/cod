@@ -389,7 +389,8 @@ let previousRemoteView: string | undefined;
 let displayedWorkspace: string | null = null;
 let workspaceNavigation = 0;
 let pendingWorkspace:
-  { link: HostLink; id: string; navigation: number } | undefined;
+  | { link: HostLink; id: string; navigation: number; paneId?: string }
+  | undefined;
 
 function displayState(local = operations.snapshot(true)): AppState {
   const link = remoteWorkspace;
@@ -774,7 +775,10 @@ function followPreparedWorkspace(link: HostLink) {
     pendingWorkspace = undefined;
     return;
   }
-  if (link.state.workspaces.some((workspace) => workspace.id === pending.id)) {
+  const target = link.state.workspaces.find(
+    (workspace) => workspace.id === pending.id,
+  );
+  if (target && (!pending.paneId || target.activePaneId === pending.paneId)) {
     pendingWorkspace = undefined;
     remoteView = pending.id;
     operations.clearBrowserPresentation();
@@ -880,18 +884,35 @@ async function connectRemoteWorkspace(
               link.state,
             );
           const follow = frame?.type === "state" ? frame.follow : undefined;
-          if (
-            follow &&
-            remoteView === follow.fromWorkspace &&
-            link.state.activeWorkspaceId === follow.workspace &&
-            link.state.conversations.some(
-              (chat) =>
-                chat.workspaceId === follow.workspace &&
-                chat.id === follow.conversation,
-            )
-          ) {
-            pendingWorkspace = undefined;
-            remoteView = follow.workspace;
+          if (follow && remoteView === follow.fromWorkspace) {
+            const target = link.state.workspaces.find(
+              ({ id }) => id === follow.workspace,
+            );
+            const pane = target?.panes.find(
+              (p) =>
+                p.kind === "conversation" &&
+                p.conversationId === follow.conversation,
+            );
+            if (target && pane) {
+              const pending = {
+                link,
+                id: target.id,
+                navigation: workspaceNavigation,
+                paneId: pane.id,
+              };
+              pendingWorkspace = pending;
+              if (target.activePaneId !== pane.id)
+                void link
+                  .invoke({
+                    op: "pane.focus",
+                    workspace: target.id,
+                    id: pane.id,
+                  })
+                  .catch(() => {
+                    if (pendingWorkspace === pending)
+                      pendingWorkspace = undefined;
+                  });
+            }
           }
           if (
             remoteView &&
