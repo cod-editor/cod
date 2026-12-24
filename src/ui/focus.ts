@@ -112,6 +112,10 @@ export function createFocusManager(
         ].find(
           (element) => element.getAttribute("aria-label") === location.label,
         ) ?? null;
+    // A retained Preview still has layout boxes, but must not receive the
+    // restore message while another tab or its dialog owns input.
+    if (target instanceof HTMLIFrameElement && target.closest(".pane[inert]"))
+      return false;
     target?.focus({ preventScroll: true });
     if (
       target instanceof HTMLIFrameElement &&

@@ -7295,11 +7295,8 @@ for (const paired of [false, true]) {
           [local, desktop.file],
           [workspace, linux.file],
         ]) {
-          if (id === workspace) {
-            await desktop.overview();
-            await desktop.row("Remote material").click();
-          }
-          await desktop.cli(
+          if (id === workspace) await openHostedWorkspace(desktop, id);
+          const opened = await desktop.cli<{ paneId: string }>(
             "preview",
             "open",
             "--workspace",
@@ -7308,7 +7305,8 @@ for (const paired of [false, true]) {
             file,
           );
           await expect(
-            desktop.page
+            desktop
+              .pane(opened.paneId)
               .frameLocator('iframe[title="Markdown preview"]')
               .locator("main"),
           ).toHaveCSS("max-width", "560px");
@@ -12752,5 +12750,104 @@ for (const paired of [false, true])
       } finally {
         await stopRecording();
       }
+    });
+  });
+
+for (const paired of [false, true])
+  test(`Recent Markdown preview keeps its frame and scroll across browser switches (${paired ? "paired" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const page = desktop.page;
+      const browser = await desktop.cli<{ paneId: string }>(
+        "browser",
+        "open",
+        "--workspace",
+        workspace,
+        "--url",
+        "about:blank",
+        "--focus",
+        "true",
+      );
+      const address = page.getByRole("combobox", {
+        name: "Address",
+        exact: true,
+      });
+      await expect(address).toBeVisible();
+      const file = path.join(owner.folders[0], "notes.md");
+      const content = "# Questions\n\n" + "Confirm dates.\n\n".repeat(80);
+      await writeFile(file, content);
+      const open = (path: string) =>
+        owner.cli<{ paneId: string }>(
+          "file",
+          "open",
+          "--workspace",
+          workspace,
+          "--path",
+          path,
+          "--source-pane",
+          browser.paneId,
+          "--focus",
+          "true",
+        );
+      const { paneId } = await open(file);
+      const tab = (id: string) =>
+        page.locator(`[role="tab"][data-tab-id="${id}"]`);
+      const pane = desktop.pane(paneId);
+      const editor = pane.locator(".file-editor");
+      await expect(editor).toHaveValue(content);
+      await page
+        .getByRole("button", { name: "Preview Markdown", exact: true })
+        .click();
+      const frame = pane.locator("iframe");
+      const heading = frame.contentFrame().getByRole("heading");
+      await expect(heading).toHaveText("Questions");
+      await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+      const origin = await heading.evaluate(() => {
+        window.scrollTo(0, 600);
+        return performance.timeOrigin;
+      });
+      for (const keyboard of [false, true]) {
+        await tab(browser.paneId).click();
+        await expect(address).toBeVisible();
+        await expect(pane).toBeHidden();
+        await expect(pane).toHaveJSProperty("inert", true);
+        await address.click();
+        await page.keyboard.type("query");
+        await expect(address).toHaveValue(/query/);
+        if (keyboard) await tab(paneId).press("Enter");
+        else await tab(paneId).click();
+        await expect(heading).toBeVisible();
+        expect(
+          await heading.evaluate(() => [
+            performance.timeOrigin,
+            window.scrollY,
+          ]),
+        ).toEqual([origin, 600]);
+      }
+      await tab(browser.paneId).click();
+      await expect(address).toBeVisible();
+      await writeFile(file, content.replace("Questions", "Answers"));
+      await tab(paneId).click();
+      await expect(heading).toHaveText("Answers");
+      const other = path.join(owner.folders[0], "plan.md");
+      await writeFile(other, "# Plan");
+      const next = await open(other);
+      await expect(
+        desktop.pane(next.paneId).locator(".file-editor"),
+      ).toHaveValue("# Plan");
+      await page
+        .getByRole("button", { name: "Preview Markdown", exact: true })
+        .click();
+      await expect(
+        desktop.pane(next.paneId).frameLocator("iframe").getByRole("heading"),
+      ).toHaveText("Plan");
+      await expect(frame).toHaveCount(0);
+      await tab(paneId).click();
+      await expect(heading).toHaveText("Answers");
+      await expect(page.locator(".markdown-preview iframe")).toHaveCount(1);
+      await page.getByRole("button", { name: "Show source" }).click();
+      await expect(frame).toHaveCount(0);
+      await expect(editor).toBeFocused();
+      await page.keyboard.type("!");
+      await expect(editor).toHaveValue(/!/);
     });
   });

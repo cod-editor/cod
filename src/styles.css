@@ -262,6 +262,15 @@ body {
   min-width: 0;
   min-height: 0;
 }
+/* display:none would reset the sandboxed preview's scroll position. */
+.tab-content:has(> .pane[inert] > .markdown-preview) {
+  position: relative;
+}
+.tab-content > .pane[inert]:has(> .markdown-preview) {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
 .tab-label {
   min-width: 0;
   overflow: hidden;
