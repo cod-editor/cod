@@ -5081,7 +5081,9 @@ export class ConversationApplicationService {
       conversation.detachedOwner?.generation === expectedOwner &&
       post.generation === generation &&
       post.conversationId === conversation.id &&
-      post.workspaceId === conversation.workspaceId &&
+      (!post.media ||
+        (post.workspaceId === conversation.workspaceId &&
+          post.media.workspaceId === conversation.workspaceId)) &&
       post.nativeId === conversation.nativeId;
     if (
       this.store.closing ||

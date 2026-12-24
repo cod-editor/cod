@@ -6,6 +6,7 @@ import {
 } from "./messenger-media.ts";
 import { maximumWorkspaceImageBytes } from "./workspace-image.ts";
 import {
+  matchesCodexMessengerCall,
   nextConversationOrder,
   readMessengerAnswerValue,
   readMessengerInput,
@@ -234,7 +235,13 @@ export class MessengerLedger {
     const turn = turns[turnIndex];
     if (
       post.conversationId !== conversation.id ||
-      post.workspaceId !== conversation.workspaceId ||
+      // A detached owner retains its launch workspace when the chat moves.
+      // Only text tied to this chat’s own Messenger call can follow it.
+      (post.workspaceId !== conversation.workspaceId &&
+        (post.media ||
+          !conversation.tools.some((tool) =>
+            matchesCodexMessengerCall(tool, post),
+          ))) ||
       post.generation !== generation ||
       conversation.provider !== "codex" ||
       post.nativeId !== conversation.nativeId ||

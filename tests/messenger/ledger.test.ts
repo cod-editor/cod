@@ -475,6 +475,37 @@ test("detached plain posts preserve exact admitted inputs and original turn orde
           }),
           false,
         );
+      const moved = { ...first, workspaceId: "previous-workspace" };
+      chat.tools.push({
+        id: "live/native-id/first-call",
+        turnId: first.turnId,
+        details: {
+          id: first.callId,
+          type: "mcpToolCall",
+          server: "cod_messenger",
+          tool: "send_message",
+        },
+        phase: "started",
+        order: 1.5,
+      });
+      for (const invalid of [
+        { callId: "different-call" },
+        { nativeTurnId: "different-turn" },
+        { generation: "different-owner" },
+        { conversationId: "different-chat" },
+        {
+          final: true as const,
+          media: { workspaceId: moved.workspaceId, images: [] },
+        },
+      ])
+        assert.equal(
+          ledger.importDetachedPlainPost(chat, "owner", {
+            ...moved,
+            ...invalid,
+          }),
+          false,
+        );
+      assert.equal(ledger.importDetachedPlainPost(chat, "owner", moved), true);
       assert.equal(ledger.importDetachedPlainPost(chat, "owner", first), true);
       assert.equal(ledger.importDetachedPlainPost(chat, "owner", second), true);
       assert.equal(ledger.importDetachedPlainPost(chat, "owner", first), true);

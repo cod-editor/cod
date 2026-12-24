@@ -2847,7 +2847,13 @@ test("Managed detached Review feedback binds explicit output to its reserved inp
   }
 });
 
-for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
+for (const recovery of [
+  "live desktop",
+  "desktop reopen",
+  "owner loss",
+  "active move",
+  "move and reopen",
+]) {
   test(`Detached owner preserves plain explicit posts with ${recovery}`, async ({}, info) => {
     await shell.startManagedCodex();
     const owner = new LocalProviderOwner(shell.data);
@@ -2870,7 +2876,21 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
         );
       await shell.send(chat.id, "[detached-ordinary-post]");
       await expect.poll(() => events("waiting")).toHaveLength(1);
-      const live = recovery === "live desktop";
+      const move = recovery === "active move" || recovery === "move and reopen";
+      const live = recovery === "live desktop" || recovery === "active move";
+      if (move) {
+        const destination = await shell.create("Invented destination");
+        await shell.cli(
+          "conversation",
+          "move",
+          "--id",
+          chat.id,
+          "--workspace",
+          destination,
+          "--follow",
+          "true",
+        );
+      }
       if (!live) await shell.quitWithChoice("Leave Running");
       await expect.poll(() => state()?.detachedOwner?.generation).toBeTruthy();
       await expect
@@ -2956,6 +2976,13 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
       await shell.start();
       await expect(visible()).toHaveText(text);
       expect(saved()).toEqual(expected);
+      if (move) {
+        const input = shell
+          .pane(chat.paneId)
+          .getByRole("textbox", { name: "Message", exact: true });
+        await input.press("x");
+        await expect(input).toHaveValue("x");
+      }
       expect(await shell.prompts()).toHaveLength(1);
       await writeFile(
         info.outputPath("plain-post-proof.json"),

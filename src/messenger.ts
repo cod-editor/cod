@@ -1,4 +1,4 @@
-import type { ConversationState } from "./types.ts";
+import type { ConversationState, ToolActivity } from "./types.ts";
 
 export function nextConversationOrder(conversation: ConversationState): number {
   return (
@@ -89,17 +89,24 @@ export function codexMessengerQuestionEnded(
     )
   )
     return true;
-  return conversation.tools.some((tool) => {
-    if (tool.turnId !== message.turnId || tool.phase !== "completed")
-      return false;
-    const item = tool.details as Record<string, unknown> | undefined;
-    return (
-      item?.id === message.callId &&
-      item.type === "mcpToolCall" &&
-      item.server === messengerServerName &&
-      item.tool === messengerToolName
-    );
-  });
+  return conversation.tools.some(
+    (tool) =>
+      tool.phase === "completed" && matchesCodexMessengerCall(tool, message),
+  );
+}
+
+export function matchesCodexMessengerCall(
+  tool: ToolActivity,
+  { turnId, callId }: Pick<MessengerEntry, "turnId" | "callId">,
+) {
+  const item = tool.details as Record<string, unknown> | undefined;
+  return (
+    tool.turnId === turnId &&
+    item?.id === callId &&
+    item.type === "mcpToolCall" &&
+    item.server === messengerServerName &&
+    item.tool === messengerToolName
+  );
 }
 
 export function messengerAnswerPrompt(
