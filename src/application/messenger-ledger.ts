@@ -28,6 +28,7 @@ export interface MessengerSource {
   nativeId: string;
   callId: string;
   finalCoverage?: { turnId: string; inputId: string };
+  codexStart?: { turnId: string; inputId?: string };
 }
 
 export type AnswerDelivery = NonNullable<MessengerEntry["answer"]>["delivery"];
@@ -137,6 +138,14 @@ export class MessengerLedger {
               throw new Error("The agent turn changed while preparing images");
           }
         }
+        if (
+          source.codexStart &&
+          (source.codexStart.turnId !== activeTurnId ||
+            source.codexStart.inputId !== turn?.acceptedInputId)
+        )
+          throw new Error(
+            "The native Messenger call does not cover the current accepted input",
+          );
         const message = {
           id,
           nativeId: source.nativeId,

@@ -1466,6 +1466,18 @@ function receive(message, external = false) {
   if (provider === "codex" && prompt === "[detached-ordinary-post]") {
     const turnId = active.turnId;
     const publish = async () => {
+      const earlier = configuration().startEarlierMessengerCall && randomUUID();
+      if (earlier)
+        notify("item/started", {
+          threadId: nativeId,
+          turnId,
+          item: {
+            id: earlier,
+            type: "mcpToolCall",
+            server: "cod_messenger",
+            tool: "send_message",
+          },
+        });
       record("detached-ordinary-post-waiting");
       while (
         !configuration().releaseDetachedOrdinaryPost &&
@@ -1473,6 +1485,16 @@ function receive(message, external = false) {
       )
         await new Promise((resolve) => later(resolve, 20));
       if (active?.turnId !== turnId) return;
+      if (earlier) {
+        const rejected = await messengerCall(nativeId, earlier, {
+          text: "Invented earlier result.",
+          final: true,
+        }).then(
+          () => false,
+          () => true,
+        );
+        record("earlier-messenger-call", { rejected });
+      }
       const invoke = async (position, text) => {
         const id = `invented-plain-post-${position}-${turnId}`;
         const tool = {

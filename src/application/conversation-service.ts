@@ -4811,17 +4811,19 @@ export class ConversationApplicationService {
       case "tool":
         if (!event.replay) {
           this.mergeLiveTool(conversation, event);
+          const details = object(event.details);
+          const codex =
+            event.provider === "codex" &&
+            details.type === "mcpToolCall" &&
+            details.server === messengerServerName &&
+            details.tool === messengerToolName;
+          const callId = codex ? details.id : details.toolCallId;
+          if (codex && typeof callId === "string")
+            this.messenger.observeCodexCall(conversation, callId, event.phase);
           if (
             event.phase === "completed" &&
             conversation.messengerMessages?.length
           ) {
-            const details = object(event.details);
-            const codex =
-              event.provider === "codex" &&
-              details.type === "mcpToolCall" &&
-              details.server === messengerServerName &&
-              details.tool === messengerToolName;
-            const callId = codex ? details.id : details.toolCallId;
             if (codex)
               this.settleEndedDetachedAnswers(
                 conversation,
