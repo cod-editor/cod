@@ -4688,6 +4688,14 @@ export class ConversationApplicationService {
               item.steering?.nativeTurnId === event.nativeTurnId,
           );
           if (message) {
+            const turn = conversation.turns?.at(-1);
+            if (
+              event.managedTurnId &&
+              turn?.id === event.managedTurnId &&
+              !turn.finishedAt &&
+              message.steering?.localTurnId === turn.id
+            )
+              turn.messengerOutput = true;
             this.recordSteeredItem(conversation, message, event.itemId);
             break;
           }
@@ -4803,17 +4811,19 @@ export class ConversationApplicationService {
       case "tool":
         if (!event.replay) {
           this.mergeLiveTool(conversation, event);
+          const details = object(event.details);
+          const codex =
+            event.provider === "codex" &&
+            details.type === "mcpToolCall" &&
+            details.server === messengerServerName &&
+            details.tool === messengerToolName;
+          const callId = codex ? details.id : details.toolCallId;
+          if (codex && typeof callId === "string")
+            this.messenger.observeCodexCall(conversation, callId, event.phase);
           if (
             event.phase === "completed" &&
             conversation.messengerMessages?.length
           ) {
-            const details = object(event.details);
-            const codex =
-              event.provider === "codex" &&
-              details.type === "mcpToolCall" &&
-              details.server === messengerServerName &&
-              details.tool === messengerToolName;
-            const callId = codex ? details.id : details.toolCallId;
             if (codex)
               this.settleEndedDetachedAnswers(
                 conversation,
@@ -5081,7 +5091,9 @@ export class ConversationApplicationService {
       conversation.detachedOwner?.generation === expectedOwner &&
       post.generation === generation &&
       post.conversationId === conversation.id &&
-      post.workspaceId === conversation.workspaceId &&
+      (!post.media ||
+        (post.workspaceId === conversation.workspaceId &&
+          post.media.workspaceId === conversation.workspaceId)) &&
       post.nativeId === conversation.nativeId;
     if (
       this.store.closing ||

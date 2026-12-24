@@ -2847,7 +2847,14 @@ test("Managed detached Review feedback binds explicit output to its reserved inp
   }
 });
 
-for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
+for (const recovery of [
+  "live desktop",
+  "conflicting call retries",
+  "desktop reopen",
+  "owner loss",
+  "active move",
+  "move and reopen",
+]) {
   test(`Detached owner preserves plain explicit posts with ${recovery}`, async ({}, info) => {
     await shell.startManagedCodex();
     const owner = new LocalProviderOwner(shell.data);
@@ -2870,7 +2877,23 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
         );
       await shell.send(chat.id, "[detached-ordinary-post]");
       await expect.poll(() => events("waiting")).toHaveLength(1);
-      const live = recovery === "live desktop";
+      const move = recovery === "active move" || recovery === "move and reopen";
+      const mixed = recovery === "conflicting call retries";
+      const live =
+        mixed || recovery === "live desktop" || recovery === "active move";
+      if (move) {
+        const destination = await shell.create("Invented destination");
+        await shell.cli(
+          "conversation",
+          "move",
+          "--id",
+          chat.id,
+          "--workspace",
+          destination,
+          "--follow",
+          "true",
+        );
+      }
       if (!live) await shell.quitWithChoice("Leave Running");
       await expect.poll(() => state()?.detachedOwner?.generation).toBeTruthy();
       await expect
@@ -2897,6 +2920,7 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
         await expect.poll(journal).toEqual([]);
         await shell.configureManagedCodex({
           releaseDetachedOrdinaryPost: true,
+          detachedMixedReplies: mixed,
         });
       }
       await expect.poll(() => events("accepted")).toHaveLength(2);
@@ -2904,12 +2928,14 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
         messageId: string;
         repeatedId: string;
         conflict: boolean;
+        changedKind?: boolean;
       }>;
       for (const post of accepted) {
         expect(post.messageId).toBeTruthy();
         expect(post.repeatedId).toBe(post.messageId);
         expect(post.conflict).toBe(true);
       }
+      expect(accepted[1]?.changedKind).toBe(true);
       const ids = accepted.map(({ messageId }) => messageId);
       if (!live) {
         const checkpoints = await journal();
@@ -2947,7 +2973,7 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
       const expected = ids.map((id, index) => ({
         id,
         turnId: before.turns?.at(-1)?.id,
-        final: false,
+        final: mixed && index === 1,
         text: text[index],
       }));
       await expect.poll(saved).toEqual(expected);
@@ -2956,6 +2982,13 @@ for (const recovery of ["live desktop", "desktop reopen", "owner loss"]) {
       await shell.start();
       await expect(visible()).toHaveText(text);
       expect(saved()).toEqual(expected);
+      if (move) {
+        const input = shell
+          .pane(chat.paneId)
+          .getByRole("textbox", { name: "Message", exact: true });
+        await input.press("x");
+        await expect(input).toHaveValue("x");
+      }
       expect(await shell.prompts()).toHaveLength(1);
       await writeFile(
         info.outputPath("plain-post-proof.json"),
@@ -15474,3 +15507,83 @@ for (const image of [false, true])
       await owner.stop();
     }
   });
+
+test("Detached Codex binds Messenger to the first user steer on an external turn", async () => {
+  await shell.startManagedCodex();
+  const owner = new LocalProviderOwner(shell.data);
+  try {
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented external task");
+    const chat = await shell.newChat(workspace, "codex");
+    const state = () =>
+      readWorkspaceState(shell.data).conversations.find(
+        (c) => c.id === chat.id,
+      )!;
+    const events = async (event: string) =>
+      (await shell.records()).filter(
+        (r) => r.event === "detached-ordinary-post-" + event,
+      );
+    await shell.send(chat.id, "Seed the invented task");
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    await queueFixture(
+      chat,
+      "invented-active-turn",
+      "[detached-ordinary-post]",
+    );
+    await expect.poll(() => events("waiting")).toHaveLength(1);
+    await expect(transcript(chat)).toContainText("[detached-ordinary-post]");
+    const input = () =>
+      shell
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    const text = "Show the invented status.";
+    await input().fill(text);
+    await input().press("Enter");
+    await expect
+      .poll(() => state()?.turns?.at(-1)?.acceptedInputId)
+      .toBeTruthy();
+    const turn = state().turns!.at(-1)!;
+    expect(turn.messengerOutput).toBe(true);
+    expect(state().messages.find((m) => m.text === text)?.post?.id).toBe(
+      turn.acceptedInputId,
+    );
+    await shell.configureManagedCodex({
+      releaseDetachedOrdinaryPost: true,
+      detachedMixedReplies: true,
+    });
+    await expect.poll(() => state()?.turns?.at(-1)?.outcome).toBe("completed");
+    expect(await events("rejected")).toHaveLength(0);
+    const ids = (await events("accepted")).map(
+      (e) => (e as unknown as { messageId: string }).messageId,
+    );
+    expect(ids).toHaveLength(2);
+    expect(state().messengerMessages?.map((m) => m.id)).toEqual(ids);
+    expect(state().messengerMessages?.[1]?.coveredInputId).toBe(
+      turn.acceptedInputId,
+    );
+    await shell.stop();
+    await shell.start();
+    await expect(
+      transcript(chat).getByText(
+        "Invented first checkpoint from the detached owner.",
+        { exact: true },
+      ),
+    ).toHaveCount(1);
+    await expect(
+      transcript(chat).getByText(
+        "Invented second checkpoint from the detached owner.",
+        { exact: true },
+      ),
+    ).toHaveCount(1);
+    expect(state().messengerMessages?.map((m) => m.id)).toEqual(ids);
+    await input().press("z");
+    await expect(input()).toHaveValue("z");
+  } finally {
+    await owner.stop();
+  }
+});

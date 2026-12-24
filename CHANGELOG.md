@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Codex replies started before your follow-up can no longer count as an answer to it.
+- Detached Codex chats now deliver progress and replies after you send a message during work that Codex started on its own.
+- Retrying a detached Codex message can no longer replace an accepted reply with a different post.
+- Codex progress messages follow a running chat when you move it to another workspace. Reopening Cod also restores retained messages from the same chat and session.
 - Stopping a detached Codex turn keeps replies Cod already accepted, including images, even after you reopen the chat.
 - Cod saves answers to expired Codex questions and lets you send them once the chat is free. Answers with unconfirmed delivery stay protected from retries.
 - Switching back from a browser tab to a long, wrapped text file is faster. Your selection and scroll position stay in place.

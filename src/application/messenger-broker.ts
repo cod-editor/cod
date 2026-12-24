@@ -7,11 +7,13 @@ import type {
   MessengerStopOutput,
 } from "../messenger";
 import { MessengerLedger, type ReadWorkspaceImage } from "./messenger-ledger";
+import type { ConversationState, ToolActivity } from "../types";
 import type { ApplicationStateStore } from "./state";
 import { object } from "./request";
 
 type Owner = {
   token: string;
+  calls: Map<string, { turnId: string; inputId?: string }>;
   session: () => {
     nativeId: string;
     provider: "codex" | "claude";
@@ -55,7 +57,12 @@ export class MessengerBroker {
   ): string {
     this.release(conversationId);
     const token = randomUUID();
-    this.owners.set(conversationId, { token, session, checkCompletion });
+    this.owners.set(conversationId, {
+      token,
+      session,
+      checkCompletion,
+      calls: new Map(),
+    });
     return token;
   }
 
@@ -153,6 +160,22 @@ export class MessengerBroker {
     this.cancelWaiting(conversationId);
   }
 
+  // The provider can start a call before a follow-up but dispatch its MCP
+  // request afterwards. An external turn may have no accepted input yet.
+  observeCodexCall(
+    conversation: ConversationState,
+    callId: string,
+    phase: ToolActivity["phase"],
+  ) {
+    const calls = this.owners.get(conversation.id)?.calls;
+    if (!calls) return;
+    if (phase === "completed") calls.delete(callId);
+    if (phase !== "started" || calls.has(callId)) return;
+    const turn = conversation.turns?.at(-1);
+    if (turn && !turn.finishedAt)
+      calls.set(callId, { turnId: turn.id, inputId: turn.acceptedInputId });
+  }
+
   async call(
     token: unknown,
     source: unknown,
@@ -184,6 +207,7 @@ export class MessengerBroker {
         nativeId: session.nativeId,
         callId,
         finalCoverage: session.finalCoverage,
+        codexStart: binding.calls.get(callId),
       },
       input,
       verify,

@@ -1466,6 +1466,18 @@ function receive(message, external = false) {
   if (provider === "codex" && prompt === "[detached-ordinary-post]") {
     const turnId = active.turnId;
     const publish = async () => {
+      const earlier = configuration().startEarlierMessengerCall && randomUUID();
+      if (earlier)
+        notify("item/started", {
+          threadId: nativeId,
+          turnId,
+          item: {
+            id: earlier,
+            type: "mcpToolCall",
+            server: "cod_messenger",
+            tool: "send_message",
+          },
+        });
       record("detached-ordinary-post-waiting");
       while (
         !configuration().releaseDetachedOrdinaryPost &&
@@ -1473,6 +1485,16 @@ function receive(message, external = false) {
       )
         await new Promise((resolve) => later(resolve, 20));
       if (active?.turnId !== turnId) return;
+      if (earlier) {
+        const rejected = await messengerCall(nativeId, earlier, {
+          text: "Invented earlier result.",
+          final: true,
+        }).then(
+          () => false,
+          () => true,
+        );
+        record("earlier-messenger-call", { rejected });
+      }
       const invoke = async (position, text) => {
         const id = `invented-plain-post-${position}-${turnId}`;
         const tool = {
@@ -1482,7 +1504,9 @@ function receive(message, external = false) {
           tool: "send_message",
         };
         notify("item/started", { threadId: nativeId, turnId, item: tool });
-        const input = { text };
+        const final =
+          position === "second" && !!configuration().detachedMixedReplies;
+        const input = { text, final };
         const answer = await messengerCall(nativeId, id, input);
         if (
           position === "first" &&
@@ -1504,10 +1528,21 @@ function receive(message, external = false) {
           () => false,
           () => true,
         );
+        const changedKind =
+          position === "first"
+            ? undefined
+            : await messengerCall(nativeId, id, {
+                text,
+                final: !final,
+              }).then(
+                () => false,
+                () => true,
+              );
         record("detached-ordinary-post-accepted", {
           messageId: answer.structuredContent.messageId,
           repeatedId: repeat.structuredContent.messageId,
           conflict,
+          changedKind,
         });
         notify("item/completed", {
           threadId: nativeId,

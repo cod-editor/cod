@@ -3428,6 +3428,90 @@ async function withChat(
 }
 
 for (const paired of [false, true])
+  test(`A Codex call started before a follow-up cannot answer it (${paired ? "paired" : "local"})`, async () => {
+    await withChat(
+      paired,
+      async (desktop, owner, workspace, _drop, restart) => {
+        await owner.cli(
+          "settings",
+          "update",
+          "--values",
+          '{"chat.detachedSessions":false}',
+        );
+        const chat = await owner.newChat(workspace, "codex");
+        const inspect = () =>
+          owner.cli<ConversationState>(
+            "conversation",
+            "inspect",
+            "--id",
+            chat.id,
+          );
+        const pane = () => desktop.pane(chat.paneId);
+        const input = () =>
+          pane().getByRole("textbox", { name: "Message", exact: true });
+        await owner.send(chat.id, "Seed the invented task");
+        await expect.poll(async () => (await inspect()).status).toBe("ready");
+        await owner.configureManagedCodex({ startEarlierMessengerCall: true });
+        const file = path.join(
+          owner.recording + ".sessions",
+          chat.nativeId + ".queue.json",
+        );
+        await writeFile(
+          file + ".tmp",
+          JSON.stringify({ id: "external", text: "[detached-ordinary-post]" }),
+        );
+        await rename(file + ".tmp", file);
+        await expect(
+          pane().getByRole("button", { name: "Stop", exact: true }),
+        ).toBeVisible();
+        await expect(
+          pane().getByText("[detached-ordinary-post]", { exact: true }),
+        ).toBeVisible();
+        await expect
+          .poll(async () =>
+            (await owner.records()).some(
+              (r) => r.event === "detached-ordinary-post-waiting",
+            ),
+          )
+          .toBe(true);
+        await input().fill("Show the invented status.");
+        await input().press("Enter");
+        const accepted = async () =>
+          (await inspect()).turns!.at(-1)?.acceptedInputId;
+        await expect.poll(accepted).toBeTruthy();
+        const inputId = await accepted();
+        await owner.configureManagedCodex({
+          releaseDetachedOrdinaryPost: true,
+          detachedMixedReplies: true,
+        });
+        await expect.poll(async () => (await inspect()).status).toBe("ready");
+        expect(
+          (await owner.records()).find(
+            (r) => r.event === "earlier-messenger-call",
+          ),
+        ).toMatchObject({ rejected: true });
+        const verify = async () => {
+          const saved = (await inspect()).messengerMessages;
+          expect(saved).toHaveLength(2);
+          expect(saved?.[1]?.coveredInputId).toBe(inputId);
+          for (const label of ["first", "second"])
+            await expect(
+              pane().getByText(
+                "Invented " + label + " checkpoint from the detached owner.",
+                { exact: true },
+              ),
+            ).toHaveCount(1);
+        };
+        await verify();
+        await restart();
+        await verify();
+        await input().press("z");
+        await expect(input()).toHaveValue("z");
+      },
+    );
+  });
+
+for (const paired of [false, true])
   test(`Background chat draft keeps the active composer and selection (${paired ? "paired" : "local"})`, async () => {
     await withChat(paired, async (desktop, owner, workspace) => {
       const { paneId } = await owner.newChat(workspace, "codex");

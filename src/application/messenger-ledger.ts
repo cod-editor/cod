@@ -6,6 +6,7 @@ import {
 } from "./messenger-media.ts";
 import { maximumWorkspaceImageBytes } from "./workspace-image.ts";
 import {
+  matchesCodexMessengerCall,
   nextConversationOrder,
   readMessengerAnswerValue,
   readMessengerInput,
@@ -27,6 +28,7 @@ export interface MessengerSource {
   nativeId: string;
   callId: string;
   finalCoverage?: { turnId: string; inputId: string };
+  codexStart?: { turnId: string; inputId?: string };
 }
 
 export type AnswerDelivery = NonNullable<MessengerEntry["answer"]>["delivery"];
@@ -136,6 +138,14 @@ export class MessengerLedger {
               throw new Error("The agent turn changed while preparing images");
           }
         }
+        if (
+          source.codexStart &&
+          (source.codexStart.turnId !== activeTurnId ||
+            source.codexStart.inputId !== turn?.acceptedInputId)
+        )
+          throw new Error(
+            "The native Messenger call does not cover the current accepted input",
+          );
         const message = {
           id,
           nativeId: source.nativeId,
@@ -234,7 +244,13 @@ export class MessengerLedger {
     const turn = turns[turnIndex];
     if (
       post.conversationId !== conversation.id ||
-      post.workspaceId !== conversation.workspaceId ||
+      // A detached owner retains its launch workspace when the chat moves.
+      // Only text tied to this chat’s own Messenger call can follow it.
+      (post.workspaceId !== conversation.workspaceId &&
+        (post.media ||
+          !conversation.tools.some((tool) =>
+            matchesCodexMessengerCall(tool, post),
+          ))) ||
       post.generation !== generation ||
       conversation.provider !== "codex" ||
       post.nativeId !== conversation.nativeId ||
