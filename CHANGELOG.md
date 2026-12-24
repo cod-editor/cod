@@ -1,28 +1,35 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.25
 
-- Codex replies started before your follow-up can no longer count as an answer to it.
-- Detached Codex chats now deliver progress and replies after you send a message during work that Codex started on its own.
-- Retrying a detached Codex message can no longer replace an accepted reply with a different post.
-- Codex progress messages follow a running chat when you move it to another workspace. Reopening Cod also restores retained messages from the same chat and session.
-- Stopping a detached Codex turn keeps replies Cod already accepted, including images, even after you reopen the chat.
-- Cod saves answers to expired Codex questions and lets you send them once the chat is free. Answers with unconfirmed delivery stay protected from retries.
-- Switching back from a browser tab to a long, wrapped text file is faster. Your selection and scroll position stay in place.
-- Switching back to a recent Markdown preview keeps your scroll position and avoids reloading the preview.
-- Agents can prepare or reuse workspaces without interrupting typing in another chat. Moving the current chat still follows it. Use `workspace prepare --focus true` to open the destination explicitly.
-- Inline file Review comments no longer repeat the whole line or show a separate Edit button. Click a draft or press Enter to edit it. Selected passages still appear with the comment.
-- In rendered Markdown Review, use Add comment at the caret to comment on a passage or table cell. Selecting text still targets just that excerpt.
-- The workspace name stays clickable after saving. The tab’s unsaved marker clears on success, and notices and update actions appear below the workspace.
-- Chat tabs and Overview keep showing activity colors when an update changes only the bundled agent instructions. No reinstall is needed.
-- Files and Review keep tree guides evenly spaced while you resize the sidebar. Explore the shared controls, design principles and interaction patterns in the [interactive design guide](docs/design/README.md).
-- Toggle Markdown preview in the same tab, keeping unsaved edits, selection and scroll position. Choose **Open Preview to the Side** to keep typing beside the live preview.
-- Codex chats and workspaces stop showing a pending approval in Overview after you answer the last request, even if a hook reports it late.
-- Errors when changing models or answering approvals now line up with chat messages and wrap in narrow panes.
-- Markdown previews show table borders and cell dividers, matching chat and Review.
-- Creating a background chat draft with `--focus false` keeps your current tab and text selection in place.
-- Opening files with `--focus false` keeps your current tab and text selection in place, even when the file is already open.
-- Wrapped files keep line numbers aligned with the text after scrolling or resizing the editor.
+Switch between Markdown source and preview in the same tab, keep typing while agents prepare other workspaces, and pick up Codex replies after moving or reopening a chat.
+
+### Updating Linux workspaces
+
+For the workspace and Codex fixes on Linux, [update the host](https://github.com/cod-editor/cod/blob/v0.1.25/README.md#linux-workspace-host) from the matching 0.1.25 source. If the installer stages the update, wait until the host is idle, then choose **Review host update** and **Restart host and reconnect**. If no prompt appears, follow the guide’s manual activation steps and reconnect.
+
+### Editing and Review
+
+- Toggle Markdown preview in the current tab while keeping unsaved edits, selection and scroll position. Choose **Open Preview to the Side** to keep typing beside the live preview. ([#1060](https://github.com/cod-editor/cod/pull/1060))
+- Returning to a recent Markdown preview keeps your place without reloading. Tables now have visible borders and cell dividers. ([#1094](https://github.com/cod-editor/cod/pull/1094), [#1082](https://github.com/cod-editor/cod/pull/1082))
+- Switching back from a browser to a long, wrapped file is faster. Your selection and scroll position stay in place, and line numbers stay aligned after scrolling or resizing. ([#1100](https://github.com/cod-editor/cod/pull/1100))
+- In rendered Markdown Review, **Add comment** targets the paragraph or table cell at the caret. Select text first to comment on just that passage. ([#1090](https://github.com/cod-editor/cod/pull/1090))
+- Click an inline file Review draft or press Enter to edit it. Whole-line comments no longer repeat the line. Selected excerpts still appear with their comments. ([#1082](https://github.com/cod-editor/cod/pull/1082))
+- Tree guides in Files and Review stay evenly spaced as you resize the sidebar. Explore the shared controls in the [interactive design guide](https://github.com/cod-editor/cod/blob/v0.1.25/docs/design/README.md). ([#1077](https://github.com/cod-editor/cod/pull/1077))
+
+### Workspaces and focus
+
+- Agents can prepare or reuse workspaces without interrupting your typing. Add `--focus true` to `workspace prepare` to switch explicitly. Moving the current chat still follows it. ([#1088](https://github.com/cod-editor/cod/pull/1088))
+- Creating a draft or opening a file with `--focus false` keeps your current tab and text selection, even when the file is already open. ([#1088](https://github.com/cod-editor/cod/pull/1088))
+- After saving, the tab’s unsaved marker clears and the workspace name stays clickable. Notices and update actions appear below the workspace. Errors when changing models or answering approvals wrap within the chat column. ([#1078](https://github.com/cod-editor/cod/pull/1078))
+- Chat tabs and Overview keep their activity colors when only the bundled instructions change, without a reinstall. Overview clears the last Codex approval after you answer it, even when a hook reports it late. ([#1073](https://github.com/cod-editor/cod/pull/1073))
+
+### Codex replies and recovery
+
+- If a Codex question expires, Cod saves your answer. Choose **Send saved answer** when the chat is free. If delivery is uncertain, Cod prevents a duplicate send. ([#1096](https://github.com/cod-editor/cod/pull/1096))
+- Stopping a detached turn keeps replies Cod already accepted, including images, even after you reopen the chat. ([#1100](https://github.com/cod-editor/cod/pull/1100))
+- Progress messages follow a running chat when you move it to another workspace. Reopening Cod restores retained messages from the same chat and session. A retry can no longer replace an accepted reply with a different post. ([#1102](https://github.com/cod-editor/cod/pull/1102))
+- Detached chats show progress and replies when you send a message during work Codex started on its own. A reply started before your follow-up can no longer count as an answer to it. ([#1102](https://github.com/cod-editor/cod/pull/1102))
 
 ## 0.1.24
 
