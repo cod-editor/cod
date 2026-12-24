@@ -1,5 +1,6 @@
 import { messengerStop } from "../../plugins/cod/messenger.ts";
 import { randomUUID } from "node:crypto";
+import { codexMessengerQuestionEnded } from "../messenger";
 import type {
   MessengerAnswerValue,
   MessengerEntry,
@@ -126,14 +127,20 @@ export class MessengerBroker {
     );
   }
 
-  cancelWaiting(conversationId: string): void {
+  cancelWaiting(conversationId: string, messageId?: string): void {
     for (const [id, request] of this.waiting)
-      if (request.conversationId === conversationId) {
+      if (
+        request.conversationId === conversationId &&
+        (!messageId || id === messageId)
+      ) {
         this.waiting.delete(id);
-        request.reject(new Error("The agent turn ended before the answer"));
+        request.reject(new Error("The agent request ended before the answer"));
       }
     for (const [id, request] of this.liveAnswers)
-      if (request.conversationId === conversationId) {
+      if (
+        request.conversationId === conversationId &&
+        (!messageId || id === messageId)
+      ) {
         this.liveAnswers.delete(id);
         void this.ledger
           .delivery(conversationId, id, "sending", "uncertain")
@@ -184,15 +191,18 @@ export class MessengerBroker {
     if (!published.question && !published.questions)
       return { messageId: published.id };
     verify();
-    const current = this.store
-      .conversation(conversationId)
-      .messengerMessages?.find((message) => message.id === published.id);
+    const conversation = this.store.conversation(conversationId);
+    const current = conversation.messengerMessages?.find(
+      (message) => message.id === published.id,
+    );
     if (!current) throw new Error("The messenger question disappeared");
     if (current.answer?.delivery === "delivered")
       return { messageId: current.id, answer: current.answer.value };
     if (current.answer && current.answer.delivery !== "recorded")
       throw new Error("The earlier answer is awaiting its delivery receipt");
 
+    if (codexMessengerQuestionEnded(conversation, current))
+      throw new Error("The agent request ended before the answer");
     const existing = this.waiting.get(current.id);
     if (existing) return existing.promise;
     let resolve!: Waiting["resolve"];

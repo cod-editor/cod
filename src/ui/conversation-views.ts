@@ -12,7 +12,7 @@ import {
 } from "../codex-questions";
 import { createAsyncQuestions } from "./async-questions";
 import {
-  detachedMessengerQuestionEnded,
+  codexMessengerQuestionEnded,
   messengerSavedAnswerPrompt,
 } from "../messenger";
 import {
@@ -2820,7 +2820,7 @@ export function createConversationViews({
                 ) &&
                 !conversation.queuedMessages?.length,
               questionUnavailable,
-              detachedMessengerQuestionEnded(conversation, message),
+              codexMessengerQuestionEnded(conversation, message),
             ),
           );
         }
