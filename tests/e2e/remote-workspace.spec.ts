@@ -3,6 +3,7 @@ import {
   recordFixturePointer,
   recordWindow,
 } from "./helpers/record-window";
+import { messengerAnswerPrompt } from "../../src/messenger";
 import { messengerGuidance } from "../../plugins/cod/messenger.ts";
 import { LocalProviderOwner } from "../../src/providers/local-owner-client";
 import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
@@ -12851,3 +12852,135 @@ for (const paired of [false, true])
       await expect(editor).toHaveValue(/!/);
     });
   });
+
+for (const paired of [false, true])
+  for (const early of [false, true])
+    test(`Attached Codex Messenger answer ${early ? "before" : "after"} tool failure (${paired ? "paired" : "local"})`, async ({}, info) => {
+      await withChat(
+        paired,
+        async (desktop, owner, workspace, _drop, restartOwner) => {
+          const restart = async () => {
+            await restartOwner();
+            if (paired)
+              await expect
+                .poll(() =>
+                  desktop.page.evaluate(
+                    async () =>
+                      ((await window.cod.invoke({ op: "state" })) as AppState)
+                        .remoteWorkspace,
+                  ),
+                )
+                .toMatchObject({ connected: true, reviewAccess: true });
+          };
+          const chat = await owner.newChat(workspace, "codex");
+          const config = {
+            offerDetachedQuestion: true,
+            holdDetachedQuestionConfirmation: early,
+            detachedFixtureChoice: {
+              kind: "single",
+              prompt: "Which route?",
+              options: [
+                { id: "north", label: "North" },
+                { id: "south", label: "South" },
+              ],
+            },
+          };
+          await owner.configureManagedCodex(config);
+          await owner.send(chat.id, "[detached-question-fixture]");
+          const pane = () => desktop.pane(chat.paneId);
+          const card = () => pane().getByRole("form", { name: "Which route?" });
+          const send = () =>
+            card().getByRole("button", { name: "Send saved answer" });
+          const inspect = () =>
+            owner.cli<ConversationState>(
+              "conversation",
+              "inspect",
+              "--id",
+              chat.id,
+            );
+          const message = async () => (await inspect()).messengerMessages![0];
+          await expect(card()).toBeVisible();
+          const original = await message();
+          expect(original.detachedOwnerGeneration).toBeUndefined();
+          const submit = async () => {
+            await card().getByRole("radio", { name: "North" }).check();
+            await card().getByRole("button", { name: "Submit" }).press("Enter");
+          };
+          if (early) {
+            await submit();
+            await expect
+              .poll(async () =>
+                (await owner.records()).some(
+                  ({ event }) => event === "detached-question-fixture-answer",
+                ),
+              )
+              .toBe(true);
+          }
+          await owner.configureManagedCodex({
+            ...config,
+            expireDetachedQuestion: true,
+            holdDetachedQuestionAfterDeadline: true,
+          });
+          await expect
+            .poll(async () =>
+              (await inspect()).tools.some(
+                (t) =>
+                  t.turnId === original.turnId &&
+                  t.phase === "completed" &&
+                  (t.details as { id?: string }).id === original.callId,
+              ),
+            )
+            .toBe(true);
+          if (early) {
+            await expect(card()).toContainText("Answer delivery unconfirmed.");
+            await expect(send()).toHaveCount(0);
+            await owner.configureManagedCodex({});
+            await expect
+              .poll(async () => (await inspect()).status)
+              .toBe("ready");
+            await restart();
+            await expect(card()).toContainText("Answer delivery unconfirmed.");
+            await expect(send()).toHaveCount(0);
+            expect(await owner.prompts()).toHaveLength(1);
+            return;
+          }
+          await submit();
+          await expect(card()).toContainText(
+            "Answer saved. The original request ended.",
+          );
+          await expect(send()).toBeDisabled();
+          await expect(card()).toContainText("North");
+          await owner.configureManagedCodex({});
+          await expect(send()).toBeEnabled();
+          await pane().screenshot({
+            path: info.outputPath("saved-choice.png"),
+          });
+          await restart();
+          await expect(send()).toBeEnabled();
+          expect(await owner.prompts()).toHaveLength(1);
+          await send().press("Enter");
+          await expect
+            .poll(async () => (await message()).answer?.delivery)
+            .toBe("delivered");
+          await expect(send()).toBeHidden();
+          const prompts = await owner.prompts();
+          expect(prompts).toHaveLength(2);
+          expect(prompts[1].message?.params).toMatchObject({
+            threadId: chat.nativeId,
+            input: [
+              {
+                type: "text",
+                text: messengerAnswerPrompt(original.id, original.question!, {
+                  kind: "single",
+                  selected: ["north"],
+                }),
+              },
+            ],
+          });
+          expect((await message()).answer?.value).toEqual({
+            kind: "single",
+            selected: ["north"],
+          });
+        },
+      );
+    });

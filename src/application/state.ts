@@ -28,7 +28,7 @@ import {
   WorkspaceDatabaseLoadError,
 } from "./workspace-database-error.ts";
 import type { ImageAttachment } from "../providers/types";
-import { detachedMessengerQuestionEnded } from "../messenger.ts";
+import { codexMessengerQuestionEnded } from "../messenger.ts";
 import { conversationAcknowledgement } from "../conversation-actions.ts";
 import {
   archiveSummary,
@@ -130,7 +130,7 @@ export class ApplicationStateStore {
       for (const message of chat.messengerMessages ?? []) {
         if (message.answer?.delivery !== "sending") continue;
         message.answer.delivery = "uncertain";
-        if (detachedMessengerQuestionEnded(chat, message))
+        if (codexMessengerQuestionEnded(chat, message))
           this.scheduleConversationCheckpoint(chat.id);
       }
     }

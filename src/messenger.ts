@@ -73,12 +73,12 @@ export interface GroupedMessengerMessage extends MessengerMessageFields {
 export type MessengerEntry = MessengerMessage | GroupedMessengerMessage;
 type QuestionFields = Pick<MessengerEntry, "question" | "questions">;
 
-export function detachedMessengerQuestionEnded(
+export function codexMessengerQuestionEnded(
   conversation: ConversationState,
   message: MessengerEntry,
 ): boolean {
   if (
-    !message.detachedOwnerGeneration ||
+    conversation.provider !== "codex" ||
     !message.turnId ||
     message.nativeId !== conversation.nativeId
   )

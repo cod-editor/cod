@@ -71,7 +71,7 @@ import { defaultSocketPath } from "../paths";
 import { MessengerBroker } from "./messenger-broker";
 import {
   codexMessengerArguments,
-  detachedMessengerQuestionEnded,
+  codexMessengerQuestionEnded,
   messengerSavedAnswerPrompt,
   messengerMcpArgument,
   messengerServerName,
@@ -687,10 +687,11 @@ export class ConversationApplicationService {
     if (!turnId) return;
     for (const message of conversation.messengerMessages ?? [])
       if (
+        message.detachedOwnerGeneration &&
         message.turnId === turnId &&
         message.answer?.delivery === "sending" &&
         !message.detachedOwnerUnavailable &&
-        detachedMessengerQuestionEnded(conversation, message)
+        codexMessengerQuestionEnded(conversation, message)
       )
         message.answer.delivery = "uncertain";
   }
@@ -3821,11 +3822,11 @@ export class ConversationApplicationService {
       !this.detachedMessengerEnabled(conversation, message.turnId)
     )
       throw new Error("The originating detached agent is unavailable");
-    const ended =
-      message && detachedMessengerQuestionEnded(conversation, message);
+    const ended = message && codexMessengerQuestionEnded(conversation, message);
     if (
-      message?.detachedOwnerGeneration &&
-      (ended || !message.detachedOwnerUnavailable)
+      message &&
+      (ended ||
+        (message.detachedOwnerGeneration && !message.detachedOwnerUnavailable))
     ) {
       if (message.nativeId !== conversation.nativeId)
         throw new Error("The originating detached agent is unavailable");
@@ -3834,7 +3835,7 @@ export class ConversationApplicationService {
         id,
         request.answer,
       );
-      if (detachedMessengerQuestionEnded(conversation, message)) {
+      if (codexMessengerQuestionEnded(conversation, message)) {
         if (!newlyRecorded && request.sendSaved !== true) return saved;
         return this.sendRecordedMessengerAnswer(
           conversation,
@@ -4818,6 +4819,17 @@ export class ConversationApplicationService {
                 conversation,
                 this.currentTurn(conversation),
               );
+            if (codex && details.status === "failed") {
+              // A failed MCP request can end long before its turn. Retire only
+              // that wait, keeping any already returned answer unconfirmed.
+              const message = conversation.messengerMessages.find(
+                (m) =>
+                  m.callId === callId &&
+                  m.turnId === this.currentTurn(conversation) &&
+                  m.nativeId === conversation.nativeId,
+              );
+              if (message) this.messenger.cancelWaiting(id, message.id);
+            }
             if (details.status === "completed" && typeof callId === "string")
               void this.messenger
                 .acknowledge(

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cod saves answers to expired Codex questions and lets you send them once the chat is free. Answers with unconfirmed delivery stay protected from retries.
 - Switching back to a recent Markdown preview keeps your scroll position and avoids reloading the preview.
 - Agents can prepare or reuse workspaces without interrupting typing in another chat. Moving the current chat still follows it. Use `workspace prepare --focus true` to open the destination explicitly.
 - Inline file Review comments no longer repeat the whole line or show a separate Edit button. Click a draft or press Enter to edit it. Selected passages still appear with the comment.
