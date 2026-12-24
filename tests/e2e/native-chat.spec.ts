@@ -15507,6 +15507,7 @@ for (const image of [false, true])
       await owner.stop();
     }
   });
+
 test("Detached Codex binds Messenger to the first user steer on an external turn", async () => {
   await shell.startManagedCodex();
   const owner = new LocalProviderOwner(shell.data);
@@ -15535,6 +15536,7 @@ test("Detached Codex binds Messenger to the first user steer on an external turn
       "[detached-ordinary-post]",
     );
     await expect.poll(() => events("waiting")).toHaveLength(1);
+    await expect(transcript(chat)).toContainText("[detached-ordinary-post]");
     const input = () =>
       shell
         .pane(chat.paneId)
@@ -15546,6 +15548,7 @@ test("Detached Codex binds Messenger to the first user steer on an external turn
       .poll(() => state()?.turns?.at(-1)?.acceptedInputId)
       .toBeTruthy();
     const turn = state().turns!.at(-1)!;
+    expect(turn.messengerOutput).toBe(true);
     expect(state().messages.find((m) => m.text === text)?.post?.id).toBe(
       turn.acceptedInputId,
     );
