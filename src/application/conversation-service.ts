@@ -4688,6 +4688,14 @@ export class ConversationApplicationService {
               item.steering?.nativeTurnId === event.nativeTurnId,
           );
           if (message) {
+            const turn = conversation.turns?.at(-1);
+            if (
+              event.managedTurnId &&
+              turn?.id === event.managedTurnId &&
+              !turn.finishedAt &&
+              message.steering?.localTurnId === turn.id
+            )
+              turn.messengerOutput = true;
             this.recordSteeredItem(conversation, message, event.itemId);
             break;
           }

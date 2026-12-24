@@ -241,7 +241,8 @@ class OwnedChat {
         };
       const steer =
         method === "steer" && typeof args[2] === "string" ? args[2] : undefined;
-      if (steer) this.messenger?.expectSteer(steer);
+      if (steer)
+        this.messenger?.expectSteer(steer, args[1], object(args[0]).steering);
       if (managedSend) {
         this.sendingManagedTurn = true;
         this.messenger?.beginManagedTurn();

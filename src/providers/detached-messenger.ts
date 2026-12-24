@@ -246,7 +246,10 @@ export async function removeDetachedPlainPost(
 
 export class DetachedMessenger {
   private input?: DetachedInput;
-  private steers = new Set<string>();
+  private steers = new Map<
+    string,
+    { nativeTurnId: string; localTurnId: string }
+  >();
   private acceptedSteer = false;
   private stopCancelled = false;
   private stopInput?: DetachedInput & {
@@ -271,6 +274,7 @@ export class DetachedMessenger {
   ) {}
 
   beginManagedTurn(): void {
+    this.steers.clear();
     this.stopCancelled = false;
     this.stopInput = undefined;
   }
@@ -279,14 +283,22 @@ export class DetachedMessenger {
     this.cancelQuestion();
     this.input = input;
     this.acceptedSteer = false;
-    this.steers.clear();
     this.calls.clear();
     this.plainPosts.clear();
     this.receipt = undefined;
   }
 
-  expectSteer(inputId: string) {
-    this.steers.add(inputId);
+  expectSteer(inputId: string, nativeTurnId: unknown, steering: unknown) {
+    const target = object(steering);
+    const localTurnId = target.localTurnId;
+    if (
+      typeof nativeTurnId === "string" &&
+      nativeTurnId &&
+      target.nativeTurnId === nativeTurnId &&
+      typeof localTurnId === "string" &&
+      localTurnId
+    )
+      this.steers.set(inputId, { nativeTurnId, localTurnId });
   }
 
   discardSteer(inputId: string) {
@@ -294,17 +306,36 @@ export class DetachedMessenger {
   }
 
   observe(event: ProviderEvent): DetachedFinalReceipt | undefined {
+    if (event.type === "turn-started" && !event.managedInputId)
+      this.beginManagedTurn();
     if (
       event.type === "text" &&
       event.role === "user" &&
-      event.nativeTurnId === this.adapter.liveCodexTurnIdentity() &&
+      !event.replay &&
+      event.nativeId === this.adapter.nativeId &&
+      event.itemId &&
       event.clientId &&
-      this.steers.delete(event.clientId) &&
-      this.input
+      event.nativeTurnId &&
+      event.nativeTurnId === this.adapter.liveCodexTurnIdentity()
     ) {
-      this.input = { ...this.input, inputId: event.clientId };
+      const target = this.steers.get(event.clientId);
+      if (target?.nativeTurnId !== event.nativeTurnId) return;
+      this.steers.delete(event.clientId);
+      if (this.input) {
+        this.input = { ...this.input, inputId: event.clientId };
+        this.publishPreviousFinal();
+      } else {
+        // A provider-started turn has no local submission until the native
+        // user item confirms a steer sent by this desktop.
+        if (
+          !this.managedMessaging ||
+          this.adapter.messengerToolStatus !== "ready"
+        )
+          return;
+        this.accept({ turnId: target.localTurnId, inputId: event.clientId });
+        event.managedTurnId = target.localTurnId;
+      }
       this.acceptedSteer = true;
-      this.publishPreviousFinal();
     } else if (
       event.type === "tool" &&
       event.phase === "started" &&

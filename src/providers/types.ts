@@ -67,6 +67,7 @@ export type ProviderEvent = {
       replay: boolean;
       itemId?: string;
       clientId?: string;
+      managedTurnId?: string;
       nativeTurnId?: string;
     }
   | {

@@ -15507,3 +15507,80 @@ for (const image of [false, true])
       await owner.stop();
     }
   });
+test("Detached Codex binds Messenger to the first user steer on an external turn", async () => {
+  await shell.startManagedCodex();
+  const owner = new LocalProviderOwner(shell.data);
+  try {
+    await shell.cli(
+      "settings",
+      "update",
+      "--values",
+      '{"chat.detachedSessions":true}',
+    );
+    const workspace = await shell.create("Invented external task");
+    const chat = await shell.newChat(workspace, "codex");
+    const state = () =>
+      readWorkspaceState(shell.data).conversations.find(
+        (c) => c.id === chat.id,
+      )!;
+    const events = async (event: string) =>
+      (await shell.records()).filter(
+        (r) => r.event === "detached-ordinary-post-" + event,
+      );
+    await shell.send(chat.id, "Seed the invented task");
+    await expect.poll(() => status(chat.id)).toBe("ready");
+    await queueFixture(
+      chat,
+      "invented-active-turn",
+      "[detached-ordinary-post]",
+    );
+    await expect.poll(() => events("waiting")).toHaveLength(1);
+    const input = () =>
+      shell
+        .pane(chat.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+    const text = "Show the invented status.";
+    await input().fill(text);
+    await input().press("Enter");
+    await expect
+      .poll(() => state()?.turns?.at(-1)?.acceptedInputId)
+      .toBeTruthy();
+    const turn = state().turns!.at(-1)!;
+    expect(state().messages.find((m) => m.text === text)?.post?.id).toBe(
+      turn.acceptedInputId,
+    );
+    await shell.configureManagedCodex({
+      releaseDetachedOrdinaryPost: true,
+      detachedMixedReplies: true,
+    });
+    await expect.poll(() => state()?.turns?.at(-1)?.outcome).toBe("completed");
+    expect(await events("rejected")).toHaveLength(0);
+    const ids = (await events("accepted")).map(
+      (e) => (e as unknown as { messageId: string }).messageId,
+    );
+    expect(ids).toHaveLength(2);
+    expect(state().messengerMessages?.map((m) => m.id)).toEqual(ids);
+    expect(state().messengerMessages?.[1]?.coveredInputId).toBe(
+      turn.acceptedInputId,
+    );
+    await shell.stop();
+    await shell.start();
+    await expect(
+      transcript(chat).getByText(
+        "Invented first checkpoint from the detached owner.",
+        { exact: true },
+      ),
+    ).toHaveCount(1);
+    await expect(
+      transcript(chat).getByText(
+        "Invented second checkpoint from the detached owner.",
+        { exact: true },
+      ),
+    ).toHaveCount(1);
+    expect(state().messengerMessages?.map((m) => m.id)).toEqual(ids);
+    await input().press("z");
+    await expect(input()).toHaveValue("z");
+  } finally {
+    await owner.stop();
+  }
+});

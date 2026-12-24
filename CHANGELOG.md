@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Detached Codex chats now deliver progress and replies after you send a message during work that Codex started on its own.
 - Retrying a detached Codex message can no longer replace an accepted reply with a different post.
 - Codex progress messages follow a running chat when you move it to another workspace. Reopening Cod also restores retained messages from the same chat and session.
 - Stopping a detached Codex turn keeps replies Cod already accepted, including images, even after you reopen the chat.
