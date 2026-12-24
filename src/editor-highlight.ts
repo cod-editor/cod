@@ -327,7 +327,9 @@ function prepareLayout(layout: EditorLayout): boolean {
     layout.language = language;
   }
   wrapper.dataset.highlighted = String(highlighted);
-  const width = editor.clientWidth + "px";
+  // A rounded clientWidth can fit an extra character and shift every later line.
+  const scrollbar = editor.offsetWidth - editor.clientWidth;
+  const width = editor.getBoundingClientRect().width - scrollbar + "px";
   const height = editor.clientHeight + "px";
   const sizing = [
     width,

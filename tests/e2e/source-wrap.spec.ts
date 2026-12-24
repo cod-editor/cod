@@ -365,3 +365,47 @@ test("Editor wrap aligns Git Review Inline and Split and preserves diff anchors"
   await screenshot(info, "git-review-inline-unwrapped-narrow");
   expect(await readFile(file, "utf8")).toBe(after);
 });
+
+test("Wrapped line numbers match the native caret at a wrap boundary", async ({}, info) => {
+  await setting(true);
+  const markdown = path.join(root, "Questions.md");
+  const content =
+    "# Questions\n" +
+    Array.from(
+      { length: 1600 },
+      (_, i) => `- [${i}] **Should** we ${"use this example ".repeat(6)}?\n`,
+    ).join("");
+  await writeFile(markdown, content);
+  const { paneId } = await app.cli<{ paneId: string }>(
+    "file",
+    "open",
+    "--workspace",
+    workspace,
+    "--path",
+    markdown,
+  );
+  await showOnly(paneId);
+  const pane = app.pane(paneId);
+  const editor = pane.locator(".file-editor");
+  await expect(editor).toHaveValue(content);
+  for (const width of [1280, 640]) {
+    await app.page.setViewportSize({ width, height: 795 });
+    await editor.evaluate((e) => (e.scrollTop = 2650));
+    const mirror = pane.locator(".editor-colors");
+    await expect(mirror).toHaveJSProperty("scrollTop", 2650);
+    await expect
+      .poll(() => mirror.evaluate((e) => e.scrollHeight))
+      .toBe(await editor.evaluate((e) => e.scrollHeight));
+    const row = pane.locator(".editor-gutter [data-line-number]").nth(2);
+    await expect(row).toBeInViewport();
+    const box = await editor.boundingBox();
+    const line = await row.boundingBox();
+    await app.page.mouse.click(box!.x + 13, line!.y + line!.height / 2);
+    const physical = await editor.evaluate(
+      (e: HTMLTextAreaElement) =>
+        e.value.slice(0, e.selectionStart).split("\n").length,
+    );
+    await expect(row).toHaveText(String(physical));
+    await screenshot(info, `wrapped-gutter-${width}`);
+  }
+});

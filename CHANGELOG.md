@@ -17,6 +17,7 @@
 - Markdown previews show table borders and cell dividers, matching chat and Review.
 - Creating a background chat draft with `--focus false` keeps your current tab and text selection in place.
 - Opening files with `--focus false` keeps your current tab and text selection in place, even when the file is already open.
+- Wrapped files keep line numbers aligned with the text after scrolling or resizing the editor.
 
 ## 0.1.24
 
