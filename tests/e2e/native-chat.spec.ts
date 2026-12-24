@@ -2849,6 +2849,7 @@ test("Managed detached Review feedback binds explicit output to its reserved inp
 
 for (const recovery of [
   "live desktop",
+  "conflicting call retries",
   "desktop reopen",
   "owner loss",
   "active move",
@@ -2877,7 +2878,9 @@ for (const recovery of [
       await shell.send(chat.id, "[detached-ordinary-post]");
       await expect.poll(() => events("waiting")).toHaveLength(1);
       const move = recovery === "active move" || recovery === "move and reopen";
-      const live = recovery === "live desktop" || recovery === "active move";
+      const mixed = recovery === "conflicting call retries";
+      const live =
+        mixed || recovery === "live desktop" || recovery === "active move";
       if (move) {
         const destination = await shell.create("Invented destination");
         await shell.cli(
@@ -2917,6 +2920,7 @@ for (const recovery of [
         await expect.poll(journal).toEqual([]);
         await shell.configureManagedCodex({
           releaseDetachedOrdinaryPost: true,
+          detachedMixedReplies: mixed,
         });
       }
       await expect.poll(() => events("accepted")).toHaveLength(2);
@@ -2924,12 +2928,14 @@ for (const recovery of [
         messageId: string;
         repeatedId: string;
         conflict: boolean;
+        changedKind?: boolean;
       }>;
       for (const post of accepted) {
         expect(post.messageId).toBeTruthy();
         expect(post.repeatedId).toBe(post.messageId);
         expect(post.conflict).toBe(true);
       }
+      expect(accepted[1]?.changedKind).toBe(true);
       const ids = accepted.map(({ messageId }) => messageId);
       if (!live) {
         const checkpoints = await journal();
@@ -2967,7 +2973,7 @@ for (const recovery of [
       const expected = ids.map((id, index) => ({
         id,
         turnId: before.turns?.at(-1)?.id,
-        final: false,
+        final: mixed && index === 1,
         text: text[index],
       }));
       await expect.poll(saved).toEqual(expected);

@@ -490,6 +490,18 @@ export class DetachedMessenger {
       throw new Error(
         "The native Messenger call does not cover the current accepted input",
       );
+    // A native call keeps its original kind even while a final is still
+    // pending and ordinary posts are recorded separately.
+    const assertCallKind = () => {
+      const asking = !!(input.question || input.questions);
+      if (
+        (this.receipt?.callId === callId && !input.final) ||
+        (this.plainPosts.has(callId) && (input.final || asking)) ||
+        (this.question?.receipt.callId === callId && !asking)
+      )
+        throw new Error("This native call already posted a different message");
+    };
+    assertCallKind();
     if (input.question || input.questions) {
       return this.ask({
         ...this.input,
@@ -585,6 +597,7 @@ export class DetachedMessenger {
         this.managedMessaging && this.acceptedSteer,
       );
       assertCurrentInput();
+      assertCallKind();
       const completed = this.receipt;
       if (completed?.inputId === receipt.inputId) {
         if (

@@ -1482,7 +1482,9 @@ function receive(message, external = false) {
           tool: "send_message",
         };
         notify("item/started", { threadId: nativeId, turnId, item: tool });
-        const input = { text };
+        const final =
+          position === "second" && !!configuration().detachedMixedReplies;
+        const input = { text, final };
         const answer = await messengerCall(nativeId, id, input);
         if (
           position === "first" &&
@@ -1504,10 +1506,21 @@ function receive(message, external = false) {
           () => false,
           () => true,
         );
+        const changedKind =
+          position === "first"
+            ? undefined
+            : await messengerCall(nativeId, id, {
+                text,
+                final: !final,
+              }).then(
+                () => false,
+                () => true,
+              );
         record("detached-ordinary-post-accepted", {
           messageId: answer.structuredContent.messageId,
           repeatedId: repeat.structuredContent.messageId,
           conflict,
+          changedKind,
         });
         notify("item/completed", {
           threadId: nativeId,
