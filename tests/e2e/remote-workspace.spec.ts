@@ -12984,3 +12984,104 @@ for (const paired of [false, true])
         },
       );
     });
+
+for (const paired of [false, true])
+  test(`Wrapped source stays laid out across browser switches (${paired ? "paired" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const page = desktop.page;
+      await desktop.cli(
+        "settings",
+        "update",
+        "--values",
+        JSON.stringify({ "editor.wordWrap": true }),
+      );
+      const browser = await desktop.cli<{ paneId: string }>(
+        "browser",
+        "open",
+        "--workspace",
+        workspace,
+        "--url",
+        "about:blank",
+        "--focus",
+        "true",
+      );
+      const address = page.getByRole("combobox", {
+        name: "Address",
+        exact: true,
+      });
+      await expect(address).toBeVisible();
+      const file = path.join(owner.folders[0], "Tracker.md");
+      const content =
+        "# Questions\n\n" +
+        (
+          "- [Follow up](https://example.test/) " +
+          "Check progress. ".repeat(9) +
+          "\n"
+        ).repeat(500);
+      await writeFile(file, content);
+      const open = (path: string) =>
+        owner.cli<{ paneId: string }>(
+          "file",
+          "open",
+          "--workspace",
+          workspace,
+          "--path",
+          path,
+          "--source-pane",
+          browser.paneId,
+          "--focus",
+          "true",
+        );
+      const { paneId } = await open(file);
+      const tab = (id: string) =>
+        page.locator(`[role="tab"][data-tab-id="${id}"]`);
+      const editor = desktop.pane(paneId).locator(".file-editor");
+      await expect(editor).toHaveValue(content);
+      await expect(editor).toHaveCSS("white-space", "pre-wrap");
+      await editor.press("ControlOrMeta+End");
+      await page.keyboard.type("Draft");
+      await editor.evaluate((e: HTMLTextAreaElement) =>
+        e.setSelectionRange(e.value.length - 5, e.value.length, "backward"),
+      );
+      const selection = () =>
+        editor.evaluate((e: HTMLTextAreaElement) => [
+          e.selectionStart,
+          e.selectionEnd,
+          e.selectionDirection,
+          e.scrollTop,
+        ]);
+      const before = await selection();
+      expect(before[3]).toBeGreaterThan(0);
+      for (const keyboard of [false, true]) {
+        await tab(browser.paneId).click();
+        await expect(address).toBeVisible();
+        await expect(editor).toBeHidden();
+        expect(
+          await editor.evaluate((e: HTMLTextAreaElement) => {
+            e.focus();
+            return e.clientHeight > 0 && document.activeElement !== e;
+          }),
+        ).toBe(true);
+        await address.click();
+        await page.keyboard.type("query");
+        await expect(address).toHaveValue(/query/);
+        if (keyboard) await tab(paneId).press("Enter");
+        else await tab(paneId).click();
+        await expect(editor).toBeVisible();
+        expect(await selection()).toEqual(before);
+      }
+      await editor.focus();
+      await page.keyboard.type("Ready");
+      await expect(editor).toHaveValue(content + "Ready");
+      await tab(browser.paneId).click();
+      const second = path.join(owner.folders[0], "Other.md");
+      await writeFile(second, "Second");
+      const other = await open(second);
+      await expect(
+        desktop.pane(other.paneId).locator(".file-editor"),
+      ).toHaveValue("Second");
+      await expect(editor).toHaveCount(0);
+      await tab(paneId).click();
+      await expect(editor).toHaveValue(content + "Ready");
+    });
+  });

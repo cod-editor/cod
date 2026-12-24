@@ -2,7 +2,9 @@
 
 ## Unreleased
 
+- Stopping a detached Codex turn keeps replies Cod already accepted, including images, even after you reopen the chat.
 - Cod saves answers to expired Codex questions and lets you send them once the chat is free. Answers with unconfirmed delivery stay protected from retries.
+- Switching back from a browser tab to a long, wrapped text file is faster. Your selection and scroll position stay in place.
 - Switching back to a recent Markdown preview keeps your scroll position and avoids reloading the preview.
 - Agents can prepare or reuse workspaces without interrupting typing in another chat. Moving the current chat still follows it. Use `workspace prepare --focus true` to open the destination explicitly.
 - Inline file Review comments no longer repeat the whole line or show a separate Edit button. Click a draft or press Enter to edit it. Selected passages still appear with the comment.
@@ -16,6 +18,7 @@
 - Markdown previews show table borders and cell dividers, matching chat and Review.
 - Creating a background chat draft with `--focus false` keeps your current tab and text selection in place.
 - Opening files with `--focus false` keeps your current tab and text selection in place, even when the file is already open.
+- Wrapped files keep line numbers aligned with the text after scrolling or resizing the editor.
 
 ## 0.1.24
 

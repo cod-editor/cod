@@ -323,20 +323,21 @@ export class DetachedMessenger {
       this.confirmQuestion(event.details);
     } else if (event.type === "completed" || event.type === "error") {
       this.cancelQuestion();
+      const receipt = this.receipt;
       const input = this.input;
-      try {
-        this.publishPreviousFinal();
-      } finally {
-        this.input = undefined;
+      this.input = undefined;
+      if (!receipt || !input || receipt.turnId !== input.turnId) return;
+      if (
+        event.type !== "completed" ||
+        event.outcome.status !== "completed" ||
+        receipt.inputId !== input.inputId ||
+        this.steers.size
+      ) {
+        // An acknowledged post survives interruption without claiming that
+        // the turn completed or that it covered a later input.
+        this.publishFinalPost(receipt);
+        return;
       }
-      const receipt =
-        event.type === "completed" &&
-        event.outcome.status === "completed" &&
-        this.receipt?.inputId === input?.inputId &&
-        !this.steers.size
-          ? this.receipt
-          : undefined;
-      if (!receipt) return undefined;
       const complete = { ...receipt, state: "completed" } as const;
       if (complete.media) checkpointDetachedMedia(this.profile, complete);
       this.save(complete);
@@ -350,10 +351,14 @@ export class DetachedMessenger {
       !receipt ||
       !this.input ||
       receipt.turnId !== this.input.turnId ||
-      receipt.inputId === this.input.inputId ||
-      this.plainPosts.has(receipt.callId)
+      receipt.inputId === this.input.inputId
     )
       return;
+    this.publishFinalPost(receipt);
+  }
+
+  private publishFinalPost(receipt: DetachedFinalReceipt): void {
+    if (this.plainPosts.has(receipt.callId)) return;
     const { state: _state, ...final } = receipt;
     const post: DetachedPlainPost = {
       ...final,

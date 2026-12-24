@@ -135,7 +135,7 @@ export function createWorkspaceView(
       const activeElement = document.activeElement as HTMLElement | null;
       const scrolls = viewScrolls;
       for (const input of panes.querySelectorAll<HTMLTextAreaElement>(
-        "textarea",
+        ".pane:not([aria-hidden=true]) textarea",
       )) {
         const id = input.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId;
         if (id)
@@ -206,6 +206,27 @@ export function createWorkspaceView(
       )
         clearBrowserReveal();
       for (const [id, view] of resourcePanes) {
+        if (view.dataset.viewKind === "document" && view.parentElement) {
+          const group = workspace && visibleGroup(workspace, id, view);
+          const editor = view.querySelector("textarea");
+          // Keep one text editor laid out under the browser in this
+          // group. The normal document render restores its enabled state.
+          if (
+            editor &&
+            group &&
+            workspace?.panes.some(
+              (p) => p.id === group.activePaneId && p.kind === "browser",
+            ) &&
+            !view.querySelector(".pane-message")
+          ) {
+            view.dataset.active = "false";
+            editor.disabled = true;
+            view.ariaHidden = "true";
+          } else if (view.ariaHidden === "true") {
+            view.ariaHidden = null;
+            if (group?.activePaneId !== id) view.remove();
+          }
+        }
         if (view.firstElementChild?.classList.contains("markdown-preview")) {
           if (workspace && retainPreview(workspace, id, view)) continue;
         } else if (
@@ -262,7 +283,7 @@ export function createWorkspaceView(
         element.dispatchEvent(new Event("cod:transcript-scroll-restored"));
       }
       for (const input of panes.querySelectorAll<HTMLTextAreaElement>(
-        "textarea",
+        ".pane:not([aria-hidden=true]) textarea",
       )) {
         const id = input.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId;
         const saved = id
@@ -293,9 +314,7 @@ export function createWorkspaceView(
     }
   }
 
-  // Detaching an iframe destroys its browsing context. Keep at most the
-  // latest Markdown preview in each visible group of the current workspace.
-  function retainPreview(
+  function visibleGroup(
     workspace: WorkspaceState,
     id: string,
     view: HTMLElement,
@@ -303,11 +322,21 @@ export function createWorkspaceView(
     const group = workspace.groups.find(
       (g) => !g.hidden && g.paneIds.includes(id),
     );
-    if (
-      !group ||
-      group.id !== view.closest<HTMLElement>(".tab-group")?.dataset.groupId
-    )
-      return false;
+    return group &&
+      group.id === view.closest<HTMLElement>(".tab-group")?.dataset.groupId
+      ? group
+      : undefined;
+  }
+
+  // Detaching an iframe destroys its browsing context. Keep at most the
+  // latest Markdown preview in each visible group of the current workspace.
+  function retainPreview(
+    workspace: WorkspaceState,
+    id: string,
+    view: HTMLElement,
+  ) {
+    const group = visibleGroup(workspace, id, view);
+    if (!group) return false;
     const pane = workspace.panes.find((p) => p.id === id);
     if (!pane || !layout.previewing(pane)) return false;
     const path =
