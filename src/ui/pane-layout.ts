@@ -869,7 +869,7 @@ export function createPaneLayout(
         for (const child of [...panel.children])
           if (
             child !== content &&
-            !child.matches("[inert]:has(> .markdown-preview)")
+            !child.matches("[inert], [aria-hidden=true]")
           )
             child.remove();
         if (content.parentNode !== panel) panel.prepend(content);

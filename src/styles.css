@@ -262,14 +262,21 @@ body {
   min-width: 0;
   min-height: 0;
 }
-/* display:none would reset the sandboxed preview's scroll position. */
-.tab-content:has(> .pane[inert] > .markdown-preview) {
+/* Keep the preview's browsing context and the editor's wrapped line layout. */
+.tab-content:has(> .pane:is([inert], [aria-hidden="true"])) {
   position: relative;
 }
-.tab-content > .pane[inert]:has(> .markdown-preview) {
+.tab-content > .pane:is([inert], [aria-hidden="true"]) {
   position: absolute;
   inset: 0;
+}
+.tab-content > .pane[inert] {
   visibility: hidden;
+}
+/* Changing visibility or inert on a large text subtree stalls pointer events. */
+.tab-content > .pane[aria-hidden="true"] {
+  pointer-events: none;
+  transform: scale(0);
 }
 .tab-label {
   min-width: 0;

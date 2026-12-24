@@ -289,7 +289,8 @@ function scheduleLayout(layout: EditorLayout): void {
 function prepareLayout(layout: EditorLayout): boolean {
   const { editor, code } = layout;
   const wrapper = editor.parentElement!;
-  if (!editor.isConnected || !editor.clientHeight) return false;
+  if (!editor.isConnected || editor.disabled || !editor.clientHeight)
+    return false;
   const value = editor.value;
   const changedText = layout.text !== value;
   if (changedText) {
@@ -394,7 +395,7 @@ function lineTop(layout: EditorLayout, index: number): number {
 
 function syncScroll(layout: EditorLayout): void {
   const { editor, code, gutter, starts } = layout;
-  if (!layout.height || !editor.clientHeight) return;
+  if (!layout.height || editor.disabled || !editor.clientHeight) return;
   code.scrollTop = editor.scrollTop;
   code.scrollLeft = editor.scrollLeft;
   const first = Math.max(
