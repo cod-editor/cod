@@ -3,6 +3,7 @@ import {
   recordFixturePointer,
   recordWindow,
 } from "./helpers/record-window";
+import { messengerAnswerPrompt } from "../../src/messenger";
 import { messengerGuidance } from "../../plugins/cod/messenger.ts";
 import { LocalProviderOwner } from "../../src/providers/local-owner-client";
 import { configureClaudeShell } from "./helpers/chat-fixture/claude-shell";
@@ -12858,6 +12859,19 @@ for (const paired of [false, true])
       await withChat(
         paired,
         async (desktop, owner, workspace, _drop, restartOwner) => {
+          const restart = async () => {
+            await restartOwner();
+            if (paired)
+              await expect
+                .poll(() =>
+                  desktop.page.evaluate(
+                    async () =>
+                      ((await window.cod.invoke({ op: "state" })) as AppState)
+                        .remoteWorkspace,
+                  ),
+                )
+                .toMatchObject({ connected: true, reviewAccess: true });
+          };
           const chat = await owner.newChat(workspace, "codex");
           const config = {
             offerDetachedQuestion: true,
@@ -12924,7 +12938,7 @@ for (const paired of [false, true])
             await expect
               .poll(async () => (await inspect()).status)
               .toBe("ready");
-            await restartOwner();
+            await restart();
             await expect(card()).toContainText("Answer delivery unconfirmed.");
             await expect(send()).toHaveCount(0);
             expect(await owner.prompts()).toHaveLength(1);
@@ -12941,7 +12955,7 @@ for (const paired of [false, true])
           await pane().screenshot({
             path: info.outputPath("saved-choice.png"),
           });
-          await restartOwner();
+          await restart();
           await expect(send()).toBeEnabled();
           expect(await owner.prompts()).toHaveLength(1);
           await send().press("Enter");
@@ -12954,7 +12968,13 @@ for (const paired of [false, true])
           expect(prompts[1].message?.params).toMatchObject({
             threadId: chat.nativeId,
             input: [
-              { type: "text", text: expect.stringContaining(original.id) },
+              {
+                type: "text",
+                text: messengerAnswerPrompt(original.id, original.question!, {
+                  kind: "single",
+                  selected: ["north"],
+                }),
+              },
             ],
           });
           expect((await message()).answer?.value).toEqual({
