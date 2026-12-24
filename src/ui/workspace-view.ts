@@ -205,16 +205,17 @@ export function createWorkspaceView(
           modalOpen)
       )
         clearBrowserReveal();
-      for (const [id, view] of resourcePanes)
-        if (
-          !getState().workspaces.some((workspace) =>
-            workspace.panes.some((pane) => pane.id === id),
-          )
-        ) {
-          view.firstElementChild?.dispatchEvent(new Event("cod:dispose-view"));
-          view.remove();
-          resourcePanes.delete(id);
-        }
+      for (const [id, view] of resourcePanes) {
+        if (view.firstElementChild?.classList.contains("markdown-preview")) {
+          if (workspace && retainPreview(workspace, id, view)) continue;
+        } else if (
+          getState().workspaces.some((w) => w.panes.some((p) => p.id === id))
+        )
+          continue;
+        view.firstElementChild?.dispatchEvent(new Event("cod:dispose-view"));
+        view.remove();
+        resourcePanes.delete(id);
+      }
       const remote = getState().remoteWorkspace;
       const place =
         workspace && remote?.ids.includes(workspace.id) ? remote : null;
@@ -290,6 +291,42 @@ export function createWorkspaceView(
     } finally {
       rendering = false;
     }
+  }
+
+  // Detaching an iframe destroys its browsing context. Keep at most the
+  // latest Markdown preview in each visible group of the current workspace.
+  function retainPreview(
+    workspace: WorkspaceState,
+    id: string,
+    view: HTMLElement,
+  ) {
+    const group = workspace.groups.find(
+      (g) => !g.hidden && g.paneIds.includes(id),
+    );
+    if (
+      !group ||
+      group.id !== view.closest<HTMLElement>(".tab-group")?.dataset.groupId
+    )
+      return false;
+    const pane = workspace.panes.find((p) => p.id === id);
+    if (!pane || !layout.previewing(pane)) return false;
+    const path =
+      pane.kind === "document"
+        ? (pane.canonicalPath ?? pane.filePath)
+        : pane.kind === "preview" && !pane.format
+          ? pane.filePath
+          : undefined;
+    if (
+      !path ||
+      path !== view.firstElementChild?.getAttribute("data-document-key")
+    )
+      return false;
+
+    const active = workspace.panes.find((p) => p.id === group.activePaneId);
+    if (!active || (active !== pane && layout.previewing(active))) return false;
+    view.inert = active !== pane;
+    if (view.inert) view.dataset.active = "false";
+    return true;
   }
 
   function renderPane(workspace: WorkspaceState, pane: PaneState): HTMLElement {
@@ -573,7 +610,9 @@ export function createWorkspaceView(
             !pane.filePath
           )
             continue;
-          const frame = resourcePanes.get(pane.id)?.querySelector("iframe");
+          const view = resourcePanes.get(pane.id);
+          if (!view || view.inert) continue;
+          const frame = view.querySelector("iframe");
           if (frame?.contentWindow !== event.source) continue;
           const href = event.data.href;
           if (event.data.type === "cod-preview-link-menu") {

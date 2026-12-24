@@ -865,7 +865,15 @@ export function createPaneLayout(
         panel.removeAttribute("role");
         panel.removeAttribute("aria-labelledby");
       }
-      if (content.parentNode !== panel) panel.replaceChildren(content);
+      if (panel.firstElementChild !== content) {
+        for (const child of [...panel.children])
+          if (
+            child !== content &&
+            !child.matches("[inert]:has(> .markdown-preview)")
+          )
+            child.remove();
+        if (content.parentNode !== panel) panel.prepend(content);
+      }
       if (panel.parentNode !== section) section.append(panel);
     }
     return section;

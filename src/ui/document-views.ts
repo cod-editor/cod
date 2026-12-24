@@ -734,7 +734,7 @@ export function createDocumentViews(
     try {
       const checked = new Set<string>();
       for (const editor of panes.querySelectorAll<HTMLElement>(
-        'textarea.file-editor, [data-view-kind="document-preview"] .markdown-preview',
+        'textarea.file-editor, [data-view-kind="document-preview"]:not([inert]) .markdown-preview',
       )) {
         if (!editor.getClientRects().length) continue;
         const paneId =
