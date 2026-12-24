@@ -15360,3 +15360,117 @@ test("Messenger recovers one proven unaccepted post after reconnect", async () =
   );
   expect(await prompts(known.chat.nativeId)).toHaveLength(2);
 });
+
+for (const image of [false, true])
+  test(`Detached Messenger preserves an acknowledged ${image ? "image" : "text"} reply on Stop`, async () => {
+    await shell.startManagedCodex();
+    const owner = new LocalProviderOwner(shell.data);
+    try {
+      await shell.cli(
+        "settings",
+        "update",
+        "--values",
+        '{"chat.detachedSessions":true}',
+      );
+      const workspace = await shell.create("Interrupted chart");
+      if (image) {
+        await shell.cli(
+          "workspace",
+          "add-folder",
+          "--id",
+          workspace,
+          "--path",
+          shell.folders[0],
+        );
+        await writeFile(
+          path.join(shell.folders[0], "detached-chart.png"),
+          messengerChart,
+        );
+      }
+      const chat = await shell.newChat(workspace, "codex");
+      const state = () =>
+        readWorkspaceState(shell.data).conversations.find(
+          (c) => c.id === chat.id,
+        )!;
+      const event = async (name: string) =>
+        (await shell.records()).find(({ event }) => event === name);
+      await shell.send(chat.id, "[detached-final-fixture]");
+      await expect
+        .poll(() => event("detached-final-fixture-waiting"))
+        .toBeTruthy();
+      await expect
+        .poll(() => state()?.turns?.at(-1)?.acceptedInputId)
+        .toBeTruthy();
+      const initial = state().turns!.at(-1)!.acceptedInputId;
+      const composer = () =>
+        shell
+          .pane(chat.paneId)
+          .getByRole("textbox", { name: "Message", exact: true });
+      await composer().fill("Check the latest figures");
+      await composer().press("Enter");
+      await expect
+        .poll(() => state().turns?.at(-1)?.acceptedInputId)
+        .not.toBe(initial);
+      const { id: turnId, acceptedInputId } = state().turns!.at(-1)!;
+      expect(acceptedInputId).toBeTruthy();
+      await shell.quitWithChoice("Leave Running");
+      await shell.start();
+      await expect(composer()).toBeVisible();
+      await shell.configureManagedCodex({
+        releaseDetachedFinal: true,
+        detachedFinalImage: image,
+        holdMessengerAfterFinal: true,
+      });
+      await expect
+        .poll(() => event("detached-extra-final"))
+        .toMatchObject({
+          error: "An explicit final already covers this input",
+        });
+      const receipt = (await event(
+        "detached-final-fixture-accepted",
+      )) as unknown as { messageId: string; duplicateMessageId: string };
+      expect(receipt.messageId).toBe(receipt.duplicateMessageId);
+      await shell
+        .pane(chat.paneId)
+        .getByRole("button", { name: "Stop", exact: true })
+        .click();
+      const check = async () => {
+        await expect
+          .poll(() => state().turns?.at(-1)?.outcome)
+          .toBe("cancelled");
+        await expect
+          .poll(() => state().messengerMessages)
+          .toMatchObject([
+            {
+              id: receipt.messageId,
+              turnId,
+              coveredInputId: acceptedInputId,
+              final: true,
+            },
+          ]);
+        expect(state().turns?.at(-1)?.messengerCompletion).toBeUndefined();
+        await expect(
+          transcript(chat).getByText(
+            "Invented detached final for the latest input",
+            { exact: true },
+          ),
+        ).toHaveCount(1);
+        if (image)
+          await expect(
+            transcript(chat).getByRole("img", {
+              name: "Invented offline chart",
+            }),
+          ).toHaveJSProperty("naturalWidth", 120);
+        await expect(transcript(chat)).not.toContainText(
+          "Ordinary detached fixture output still visible",
+        );
+      };
+      await check();
+      await shell.stop();
+      await shell.start();
+      await check();
+      expect(await shell.prompts()).toHaveLength(1);
+    } finally {
+      await owner.stop();
+    }
+  });

@@ -1771,6 +1771,14 @@ function receive(message, external = false) {
         duplicateMessageId: duplicate.structuredContent.messageId,
       });
       text("Ordinary detached fixture output still visible");
+      if (configuration().holdMessengerAfterFinal) {
+        const extra = "invented-extra-final";
+        startCall(extra);
+        record("detached-extra-final", {
+          error: await rejection(nativeId, extra),
+        });
+        return;
+      }
       complete();
     };
     const fail = (error) => {
