@@ -102,6 +102,10 @@ function start() {
     }
     db.exec("COMMIT;");
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
+    // Growing chats rewrite many pages. Let repeated updates share a checkpoint
+    // around 16 MiB while each commit still syncs the WAL.
+    const pageSize = Number(db.prepare("PRAGMA page_size").get()!.page_size);
+    db.exec(`PRAGMA wal_autocheckpoint=${(16 * 1024 * 1024) / pageSize};`);
     return db;
   } catch (error) {
     db.close();

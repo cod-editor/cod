@@ -1900,11 +1900,25 @@ test("Browser native keyboard closes its own tab and retains the conversation wo
   const workspace = await shell.create("Browser native close");
   const draft = (await shell.workspace(workspace)).activePaneId;
   const modifier = process.platform === "darwin" ? "meta" : "control";
+  // Count attempted recovery writes, including no-op upserts from native
+  // destruction or extension cleanup after the explicit close has committed.
+  using database = openWorkspaceState(shell.data);
+  database.exec(`
+    CREATE TABLE close_attempts(id TEXT);
+    CREATE TRIGGER count_close BEFORE INSERT ON records WHEN NEW.kind='closed-tab'
+    BEGIN INSERT INTO close_attempts VALUES (NEW.id); END;
+  `);
   for (const shift of [false, true]) {
     const record = await open(workspace);
     await pageKey("/one", "W", shift ? [modifier, "shift"] : [modifier]);
     await expect(shell.pane(record.paneId)).toHaveCount(0);
     await expect.poll(() => nativeView("/one")).toBe(null);
+    await shell.workspace(workspace);
+    expect(
+      database
+        .prepare("SELECT id FROM close_attempts WHERE id = ?")
+        .all(JSON.stringify([workspace, record.paneId])),
+    ).toHaveLength(1);
   }
   await expect(
     shell.pane(draft).getByRole("textbox", { name: "Message", exact: true }),
