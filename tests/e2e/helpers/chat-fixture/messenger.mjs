@@ -109,6 +109,10 @@ export async function messengerCall(
       !description.includes("send just the answer") ||
       !description.includes("Skip routine progress") ||
       !description.includes("final=true") ||
+      !description.includes(
+        "const reply = await tools.mcp__cod_messenger__send_message(input); text(reply.structuredContent ?? reply.content)",
+      ) ||
+      !description.includes("functions.wait") ||
       !description.includes("A message with a question must omit final")
     )
       throw new Error("Unexpected messenger guidance");

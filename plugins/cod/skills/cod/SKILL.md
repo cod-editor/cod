@@ -19,6 +19,8 @@ For a substantial request, use `send_message` before implementation. Briefly sta
 
 Keep later updates concise. Combine related findings and explain why an outcome, change of direction, blocker or decision matters. Skip routine progress, repeated acknowledgments and action narration. Follow the tool's question and final-reply contract.
 
+When asking from Codex JavaScript exec, print the result so you can read the answer. For input with question or questions, use `const reply = await tools.mcp__cod_messenger__send_message(input); text(reply.structuredContent ?? reply.content)`. If exec yields, wait on the same cell with functions.wait. Do not repeat the call. Empty output proves neither consent nor a missing reply.
+
 ## Workspaces and material
 
 - For a fresh Untitled workspace, reuse it unless the user requests separation. Add only the requested folders. `workspace prepare --name NAME` follows the configured default host. Pass `--location local|linux` for an explicit override and `--folders` with a JSON array of absolute paths on that host. Preparation stays in the background. Add `--focus true` only when the user asks to open the result and your chat is still active. Use the returned workspace ID. On a lost response, retry the same name and folders on the same host.
