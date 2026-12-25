@@ -5823,7 +5823,7 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
 
 for (const paired of [false, true])
   test(`Explicit focus follows only the visible agent (${paired ? "paired Linux" : "local"})`, async () => {
-    await withChat(paired, async (desktop, owner, workspace) => {
+    await withChat(paired, async (desktop, owner, workspace, relay) => {
       const agent = await owner.newChat(workspace, "codex");
       const current = await owner.newChat(workspace, "codex");
       const input = desktop
@@ -5902,6 +5902,26 @@ for (const paired of [false, true])
       expect((await owner.workspace(workspace)).activePaneId).toBe(
         current.paneId,
       );
+      if (paired) {
+        // A host-side tab change can be coalesced with the move. The desktop
+        // has never displayed that chat during this operation.
+        await beforeNextWorkspaceSnapshot(relay, async () => {
+          await owner.cli("conversation", "show", "--id", agent.id);
+          await prepare("Coalesced task", agent.id);
+          await expect
+            .poll(() => existsSync(relay + ".hold-state.seen"))
+            .toBe(true);
+        });
+        await expect
+          .poll(() =>
+            desktop.page.evaluate(async () =>
+              (
+                (await window.cod.invoke({ op: "state" })) as AppState
+              ).workspaces.some((item) => item.name === "Coalesced task"),
+            ),
+          )
+          .toBe(true);
+      }
       await retained();
       await desktop.page.keyboard.press("k");
       await expect(input).toHaveValue("keep editing");
