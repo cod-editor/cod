@@ -737,8 +737,9 @@ export class BrowserApplicationService {
           .catch(() => undefined);
       },
       removeTab: (contents) => {
-        // Shutdown destroys native views but must retain their persisted tabs.
-        if (this.store.closing) return;
+        // The extension registry also calls removeTab on native destruction.
+        // That is a notification, not another request to close a live tab.
+        if (this.store.closing || contents.isDestroyed()) return;
         const browser = browserForContents(contents);
         if (browser?.desktopPresentation) {
           void this.remoteOperation?.({
@@ -1893,11 +1894,8 @@ export class BrowserApplicationService {
         return;
       }
       void this.store
-        .changeTabs(() => {
-          if (
-            !this.store.closing &&
-            this.store.data.browsers.includes(record)
-          ) {
+        .changeTabs(
+          () => {
             if (this.isPinned(record)) {
               record.visible = false;
               record.loading = false;
@@ -1905,8 +1903,11 @@ export class BrowserApplicationService {
               record.error =
                 "The page closed itself. Reload to open this pinned tab again.";
             } else this.removeBrowser(record);
-          }
-        })
+          },
+          // Recheck after the user's close has committed or rolled back.
+          () =>
+            !this.store.closing && this.store.data.browsers.includes(record),
+        )
         .catch(() => undefined);
       return;
     }

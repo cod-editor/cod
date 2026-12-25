@@ -660,8 +660,14 @@ export class ApplicationStateStore {
     });
   }
   /** A tab close can update recovery rows and resources, but never chat history. */
-  changeTabs<T>(mutation: () => T | Promise<T>): Promise<T> {
-    return this.serialize(() => this.commitChange(mutation, {}, "tabs"));
+  changeTabs<T>(
+    mutation: () => T | Promise<T>,
+    stillNeeded?: () => boolean,
+  ): Promise<T | undefined> {
+    return this.serialize(() => {
+      if (stillNeeded && !stillNeeded()) return;
+      return this.commitChange(mutation, {}, "tabs");
+    });
   }
   /** A change confined to open workspace layout cannot mutate closed archives. */
   changeLayout<T>(mutation: () => T): Promise<T> {
