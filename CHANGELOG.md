@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cod now shows Codex how to read your answer when it asks a question from JavaScript, including when the script pauses while you reply.
 - Keep typing when a background agent requests focus while preparing a workspace or moving its chat. Cod still follows the chat you’re viewing. [Update the Linux host](README.md#linux-workspace-host) for the same protection from commands run there.
 
 ## 0.1.25

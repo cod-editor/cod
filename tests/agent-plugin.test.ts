@@ -208,6 +208,13 @@ for (const provider of ["codex", "claude", "kimi"] as const) {
       assert.match(skill, /without waiting for routine confirmation/);
       assert.match(skill, /send just the answer/);
       assert.match(skill, /Skip routine progress/);
+      if (provider === "codex") {
+        assert.match(
+          skill,
+          /text\(reply\.structuredContent \?\? reply\.content\)/,
+        );
+        assert.match(skill, /functions\.wait/);
+      }
       assert.equal(await readFile(installed.backups[0], "utf8"), original);
       assert.match(await readFile(configPath, "utf8"), /personal-hook/);
       const second = await installIntegration({
