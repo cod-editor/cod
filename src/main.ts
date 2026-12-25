@@ -389,6 +389,7 @@ let remoteView: string | undefined;
 let previousRemoteView: string | undefined;
 let displayedWorkspace: string | null = null;
 let workspaceNavigation = 0;
+let displayedRemoteTab: string | undefined;
 let pendingRemoteTab: string | undefined;
 let pendingWorkspace:
   | { link: HostLink; id: string; navigation: number; paneId?: string }
@@ -431,6 +432,7 @@ function showWorkspaceState(local?: AppState) {
   const workspace = link?.state.workspaces.find(
     (item) => item.id === remoteView,
   );
+  displayedRemoteTab = workspace?.activePaneId;
   if (
     pendingRemoteTab &&
     (!link?.connected ||
@@ -905,6 +907,9 @@ async function connectRemoteWorkspace(
             if (
               target &&
               pane &&
+              // link.state already contains the move. Check the tab displayed
+              // just before it, including a newer choice still in transit.
+              displayedRemoteTab === pane.id &&
               (!pendingRemoteTab || pendingRemoteTab === pane.id)
             ) {
               const pending = {

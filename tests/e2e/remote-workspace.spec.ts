@@ -5884,7 +5884,7 @@ for (const paired of [false, true])
         "true",
       );
       await retained();
-      await owner.cli(
+      const move = [
         "conversation",
         "move",
         "--id",
@@ -5892,8 +5892,13 @@ for (const paired of [false, true])
         "--workspace",
         workspace,
         "--follow",
-        "true",
+      ];
+      expect((await owner.raw(...move, "invalid")).stderr).toContain(
+        "follow must be true or false",
       );
+      expect(await owner.cli(...move, "true")).toMatchObject({
+        followed: false,
+      });
       expect((await owner.workspace(workspace)).activePaneId).toBe(
         current.paneId,
       );
@@ -5903,6 +5908,21 @@ for (const paired of [false, true])
       owner.environment.COD_CONVERSATION_ID = current.id;
       await prepare("Current project", current.id);
       await expect(header).toContainText("Current project");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue("keep editing");
+      const back = await owner.cli(
+        "conversation",
+        "move",
+        "--id",
+        current.id,
+        "--workspace",
+        workspace,
+        "--follow",
+        "true",
+      );
+      // The Linux command leaves selection to the watching desktop.
+      expect(back.followed).toBe(!paired);
+      await expect(header).toContainText("Draft recovery");
       await expect(input).toBeFocused();
       await expect(input).toHaveValue("keep editing");
     });
