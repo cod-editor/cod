@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -8,11 +9,13 @@ import {
   readFile,
   readdir,
   rm,
+  stat,
   unlink,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { WorkspaceDatabase } from "../../src/application/sqlite-state.ts";
 import { ApplicationStateStore } from "../../src/application/state.ts";
 import {
   createWorkspaceRecords,
@@ -229,5 +232,54 @@ test("An archive-only record set is not mistaken for a new database", async () =
   } finally {
     await store.close();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("growing chats commit before the WAL checkpoint across database page sizes", async () => {
+  for (const pageSize of [2048, 8192]) {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "cod-wal-"));
+    const file = path.join(directory, workspaceDatabaseFile);
+    const worker = new WorkspaceDatabase(directory);
+    try {
+      {
+        using db = new DatabaseSync(file);
+        db.exec(
+          `PRAGMA page_size=${pageSize}; ${createWorkspaceRecords} PRAGMA user_version=${workspaceDatabaseVersion};`,
+        );
+      }
+      const initial = (await stat(file)).size;
+      const row = {
+        kind: "conversation",
+        id: "chat",
+        position: 0,
+        body: { text: "x".repeat(2 * 1024 * 1024) },
+      };
+      const append = async () => {
+        row.body.text += "!";
+        await worker.request({
+          operation: "save",
+          scope: "partial",
+          rows: [row],
+        });
+      };
+      // A separate reader sees the latest commit before the main file is checkpointed.
+      for (let i = 0; i < 6; i++) await append();
+      {
+        using db = openWorkspaceState(directory, true);
+        assert.ok(
+          db
+            .prepare(
+              "SELECT 1 FROM records WHERE kind='conversation' AND body=?",
+            )
+            .get(JSON.stringify(row.body)),
+        );
+      }
+      assert.equal((await stat(file)).size, initial);
+      for (let i = 0; i < 3; i++) await append();
+      assert.ok((await stat(file)).size > initial);
+    } finally {
+      await worker.close();
+      await rm(directory, { recursive: true, force: true });
+    }
   }
 });
