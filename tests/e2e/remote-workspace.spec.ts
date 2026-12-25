@@ -5822,6 +5822,93 @@ test("A paired linked Codex transfer recovers only the selected thread and its r
 });
 
 for (const paired of [false, true])
+  test(`Explicit focus follows only the visible agent (${paired ? "paired Linux" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const agent = await owner.newChat(workspace, "codex");
+      const current = await owner.newChat(workspace, "codex");
+      const input = desktop
+        .pane(current.paneId)
+        .getByRole("textbox", { name: "Message", exact: true });
+      await input.fill("Keep editing");
+      await input.press("Home");
+      await input.press("Shift+ArrowRight");
+      const header = desktop.page.getByRole("button", {
+        name: "Overview",
+        exact: true,
+      });
+      const retained = async () => {
+        await expect(header).toContainText("Draft recovery");
+        await expect(input).toBeFocused();
+        expect(
+          await input.evaluate((node: HTMLTextAreaElement) => [
+            node.selectionStart,
+            node.selectionEnd,
+          ]),
+        ).toEqual([0, 1]);
+      };
+      const prepare = (name: string, chat?: string) =>
+        owner.cli<{ id: string }>(
+          "workspace",
+          "prepare",
+          "--location",
+          paired ? "linux" : "local",
+          "--name",
+          name,
+          "--folders",
+          JSON.stringify([owner.folders[0]]),
+          ...(chat ? ["--conversation", chat] : []),
+          "--focus",
+          "true",
+        );
+      owner.environment.COD_CONVERSATION_ID = agent.id;
+      await prepare("Sibling task", agent.id);
+      await retained();
+      const task = await prepare("Agent task", agent.id);
+      await retained();
+      await owner.cli(
+        "browser",
+        "open",
+        "--workspace",
+        task.id,
+        "--url",
+        "about:blank",
+      );
+      await retained();
+      await prepare("New project");
+      await owner.cli(
+        "workspace",
+        "create",
+        "--name",
+        "Extra project",
+        "--focus",
+        "true",
+      );
+      await retained();
+      await owner.cli(
+        "conversation",
+        "move",
+        "--id",
+        agent.id,
+        "--workspace",
+        workspace,
+        "--follow",
+        "true",
+      );
+      expect((await owner.workspace(workspace)).activePaneId).toBe(
+        current.paneId,
+      );
+      await retained();
+      await desktop.page.keyboard.press("k");
+      await expect(input).toHaveValue("keep editing");
+      owner.environment.COD_CONVERSATION_ID = current.id;
+      await prepare("Current project", current.id);
+      await expect(header).toContainText("Current project");
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue("keep editing");
+    });
+  });
+
+for (const paired of [false, true])
   test(`Background task preparation keeps the selected draft (${paired ? "paired Linux" : "local"})`, async () => {
     await withChat(paired, async (desktop, owner, workspace, relay) => {
       const other = await owner.newChat(workspace, "codex");

@@ -35,6 +35,14 @@ async function main(): Promise<void> {
       process.stdout.write(help);
       return;
     }
+    // A caller can request focus without asking to move its own chat.
+    if (
+      request.op === "workspace.prepare" ||
+      request.op === "workspace.create" ||
+      request.op === "conversation.move"
+    )
+      request.sourceConversation =
+        process.env.COD_CONVERSATION_ID ?? request.id;
     if (typeof request.imagesFile === "string") {
       if (request.images !== undefined)
         throw new Error("Use images or images-file, not both");

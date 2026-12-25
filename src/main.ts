@@ -78,6 +78,7 @@ import { requiredString } from "./application/request";
 import { WorkspaceDatabaseLoadError } from "./application/workspace-database-error";
 import { preserveWorkspaceDatabase } from "./application/workspace-database-recovery";
 import {
+  workspaceFlag,
   workspacePreparation,
   type PreparedWorkspace,
 } from "./application/workspace-preparation";
@@ -1031,7 +1032,18 @@ async function prepareDesktopWorkspace(request: OperationRequest) {
     request,
     operations.settings.state.values["workspace.defaultHost"],
   );
-  const navigation = task.focus ? ++workspaceNavigation : workspaceNavigation;
+  const mayFocus = () => {
+    const active = remoteView ? undefined : operations.activeConversationId;
+    return (
+      (!request.sourceConversation || request.sourceConversation === active) &&
+      (!task.conversation || task.conversation === active)
+    );
+  };
+  const focus = (task.focus ?? !!task.conversation) && mayFocus();
+  const navigation =
+    focus && task.focus ? ++workspaceNavigation : workspaceNavigation;
+  const stillFocused = () =>
+    focus && navigation === workspaceNavigation && mayFocus();
   if (task.location === "linux") {
     if (task.conversation)
       throw new Error(
@@ -1057,12 +1069,9 @@ async function prepareDesktopWorkspace(request: OperationRequest) {
     const prepared = (await link.invoke({
       op: "workspace.prepare",
       ...task,
+      focus,
     })) as PreparedWorkspace;
-    if (
-      task.focus &&
-      remoteWorkspace === link &&
-      navigation === workspaceNavigation
-    ) {
+    if (remoteWorkspace === link && stillFocused()) {
       pendingWorkspace = { link, id: prepared.id, navigation };
       followPreparedWorkspace(link);
       showWorkspaceState();
@@ -1084,16 +1093,14 @@ async function prepareDesktopWorkspace(request: OperationRequest) {
       op: "conversation.move",
       id: task.conversation,
       workspace: prepared.id,
-      follow:
-        navigation !== workspaceNavigation
-          ? false
-          : (task.focus ?? (remoteView ? false : undefined)),
+      follow: stillFocused(),
     });
-  } else if (task.focus && navigation === workspaceNavigation)
+  } else if (stillFocused()) {
     await operations.dispatch({ op: "workspace.focus", id: prepared.id });
-  if (task.focus && remoteView && navigation === workspaceNavigation) {
-    remoteView = undefined;
-    showWorkspaceState();
+    if (remoteView && navigation === workspaceNavigation) {
+      remoteView = undefined;
+      showWorkspaceState();
+    }
   }
   return { ...prepared, location: task.location };
 }
@@ -1450,12 +1457,19 @@ async function displayCommand(
       const active = visible?.panes.find(
         ({ id }) => id === visible.activePaneId,
       );
+      const follow = workspaceFlag(request, "follow");
+      const showing =
+        active?.kind === "conversation" &&
+        active.conversationId === request.id &&
+        (!request.sourceConversation ||
+          request.sourceConversation === request.id) &&
+        (!pendingRemoteTab || pendingRemoteTab === active.id);
       const moved = (await link.invoke({
         ...request,
-        follow:
-          request.follow ??
-          (active?.kind === "conversation" &&
-            active.conversationId === request.id),
+        // The desktop has decided whether to follow. Don't ask the host's
+        // socket to send a second follow notification for the same move.
+        sourceConversation: undefined,
+        follow: trustedUi ? follow : (follow ?? true) && showing,
       })) as {
         followed: boolean;
         workspaceId: string;
@@ -1521,6 +1535,23 @@ async function displayCommand(
     !requestBelongsToHost(operations.snapshot(true), request)
   )
     throw new Error("Select a tab or workspace for this operation");
+  if (!trustedUi && request.op === "conversation.move") {
+    workspaceFlag(request, "follow");
+    if (
+      remoteView ||
+      operations.activeConversationId !== request.id ||
+      (request.sourceConversation && request.sourceConversation !== request.id)
+    )
+      request = { ...request, follow: false };
+  }
+  if (
+    !trustedUi &&
+    request.op === "workspace.create" &&
+    request.sourceConversation &&
+    (remoteView ||
+      operations.activeConversationId !== request.sourceConversation)
+  )
+    request = { ...request, focus: false };
   const selectsLocalWorkspace =
     trustedUi &&
     ["workspace.focus", "workspace.create", "workspace.reopen"].includes(
