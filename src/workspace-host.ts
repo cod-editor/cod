@@ -23,6 +23,7 @@ import {
   inspectHostUpdate,
 } from "./remote-workspace/host-update";
 import {
+  workspaceFlag,
   workspacePreparation,
   type PreparedWorkspace,
 } from "./application/workspace-preparation";
@@ -260,6 +261,34 @@ async function main(): Promise<void> {
         "More than one paired desktop is connected. Disconnect the other desktop before continuing",
       );
     return eligible[0];
+  };
+  // Only the desktop can decide whether it is displaying this chat. Keep
+  // the destination's selection until that desktop accepts the follow.
+  const moveChat = async (
+    id: string,
+    workspace: string,
+    follow: boolean,
+    sourceConversation: unknown,
+  ) => {
+    const origin = runtime.conversationWorkspace(id);
+    const activePane = origin.activePaneId;
+    const moved = (await runtime.dispatch({
+      op: "conversation.move",
+      id,
+      workspace,
+      follow: false,
+    })) as { paneId: string };
+    if (
+      follow &&
+      (!sourceConversation || sourceConversation === id) &&
+      activePane === moved.paneId
+    )
+      sendState({
+        type: "state",
+        value: watchState(runtime.snapshot(true)),
+        follow: { fromWorkspace: origin.id, workspace, conversation: id },
+      });
+    return moved;
   };
   const dispatch = async (request: OperationRequest): Promise<unknown> => {
     await requireReady();
@@ -503,6 +532,18 @@ async function main(): Promise<void> {
     }
     if (request?.op === "workspace-host.browser-place")
       return runtime.placeDesktopBrowser(request);
+    if (request?.op === "conversation.move" && request.sourceConversation)
+      return moveChat(
+        requiredString(request, "id"),
+        requiredString(request, "workspace"),
+        workspaceFlag(request, "follow") ?? true,
+        request.sourceConversation,
+      );
+    const mayFocus = () =>
+      !request.sourceConversation ||
+      request.sourceConversation === runtime.activeConversationId;
+    if (request?.op === "workspace.create" && !mayFocus())
+      return runtime.dispatch({ ...request, focus: false });
     if (request?.op !== "workspace.prepare") return runtime.dispatch(request);
     const task = workspacePreparation(request, "linux");
     if (task.location !== "linux")
@@ -511,31 +552,20 @@ async function main(): Promise<void> {
     const origin = task.conversation
       ? runtime.conversationWorkspace(task.conversation)
       : undefined;
+    const activePane = origin?.activePaneId;
+    const focus = task.focus && mayFocus();
     const prepared = (await runtime.dispatch({
       op: "workspace.prepare",
       ...task,
     })) as PreparedWorkspace;
     if (origin && task.conversation) {
-      // Only a desktop showing this chat should select its new workspace.
-      // The host's active workspace can differ from what a desktop displays.
-      const activePane = origin.activePaneId;
-      const moved = (await runtime.dispatch({
-        op: "conversation.move",
-        id: task.conversation,
-        workspace: prepared.id,
-        follow: task.focus ?? false,
-      })) as { paneId: string };
-      if (task.focus ?? activePane === moved.paneId)
-        sendState({
-          type: "state",
-          value: watchState(runtime.snapshot(true)),
-          follow: {
-            fromWorkspace: origin.id,
-            workspace: prepared.id,
-            conversation: task.conversation,
-          },
-        });
-    } else if (task.focus || !runtime.activeWorkspaceId) {
+      await moveChat(
+        task.conversation,
+        prepared.id,
+        task.focus !== false && activePane === origin.activePaneId,
+        request.sourceConversation,
+      );
+    } else if ((focus && mayFocus()) || !runtime.activeWorkspaceId) {
       await runtime.dispatch({ op: "workspace.focus", id: prepared.id });
     }
     return { ...prepared, location: task.location };

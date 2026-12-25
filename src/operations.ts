@@ -436,6 +436,15 @@ export class ApplicationOperations {
   conversationWorkspace(id: string) {
     return this.store.workspace(this.store.conversation(id).workspaceId);
   }
+  get activeConversationId() {
+    const workspace = this.store.data.workspaces.find(
+      ({ id }) => id === this.activeWorkspaceId,
+    );
+    const pane = workspace?.panes.find(
+      ({ id }) => id === workspace.activePaneId,
+    );
+    return pane?.kind === "conversation" ? pane.conversationId : undefined;
+  }
   get activeWorkspaceId(): string | null {
     return this.store.data.activeWorkspaceId;
   }

@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- Keep typing when a background agent requests focus while preparing a workspace or moving its chat. Cod still follows the chat you’re viewing. [Update the Linux host](README.md#linux-workspace-host) for the same protection from commands run there.
+
 ## 0.1.25
 
 Switch between Markdown source and preview in the same tab, keep typing while agents prepare other workspaces, and pick up Codex replies after moving or reopening a chat.

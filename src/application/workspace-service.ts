@@ -25,7 +25,7 @@ import {
 import { ApplicationStateStore } from "./state";
 import { documentKey } from "../text-document";
 import { requiredString, requiredName, providerId, object } from "./request";
-import { workspacePreparation } from "./workspace-preparation";
+import { workspaceFlag, workspacePreparation } from "./workspace-preparation";
 import type { ConversationApplicationService } from "./conversation-service";
 import type { BrowserApplicationService } from "./browser-service";
 import type { TerminalApplicationService } from "./terminal-service";
@@ -821,18 +821,10 @@ export class WorkspaceApplicationService {
       throw new Error(
         "Return this session from its CLI terminal to chat before moving it",
       );
-    if (
-      request.follow !== undefined &&
-      ![true, false, "true", "false"].includes(
-        request.follow as boolean | string,
-      )
-    )
-      throw new Error("follow must be true or false");
     const follow =
-      request.follow === undefined
-        ? this.store.data.activeWorkspaceId === source.id &&
-          source.activePaneId === conversation.paneId
-        : request.follow === true || request.follow === "true";
+      workspaceFlag(request, "follow") ??
+      (this.store.data.activeWorkspaceId === source.id &&
+        source.activePaneId === conversation.paneId);
     const receipt = () => {
       const workspace = workspaceContext(destination, 8);
       const omittedFolderCount =
