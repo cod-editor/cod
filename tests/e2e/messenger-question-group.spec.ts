@@ -462,6 +462,9 @@ test("Equivalent standalone and grouped choices share fields and Submit", async 
     await expect(standalone).toContainText(
       "Your answer — An invented restored profile",
     );
+    await expect
+      .poll(async () => (await readReceipt(single.id))?.answer?.delivery)
+      .toBe("delivered");
     const singleton = await readReceipt(single.id);
     const groupedReceipt = await readReceipt(group.id);
     const other = {
