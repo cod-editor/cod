@@ -1,5 +1,6 @@
 import {
   acknowledgedTaskCompletion,
+  conversationAcknowledgement,
   hasRunningBackground,
   isNativeApprovalReport,
 } from "../conversation-actions.ts";
@@ -8,6 +9,12 @@ import { conversationLabel } from "../message-label.ts";
 import { browserLabel } from "./browser-label.ts";
 import { isBrowserHome } from "../browser/view-state.ts";
 import { isReviewFeedbackPending } from "../reviews/delivery.ts";
+
+// Do not block keyboard focus on a host round trip for an unchanged tab.
+export function needsAcknowledgement(state: AppState, id: string) {
+  const chat = state.conversations.find((chat) => chat.id === id);
+  return !chat || !!conversationAcknowledgement(chat);
+}
 
 export type NavigationKind =
   "workspace" | "conversation" | "browser" | "terminal" | "review";

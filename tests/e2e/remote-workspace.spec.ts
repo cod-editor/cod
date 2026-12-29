@@ -10337,6 +10337,15 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       }),
     ).rejects.toThrow(/Pair this desktop/);
     await observer.stop();
+    // Give the focus gate a real completion to acknowledge.
+    await linux.cli(
+      "conversation",
+      "report-status",
+      "--id",
+      chat.id,
+      "--status",
+      "ready",
+    );
     await desktop.start();
     await installWorkspaceRelay(desktop, dropReply);
     await desktop.app!.evaluate(({ ipcMain }, chatId) => {
