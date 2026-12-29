@@ -22,7 +22,7 @@ import {
   type WorkspaceHostTarget,
 } from "./protocol";
 import { WorkspaceHostError, workspaceSshError } from "./recovery-error";
-import { restoreSnapshot, type StateDelta } from "./watch";
+import { chatBase, restoreSnapshot, type StateDelta } from "./watch";
 import { signWorkspaceReview } from "./review-signature";
 import { validWorkspaceSocket } from "./target";
 
@@ -323,6 +323,7 @@ export async function attachWorkspaceHost(
       let chunks: string[] = [];
       let bytes = 0;
       let snapshot: Extract<WorkspaceHostFrame, { type: "state" }> | undefined;
+      let chat: typeof snapshot;
       let nextReviewId = 0;
       let reviewQueue: Promise<unknown> = Promise.resolve();
       let reviewNegotiation: ReturnType<typeof setTimeout> | undefined;
@@ -396,6 +397,7 @@ export async function attachWorkspaceHost(
           JSON.stringify({
             op: "workspace.watch",
             stateDelta: true,
+            chatDelta: true,
             browserPresentation: true,
             browserTabCommands: true,
             artifactPresentation: true,
@@ -431,6 +433,7 @@ export async function attachWorkspaceHost(
                 snapshot,
                 frame,
                 maximumWorkspaceFrameBytes,
+                chat,
               );
             } catch {
               fail("The Linux workspace needs a fresh snapshot.", true);
@@ -442,6 +445,7 @@ export async function attachWorkspaceHost(
             Array.isArray(frame.value?.workspaces)
           ) {
             snapshot = frame;
+            chat = chatBase(frame, chat);
             if (link) {
               const previous = link.state;
               link.state = frame.value;

@@ -8,6 +8,7 @@ type Edit = [unknown] | { [key: string]: Edit };
 export type StateDelta = {
   type: "state-delta";
   base: number;
+  chatBase?: number;
   revision: number;
   changes: Edit;
 };
@@ -74,10 +75,23 @@ function apply(previous: unknown, edit: Edit, depth = 0): unknown {
   return next;
 }
 
+// Keep at most one recent redacted chat snapshot while looking at a different
+// tab. It is a delta base only, never shown to the user as current state.
+export function chatBase(frame: Snapshot, prior?: Snapshot) {
+  const state = frame.value;
+  const workspace = state.workspaces.find(
+    (w) => w.id === state.activeWorkspaceId,
+  );
+  const pane = workspace?.panes.find((p) => p.id === workspace.activePaneId);
+  if (pane?.kind === "conversation") return frame;
+  if (prior?.value.activeWorkspaceId === workspace?.id) return prior;
+}
+
 export function restoreSnapshot(
   previous: Snapshot | undefined,
   delta: StateDelta,
   limit: number,
+  chat?: Snapshot,
 ): Snapshot {
   if (
     !previous?.revision ||
@@ -86,6 +100,11 @@ export function restoreSnapshot(
     delta.revision <= delta.base
   )
     throw new Error("Missing workspace revision");
+  if (delta.chatBase !== undefined) {
+    if (!chat?.revision || chat.revision !== delta.chatBase)
+      throw new Error("Missing chat revision");
+    previous = chat;
+  }
   const value = apply(previous.value, delta.changes) as AppState;
   if (
     !Array.isArray(value?.workspaces) ||
@@ -99,28 +118,51 @@ export function restoreSnapshot(
 // receives a complete frame next time, without retaining its old history.
 export class WatchSnapshots {
   private previous?: Snapshot;
+  private chat?: Snapshot;
   private revision = 0;
 
   reset() {
+    this.chat = undefined;
     this.previous = undefined;
   }
 
-  encode(frame: Snapshot, incremental: boolean, limit: number) {
+  encode(
+    frame: Snapshot,
+    incremental: boolean,
+    limit: number,
+    allowChat = false,
+  ) {
     const previous = this.previous;
     const revision = ++this.revision;
     const full = Buffer.from(JSON.stringify({ ...frame, revision }) + "\n");
-    this.previous = undefined;
+    const chat = allowChat && incremental ? this.chat : undefined;
+    this.reset();
     if (full.length > limit) return { full, revision };
     // Runtime objects can mutate between emissions and contain undefined.
     const current: Snapshot = JSON.parse(full.toString());
     this.previous = current;
+    if (allowChat) this.chat = chatBase(current, chat);
     if (incremental && previous?.revision) {
+      const returning =
+        chat?.revision &&
+        chat !== previous &&
+        this.chat === current &&
+        current.value.activeWorkspaceId === chat.value.activeWorkspaceId &&
+        current.value.workspaces.find(
+          (w) => w.id === current.value.activeWorkspaceId,
+        )?.activePaneId ===
+          chat.value.workspaces.find(
+            (w) => w.id === chat.value.activeWorkspaceId,
+          )?.activePaneId;
       const delta: StateDelta = {
+        ...(returning && { chatBase: chat.revision }),
         type: "state-delta",
         base: previous.revision,
         revision,
         changes:
-          changes(previous.value, current.value, { fields: 100_000 }) ?? {},
+          changes(returning ? chat.value : previous.value, current.value, {
+            fields: 100_000,
+          }) ?? {},
       };
       const patch = Buffer.from(JSON.stringify(delta) + "\n");
       if (patch.length < full.length)

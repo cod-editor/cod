@@ -3429,7 +3429,12 @@ export class ConversationApplicationService {
         this.store.notify();
         this.store.schedulePersist(true);
       }
-      return { id: conversation.id, status: conversation.status };
+      return {
+        id: conversation.id,
+        status: conversation.status,
+        ...(trustedUi &&
+          submittedDraftVersion && { messageId: userMessage.id }),
+      };
     } catch (error) {
       this.release(conversation.id);
       throw error;
