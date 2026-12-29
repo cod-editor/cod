@@ -45,7 +45,24 @@ Project trust on disk does not prove a running thread loaded these hooks. Compar
 
 ## Behavior
 
-`UserPromptSubmit` adds developer context. The first `Stop` can request one native continuation marked as internal queue context. When several Stop handlers request continuation, Codex combines their reasons. A repeated Stop with `stop_hook_active` set does nothing. Neither event calls a message API. Only fixed cues and numeric issue or PR IDs reach the model. There is no output for unrelated threads, global pauses or a clear queue. A missing target disables the integration. A missing or unreadable checkpoint file on a bound thread raises a reminder to verify pauses and restore local state.
+`UserPromptSubmit` adds developer context. The first `Stop` can request one native continuation marked as internal queue context. When several Stop handlers request continuation, Codex combines their reasons. A repeated Stop with `stop_hook_active` set does nothing. Neither event calls a message API. Only fixed cues and numeric issue or PR IDs reach the model. Unrelated threads and global pauses stay silent. A missing target disables the integration. A missing or unreadable checkpoint file on a bound thread raises a reminder to verify pauses and restore local state.
+
+### Review pending prompts
+
+Before the board read, each bound `UserPromptSubmit` with a native turn UUID and a prompt creates an empty, private file in the queue directory. Its name contains the thread UUID and a fresh random receipt ID. Even a greeting gets a receipt. Nothing infers intent, copies prompt text or files an issue. Keep one registration per event. Codex 0.178.0 sends separate submissions for steering messages sharing a turn ID and skips this event for timer tool results. The hook cannot distinguish duplicate registrations from separate submissions.
+
+In the primary checkout, list the submission times (UTC) and IDs, then mark only reviewed IDs done.
+
+```sh
+node .agents/skills/teamlead/queue/intake.cjs
+node .agents/skills/teamlead/queue/intake.cjs done ID [ID…]
+```
+
+Compare outstanding entries with the recent thread, including all messages around a tied timestamp. Follow the [Teamlead disposition rules](../SKILL.md#optional-queue-reminders). For example, a question about a broken control may need a verified repair issue. A greeting can be cleared after answering. Honor explicit deferral before clearing its receipt. The command removes only named receipts for the bound thread and rejects a different `CODEX_THREAD_ID` when supplied. Changing the binding leaves earlier receipts private to the original thread.
+
+The first Stop reminds you about outstanding receipts. If a turn ends without Stop, an eligible idle thread can receive one timer reminder for newly pending IDs. Existing board, pause, readiness and uncertain-delivery guards still apply. The next eligible prompt or Stop checks unresolved entries again. If hooks were inactive or a receipt could not be written, reconcile the thread manually. Updating these scripts in the original checkout uses the existing hook commands and timer. Verify the binding and trust as above.
+
+### Manual intake and board checks
 
 Only a line starting with `- [ready] ` followed by a task in the private `intake.md` triggers the fixed “Review ready local intake” cue. Keep freeform notes, paused work and decisions awaiting input unmarked. Clear the marker on assignment and remove the entry once tracked or resolved. Intake text never enters the cue or receipt.
 
