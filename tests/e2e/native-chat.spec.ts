@@ -3046,7 +3046,7 @@ for (const recovery of [
         "--values",
         '{"chat.detachedSessions":true}',
       );
-      const workspace = await shell.create("Invented detached chart workspace");
+      let workspace = await shell.create("Invented detached chart workspace");
       await shell.cli(
         "workspace",
         "add-folder",
@@ -3118,6 +3118,28 @@ for (const recovery of [
           ({ id }) => id === workspace,
         )?.folders,
       ).toEqual([relocated]);
+      const moved = recovery === "desktop reopen";
+      if (moved) {
+        workspace = await shell.create("Moved chart");
+        await shell.cli(
+          "conversation",
+          "move",
+          "--id",
+          chat.id,
+          "--workspace",
+          workspace,
+          "--follow",
+          "true",
+        );
+        await shell.cli(
+          "workspace",
+          "add-folder",
+          "--id",
+          workspace,
+          "--path",
+          relocated,
+        );
+      }
       expect((await inspect()).detachedOwner?.generation).toBe(generation);
       expect(await localOwnerSockets(shell.data)).toEqual(retainedSocket);
       await shell.quitWithChoice("Leave Running");
@@ -3125,9 +3147,14 @@ for (const recovery of [
       expect(state().messengerMessages).toBeUndefined();
       const savedScope = readWorkspaceState(shell.data);
       const staleScope = structuredClone(savedScope);
-      staleScope.conversations.find(
-        ({ id }) => id === chat.id,
-      )!.detachedOwner!.generation = "invented-replaced-generation";
+      if (moved) {
+        // The original workspace still has the image. Never fall back to it.
+        staleScope.workspaces.find(({ id }) => id === workspace)!.folders = [];
+      } else {
+        staleScope.conversations.find(
+          ({ id }) => id === chat.id,
+        )!.detachedOwner!.generation = "invented-replaced-generation";
+      }
       writeWorkspaceState(shell.data, staleScope);
       await shell.configure({
         codex: {
@@ -3141,7 +3168,13 @@ for (const recovery of [
       await expect
         .poll(() => events("detached-final-fixture-stale-scope-denied"))
         .toMatchObject([
-          { message: "The detached image workspace scope is unavailable" },
+          {
+            message: moved
+              ? expect.stringMatching(
+                  /Message not sent.*detached-chart.png.*no folders.*resend the text without images/,
+                )
+              : "The detached image workspace scope is unavailable",
+          },
         ]);
       expect(
         readDetachedFinal(shell.data, chat.id, generation),
@@ -3174,8 +3207,9 @@ for (const recovery of [
       expect(await events("detached-final-fixture-media-denied")).toMatchObject(
         [
           {
-            message:
-              "Image reference must resolve to one file inside workspace folders",
+            message: expect.stringContaining(
+              'outside-chart.png": Image reference must resolve to one file inside workspace folders',
+            ),
           },
         ],
       );
@@ -3183,8 +3217,9 @@ for (const recovery of [
         await events("detached-final-fixture-removed-denied"),
       ).toMatchObject([
         {
-          message:
-            "Image reference must resolve to one file inside workspace folders",
+          message: expect.stringContaining(
+            'removed-chart.png": Image reference must resolve to one file inside workspace folders',
+          ),
         },
       ]);
       expect(
@@ -12501,6 +12536,7 @@ for (const mode of [
       await shell.configureManagedCodex({
         steering: "unsupported",
         finalDelayMs: 2000,
+        holdInitialReceipt: true,
       });
       await input().fill(later);
       await input().press("Enter");
@@ -12510,6 +12546,11 @@ for (const mode of [
           .filter({ hasText: later });
       await expect(laterBubble()).toHaveCount(1);
       await expect(laterBubble().locator("time")).toHaveCount(1);
+      const starts = async () =>
+        (await requests("turn/start")).map(
+          (params) => (params?.input as { text: string }[])[0].text,
+        );
+      await expect.poll(starts).toEqual([holdPrompt, submitted]);
       const parked = (await current()).queuedMessages!;
       expect(parked.map(({ text }) => text)).toEqual([submitted, later]);
       const laterPost = parked[1].post!;
@@ -12519,6 +12560,18 @@ for (const mode of [
         presentPost: true,
       });
       expect(laterPost.order).toBeGreaterThan(post.order);
+      await shell.configureManagedCodex({
+        steering: "unsupported",
+        finalDelayMs: 2000,
+      });
+      await expect
+        .poll(
+          async () =>
+            (await current()).messages.find((m) => m.post?.id === post.id)
+              ?.nativeMessageId,
+        )
+        .toBeTruthy();
+      await expect(bubble().getByRole("status")).toHaveCount(0);
       const expectLaterPost = async () => {
         await expect(laterBubble()).toHaveCount(1);
         await expect(laterBubble()).toHaveAttribute(
@@ -12549,6 +12602,10 @@ for (const mode of [
         )?.post,
       ).toEqual(laterPost);
       await expect.poll(() => status(chat.id)).toBe("ready");
+      expect(await starts()).toEqual([holdPrompt, submitted, later]);
+      await shell.page.keyboard.press("End");
+      await shell.page.keyboard.press("x");
+      await expect(input()).toHaveValue(draft + "x");
       expect(
         (await current()).messages.filter(
           ({ post: saved }) => saved?.id === post.id,

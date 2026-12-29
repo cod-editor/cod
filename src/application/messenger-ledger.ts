@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
+  messengerImageFailure,
   messengerImagePath,
   messengerImageReferences,
 } from "./messenger-media.ts";
@@ -107,17 +108,24 @@ export class MessengerLedger {
         const images: NonNullable<MessengerEntry["images"]> = [];
         if (this.readWorkspaceImage) {
           const references = messengerImageReferences(input.text);
-          const paths = references.map(messengerImagePath);
           const workspaceId = conversation.workspaceId;
           let bytes = 0;
-          for (const [index, reference] of references.entries()) {
-            const image = await this.readWorkspaceImage(
-              workspaceId,
-              paths[index]!,
-            );
+          for (const reference of references) {
+            let image;
+            try {
+              image = await this.readWorkspaceImage(
+                workspaceId,
+                messengerImagePath(reference),
+              );
+            } catch (error) {
+              throw messengerImageFailure(reference, error);
+            }
             bytes += Buffer.byteLength(image.data, "base64");
             if (bytes > maximumWorkspaceImageBytes)
-              throw new Error("Attachments exceed 20 MB");
+              throw messengerImageFailure(
+                reference,
+                new Error("Attachments exceed 20 MB"),
+              );
             const imageId = randomUUID();
             images.push({ id: imageId, reference });
             messengerImages.push({

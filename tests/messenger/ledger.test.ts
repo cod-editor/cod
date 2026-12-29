@@ -60,7 +60,7 @@ test("messenger commits approved image bytes with a single native call", async (
         },
         owner,
       ),
-      /Unavailable/,
+      /Message not sent.*missing.png.*Unavailable.*resend the text without images/,
     );
     using db = openWorkspaceState(directory, true);
     const savedImages = () =>

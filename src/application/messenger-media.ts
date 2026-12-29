@@ -22,3 +22,16 @@ export function messengerImagePath(reference: string): string {
     );
   return path;
 }
+
+export function messengerImageFailure(
+  reference: string,
+  error: unknown,
+): Error {
+  const reason =
+    error instanceof Error && !("code" in error)
+      ? error.message
+      : "Cannot read file";
+  return new Error(
+    `Message not sent. Image ${JSON.stringify(reference)}: ${reason}. Retry with a valid image in a current workspace folder or resend the text without images.`,
+  );
+}
