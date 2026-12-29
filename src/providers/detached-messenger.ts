@@ -393,7 +393,7 @@ export class DetachedMessenger {
     const { state: _state, ...final } = receipt;
     const post: DetachedPlainPost = {
       ...final,
-      workspaceId: this.workspaceId,
+      workspaceId: receipt.media?.workspaceId ?? this.workspaceId,
       final: true,
     };
     this.publish({
@@ -621,7 +621,6 @@ export class DetachedMessenger {
       };
       const commit = await captureDetachedMedia(
         this.profile,
-        this.workspaceId,
         receipt,
         references,
         assertCurrentInput,

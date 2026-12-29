@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- After you move a chat, a background Codex agent can attach images from the new workspace. If an image cannot be read, Cod tells the agent which image failed and how to retry with the text alone.
 - Install & Restart is back in the top-right corner beside Quick Terminal and the split view button.
 
 ## 0.1.26
