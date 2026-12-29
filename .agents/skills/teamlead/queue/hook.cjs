@@ -246,7 +246,7 @@ function hook(input, dir, run = gh) {
     typeof input.prompt === "string"
   ) {
     try {
-      recordPrompt(dir, input.session_id);
+      recordPrompt(dir, input.session_id, input.prompt);
     } catch {
       notes.push("Prompt receipt unavailable. Check recent requests manually");
     }
