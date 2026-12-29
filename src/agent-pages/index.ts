@@ -22,6 +22,7 @@ import {
   validArtifactReference,
 } from "../artifact-assets";
 import { jsonPayload, type BoundSubmission } from "./form-payload";
+import { webUrl } from "../browser/address";
 import { isPdfViewerFrame } from "../browser/navigation";
 import { installPageContextMenu } from "../browser/context-menu";
 const SCHEME = "cod-artifact";
@@ -53,7 +54,7 @@ export function registerAgentPageScheme(
   schemeRegistered = true;
 }
 interface Options {
-  openLink?: (id: string, url: string) => Promise<unknown>;
+  openLink?: (id: string, url: string, focus?: boolean) => Promise<unknown>;
   openExternal?: (url: string) => Promise<unknown>;
   window: BrowserWindow;
   session: Session;
@@ -118,7 +119,7 @@ export class AgentPageService {
     options.session.setPermissionRequestHandler(
       (_contents, _permission, callback) => callback(false),
     );
-    ipcMain.handle(this.channel, this.submit);
+    ipcMain.handle(this.channel, this.handlePageRequest);
     options.window.once("closed", this.dispose);
   }
   private page(id: string) {
@@ -255,7 +256,12 @@ export class AgentPageService {
       return new Response("Not found", { status: 404 });
     }
   };
-  private submit = async (event: IpcMainInvokeEvent, payload: unknown) => {
+  private handlePageRequest = async (
+    event: IpcMainInvokeEvent,
+    request:
+      | { type: "submit"; payload: unknown }
+      | { type: "link"; url: string; focus: boolean },
+  ) => {
     const failure = {
       ok: false,
       error: "Form response could not be submitted.",
@@ -279,7 +285,16 @@ export class AgentPageService {
         event.sender.getURL() !== event.senderFrame.url
       )
         return failure;
-      const data = jsonPayload(payload),
+      if (request.type === "link") {
+        if (page.visible)
+          await this.options.openLink?.(
+            page.id,
+            webUrl(request.url),
+            request.focus,
+          );
+        return;
+      }
+      const data = jsonPayload(request.payload),
         submissionId = randomUUID();
       await this.options.onSubmit(
         Object.freeze({

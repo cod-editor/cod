@@ -7616,6 +7616,85 @@ test("Connect reports an empty Linux host and keeps the local composer in place"
   }
 });
 
+for (const paired of [false, true])
+  test(`Registered form links open normal browser tabs (${paired ? "paired" : "local"})`, async () => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      const server = createServer((_, response) =>
+        response.end("<title>Reference</title>"),
+      );
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      try {
+        const address = server.address();
+        if (!address || typeof address === "string")
+          throw new Error("Missing fixture address");
+        const url = `http://127.0.0.1:${address.port}/reference`;
+        const chat = await owner.newChat(workspace, "codex");
+        const file = path.join(owner.folders[0], "survey.html");
+        await writeFile(
+          file,
+          `<input aria-label="Answer">
+    <a target="_blank" href="${url}"><strong>Reference</strong></a>
+    <a href="${url}">Plain</a>
+    <a href="${url}/cancel" onclick="event.preventDefault()">Cancel</a>
+    <button onclick="codPage.submit({answer:document.querySelector('input').value}).then(r=>document.querySelector('output').textContent=r.ok)">Submit</button><output></output>
+    <script>window.open('${url}/automatic');document.querySelector('a').click()</script>`,
+        );
+        const form = await owner.cli<{ paneId: string }>(
+          "page",
+          "open",
+          "--workspace",
+          workspace,
+          "--conversation",
+          chat.id,
+          "--path",
+          file,
+        );
+        await expect(desktop.pane(form.paneId)).toBeVisible();
+        const pages = () => desktop.app!.context().pages();
+        const page = pages().find((p) => p.url().startsWith("cod-artifact:"))!;
+        const input = page.getByLabel("Answer");
+        await input.fill("Keep my answer");
+        await page.getByText("Cancel").click();
+        const references = () => pages().filter((p) => p.url().startsWith(url));
+        expect(references()).toHaveLength(0);
+        const link = page.getByText("Reference", { exact: true });
+        const gestures = [
+          () => link.click(),
+          () => link.press("Enter"),
+          () => page.getByText("Plain").click(),
+          () => link.click({ button: "middle" }),
+          () => link.click({ modifiers: ["ControlOrMeta"] }),
+        ];
+        for (const [index, activate] of gestures.entries()) {
+          await activate();
+          await expect.poll(() => references().length).toBe(index + 1);
+          const target = references()[index];
+          expect(target.url()).toBe(url);
+          expect(
+            await target.evaluate(() => typeof (window as any).codPage),
+          ).toBe("undefined");
+          if (index < 3) {
+            await expect(desktop.pane(form.paneId)).toBeHidden();
+            await desktop.page
+              .getByRole("tab", { name: "survey.html", exact: true })
+              .click();
+          }
+          await expect(desktop.pane(form.paneId)).toBeVisible();
+          await expect(input).toHaveValue("Keep my answer");
+        }
+        await page.getByRole("button", { name: "Submit" }).click();
+        await expect(page.locator("output")).toHaveText("true");
+        await expect.poll(() => owner.prompts()).toHaveLength(1);
+        expect(JSON.stringify(await owner.prompts())).toContain(
+          "Keep my answer",
+        );
+      } finally {
+        server.close();
+      }
+    });
+  });
+
 test("A paired Linux form restores one origin-bound receipt after a lost reply and restart", async ({}, info) => {
   test.skip(process.platform !== "linux", "The workspace host requires Linux");
   const desktop = new ChatApp();

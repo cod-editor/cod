@@ -14,6 +14,33 @@ if (
   location.host === host &&
   location.pathname === entry
 ) {
+  // Follow actual anchor activations only. Scripts retain no popup capability.
+  const followLink = (event: MouseEvent) => {
+    if (
+      !event.isTrusted ||
+      event.defaultPrevented ||
+      event.altKey ||
+      event.button !== (event.type === "auxclick" ? 1 : 0)
+    )
+      return;
+    const link = event
+      .composedPath()
+      .find((node) => node instanceof HTMLAnchorElement);
+    if (
+      !link ||
+      link.hasAttribute("download") ||
+      !["http:", "https:"].includes(link.protocol)
+    )
+      return;
+    event.preventDefault();
+    const focus = event.button === 0 && !event.ctrlKey && !event.metaKey;
+    void ipcRenderer
+      .invoke(channel, { type: "link", url: link.href, focus })
+      .catch(() => undefined);
+  };
+  window.addEventListener("click", followLink);
+  window.addEventListener("auxclick", followLink);
+
   let locked = false;
   let submitting = false;
   let receipt: string | null = null;
@@ -93,7 +120,10 @@ if (
       submitting = true;
       applyLock("sending");
       try {
-        const result = await ipcRenderer.invoke(channel, payload);
+        const result = await ipcRenderer.invoke(channel, {
+          type: "submit",
+          payload,
+        });
         if (!result?.ok) applyLock(receipt);
         return result;
       } catch {
