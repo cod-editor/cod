@@ -539,7 +539,7 @@ test("The release update notice prepares, retries and opens only on explicit act
   await app.prepare();
   try {
     await app.start();
-    const action = app.page.locator(".release-update");
+    const action = app.page.locator("#pane-visibility .release-update");
     await expect(action).toBeHidden();
     await app.app!.evaluate(({ BrowserWindow, ipcMain }) => {
       const state = { opened: 0, status: "", finish: () => {} };
@@ -587,18 +587,23 @@ test("The release update notice prepares, retries and opens only on explicit act
           const action = node.getBoundingClientRect();
           const parent = node.parentElement!;
           const area = parent.getBoundingClientRect();
-          const shell = document
-            .querySelector(".shell")!
-            .getBoundingClientRect();
+          const peers = Array.from(parent.querySelectorAll(".icon-button"));
           return (
-            parent.matches(".app-notices") &&
+            parent.matches("#pane-visibility") &&
+            peers.length === 2 &&
             action.left >= area.left &&
-            action.right <= area.right &&
-            action.top >= shell.bottom &&
-            action.bottom <= innerHeight &&
-            Math.abs(
-              action.top + action.height / 2 - area.top - area.height / 2,
-            ) < 1
+            action.top >= area.top &&
+            action.bottom <= area.bottom &&
+            peers.every((peer) => {
+              const rect = peer.getBoundingClientRect();
+              return (
+                action.right < rect.left &&
+                rect.right <= area.right &&
+                Math.abs(
+                  action.top + action.height / 2 - rect.top - rect.height / 2,
+                ) < 1
+              );
+            })
           );
         }),
       ).toBe(true);
@@ -1903,7 +1908,7 @@ test("Install and restart uses its own update action and keeps an explicit insta
       });
       publish("available");
     });
-    const install = app.page.getByRole("button", {
+    const install = app.page.locator("#pane-visibility").getByRole("button", {
       name: "Install and restart Cod 0.1.1",
       exact: true,
     });

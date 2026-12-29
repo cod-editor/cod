@@ -3828,6 +3828,19 @@ for (const paired of [false, true])
       const click = () =>
         page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       const bounds = await editor.boundingBox();
+      await desktop.app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].webContents.send(
+          "cod:release-update",
+          {
+            version: "0.1.1",
+            status: "available",
+            restarts: true,
+          },
+        ),
+      );
+      const update = page.locator("#pane-visibility .release-update");
+      await expect(update).toHaveText("Install 0.1.1 & restart");
+      await expect(editor).toBeFocused();
       await editor.press(modifier + "+s");
       await expect(tab).toHaveAttribute("data-modified", "false");
       await click();
@@ -3853,6 +3866,7 @@ for (const paired of [false, true])
       await search.press("Escape");
       const notice = page.locator(".app-notices #status");
       await expect(notice).toContainText("No closed workspace");
+      await expect(update).toBeVisible();
       expect(await selector.boundingBox()).toEqual(box);
       await page.screenshot({ path: info.outputPath("overview-notice.png") });
       await click();

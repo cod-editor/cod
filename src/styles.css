@@ -428,20 +428,14 @@ body {
 }
 .app-notices {
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
   background: var(--surface-raised);
 }
-.app-notices:has(#status:not(:empty), .release-update:not([hidden])) {
+.app-notices:has(#status:not(:empty)) {
   padding: var(--space-1) var(--space-3);
   border-top: 1px solid var(--border-subtle);
 }
-.app-notices .release-update {
-  flex: none;
-  margin-inline-start: auto;
-}
 #status {
+  display: block;
   max-height: 20vh;
   overflow: auto;
   overflow-wrap: anywhere;

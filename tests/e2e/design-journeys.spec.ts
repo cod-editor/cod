@@ -1056,11 +1056,15 @@ test("Header participates in keyboard area traversal and its controls remain seq
       status: "available",
     }),
   );
-  const update = shell.page.locator(".app-notices .release-update");
+  const update = header.locator(".release-update");
   await expect(update).toBeVisible();
   await expect(composer).toBeFocused();
   await shell.page.keyboard.press("Control+Alt+F6");
+  await shell.page.keyboard.press("Tab");
+  await shell.page.keyboard.press("Tab");
   await expect(update).toBeFocused();
+  await shell.page.keyboard.press("Tab");
+  await expect(quickTerminal).toBeFocused();
   await shell.page.keyboard.press("Control+Alt+Shift+F6");
   await expect(composer).toBeFocused();
   const active = (await shell.state()).activeWorkspaceId!;

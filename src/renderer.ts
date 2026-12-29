@@ -140,7 +140,7 @@ downloadUpdate.onclick = async () => {
 };
 downloadUpdate.classList.add("release-update", "compact-text");
 downloadUpdate.hidden = true;
-document.querySelector(".app-notices")!.append(downloadUpdate);
+document.querySelector("#pane-visibility")!.prepend(downloadUpdate);
 window.cod.onReleaseUpdate((notice) => {
   const installerReady = manualInstallerReady(notice);
   if (installerReady && !manualInstallerReady(releaseNotice)) {
