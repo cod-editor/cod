@@ -1172,7 +1172,8 @@ test("Two-group keyboard mode keeps a real terminal process alive while switchin
   await shell.app!.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].webContents.send("cod:release-update", {
       version: "0.1.1",
-      status: "available",
+      status: "ready",
+      restarts: false,
     }),
   );
   const notice = shell.page.locator(".app-notices");

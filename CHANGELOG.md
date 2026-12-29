@@ -1,5 +1,9 @@
 # Cod changelog
 
+## Unreleased
+
+- Install & Restart is back in the top-right corner beside Quick Terminal and the split view button.
+
 ## 0.1.26
 
 You can open links from an agent’s form without losing your answers. Background agents leave you in the chat where you’re typing.
