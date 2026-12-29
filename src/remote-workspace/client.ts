@@ -323,7 +323,7 @@ export async function attachWorkspaceHost(
       let chunks: string[] = [];
       let bytes = 0;
       let snapshot: Extract<WorkspaceHostFrame, { type: "state" }> | undefined;
-      let chat: typeof snapshot;
+      let chat: ReturnType<typeof chatBase>;
       let nextReviewId = 0;
       let reviewQueue: Promise<unknown> = Promise.resolve();
       let reviewNegotiation: ReturnType<typeof setTimeout> | undefined;
