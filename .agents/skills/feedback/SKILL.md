@@ -20,6 +20,14 @@ Before deciding, consult relevant entries in `.agent-chat/preferences.md` under 
 
 Only the coordinating agent updates the note. Reread it before editing. Group brief evidence and counterexamples by decision and scope. Separate explicit preferences from tentative inferences. Apply corrections in place and remove anything the user asks to forget. Never copy transcripts or secrets into the note. Keep personal evidence out of shared knowledge, issues, commits and review artifacts.
 
+### Apply feedback while the work is live
+
+When a decision changes, identify the affected behavior, the reason and the closest case that should stay different. Use the correction on the current task immediately. Pass it to the owner and independent verifier before accepting their results. Recheck any evidence that depended on the old assumption.
+
+In a separate design or development chat, send the coordinator the shortest useful correction with the affected issue and an example. Use the existing collaboration channel when available. Otherwise, in a checkout with private preferences and a bound Teamlead queue, append a single line to the primary checkout’s ignored `artifacts/teamlead-queue/intake.md`, for example `- [ready] Review decision for #42. Preserve the selected text through Save. A caret alone targets the paragraph.` The action is to review the decision. A note never authorizes other work. Keep customer content, private identifiers and raw quotes out. Skip duplicates. Use an ordinary unmarked note for paused work. For a public-safe, approved decision on a tracked issue, update its acceptance through the usual delivery process. If a necessary private handoff has no available channel, flag the gap instead of claiming delivery.
+
+On recurrence, find the missed step. If the decision was missing, correct the shared brief. If it was present but ignored, change the relevant check and demonstrate that it catches the earlier failure. If it was overgeneralized, preserve the counterexample. Record successful exceptions too.
+
 ## Respond naturally
 
 Open with your take on what the user is trying to achieve. Make your judgment useful by naming the observation, tradeoff or uncertainty that shapes it. Use the user's language. Skip fixed markers, stock openings, checklists and announcements that you ran the checks.
