@@ -1,12 +1,23 @@
 # Cod changelog
 
-## Unreleased
+## 0.1.26
 
-- Open web links from agent forms in Cod browser tabs without losing your answers. Ctrl/Cmd-click or middle-click to keep the form in front.
-- Cod now shows Codex how to read your answer when it asks a question from JavaScript, including when the script pauses while you reply.
-- Closing browser tabs in quick succession no longer queues duplicate workspace saves.
-- Keep typing when a background agent requests focus while preparing a workspace or moving its chat. Cod still follows the chat you’re viewing. [Update the Linux host](README.md#linux-workspace-host) for the same protection from commands run there.
-- Reduce repeated disk writes while long chats stream replies. Cod still saves progress at the same intervals.
+You can open links from an agent’s form without losing your answers. Background agents leave you in the chat where you’re typing.
+
+### Updating Linux workspaces
+
+For the same focus protection when agents run commands on Linux, [update the host](https://github.com/cod-editor/cod/blob/v0.1.26/README.md#linux-workspace-host) from the matching 0.1.26 source. If the installer stages the update, wait until the host is idle, then choose **Review host update** and **Restart host and reconnect**. If no prompt appears, follow the guide’s manual activation steps and reconnect.
+
+### Forms and chats
+
+- Click a web link in an agent form or press Enter on it to open a new Cod browser tab. Use Command-click, Ctrl-click or middle-click to keep the form in front. Your answers stay in the original tab. ([#1118](https://github.com/cod-editor/cod/pull/1118))
+- When Codex asks a question from JavaScript, Cod now explains how to read your answer, including when the script pauses while you reply. ([#1111](https://github.com/cod-editor/cod/pull/1111))
+- A background agent can prepare a workspace or move its chat without interrupting your typing, even if it requests focus. Cod still follows a chat you’re viewing when it moves. ([#1108](https://github.com/cod-editor/cod/pull/1108))
+
+### Saving progress
+
+- Long chats can write less data to disk while replies stream. Cod still saves progress at the same intervals. ([#1114](https://github.com/cod-editor/cod/pull/1114))
+- Closing several browser tabs quickly no longer queues duplicate workspace saves. ([#1114](https://github.com/cod-editor/cod/pull/1114))
 
 ## 0.1.25
 
