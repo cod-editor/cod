@@ -778,3 +778,124 @@ test(
     );
   },
 );
+
+const { intake, promptCue, uuid } = require("./intake.cjs");
+const human = { ...submit, turn_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" };
+const emptyBoard = () => [page([])];
+function list(dir) {
+  return intake(dir, []).map((line) => {
+    const [when, id] = line.split(" ");
+    assert.ok(Number.isFinite(Date.parse(when)));
+    assert.ok(uuid.test(id));
+    return id;
+  });
+}
+
+test("unanswered question and same-turn steer survive separately before the board is read", (t) => {
+  const dir = fixture(t);
+  const question = "Why does the release action cover the selector?";
+  const first = hook({ ...human, prompt: question }, dir, () => {
+    assert.equal(list(dir).length, 1);
+    throw Error("offline");
+  });
+  assert.match(
+    first.hookSpecificOutput.additionalContext,
+    /Review pending prompts.*Board check unavailable/,
+  );
+  const [id] = list(dir);
+  assert.throws(() => intake(dir, ["done", id], human.turn_id));
+  hook({ ...human, prompt: "Just discussing this for now" }, dir, emptyBoard);
+  const both = list(dir);
+  assert.equal(both.length, 2);
+  assert.throws(() => intake(dir, ["done", id, "../continuation.json"]));
+  assert.deepEqual(list(dir), both);
+  intake(dir, ["done", id]);
+  assert.equal(hook(stop, dir, emptyBoard).decision, "block");
+  assert.deepEqual(
+    hook({ ...stop, stop_hook_active: true }, dir, emptyBoard),
+    {},
+  );
+  const [next] = list(dir);
+  assert.notEqual(next, id);
+  for (const name of readdirSync(dir).filter((n) => n.startsWith("prompt-"))) {
+    assert.equal(readFileSync(path.join(dir, name), "utf8"), "");
+  }
+  assert.ok(!JSON.stringify(first).includes(question));
+  intake(dir, ["done", next]);
+  assert.deepEqual(hook(stop, dir, emptyBoard), {});
+});
+
+test(
+  "interrupted prompt wakes an idle owner once and never creates a new prompt on Stop",
+  linuxOnly,
+  (t) => {
+    const { dir, command, posts, chat } = bound(t);
+    const tick = () => monitor(dir, emptyBoard, command);
+    hook(human, dir, emptyBoard);
+    monitor(dir, emptyBoard, () => ({ ...chat, status: "working" }));
+    assert.equal(posts.length, 0);
+    tick();
+    tick();
+    assert.equal(posts.length, 1);
+    assert.ok(posts[0].includes(promptCue));
+    assert.ok(!posts[0].includes(human.prompt));
+    const [first] = list(dir);
+    hook(stop, dir, emptyBoard);
+    assert.deepEqual(list(dir), [first]);
+    hook(human, dir, emptyBoard);
+    intake(dir, ["done", first]);
+    tick();
+    tick();
+    assert.equal(posts.length, 2);
+    intake(dir, ["done", ...list(dir)]);
+    tick();
+    assert.equal(posts.length, 2);
+  },
+);
+
+test(
+  "paused, subagent, unbound and deferred prompts cannot wake the queue",
+  linuxOnly,
+  (t) => {
+    const { dir, command, posts } = bound(t);
+    const pause = (paused) =>
+      writeFileSync(
+        path.join(dir, "continuation.json"),
+        JSON.stringify({ ...local, paused }),
+      );
+    pause(true);
+    hook(human, dir, emptyBoard);
+    pause(false);
+    hook({ ...human, agent_id: "child" }, dir, emptyBoard);
+    hook({ ...human, session_id: human.turn_id }, dir, emptyBoard);
+    assert.deepEqual(list(dir), []);
+    hook({ ...human, prompt: "Pause this request" }, dir, emptyBoard);
+    pause(true);
+    monitor(dir, emptyBoard, command);
+    assert.deepEqual(hook(stop, dir, emptyBoard), {});
+    intake(dir, ["done", ...list(dir)]);
+    pause(false);
+    monitor(dir, emptyBoard, command);
+    assert.equal(posts.length, 0);
+  },
+);
+
+test(
+  "lost checkpoints leave pending prompt visible and prevent idle sends",
+  linuxOnly,
+  (t) => {
+    const { dir, command, posts } = bound(t);
+    rmSync(path.join(dir, "continuation.json"));
+    hook(human, dir, emptyBoard);
+    assert.equal(list(dir).length, 1);
+    assert.match(
+      hook(stop, dir, emptyBoard).reason,
+      /Review pending prompts.*invalid local checkpoints/,
+    );
+    assert.throws(
+      () => monitor(dir, emptyBoard, command),
+      /invalid checkpoints/,
+    );
+    assert.equal(posts.length, 0);
+  },
+);

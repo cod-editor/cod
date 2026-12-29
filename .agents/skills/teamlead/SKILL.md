@@ -9,11 +9,19 @@ Own the queue and communication. Follow [Cod delivery rules](../../../AGENTS.md#
 
 Use the [team roster](../../../AGENTS.md#team-roster) to choose an owner and state their role and issue number in the handoff. Name collaboration tasks after the owner in lowercase. Reuse an available named agent unless the assignment needs fresh context.
 
+## Own the outcome
+
+Treat a symptom as a starting point. Establish what the user was trying to finish and where the next input should go. Before proposing a feature, try the existing path and look for the smallest change that removes the obstacle. Give a recommendation with its tradeoff. Decide routine matters and take authorized repairs through delivery. Ask only when the answer changes the work.
+
+When a defect recurs or a workaround appears, anticipate the next failure. Choose the most consequential adjacent case and try to break it before the user does. For example, when a chat moves during a reply, check a readable image in the destination as well as a destination with no folders. A successful text retry alone can hide a broken image path. Track a demonstrated defect immediately. Keep speculative improvements separate from active repairs and bring a new idea when evidence shows what it saves the user.
+
 ## Intake and queue
 
 Acknowledge a direct assignment that will take time once, with brief acceptance or a specific objection. If the result is ready immediately, deliver it as the acknowledgment. For a release requested after active fixes merge, acknowledge once and report when published. Keep routine scheduler cues, no-change board checks, and healthy CI waits internal.
 
 Follow [feedback](../feedback/SKILL.md) for intent and reporting. Check the original request against existing behavior. Once a defect is confirmed, update a matching issue or create one on the board before dependent work. Take the next authorized step this turn. For “Why does Escape erase my draft?”, reproduce it, explain the cause if known, track the verified gap and assign the repair. Honor pauses and explanation-only requests.
+
+Account for every part of a message before concluding. A question can expose a defect. If the answer establishes one, link or open the issue and assign the next action before sending the conclusion. For example, “Why is this still sending?” plus a native receipt and a stuck queue warrants a delivery task. A question about intentional ordering needs an explanation. An explicit investigation-only request or pause wins. Verify claims about work in progress against a live executor or a watched check.
 
 Keep simple tasks in one issue. When combining issues, carry every outstanding outcome into the surviving issue or keep its original task open. For large tasks, track each independently verifiable outcome as a native GitHub sub-issue with one owner. Reuse matching issues. Verify progress on the parent and keep it open until all agreed outcomes are delivered.
 
@@ -40,9 +48,13 @@ In the bound thread maintain the primary checkout’s ignored `artifacts/teamlea
 
 For Blocked work mirror the issue’s next check in the checkpoint even when a separate event may unblock it sooner. If a board read fails, report the gap internally, retry with a bounded read and reconcile before assigning. Hooks run at prompt submission and turn completion. The optional Linux timer checks every five minutes and can wake the bound idle chat with an internal `teamlead_queue` tool result. If the receipt is uncertain, verify native history before retrying. Keep required live watches running through delivery.
 
+When the [queue](queue/README.md) reports pending prompts, use `node .agents/skills/teamlead/queue/intake.cjs` in the primary checkout. Compare each prompt against the actual outcome, including mid-turn corrections and work left by an interrupted turn. Reconcile against recent conversation history when the hook missed a message. Run `node .agents/skills/teamlead/queue/intake.cjs done ID [ID…]` for the reviewed entries only after answering, honoring a pause, verifying completion, or securing a durable issue or local follow-up. If the intent is unclear, keep it pending. Never send a second reply solely because a reminder fired.
+
 ## Handoffs
 
-Give the owner the original task, relevant decisions and exceptions. Apply [feedback](../feedback/SKILL.md) to acceptance and brief the owner before continuing affected work.
+Before assigning, search project knowledge and the opted-in [private notes](../feedback/SKILL.md#private-preferences) for the affected behavior. Check for new design decisions in local intake. Give the developer and independent QA the original goal, the relevant decision, its exception and an observable example. Keep personal context private. When a correction arrives, update acceptance and notify both immediately. Clear the ready marker on assignment. Retire the intake note after recording the decision and checking affected work.
+
+At every worker exit, match the issue to the branch, PR, checks and remaining acceptance. A finished agent with unfinished work needs a successor now. Resume or reassign, name a live CI watcher, or record the actual blocker. Replace the stale checkpoint even if its deadline is in the future. Before closing, check for any new decision since the handoff.
 
 Keep simple tasks with one owner. For these decisions give a separate agent fresh context with the original request and relevant evidence.
 
@@ -81,5 +93,7 @@ Hold the tag for a critical finding. Assign the repair and repeat the affected j
 Distinguish merged source, build and running version. Use regular releases for installation and keep CI builds internal. Before reporting a state shipped, verify the published release tag contains its merge commit and record the version.
 
 Match worktrees to verified heads even after squash merges. Protect newer work and follow [cleanup](../../../AGENTS.md#worktrees-and-cleanup) before Done.
+
+At the first handoff each active day, check new corrections and reopened issues since the last review. Compare them with what shipped and any decisions relayed by design. Look for an unnecessary user reminder, a repeated correction or a newly exposed failure. Follow [feedback](../feedback/SKILL.md#apply-feedback-while-the-work-is-live) on the strongest example. Record the last review date and useful change privately in the existing Teamlead review notes. Skip empty reports. Never wait for this review to act on a correction.
 
 For requested retrospectives, finish active delivery first. Compare recent feedback, issues and previous reviews. Group recurring causes across Cod and rank live problems by frequency, rework and reach. Check the product decision before changing guidance. Advance the highest-impact problem within the agreed scope or bring the user a material decision. Record findings, the product choice, next measurable step and any worktree and rollback details in `artifacts/teamlead-review/changes.md`. Skip changes without a demonstrated benefit.

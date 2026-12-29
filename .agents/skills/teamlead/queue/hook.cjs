@@ -2,11 +2,12 @@ const { spawnSync } = require("node:child_process");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 
+const { pending, promptCue, recordPrompt, uuid } = require("./intake.cjs");
+
 const repository = "cod-editor/cod";
 const intakeCue = "Review ready local intake";
 const active = /^In (progress|review)$/i;
 const owners = /^agent: (Alex|Ada|Ilya|Iris|Leo|Mira|Nora)$/i;
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const validId = (n) => Number.isSafeInteger(n) && n > 0;
 const query = `query($endCursor: String) {
   organization(login:"cod-editor") { projectV2(number:1) { number } }
@@ -212,9 +213,13 @@ function localState(dir, thread) {
       Array.isArray(state.checkpoints) &&
       state.checkpoints.every((item) => validId(item?.issue))
     )
-      return { ...state, readyIntake: readyIntake(dir) };
+      return {
+        ...state,
+        readyIntake: readyIntake(dir),
+        prompts: pending(dir, thread),
+      };
   } catch {}
-  return { invalid: true, checkpoints: [] };
+  return { invalid: true, checkpoints: [], prompts: pending(dir, thread) };
 }
 
 function hook(input, dir, run = gh) {
@@ -235,6 +240,17 @@ function hook(input, dir, run = gh) {
   if (!local) return {};
   let issues, pulls;
   const notes = [];
+  if (
+    event === "UserPromptSubmit" &&
+    uuid.test(input.turn_id) &&
+    typeof input.prompt === "string"
+  ) {
+    try {
+      recordPrompt(dir, input.session_id);
+    } catch {
+      notes.push("Prompt receipt unavailable. Check recent requests manually");
+    }
+  }
   try {
     issues = readIssues(run);
     if (issues.some((issue) => active.test(issue.status)))
@@ -249,6 +265,7 @@ function hook(input, dir, run = gh) {
     return {};
   }
   if (!local) return {};
+  if (local.prompts.length) notes.unshift(promptCue);
   if (local.readyIntake) notes.push(intakeCue);
   if (local.invalid)
     notes.push(

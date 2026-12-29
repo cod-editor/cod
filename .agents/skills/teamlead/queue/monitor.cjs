@@ -7,6 +7,7 @@ const {
   renameSync,
 } = require("node:fs");
 const path = require("node:path");
+const { promptCue } = require("./intake.cjs");
 const {
   cues,
   intakeCue,
@@ -85,6 +86,7 @@ function tick(dir, run, command) {
   const now = Date.now();
   const keys = new Map();
   const retryable = new Set();
+  for (const key of local.prompts) keys.set(key, promptCue);
   if (local.readyIntake) {
     keys.set(intakeCue, intakeCue);
     retryable.add(intakeCue);
@@ -157,7 +159,7 @@ function tick(dir, run, command) {
     "--name",
     "teamlead_queue",
     "--output",
-    context(fresh.map((k) => keys.get(k))),
+    context([...new Set(fresh.map((k) => keys.get(k)))]),
   ]);
   if (
     receipt?.id !== id ||
