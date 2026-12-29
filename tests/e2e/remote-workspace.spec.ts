@@ -7664,7 +7664,25 @@ for (const paired of [false, true])
           "--path",
           file,
         );
-        await expect(desktop.pane(form.paneId)).toBeVisible();
+        const expectFormVisible = async () => {
+          await expect(desktop.pane(form.paneId)).toBeVisible();
+          // The shell tab can return before the native form receives its layout.
+          await expect
+            .poll(() =>
+              desktop.app!.evaluate(({ BrowserWindow, WebContentsView }) =>
+                BrowserWindow.getAllWindows()[0].contentView.children.some(
+                  (view) =>
+                    view instanceof WebContentsView &&
+                    view.webContents.getURL().startsWith("cod-artifact:") &&
+                    view.getVisible() &&
+                    view.getBounds().width > 1 &&
+                    view.getBounds().height > 1,
+                ),
+              ),
+            )
+            .toBe(true);
+        };
+        await expectFormVisible();
         const pages = () => desktop.app!.context().pages();
         const page = pages().find((p) => p.url().startsWith("cod-artifact:"))!;
         const input = page.getByLabel("Answer");
@@ -7694,7 +7712,7 @@ for (const paired of [false, true])
               .getByRole("tab", { name: "survey.html", exact: true })
               .click();
           }
-          await expect(desktop.pane(form.paneId)).toBeVisible();
+          await expectFormVisible();
           await expect(input).toHaveValue("Keep my answer");
         }
         await page.getByRole("button", { name: "Submit" }).click();
