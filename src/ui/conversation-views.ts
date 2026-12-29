@@ -2053,6 +2053,16 @@ export function createConversationViews({
           turns.add(turnId);
     return turns;
   }
+  function draftCleared(conversation: ConversationState, pending: PendingText) {
+    const current = getState().workspaces.find(
+      (w) => w.id === conversation.workspaceId,
+    )?.chatDrafts?.[conversation.paneId];
+    return (
+      !!pending.version &&
+      current?.clearedFromVersion === pending.version &&
+      current.writer === writer
+    );
+  }
   function visibleMessagesFor(conversation: ConversationState) {
     const explicit = messengerOutputTurns(conversation);
     const callbacks = new Set(
@@ -2097,21 +2107,13 @@ export function createConversationViews({
           });
     }
     const pending = pendingTexts.get(conversation.id);
-    if (pending) {
-      const current = getState().workspaces.find(
-        (w) => w.id === conversation.workspaceId,
-      )?.chatDrafts?.[conversation.paneId];
-      if (
-        !pending.version ||
-        current?.clearedFromVersion !== pending.version ||
-        current.writer !== writer
-      )
-        messages.push({
-          id: pending.id,
-          role: "user",
-          text: pending.text,
-          order: Number.MAX_SAFE_INTEGER,
-        });
+    if (pending && !draftCleared(conversation, pending)) {
+      messages.push({
+        id: pending.id,
+        role: "user",
+        text: pending.text,
+        order: Number.MAX_SAFE_INTEGER,
+      });
     }
     const messenger = conversation.messengerMessages;
     if (!messenger?.length) return messages;
@@ -3774,20 +3776,24 @@ export function createConversationViews({
     }
     try {
       await admitMessage(id, started, preview);
+      // A send reply can overtake its snapshot. Keep the outgoing row until
+      // the matching writer/version transition replaces it in the transcript.
+      if (
+        preview?.accepted &&
+        conversation &&
+        !draftCleared(conversation, preview)
+      )
+        await whenRendered(
+          () =>
+            !openComposers.has(id) ||
+            draftCleared(conversation, preview) ||
+            undefined,
+          AbortSignal.timeout(5000),
+        );
     } finally {
       if (preview && conversation) {
         pendingTexts.delete(id);
-        const saved = getState().workspaces.find(
-          (w) => w.id === conversation.workspaceId,
-        )?.chatDrafts?.[conversation.paneId];
-        if (
-          !preview.accepted &&
-          !(
-            preview.version &&
-            saved?.clearedFromVersion === preview.version &&
-            saved.writer === writer
-          )
-        ) {
+        if (!preview.accepted && !draftCleared(conversation, preview)) {
           if (preview.next === undefined) {
             composerDrafts.set(id, text);
             // Restore selection before the next render snapshots focus.

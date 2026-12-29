@@ -20,6 +20,33 @@ export function toolFailed(info: ToolDetails): boolean {
   );
 }
 
+// Only the UI snapshot is compact. Inspection, replay and storage keep native output.
+export function codexToolForDisplay(details: unknown) {
+  const info = details as ToolDetails;
+  switch (info?.type) {
+    case "commandExecution":
+      return {
+        type: info.type,
+        command: info.command,
+        durationMs: info.durationMs,
+        exitCode: info.exitCode,
+        status: info.status,
+        isError: toolFailed(info),
+      };
+    case "mcpToolCall":
+      return {
+        type: info.type,
+        id: info.id,
+        server: info.server,
+        tool: info.tool,
+      };
+    case "codexPlanStep":
+      return { type: info.type, text: info.text };
+    default:
+      return null;
+  }
+}
+
 // Live events and restored tools keep their original native payloads.
 export function foregroundCommand(provider: ProviderId, details: unknown) {
   const info = details as ToolDetails;
