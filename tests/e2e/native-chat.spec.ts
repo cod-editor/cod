@@ -12536,6 +12536,7 @@ for (const mode of [
       await shell.configureManagedCodex({
         steering: "unsupported",
         finalDelayMs: 2000,
+        holdInitialReceipt: true,
       });
       await input().fill(later);
       await input().press("Enter");
@@ -12545,6 +12546,11 @@ for (const mode of [
           .filter({ hasText: later });
       await expect(laterBubble()).toHaveCount(1);
       await expect(laterBubble().locator("time")).toHaveCount(1);
+      const starts = async () =>
+        (await requests("turn/start")).map(
+          (params) => (params?.input as { text: string }[])[0].text,
+        );
+      await expect.poll(starts).toEqual([holdPrompt, submitted]);
       const parked = (await current()).queuedMessages!;
       expect(parked.map(({ text }) => text)).toEqual([submitted, later]);
       const laterPost = parked[1].post!;
@@ -12554,6 +12560,18 @@ for (const mode of [
         presentPost: true,
       });
       expect(laterPost.order).toBeGreaterThan(post.order);
+      await shell.configureManagedCodex({
+        steering: "unsupported",
+        finalDelayMs: 2000,
+      });
+      await expect
+        .poll(
+          async () =>
+            (await current()).messages.find((m) => m.post?.id === post.id)
+              ?.nativeMessageId,
+        )
+        .toBeTruthy();
+      await expect(bubble().getByRole("status")).toHaveCount(0);
       const expectLaterPost = async () => {
         await expect(laterBubble()).toHaveCount(1);
         await expect(laterBubble()).toHaveAttribute(
@@ -12584,6 +12602,10 @@ for (const mode of [
         )?.post,
       ).toEqual(laterPost);
       await expect.poll(() => status(chat.id)).toBe("ready");
+      expect(await starts()).toEqual([holdPrompt, submitted, later]);
+      await shell.page.keyboard.press("End");
+      await shell.page.keyboard.press("x");
+      await expect(input()).toHaveValue(draft + "x");
       expect(
         (await current()).messages.filter(
           ({ post: saved }) => saved?.id === post.id,
