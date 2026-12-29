@@ -1,3 +1,4 @@
+import { workspaceBrowserUrl } from "../remote-workspace/protocol";
 import type { ArtifactReader } from "../artifact-assets";
 import type { BoundSubmission } from "../agent-pages/form-payload";
 import { normalizeGroups } from "../workspace-layout";
@@ -65,6 +66,7 @@ export interface BrowserConversationPort {
 }
 export type RemoteBrowserOpen =
   | { kind: "new-tab"; replacePane?: string }
+  | { kind: "link" }
   | {
       kind: "presentation";
       artifact?: { path: string; conversationId?: string; refresh?: boolean };
@@ -196,8 +198,7 @@ export class BrowserApplicationService {
       () => record,
       async (browser) => {
         if (artifact) await this.loadAgentPage(browser);
-        else if (open.kind === "presentation")
-          await this.loadBrowser(browser, url);
+        else if (open.kind !== "new-tab") await this.loadBrowser(browser, url);
         await place(browser);
       },
     );
@@ -308,7 +309,7 @@ export class BrowserApplicationService {
   }
   attachAgentPageHost(window: BrowserWindow, session: Session): void {
     this.agentPages = new AgentPageService({
-      openLink: (id, url) => this.openLink(id, url),
+      openLink: (id, url, focus) => this.openLink(id, url, focus),
       openExternal: (url) => this.openExternal(url),
       window,
       session,
@@ -802,17 +803,7 @@ export class BrowserApplicationService {
             const { host } = opener.desktopPresentation;
             await this.admitRemoteBrowser(
               () => ({ ...snapshotTab(), desktopPresentation: { host } }),
-              (record) =>
-                this.placeRemoteTab!(host, {
-                  op: "workspace-host.browser-place",
-                  workspace: opener.workspaceId,
-                  sourcePane: opener.paneId,
-                  browserId: record.id,
-                  paneId: record.paneId,
-                  focus:
-                    !background &&
-                    this.presentedWorkspace?.activePaneId === opener.paneId,
-                }),
+              (record) => this.placeLinkedTab(opener, record, !background),
             );
             return;
           }
@@ -1504,9 +1495,45 @@ export class BrowserApplicationService {
     await shell.openExternal(target);
     return { url: target };
   }
-  async openLink(id: string, value: string): Promise<BrowserState> {
+  private placeLinkedTab(
+    source: BrowserState,
+    record: BrowserState,
+    focus: boolean,
+  ) {
+    return this.placeRemoteTab!(source.desktopPresentation!.host, {
+      op: "workspace-host.browser-place",
+      workspace: source.workspaceId,
+      sourcePane: source.paneId,
+      browserId: record.id,
+      paneId: record.paneId,
+      focus: focus && this.presentedWorkspace?.activePaneId === source.paneId,
+    });
+  }
+
+  async openLink(
+    id: string,
+    value: string,
+    focus?: boolean,
+  ): Promise<BrowserState> {
     const source = this.browser(id);
     const url = contextLinkUrl(value, source.url);
+    if (source.desktopPresentation && focus !== undefined) {
+      const remote = this.presentedRemoteWorkspace;
+      if (
+        !remote ||
+        !this.placeRemoteTab ||
+        remote.host !== source.desktopPresentation.host ||
+        remote.workspace.id !== source.workspaceId
+      )
+        throw new Error("Reconnect to the form’s Linux workspace first");
+      return this.presentRemoteBrowser(
+        remote.host,
+        remote.workspace,
+        workspaceBrowserUrl(url),
+        (record) => this.placeLinkedTab(source, record, focus),
+        { kind: "link" },
+      );
+    }
     if (source.desktopPresentation && this.remoteOperation)
       return (await this.remoteOperation({
         op: "browser.open",
@@ -1515,7 +1542,7 @@ export class BrowserApplicationService {
         url,
       })) as BrowserState;
     return this.openBrowser(
-      { op: "browser.open", workspace: source.workspaceId, url },
+      { op: "browser.open", workspace: source.workspaceId, url, focus },
       { source },
     );
   }
@@ -1588,6 +1615,11 @@ export class BrowserApplicationService {
           );
           if (!group) throw new Error("Source tab group no longer exists");
           group.paneIds.push(paneId);
+          if (
+            request.focus === true &&
+            this.presentedWorkspace?.activePaneId === source.paneId
+          )
+            workspace.activePaneId = paneId;
         }
       }
       if (!beside && !source && request.sourcePane === undefined)
