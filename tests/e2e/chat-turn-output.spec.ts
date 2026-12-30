@@ -525,6 +525,10 @@ test("Managed Codex follow-up keeps tool order and the composer while hiding raw
   await expect(trigger).toContainText("Working");
   await expect(activity).toHaveCount(0);
   await expect(progress).toHaveText(/^Working/);
+  // Working can appear before the first tool whose order we verify below.
+  await expect
+    .poll(async () => (await shell.inspect(chat.id)).tools)
+    .toMatchObject([{ details: { command: "echo invented-tool" } }]);
   await input.fill(user);
   await input.press("Enter");
 
