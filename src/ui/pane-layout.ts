@@ -11,6 +11,7 @@ import { createNavigationWidths } from "./navigation-widths";
 import { conversationLabel } from "../message-label";
 import {
   conversationAttention,
+  needsAcknowledgement,
   reviewLabel,
   renderReviewLabel,
   describeNavigationStatus,
@@ -612,7 +613,8 @@ export function createPaneLayout(
       item.onclick = () => {
         void invoke("pane.focus", { workspace: workspace.id, id })
           .then(() =>
-            pane.kind === "conversation"
+            pane.kind === "conversation" &&
+            needsAcknowledgement(getState(), pane.conversationId)
               ? invoke("conversation.acknowledge", { id: pane.conversationId })
               : undefined,
           )
@@ -643,7 +645,10 @@ export function createPaneLayout(
           void invoke("pane.focus", { workspace: workspace.id, id: next })
             .then(async () => {
               const selected = workspace.panes.find((pane) => pane.id === next);
-              if (selected?.kind === "conversation")
+              if (
+                selected?.kind === "conversation" &&
+                needsAcknowledgement(getState(), selected.conversationId)
+              )
                 await invoke("conversation.acknowledge", {
                   id: selected.conversationId,
                 });

@@ -1580,9 +1580,13 @@ for (const outcome of [
       await composer().fill("Invented separate unsent draft");
       await composer().press("Enter");
       await expect(composer()).toHaveValue("");
+      // The optimistic composer can clear while the owner is still idle.
       await expect
-        .poll(async () => (await app.inspect(chat.id)).status)
-        .toBe("ready");
+        .poll(() => app.inspect(chat.id))
+        .toMatchObject({
+          status: "ready",
+          turns: [{ finishedAt: expect.any(String) }],
+        });
       await app.cli(
         "conversation",
         "composer",

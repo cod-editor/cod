@@ -146,6 +146,7 @@ async function main(): Promise<void> {
   process.env.COD_SOCKET_PATH = socketPath;
   const runtime = new ApplicationOperations(directory);
   type Watcher = {
+    chatDelta: boolean;
     browserTabCommands: boolean;
     artifactPresentation: boolean;
     boundArtifactPresentation: boolean;
@@ -200,7 +201,12 @@ async function main(): Promise<void> {
         );
         continue;
       }
-      encoded ??= snapshots.encode(frame, periodic, maximumWorkspaceFrameBytes);
+      encoded ??= snapshots.encode(
+        frame,
+        periodic,
+        maximumWorkspaceFrameBytes,
+        watchers.size === 1 && watcher.chatDelta,
+      );
       send(
         connection,
         watcher.revision === encoded.base && encoded.patch
@@ -586,6 +592,7 @@ async function main(): Promise<void> {
       );
       if (connection.destroyed) return;
       const capabilities: Watcher = {
+        chatDelta: request.chatDelta === true,
         revision: request.stateDelta === true ? 0 : undefined,
         browserTabCommands: request.browserTabCommands === true,
         artifactPresentation: request.artifactPresentation === true,

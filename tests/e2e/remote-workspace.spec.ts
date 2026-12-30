@@ -10337,6 +10337,15 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       }),
     ).rejects.toThrow(/Pair this desktop/);
     await observer.stop();
+    // Give the focus gate a real completion to acknowledge.
+    await linux.cli(
+      "conversation",
+      "report-status",
+      "--id",
+      chat.id,
+      "--status",
+      "ready",
+    );
     await desktop.start();
     await installWorkspaceRelay(desktop, dropReply);
     await desktop.app!.evaluate(({ ipcMain }, chatId) => {
@@ -12638,7 +12647,7 @@ for (const paired of [false, true])
         (await owner.cli<AppState>("state")).workspaces.find(
           (w) => w.id === workspace,
         )?.chatDrafts?.[chat.paneId];
-      const backlog = async () =>
+      const queuedMessages = async () =>
         (
           await owner.cli<ConversationState>(
             "conversation",
@@ -12646,7 +12655,8 @@ for (const paired of [false, true])
             "--id",
             chat.id,
           )
-        ).queuedMessages?.map((m) => m.text);
+        ).queuedMessages ?? [];
+      const backlog = async () => (await queuedMessages()).map((m) => m.text);
       const first = "Invented follow-up A",
         second = "Invented follow-up B";
       await desktop.app!.evaluate(({ BrowserWindow, ipcMain }, first) => {
@@ -12684,6 +12694,14 @@ for (const paired of [false, true])
         ipcMain.emit("release-first"),
       );
       await expect.poll(backlog).toEqual([first, second]);
+      // Both replies reached the renderer before any display snapshot.
+      const posts = pane
+        .locator(".chat-user-bubble")
+        .filter({ hasText: "Invented follow-up" });
+      await expect(pane.locator(".chat-send-status")).toHaveCount(0);
+      await expect(posts).toHaveText([first, second]);
+      await expect(composer).toBeFocused();
+
       await desktop.app!.evaluate(({ ipcMain }) =>
         ipcMain.emit("release-state"),
       );
@@ -12691,6 +12709,13 @@ for (const paired of [false, true])
         .poll(async () => (await draft())?.text, { timeout: 2000 })
         .toBe("");
       await expect(composer).toHaveValue("");
+      const expected = await queuedMessages();
+      for (const [index, { id }] of expected.entries())
+        await expect(posts.nth(index).locator("..")).toHaveAttribute(
+          "data-message-id",
+          id,
+        );
+      await expect(posts).toHaveText([first, second]);
       await composer.fill(second);
       await expect.poll(async () => (await draft())?.text).toBe(second);
       await expect(composer).toHaveValue(second);

@@ -249,8 +249,12 @@ export function createConversationViews({
     version?: string;
     sendNext?: boolean;
     accepted?: boolean;
+    messageId?: string;
   };
   const pendingTexts = new Map<string, PendingText>();
+  // Replies can overtake display snapshots. These rows no longer own the
+  // composer and must not hold up the next Enter.
+  const admittedTexts = new Map<string, PendingText[]>();
   const pendingStarts = new Set<string>();
   const loadingImages = new Map<string, "decoding" | "saving">();
   const sendErrors = new Map<string, string>();
@@ -2053,6 +2057,16 @@ export function createConversationViews({
           turns.add(turnId);
     return turns;
   }
+  function draftCleared(conversation: ConversationState, pending: PendingText) {
+    const current = getState().workspaces.find(
+      (w) => w.id === conversation.workspaceId,
+    )?.chatDrafts?.[conversation.paneId];
+    return (
+      !!pending.version &&
+      current?.clearedFromVersion === pending.version &&
+      current.writer === writer
+    );
+  }
   function visibleMessagesFor(conversation: ConversationState) {
     const explicit = messengerOutputTurns(conversation);
     const callbacks = new Set(
@@ -2097,19 +2111,13 @@ export function createConversationViews({
           });
     }
     const pending = pendingTexts.get(conversation.id);
-    if (pending) {
-      const current = getState().workspaces.find(
-        (w) => w.id === conversation.workspaceId,
-      )?.chatDrafts?.[conversation.paneId];
-      if (
-        !pending.version ||
-        current?.clearedFromVersion !== pending.version ||
-        current.writer !== writer
-      )
+    const previews = admittedTexts.get(conversation.id) ?? [];
+    for (const row of pending ? [...previews, pending] : previews) {
+      if (!draftCleared(conversation, row))
         messages.push({
-          id: pending.id,
+          id: row.id,
           role: "user",
-          text: pending.text,
+          text: row.text,
           order: Number.MAX_SAFE_INTEGER,
         });
     }
@@ -3774,20 +3782,16 @@ export function createConversationViews({
     }
     try {
       await admitMessage(id, started, preview);
+      if (
+        preview?.accepted &&
+        conversation &&
+        !draftCleared(conversation, preview)
+      )
+        admittedTexts.set(id, [...(admittedTexts.get(id) ?? []), preview]);
     } finally {
       if (preview && conversation) {
         pendingTexts.delete(id);
-        const saved = getState().workspaces.find(
-          (w) => w.id === conversation.workspaceId,
-        )?.chatDrafts?.[conversation.paneId];
-        if (
-          !preview.accepted &&
-          !(
-            preview.version &&
-            saved?.clearedFromVersion === preview.version &&
-            saved.writer === writer
-          )
-        ) {
+        if (!preview.accepted && !draftCleared(conversation, preview)) {
           if (preview.next === undefined) {
             composerDrafts.set(id, text);
             // Restore selection before the next render snapshots focus.
@@ -4050,7 +4054,10 @@ export function createConversationViews({
             conversation.claudePermissionMode ?? null,
         }),
       };
-      const receipt = await invoke<{ promotedDraftVersion?: string }>(
+      const receipt = await invoke<{
+        promotedDraftVersion?: string;
+        messageId?: string;
+      }>(
         "conversation.send",
         {
           id,
@@ -4070,6 +4077,7 @@ export function createConversationViews({
       );
       if (preview) {
         preview.accepted = true;
+        preview.messageId = receipt?.messageId;
         // A newer save or snapshot already has authority over the next draft.
         if (
           receipt?.promotedDraftVersion &&
@@ -4251,6 +4259,29 @@ export function createConversationViews({
         ),
       ),
     );
+    for (const [id, rows] of admittedTexts) {
+      const chat = state.conversations.find((item) => item.id === id);
+      if (!chat) {
+        admittedTexts.delete(id);
+        continue;
+      }
+      // A later matching receipt also covers earlier admissions in this
+      // composer if intermediate snapshots were coalesced.
+      const last = [...rows]
+        .reverse()
+        .findIndex(
+          (row) =>
+            draftCleared(chat, row) ||
+            (row.messageId &&
+              (chat.messages.some(
+                ({ id, post }) =>
+                  id === row.messageId || post?.id === row.messageId,
+              ) ||
+                chat.queuedMessages?.some(({ id }) => id === row.messageId))),
+        );
+      if (last === 0) admittedTexts.delete(id);
+      else if (last > 0) rows.splice(0, rows.length - last);
+    }
     for (const workspace of state.workspaces)
       for (const [paneId, draft] of Object.entries(
         workspace.chatDrafts ?? {},
