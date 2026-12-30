@@ -84,7 +84,7 @@ const ambiguous = new Set(
 // Prefer titles and exact phrases. A repeated word counts once per note,
 // and words shared across many notes carry less weight.
 function related(index, topic) {
-  const input = terms(topic);
+  const input = terms(topic.replace(/\[Image \d+\]/gi, " "));
   const query = new Set(input);
   const counts = new Map();
   const candidates = [];

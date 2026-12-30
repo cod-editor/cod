@@ -14,7 +14,7 @@ const {
 const path = require("node:path");
 const { tmpdir } = require("node:os");
 const { decisions, related } = require("./decisions.cjs");
-const { intake, pending } = require("./intake.cjs");
+const { intake, pending, recordPrompt } = require("./intake.cjs");
 const { hook } = require("./hook.cjs");
 
 function fixture(t) {
@@ -40,13 +40,15 @@ function fixture(t) {
 }
 
 test("project lookup distinguishes delivery failures and adjacent navigation controls", (t) => {
-  const { root } = fixture(t);
+  const { root, dir } = fixture(t);
   copyFileSync(
     path.resolve(__dirname, "../../../knowledge.md"),
     path.join(root, ".agents", "knowledge.md"),
   );
   const index = decisions(root);
   for (const [prompt, expected] of [
+    ["[Image 1] Image attachment error [Image 2]", "#1123"],
+    ["[Image 1] Install & Restart in the title bar", "#1122"],
     ["The detached image workspace scope is unavailable", "#1123"],
     ["Why does this say Sending and Waiting to send?", "#1124"],
     ["save file hides workspace selector", "#1122"],
@@ -60,7 +62,15 @@ test("project lookup distinguishes delivery failures and adjacent navigation con
       prompt,
     );
   }
+  const thread = randomUUID();
+  writeFileSync(path.join(dir, "target-thread"), thread);
+  recordPrompt(dir, thread, "[Image 1] done");
+  assert.deepEqual(
+    intake(dir, []).map((line) => line.split(" ").length),
+    [2],
+  );
   for (const prompt of [
+    "[Image 1][Image 12]",
     "Hi",
     "How does this work?",
     "Which project?",
