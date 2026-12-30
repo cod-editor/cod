@@ -301,7 +301,30 @@ test("UI snapshots retain labels and attention without copying hidden history or
         {
           id: "tool",
           order: 2,
-          details: { output: "Invented output ".repeat(64000) },
+          details: {
+            type: "commandExecution",
+            command: "printf fixture",
+            exitCode: 1,
+            durationMs: 120,
+            status: "completed",
+            aggregatedOutput: "Invented output ".repeat(64000),
+          },
+        },
+        {
+          id: "call",
+          order: 3,
+          details: {
+            type: "mcpToolCall",
+            server: "cod_messenger",
+            tool: "ask_question",
+            id: "request",
+            arguments: { private: "fixture" },
+          },
+        },
+        {
+          id: "step",
+          order: 4,
+          details: { type: "codexPlanStep", text: "Read fixtures" },
         },
       ],
       pendingPermissions: [
@@ -335,7 +358,27 @@ test("UI snapshots retain labels and attention without copying hidden history or
     app.store.data.activeWorkspaceId = "background";
     const shown = app.store.snapshot(true).conversations[1];
     assert.deepEqual(shown.messages[1], hidden.messages[1]);
-    assert.deepEqual(shown.tools, hidden.tools);
+    assert.deepEqual(
+      shown.tools.map((t) => t.details),
+      [
+        {
+          type: "commandExecution",
+          command: "printf fixture",
+          exitCode: 1,
+          durationMs: 120,
+          status: "completed",
+          isError: false,
+        },
+        {
+          type: "mcpToolCall",
+          server: "cod_messenger",
+          tool: "ask_question",
+          id: "request",
+        },
+        hidden.tools[2].details,
+      ],
+    );
+    assert.deepEqual(app.store.snapshot().conversations[1].tools, hidden.tools);
     assert.deepEqual(shown.pendingPermissions, hidden.pendingPermissions);
     const image = shown.messages[0].images[0];
     assert.equal(image.data, "");

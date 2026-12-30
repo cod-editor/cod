@@ -1,3 +1,4 @@
+import { codexToolForDisplay } from "../providers/tool-activity.ts";
 import { conversationIcon } from "./conversation-icons.ts";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -407,6 +408,13 @@ export class ApplicationStateStore {
             ...conversation,
             iconColor: this.iconColor(conversation),
             queuedMessages,
+            tools:
+              conversation.provider === "codex"
+                ? conversation.tools.map((tool) => ({
+                    ...tool,
+                    details: codexToolForDisplay(tool.details),
+                  }))
+                : conversation.tools,
             messages: conversation.messages.map((message) =>
               message.images?.length
                 ? {

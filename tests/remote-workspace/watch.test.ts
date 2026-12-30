@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AppState } from "../../src/types.ts";
 import {
+  chatBase,
   restoreSnapshot,
   WatchSnapshots,
   type StateDelta,
@@ -84,4 +85,91 @@ test("Missing revisions, invented fields and oversized watch results require a f
       restoreSnapshot(snapshot, { ...delta, changes }, limit),
     );
   }
+});
+
+test("Returning to a chat patches its previous visible revision without exposing hidden history", () => {
+  const workspace = {
+    id: "task",
+    activePaneId: "chat",
+    panes: [
+      { id: "chat", kind: "conversation" },
+      { id: "page", kind: "browser" },
+    ],
+  };
+  const messages = ["Invented response ".repeat(150)];
+  const encoder = new WatchSnapshots();
+  function encode(chatDelta = true) {
+    return encoder.encode(
+      {
+        type: "state",
+        value: {
+          activeWorkspaceId: workspace.id,
+          workspaces: [workspace],
+          conversations: [
+            {
+              workspaceId: workspace.id,
+              paneId: "chat",
+              id: "a",
+              tools: [],
+              messages: workspace.activePaneId === "chat" ? messages : [],
+              status: "ready",
+            },
+          ],
+        } as unknown as AppState,
+      },
+      true,
+      limit,
+      chatDelta,
+    );
+  }
+  const first = JSON.parse(encode().full.toString());
+  workspace.activePaneId = "page";
+  const hidden = JSON.parse(encode().full.toString());
+  assert.deepEqual(hidden.value.conversations[0].messages, []);
+  const recent = chatBase(hidden, chatBase(first));
+  assert.equal(recent?.revision, first.revision);
+  const later = JSON.parse(encode().full.toString());
+  workspace.activePaneId = "chat";
+  workspace.panes[1]!.id = "other";
+  const next = encode();
+  assert.ok(next.patch && next.patch.length < 1000);
+  const delta = JSON.parse(next.patch.toString());
+  assert.equal(delta.base, later.revision);
+  assert.equal(delta.history.revision, first.revision);
+  assert.throws(() => restoreSnapshot(hidden, delta, limit, recent));
+  assert.throws(() => restoreSnapshot(later, delta, limit));
+  assert.throws(() =>
+    restoreSnapshot(
+      later,
+      { ...delta, history: { ...delta.history, messages: -1 } },
+      limit,
+      recent,
+    ),
+  );
+  assert.deepEqual(
+    restoreSnapshot(later, delta, limit, recent),
+    JSON.parse(next.full.toString()),
+  );
+
+  workspace.activePaneId = "other";
+  const away = JSON.parse(encode().full.toString());
+  workspace.activePaneId = "chat";
+  messages.push("Changed while hidden");
+  const changed = encode();
+  assert.ok(changed.patch && changed.patch.length < 1000);
+  const updated = restoreSnapshot(
+    away,
+    JSON.parse(changed.patch.toString()),
+    limit,
+    chatBase(JSON.parse(next.full.toString())),
+  );
+  assert.deepEqual(updated, JSON.parse(changed.full.toString()));
+  workspace.activePaneId = "other";
+  encode();
+  workspace.activePaneId = "chat";
+  const legacy = encode(false);
+  if (legacy.patch)
+    assert.equal(JSON.parse(legacy.patch.toString()).history, undefined);
+  encoder.reset();
+  assert.equal(encode().patch, undefined);
 });

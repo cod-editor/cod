@@ -7664,7 +7664,25 @@ for (const paired of [false, true])
           "--path",
           file,
         );
-        await expect(desktop.pane(form.paneId)).toBeVisible();
+        const expectFormVisible = async () => {
+          await expect(desktop.pane(form.paneId)).toBeVisible();
+          // The shell tab can return before the native form receives its layout.
+          await expect
+            .poll(() =>
+              desktop.app!.evaluate(({ BrowserWindow, WebContentsView }) =>
+                BrowserWindow.getAllWindows()[0].contentView.children.some(
+                  (view) =>
+                    view instanceof WebContentsView &&
+                    view.webContents.getURL().startsWith("cod-artifact:") &&
+                    view.getVisible() &&
+                    view.getBounds().width > 1 &&
+                    view.getBounds().height > 1,
+                ),
+              ),
+            )
+            .toBe(true);
+        };
+        await expectFormVisible();
         const pages = () => desktop.app!.context().pages();
         const page = pages().find((p) => p.url().startsWith("cod-artifact:"))!;
         const input = page.getByLabel("Answer");
@@ -7694,7 +7712,7 @@ for (const paired of [false, true])
               .getByRole("tab", { name: "survey.html", exact: true })
               .click();
           }
-          await expect(desktop.pane(form.paneId)).toBeVisible();
+          await expectFormVisible();
           await expect(input).toHaveValue("Keep my answer");
         }
         await page.getByRole("button", { name: "Submit" }).click();
@@ -10319,6 +10337,15 @@ test("Installed Linux Claude preserves one paired Messenger answer and native St
       }),
     ).rejects.toThrow(/Pair this desktop/);
     await observer.stop();
+    // Give the focus gate a real completion to acknowledge.
+    await linux.cli(
+      "conversation",
+      "report-status",
+      "--id",
+      chat.id,
+      "--status",
+      "ready",
+    );
     await desktop.start();
     await installWorkspaceRelay(desktop, dropReply);
     await desktop.app!.evaluate(({ ipcMain }, chatId) => {
@@ -12525,6 +12552,84 @@ for (const outcome of [
   });
 
 for (const paired of [false, true])
+  test(`Direct Codex clears Sending after a stopped queue resumes (${paired ? "paired Linux" : "local"})`, async ({}, info) => {
+    await withChat(paired, async (desktop, owner, workspace) => {
+      await owner.configureManagedCodex({ steering: "unsupported" });
+      const chat = await owner.newChat(workspace, "codex");
+      const pane = desktop.pane(chat.paneId);
+      const composer = pane.getByRole("textbox", {
+        name: "Message",
+        exact: true,
+      });
+      const stop = pane.getByRole("button", { name: "Stop", exact: true });
+      const read = () =>
+        owner.cli<ConversationState>(
+          "conversation",
+          "inspect",
+          "--id",
+          chat.id,
+        );
+      const starts = async () =>
+        (await owner.prompts()).map(
+          ({ message }) =>
+            (message?.params?.input as { text?: string }[])?.[0]?.text,
+        );
+      const send = async (text: string) => {
+        await composer.fill(text);
+        await composer.press("Enter");
+        await expect(composer).toHaveValue("");
+      };
+      const first = "Initial task [hold]";
+      const head = "Resumed task [hold]";
+      const later = "Next task";
+      await owner.send(chat.id, first);
+      await expect(stop).toBeVisible();
+      await send(head);
+      await expect
+        .poll(async () => (await read()).queuedMessages?.[0]?.status)
+        .toBe("queued");
+      const post = (await read()).queuedMessages![0]!;
+      await stop.click();
+      await expect
+        .poll(read)
+        .toMatchObject({ status: "ready", queueStopped: true });
+      await owner.configureManagedCodex({
+        steering: "unsupported",
+        holdInitialReceipt: true,
+      });
+      await send(later);
+      await expect.poll(starts).toEqual([first, head]);
+      const row = pane.locator(`[data-message-id="${post.id}"]`);
+      await expect(row.getByRole("status")).toHaveText("Sending…");
+      await composer.fill("Independent draft");
+      await owner.configureManagedCodex({ steering: "unsupported" });
+      const accepted = async () =>
+        (await read()).messages.find((m) => m.post?.id === post.id);
+      await expect
+        .poll(async () => (await accepted())?.nativeMessageId)
+        .toBe(`codex/${chat.nativeId}/turn-2/user-turn-2`);
+      await expect(row.getByRole("status")).toHaveCount(0);
+      await expect(row).toHaveCount(1);
+      const active = await read();
+      expect(active.status).toBe("working");
+      expect(active.turns?.at(-1)?.acceptedInputId).toBe(
+        (await accepted())?.id,
+      );
+      expect(active.queuedMessages?.map((m) => m.text)).toEqual([later]);
+      await expect(composer).toBeFocused();
+      await desktop.page.keyboard.press("End");
+      await desktop.page.keyboard.press("x");
+      await desktop.page.screenshot({ path: info.outputPath("accepted.png") });
+      await stop.click();
+      await pane.getByRole("button", { name: "Retry", exact: true }).click();
+      await expect.poll(starts).toEqual([first, head, later]);
+      await expect.poll(async () => (await read()).status).toBe("ready");
+      expect((await read()).queuedMessages ?? []).toEqual([]);
+      await expect(composer).toHaveValue("Independent draftx");
+    });
+  });
+
+for (const paired of [false, true])
   test(`Follow-up admission precedes the promoted draft snapshot (${paired ? "paired Linux" : "local"})`, async () => {
     await withChat(paired, async (desktop, owner, workspace) => {
       await owner.configureManagedCodex({ steering: "unsupported" });
@@ -12542,7 +12647,7 @@ for (const paired of [false, true])
         (await owner.cli<AppState>("state")).workspaces.find(
           (w) => w.id === workspace,
         )?.chatDrafts?.[chat.paneId];
-      const backlog = async () =>
+      const queuedMessages = async () =>
         (
           await owner.cli<ConversationState>(
             "conversation",
@@ -12550,7 +12655,8 @@ for (const paired of [false, true])
             "--id",
             chat.id,
           )
-        ).queuedMessages?.map((m) => m.text);
+        ).queuedMessages ?? [];
+      const backlog = async () => (await queuedMessages()).map((m) => m.text);
       const first = "Invented follow-up A",
         second = "Invented follow-up B";
       await desktop.app!.evaluate(({ BrowserWindow, ipcMain }, first) => {
@@ -12588,6 +12694,14 @@ for (const paired of [false, true])
         ipcMain.emit("release-first"),
       );
       await expect.poll(backlog).toEqual([first, second]);
+      // Both replies reached the renderer before any display snapshot.
+      const posts = pane
+        .locator(".chat-user-bubble")
+        .filter({ hasText: "Invented follow-up" });
+      await expect(pane.locator(".chat-send-status")).toHaveCount(0);
+      await expect(posts).toHaveText([first, second]);
+      await expect(composer).toBeFocused();
+
       await desktop.app!.evaluate(({ ipcMain }) =>
         ipcMain.emit("release-state"),
       );
@@ -12595,6 +12709,13 @@ for (const paired of [false, true])
         .poll(async () => (await draft())?.text, { timeout: 2000 })
         .toBe("");
       await expect(composer).toHaveValue("");
+      const expected = await queuedMessages();
+      for (const [index, { id }] of expected.entries())
+        await expect(posts.nth(index).locator("..")).toHaveAttribute(
+          "data-message-id",
+          id,
+        );
+      await expect(posts).toHaveText([first, second]);
       await composer.fill(second);
       await expect.poll(async () => (await draft())?.text).toBe(second);
       await expect(composer).toHaveValue(second);

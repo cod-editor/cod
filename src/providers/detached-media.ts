@@ -5,7 +5,10 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { messengerImagePath } from "../application/messenger-media";
+import {
+  messengerImagePath,
+  messengerImageFailure,
+} from "../application/messenger-media";
 import {
   workspaceDatabaseFile,
   workspaceDatabaseVersion,
@@ -35,11 +38,10 @@ class DetachedMediaScopeUnavailable extends Error {
   }
 }
 
-export function readDetachedMediaRoots(
+function readDetachedMediaScope(
   profile: string,
-  workspaceId: string,
   receipt: DetachedFinalReceipt,
-): string[] {
+): { workspaceId: string; roots: string[] } {
   const db = new DatabaseSync(path.join(profile, workspaceDatabaseFile), {
     readOnly: true,
   });
@@ -53,11 +55,10 @@ export function readDetachedMediaRoots(
     const row = db
       .prepare(
         `
-      SELECT json_extract(w.body, '$.folders') AS folders
+      SELECT w.id AS workspaceId, json_extract(w.body, '$.folders') AS folders
       FROM records AS c JOIN records AS w
-      ON w.kind = 'workspace' AND w.id = ?
+      ON w.kind = 'workspace' AND w.id = json_extract(c.body, '$.workspaceId')
       WHERE c.kind = 'conversation' AND c.id = ?
-      AND json_extract(c.body, '$.workspaceId') = w.id
       AND json_extract(c.body, '$.provider') = 'codex'
       AND json_extract(c.body, '$.nativeId') = ?
       AND json_extract(c.body, '$.detachedOwner.generation') = ?
@@ -67,14 +68,13 @@ export function readDetachedMediaRoots(
     `,
       )
       .get(
-        workspaceId,
         receipt.conversationId,
         receipt.nativeId,
         receipt.generation,
         receipt.turnId,
         receipt.inputId,
       );
-    if (typeof row?.folders !== "string")
+    if (typeof row?.workspaceId !== "string" || typeof row.folders !== "string")
       throw new DetachedMediaScopeUnavailable();
     const folders: unknown = JSON.parse(row.folders);
     if (
@@ -84,7 +84,7 @@ export function readDetachedMediaRoots(
       )
     )
       throw new DetachedMediaScopeUnavailable();
-    return folders;
+    return { workspaceId: row.workspaceId, roots: folders };
   } finally {
     db.close();
   }
@@ -169,17 +169,16 @@ export async function readDetachedMediaFinals(
 
 export async function captureDetachedMedia(
   profile: string,
-  workspaceId: string,
   receipt: DetachedFinalReceipt,
   references: string[],
   assertCurrentInput: () => void,
   waitForAcceptedInput: boolean,
 ): Promise<() => void> {
-  let roots: string[];
+  let scope;
   for (let attempt = 0; ; attempt++) {
     assertCurrentInput();
     try {
-      roots = readDetachedMediaRoots(profile, workspaceId, receipt);
+      scope = readDetachedMediaScope(profile, receipt);
       break;
     } catch (error) {
       // The provider can request an image on an admitted steer before the
@@ -193,25 +192,31 @@ export async function captureDetachedMedia(
       await delay(50);
     }
   }
+  const { workspaceId, roots } = scope;
   const captured: CapturedImage[] = [];
   let size = 0;
   for (const reference of references) {
     assertCurrentInput();
-    const files = await resolveWorkspaceRelativeFiles(
-      roots,
-      messengerImagePath(reference),
-    );
-    if (files.length !== 1)
-      throw new Error(
-        "Image reference must resolve to one file inside workspace folders",
+    try {
+      if (!roots.length) throw new Error("This workspace has no folders");
+      const files = await resolveWorkspaceRelativeFiles(
+        roots,
+        messengerImagePath(reference),
       );
-    const canonicalPath = files[0]!.path;
-    assertCurrentInput();
-    const asset = await readImageFile(canonicalPath);
-    size += Buffer.byteLength(asset.data, "base64");
-    if (size > maximumWorkspaceImageBytes)
-      throw new Error("Attachments exceed 20 MB");
-    captured.push({ id: randomUUID(), reference, asset, canonicalPath });
+      if (files.length !== 1)
+        throw new Error(
+          "Image reference must resolve to one file inside workspace folders",
+        );
+      const canonicalPath = files[0]!.path;
+      assertCurrentInput();
+      const asset = await readImageFile(canonicalPath);
+      size += Buffer.byteLength(asset.data, "base64");
+      if (size > maximumWorkspaceImageBytes)
+        throw new Error("Attachments exceed 20 MB");
+      captured.push({ id: randomUUID(), reference, asset, canonicalPath });
+    } catch (error) {
+      throw messengerImageFailure(reference, error);
+    }
   }
   for (const image of captured) {
     const current = await resolveWorkspaceRelativeFiles(
@@ -219,15 +224,13 @@ export async function captureDetachedMedia(
       messengerImagePath(image.reference),
     );
     if (current.length !== 1 || current[0]?.path !== image.canonicalPath)
-      throw new Error("Image path changed while preparing attachments");
+      throw messengerImageFailure(
+        image.reference,
+        new Error("Image path changed while preparing attachments"),
+      );
   }
   return () => {
-    if (
-      !isDeepStrictEqual(
-        roots,
-        readDetachedMediaRoots(profile, workspaceId, receipt),
-      )
-    )
+    if (!isDeepStrictEqual(scope, readDetachedMediaScope(profile, receipt)))
       throw new Error(
         "Registered image roots changed while preparing attachments",
       );

@@ -3327,6 +3327,7 @@ export class ConversationApplicationService {
                   const pending = queued?.codexSubmission;
                   if (pending?.localMessageId === userMessage.id)
                     pending.nativeMessageId = userMessage.nativeMessageId;
+                  if (queued) this.settleCodexPost(conversation, userMessage);
                   this.store.scheduleConversationCheckpoint(conversation.id);
                 },
               }),
@@ -3428,7 +3429,12 @@ export class ConversationApplicationService {
         this.store.notify();
         this.store.schedulePersist(true);
       }
-      return { id: conversation.id, status: conversation.status };
+      return {
+        id: conversation.id,
+        status: conversation.status,
+        ...(trustedUi &&
+          submittedDraftVersion && { messageId: userMessage.id }),
+      };
     } catch (error) {
       this.release(conversation.id);
       throw error;
@@ -5318,7 +5324,9 @@ export class ConversationApplicationService {
     }
   }
 
-  private settleDetachedCodexPost(
+  // Direct and detached sends resolve at turn completion. The native item
+  // receipt already proves delivery of this exact queued post.
+  private settleCodexPost(
     conversation: ConversationState,
     confirmed?: ConversationMessage,
   ): void {
@@ -5373,9 +5381,7 @@ export class ConversationApplicationService {
     )
       return;
     message.nativeMessageId = nativeMessageId;
-    // The owner replies to send at turn completion, but its item receipt can
-    // settle delivery while the exact same turn is still working.
-    this.settleDetachedCodexPost(conversation, message);
+    this.settleCodexPost(conversation, message);
     this.store.scheduleConversationCheckpoint(conversation.id);
   }
 
@@ -6413,7 +6419,7 @@ export class ConversationApplicationService {
       }),
     );
     for (const conversation of this.store.data.conversations) {
-      this.settleDetachedCodexPost(conversation);
+      this.settleCodexPost(conversation);
       if (!this.canRecoverCodexPosts(conversation)) continue;
       void this.ensureController(conversation)
         .then((adapter) => {

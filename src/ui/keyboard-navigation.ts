@@ -1,3 +1,4 @@
+import { needsAcknowledgement } from "./navigation-model";
 import { focusReadyEditor } from "./document-views";
 import type { AppState, PaneState, WorkspaceState } from "../types";
 import type { Invoke, WhenRendered } from "./contracts";
@@ -123,7 +124,10 @@ export function createKeyboardNavigation(
     };
     if (!(await whenRendered(ready, intent.signal))) return;
     const pane = workspace()?.panes.find((pane) => pane.id === id);
-    if (pane?.kind === "conversation") {
+    if (
+      pane?.kind === "conversation" &&
+      needsAcknowledgement(getState(), pane.conversationId)
+    ) {
       await invoke("conversation.acknowledge", { id: pane.conversationId });
       if (!(await whenRendered(ready, intent.signal))) return;
     }

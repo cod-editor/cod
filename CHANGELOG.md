@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+- After you move a chat, a background Codex agent can attach images from the new workspace. If an image cannot be read, Cod tells the agent which image failed and how to retry with the text alone.
 - Install & Restart is back in the top-right corner beside Quick Terminal and the split view button.
+- Queued Codex messages stop showing “Sending…” as soon as Codex confirms receipt, even while the reply is still in progress.
+- Returning to a long Codex chat from a browser tab is faster on Linux workspaces with an updated host. Sent messages stay visible while the chat catches up, and you can type the next message right away.
 
 ## 0.1.26
 

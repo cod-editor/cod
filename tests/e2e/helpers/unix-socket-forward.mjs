@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { restoreSnapshot } from "../../../src/remote-workspace/watch.ts";
+import {
+  chatBase,
+  restoreSnapshot,
+} from "../../../src/remote-workspace/watch.ts";
 
 const [local, remote] = process.argv[2].split(":");
 const dropReply = process.argv[3];
@@ -18,7 +21,7 @@ createServer((client) => {
     let withheld;
     let pendingState;
     let pendingFollow = "";
-    let snapshot;
+    let snapshot, chat;
     let releaseState;
     forward(client, host, (line) => {
       const frame = JSON.parse(line);
@@ -75,7 +78,8 @@ createServer((client) => {
       snapshot =
         frame.type === "state"
           ? frame
-          : restoreSnapshot(snapshot, frame, 32 * 1024 * 1024);
+          : restoreSnapshot(snapshot, frame, 32 * 1024 * 1024, chat);
+      chat = chatBase(snapshot, chat);
       if (
         frame.type === "state-delta" &&
         existsSync(dropReply + ".skip-delta")

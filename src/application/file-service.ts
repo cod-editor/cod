@@ -502,6 +502,12 @@ export class FileApplicationService {
         throw new Error("Markdown images require a relative file reference");
       file = await realpath(path.resolve(path.dirname(document), relative));
     } else {
+      if (
+        request.workspaceOnly === true &&
+        !this.store.workspace(requiredString(request, "workspace")).folders
+          .length
+      )
+        throw new Error("This workspace has no folders");
       const result = await this.resolveFile(request);
       if (result.candidates.length !== 1)
         throw new Error(
