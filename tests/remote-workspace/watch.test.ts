@@ -97,6 +97,7 @@ test("Returning to a chat patches its previous visible revision without exposing
     ],
   };
   const messages = ["Invented response ".repeat(150)];
+  const posts = [{ text: "Invented post ".repeat(200) }];
   const encoder = new WatchSnapshots();
   function encode(chatDelta = true) {
     return encoder.encode(
@@ -112,6 +113,8 @@ test("Returning to a chat patches its previous visible revision without exposing
               id: "a",
               tools: [],
               messages: workspace.activePaneId === "chat" ? messages : [],
+              messengerMessages:
+                workspace.activePaneId === "chat" ? posts : undefined,
               status: "ready",
             },
           ],
@@ -120,12 +123,14 @@ test("Returning to a chat patches its previous visible revision without exposing
       true,
       limit,
       chatDelta,
+      true,
     );
   }
   const first = JSON.parse(encode().full.toString());
   workspace.activePaneId = "page";
   const hidden = JSON.parse(encode().full.toString());
   assert.deepEqual(hidden.value.conversations[0].messages, []);
+  assert.equal(hidden.value.conversations[0].messengerMessages, undefined);
   const recent = chatBase(hidden, chatBase(first));
   assert.equal(recent?.revision, first.revision);
   const later = JSON.parse(encode().full.toString());
@@ -155,6 +160,7 @@ test("Returning to a chat patches its previous visible revision without exposing
   const away = JSON.parse(encode().full.toString());
   workspace.activePaneId = "chat";
   messages.push("Changed while hidden");
+  posts.push({ text: "Posted while hidden" });
   const changed = encode();
   assert.ok(changed.patch && changed.patch.length < 1000);
   const updated = restoreSnapshot(
@@ -172,4 +178,68 @@ test("Returning to a chat patches its previous visible revision without exposing
     assert.equal(JSON.parse(legacy.patch.toString()).history, undefined);
   encoder.reset();
   assert.equal(encode().patch, undefined);
+});
+
+test("Only opted-in watches reuse Messenger posts alongside long tool and message histories", () => {
+  const long = "Invented history ".repeat(10000);
+  const chat = {
+    workspaceId: "task",
+    paneId: "chat",
+    id: "a",
+    messages: [long],
+    tools: [long],
+    messengerMessages: [{ text: long }] as
+      { text: string; answer?: string }[] | undefined,
+  };
+  const encoder = new WatchSnapshots();
+  const encode = (allowMessenger = false) =>
+    encoder.encode(
+      {
+        type: "state",
+        value: {
+          activeWorkspaceId: "task",
+          workspaces: [{ id: "task", activePaneId: "chat" }],
+          conversations: [chat],
+        } as unknown as AppState,
+      },
+      true,
+      limit,
+      true,
+      allowMessenger,
+    );
+  let previous = JSON.parse(encode().full.toString());
+  function check(allowMessenger = true) {
+    const next = encode(allowMessenger);
+    assert.ok(next.patch);
+    if (allowMessenger) assert.ok(next.patch.length < 1000);
+    const delta: StateDelta = JSON.parse(next.patch.toString());
+    const base = chatBase(previous);
+    if (!allowMessenger) assert.equal(delta.history?.messenger, undefined);
+    if (delta.history?.messenger)
+      for (const messenger of [-1, 0.5, 999])
+        assert.throws(() =>
+          restoreSnapshot(
+            previous,
+            { ...delta, history: { ...delta.history!, messenger } },
+            limit,
+            base,
+          ),
+        );
+    previous = restoreSnapshot(previous, delta, limit, base);
+    assert.deepEqual(previous, JSON.parse(next.full.toString()));
+  }
+  chat.messengerMessages!.push({ text: "Old client" });
+  check(false);
+  chat.tools.push("New command");
+  chat.messages.push("Follow-up");
+  chat.messengerMessages!.push({ text: "Question" });
+  check();
+  chat.messengerMessages!.at(-1)!.answer = "Answer";
+  check();
+  chat.messengerMessages = [];
+  check();
+  chat.messengerMessages = undefined;
+  check();
+  chat.messengerMessages = [];
+  check();
 });

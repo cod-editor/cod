@@ -217,6 +217,7 @@ export async function attachWorkspaceHost(
     "/usr/bin/ssh",
     [
       "-N",
+      "-C",
       ...sshOptions,
       "-o",
       "ExitOnForwardFailure=yes",
@@ -315,7 +316,7 @@ export async function attachWorkspaceHost(
             "SSH connected, but the Linux workspace did not respond. Check the host service and reconnect.",
             true,
           ),
-        Math.max(1, deadline - Date.now()),
+        12_000,
       );
       const connection = connect(socketPath);
       stream = connection;
@@ -398,6 +399,7 @@ export async function attachWorkspaceHost(
             op: "workspace.watch",
             stateDelta: true,
             chatDelta: true,
+            messengerDelta: true,
             browserPresentation: true,
             browserTabCommands: true,
             artifactPresentation: true,
@@ -407,6 +409,8 @@ export async function attachWorkspaceHost(
         ),
       );
       connection.on("data", (chunk: string) => {
+        // A large initial snapshot can take longer than the SSH handshake.
+        if (!link) timeout.refresh();
         for (let start = 0; start < chunk.length;) {
           const end = chunk.indexOf("\n", start);
           const part = chunk.slice(start, end < 0 ? undefined : end);

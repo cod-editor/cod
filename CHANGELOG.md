@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Connecting to a Linux workspace uses SSH compression when available. Large chats can keep loading while data arrives. With an updated host, hidden chats and new Messenger posts use less bandwidth, including when a slow connection catches up.
 - After you move a chat, a background Codex agent can attach images from the new workspace. If an image cannot be read, Cod tells the agent which image failed and how to retry with the text alone.
 - Install & Restart is back in the top-right corner beside Quick Terminal and the split view button.
 - Queued Codex messages stop showing “Sending…” as soon as Codex confirms receipt, even while the reply is still in progress.

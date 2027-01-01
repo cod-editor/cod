@@ -276,6 +276,7 @@ test("UI snapshots retain labels and attention without copying hidden history or
       id: "hidden",
       paneId: "hidden-pane",
       workspaceId: "background",
+      messengerMessages: [{ id: "post", text: "Invented post ".repeat(64000) }],
       messages: [
         {
           id: "question",
@@ -358,6 +359,7 @@ test("UI snapshots retain labels and attention without copying hidden history or
     app.store.data.activeWorkspaceId = "background";
     const shown = app.store.snapshot(true).conversations[1];
     assert.deepEqual(shown.messages[1], hidden.messages[1]);
+    assert.deepEqual(shown.messengerMessages, hidden.messengerMessages);
     assert.deepEqual(
       shown.tools.map((t) => t.details),
       [

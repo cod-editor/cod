@@ -9,7 +9,12 @@ type Edit = [unknown] | { [key: string]: Edit };
 export type StateDelta = {
   type: "state-delta";
   base: number;
-  history?: { revision: number; messages: number; tools: number };
+  history?: {
+    revision: number;
+    messages: number;
+    tools: number;
+    messenger?: number;
+  };
   revision: number;
   changes: Edit;
 };
@@ -78,7 +83,7 @@ function apply(previous: unknown, edit: Edit, depth = 0): unknown {
 
 type ChatBase = Pick<
   ConversationState,
-  "id" | "workspaceId" | "messages" | "tools"
+  "id" | "workspaceId" | "messages" | "tools" | "messengerMessages"
 > & { revision: number };
 
 // Remember just the last displayed transcript on this watch. Its previous
@@ -97,8 +102,8 @@ export function chatBase(
       c.workspaceId === workspace.id && c.paneId === workspace.activePaneId,
   );
   if (visible) {
-    const { id, workspaceId, messages, tools } = visible;
-    return { revision, id, workspaceId, messages, tools };
+    const { id, workspaceId, messages, tools, messengerMessages } = visible;
+    return { revision, id, workspaceId, messages, tools, messengerMessages };
   }
   if (
     prior?.workspaceId === workspace.id &&
@@ -135,7 +140,7 @@ export function restoreSnapshot(
     throw new Error("Missing workspace revision");
   let value = apply(previous.value, delta.changes) as AppState;
   if (delta.history !== undefined) {
-    const { revision, messages, tools } = delta.history;
+    const { revision, messages, tools, messenger } = delta.history;
     if (
       !chat ||
       chat.revision !== revision ||
@@ -158,6 +163,19 @@ export function restoreSnapshot(
       messages: chat.messages.slice(0, messages).concat(row.messages),
       tools: chat.tools.slice(0, tools).concat(row.tools),
     };
+    if (messenger !== undefined) {
+      if (
+        !Number.isSafeInteger(messenger) ||
+        messenger <= 0 ||
+        !Array.isArray(chat.messengerMessages) ||
+        messenger > chat.messengerMessages.length ||
+        !Array.isArray(row.messengerMessages)
+      )
+        throw new Error("Missing Messenger history");
+      rows[index].messengerMessages = chat.messengerMessages
+        .slice(0, messenger)
+        .concat(row.messengerMessages);
+    }
     value = { ...value, conversations: rows };
   }
   if (
@@ -185,6 +203,7 @@ export class WatchSnapshots {
     incremental: boolean,
     limit: number,
     allowChat = false,
+    allowMessenger = false,
   ) {
     const previous = this.previous;
     const revision = ++this.revision;
@@ -209,8 +228,15 @@ export class WatchSnapshots {
       ) {
         const messages = commonRows(chat.messages, this.chat.messages);
         const tools = commonRows(chat.tools, this.chat.tools);
-        if (messages || tools) {
+        const messenger =
+          allowMessenger &&
+          chat.messengerMessages &&
+          this.chat.messengerMessages
+            ? commonRows(chat.messengerMessages, this.chat.messengerMessages)
+            : 0;
+        if (messages || tools || messenger) {
           history = { revision: chat.revision, messages, tools };
+          if (messenger) history.messenger = messenger;
           value = {
             ...value,
             conversations: value.conversations.map((c) =>
@@ -219,6 +245,9 @@ export class WatchSnapshots {
                     ...c,
                     messages: c.messages.slice(messages),
                     tools: c.tools.slice(tools),
+                    ...(messenger && {
+                      messengerMessages: c.messengerMessages?.slice(messenger),
+                    }),
                   }
                 : c,
             ),

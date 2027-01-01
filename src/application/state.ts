@@ -448,6 +448,7 @@ export class ApplicationStateStore {
               ]
             : [],
           tools: [],
+          messengerMessages: undefined,
           turns: undefined,
           backgroundActivities: conversation.backgroundActivities?.map(
             ({ result: _result, ...item }) => item,
