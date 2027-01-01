@@ -147,7 +147,7 @@ async function main(): Promise<void> {
   const runtime = new ApplicationOperations(directory);
   type Watcher = {
     chatDelta: boolean;
-    messengerDelta: boolean;
+    visibleHistoryDelta: boolean;
     browserTabCommands: boolean;
     artifactPresentation: boolean;
     boundArtifactPresentation: boolean;
@@ -207,7 +207,7 @@ async function main(): Promise<void> {
         periodic,
         maximumWorkspaceFrameBytes,
         watchers.size === 1 && watcher.chatDelta,
-        watchers.size === 1 && watcher.messengerDelta,
+        watchers.size === 1 && watcher.visibleHistoryDelta,
       );
       send(
         connection,
@@ -595,7 +595,7 @@ async function main(): Promise<void> {
       if (connection.destroyed) return;
       const capabilities: Watcher = {
         chatDelta: request.chatDelta === true,
-        messengerDelta: request.messengerDelta === true,
+        visibleHistoryDelta: request.visibleHistoryDelta === true,
         revision: request.stateDelta === true ? 0 : undefined,
         browserTabCommands: request.browserTabCommands === true,
         artifactPresentation: request.artifactPresentation === true,

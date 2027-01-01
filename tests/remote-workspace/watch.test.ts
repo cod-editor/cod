@@ -192,7 +192,7 @@ test("Only opted-in watches reuse Messenger posts alongside long tool and messag
       { text: string; answer?: string }[] | undefined,
   };
   const encoder = new WatchSnapshots();
-  const encode = (allowMessenger = false) =>
+  const encode = (allowVisibleHistory = false) =>
     encoder.encode(
       {
         type: "state",
@@ -205,16 +205,16 @@ test("Only opted-in watches reuse Messenger posts alongside long tool and messag
       true,
       limit,
       true,
-      allowMessenger,
+      allowVisibleHistory,
     );
   let previous = JSON.parse(encode().full.toString());
-  function check(allowMessenger = true) {
-    const next = encode(allowMessenger);
+  function check(allowVisibleHistory = true) {
+    const next = encode(allowVisibleHistory);
     assert.ok(next.patch);
-    if (allowMessenger) assert.ok(next.patch.length < 1000);
+    if (allowVisibleHistory) assert.ok(next.patch.length < 1000);
     const delta: StateDelta = JSON.parse(next.patch.toString());
     const base = chatBase(previous);
-    if (!allowMessenger) assert.equal(delta.history?.messenger, undefined);
+    if (!allowVisibleHistory) assert.equal(delta.history?.messenger, undefined);
     if (delta.history?.messenger)
       for (const messenger of [-1, 0.5, 999])
         assert.throws(() =>
@@ -242,4 +242,62 @@ test("Only opted-in watches reuse Messenger posts alongside long tool and messag
   check();
   chat.messengerMessages = [];
   check();
+});
+
+test("A visible split keeps incremental history when focus moves between chats and a browser", () => {
+  const conversations = ["a", "b"].map((id) => ({
+    workspaceId: "task",
+    paneId: id,
+    id,
+    messages: [],
+    tools: ["command ".repeat(20000)],
+    messengerMessages: [{ text: "post ".repeat(10000) }],
+  }));
+  const workspace = {
+    id: "task",
+    activePaneId: "a",
+    groups: [{ activePaneId: "a" }, { activePaneId: "b" }],
+  };
+  const encoder = new WatchSnapshots();
+  const encode = () =>
+    encoder.encode(
+      {
+        type: "state",
+        value: {
+          activeWorkspaceId: "task",
+          workspaces: [workspace],
+          conversations,
+        } as unknown as AppState,
+      },
+      true,
+      limit,
+      true,
+      true,
+    );
+  let snapshot = JSON.parse(encode().full.toString());
+  let chat = chatBase(snapshot);
+  for (const focus of ["a", "b", "browser", "a"]) {
+    workspace.activePaneId = focus;
+    workspace.groups[0].activePaneId = focus === "browser" ? focus : "a";
+    if (focus === "browser") {
+      conversations[0].tools = [];
+      conversations[0].messengerMessages = [];
+    }
+    conversations[1].tools.push("next");
+    conversations[1].messengerMessages.push({ text: "question" });
+    const next = encode();
+    assert.ok(next.patch && next.patch.length < 1000);
+    const delta = JSON.parse(next.patch.toString());
+    assert.throws(() =>
+      restoreSnapshot(
+        snapshot,
+        { ...delta, visibleHistory: { unknown: {} } },
+        limit,
+        chat,
+      ),
+    );
+    snapshot = restoreSnapshot(snapshot, delta, limit, chat);
+    assert.deepEqual(snapshot, JSON.parse(next.full.toString()));
+    chat = chatBase(snapshot, chat);
+  }
 });

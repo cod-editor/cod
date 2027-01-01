@@ -399,7 +399,7 @@ export async function attachWorkspaceHost(
             op: "workspace.watch",
             stateDelta: true,
             chatDelta: true,
-            messengerDelta: true,
+            visibleHistoryDelta: true,
             browserPresentation: true,
             browserTabCommands: true,
             artifactPresentation: true,

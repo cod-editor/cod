@@ -6,15 +6,19 @@ type Snapshot = Extract<WorkspaceHostFrame, { type: "state" }>;
 // A one-element list replaces a value. Objects describe edits to existing
 // fields only. An array length or object shape change replaces that subtree.
 type Edit = [unknown] | { [key: string]: Edit };
+type History = {
+  revision: number;
+  messages: number;
+  tools: number;
+  messenger?: number;
+};
+
 export type StateDelta = {
   type: "state-delta";
   base: number;
-  history?: {
-    revision: number;
-    messages: number;
-    tools: number;
-    messenger?: number;
-  };
+  history?: History;
+  // Other visible chats use only the immediately preceding snapshot.
+  visibleHistory?: Record<string, History>;
   revision: number;
   changes: Edit;
 };
@@ -139,42 +143,59 @@ export function restoreSnapshot(
   )
     throw new Error("Missing workspace revision");
   let value = apply(previous.value, delta.changes) as AppState;
-  if (delta.history !== undefined) {
-    const { revision, messages, tools, messenger } = delta.history;
-    if (
-      !chat ||
-      chat.revision !== revision ||
-      !Number.isSafeInteger(messages) ||
-      messages < 0 ||
-      messages > chat.messages.length ||
-      !Number.isSafeInteger(tools) ||
-      tools < 0 ||
-      tools > chat.tools.length
-    )
-      throw new Error("Missing chat revision");
+  if (delta.history !== undefined || delta.visibleHistory !== undefined) {
     const rows = value.conversations.slice();
-    const index = rows.findIndex(
-      (c) => c.id === chat.id && c.workspaceId === chat.workspaceId,
-    );
-    if (index < 0) throw new Error("Unknown chat");
-    const row = rows[index];
-    rows[index] = {
-      ...row,
-      messages: chat.messages.slice(0, messages).concat(row.messages),
-      tools: chat.tools.slice(0, tools).concat(row.tools),
-    };
-    if (messenger !== undefined) {
+    const restore = (chat: ChatBase | undefined, history: History) => {
+      const { revision, messages, tools, messenger } = history;
       if (
-        !Number.isSafeInteger(messenger) ||
-        messenger <= 0 ||
-        !Array.isArray(chat.messengerMessages) ||
-        messenger > chat.messengerMessages.length ||
-        !Array.isArray(row.messengerMessages)
+        !chat ||
+        chat.revision !== revision ||
+        !Number.isSafeInteger(messages) ||
+        messages < 0 ||
+        messages > chat.messages.length ||
+        !Number.isSafeInteger(tools) ||
+        tools < 0 ||
+        tools > chat.tools.length
       )
-        throw new Error("Missing Messenger history");
-      rows[index].messengerMessages = chat.messengerMessages
-        .slice(0, messenger)
-        .concat(row.messengerMessages);
+        throw new Error("Missing chat revision");
+      const index = rows.findIndex(
+        (c) => c.id === chat.id && c.workspaceId === chat.workspaceId,
+      );
+      if (index < 0) throw new Error("Unknown chat");
+      const row = rows[index];
+      rows[index] = {
+        ...row,
+        messages: chat.messages.slice(0, messages).concat(row.messages),
+        tools: chat.tools.slice(0, tools).concat(row.tools),
+      };
+      if (messenger !== undefined) {
+        if (
+          !Number.isSafeInteger(messenger) ||
+          messenger <= 0 ||
+          !Array.isArray(chat.messengerMessages) ||
+          messenger > chat.messengerMessages.length ||
+          !Array.isArray(row.messengerMessages)
+        )
+          throw new Error("Missing Messenger history");
+        rows[index].messengerMessages = chat.messengerMessages
+          .slice(0, messenger)
+          .concat(row.messengerMessages);
+      }
+    };
+    if (delta.history !== undefined) restore(chat, delta.history);
+    if (delta.visibleHistory !== undefined) {
+      if (
+        !container(delta.visibleHistory) ||
+        Array.isArray(delta.visibleHistory)
+      )
+        throw new Error("Invalid chat history");
+      const byId = new Map(previous.value.conversations.map((c) => [c.id, c]));
+      for (const [id, history] of Object.entries(delta.visibleHistory)) {
+        const source = byId.get(id);
+        if (!source || (delta.history && id === chat?.id))
+          throw new Error("Unknown chat");
+        restore({ ...source, revision: previous.revision }, history);
+      }
     }
     value = { ...value, conversations: rows };
   }
@@ -203,7 +224,7 @@ export class WatchSnapshots {
     incremental: boolean,
     limit: number,
     allowChat = false,
-    allowMessenger = false,
+    allowVisibleHistory = false,
   ) {
     const previous = this.previous;
     const revision = ++this.revision;
@@ -217,45 +238,69 @@ export class WatchSnapshots {
     if (allowChat) this.chat = chatBase(current, chat);
     if (incremental && previous?.revision) {
       let value = current.value;
-      let history: StateDelta["history"];
-      // Length and optional field changes normally replace an entire array or
-      // object. Send only the suffix after the first changed row.
-      if (
-        chat &&
-        this.chat?.revision === revision &&
-        this.chat.id === chat.id &&
-        this.chat.workspaceId === chat.workspaceId
-      ) {
-        const messages = commonRows(chat.messages, this.chat.messages);
-        const tools = commonRows(chat.tools, this.chat.tools);
-        const messenger =
-          allowMessenger &&
-          chat.messengerMessages &&
-          this.chat.messengerMessages
-            ? commonRows(chat.messengerMessages, this.chat.messengerMessages)
-            : 0;
-        if (messages || tools || messenger) {
-          history = { revision: chat.revision, messages, tools };
-          if (messenger) history.messenger = messenger;
-          value = {
-            ...value,
-            conversations: value.conversations.map((c) =>
-              c.id === chat.id
-                ? {
-                    ...c,
-                    messages: c.messages.slice(messages),
-                    tools: c.tools.slice(tools),
-                    ...(messenger && {
-                      messengerMessages: c.messengerMessages?.slice(messenger),
-                    }),
-                  }
-                : c,
-            ),
+      let history: History | undefined;
+      let visibleHistory: StateDelta["visibleHistory"];
+      // A focused chat may return after being hidden. For a neighboring split
+      // or a focus change, the last frame already contains its visible rows.
+      if (allowChat) {
+        const base = previous.revision;
+        const workspace = value.workspaces.find(
+          (w) => w.id === value.activeWorkspaceId,
+        );
+        const visible = new Set(
+          workspace?.groups
+            ?.filter((g) => !g.hidden)
+            .map((g) => g.activePaneId),
+        );
+        const conversations = value.conversations.map((c) => {
+          const focused =
+            this.chat?.revision === revision && this.chat.id === c.id;
+          const cached =
+            focused && chat?.id === c.id && chat.workspaceId === c.workspaceId
+              ? chat
+              : undefined;
+          const inView =
+            allowVisibleHistory &&
+            workspace?.id === c.workspaceId &&
+            visible.has(c.paneId);
+          if (!cached && !inView) return c;
+          const before =
+            cached ??
+            previous.value.conversations.find(
+              (p) => p.id === c.id && p.workspaceId === c.workspaceId,
+            );
+          if (!before) return c;
+          const messages = commonRows(before.messages, c.messages);
+          const tools = commonRows(before.tools, c.tools);
+          const messenger =
+            allowVisibleHistory &&
+            before.messengerMessages &&
+            c.messengerMessages
+              ? commonRows(before.messengerMessages, c.messengerMessages)
+              : 0;
+          if (!messages && !tools && !messenger) return c;
+          const lengths: History = {
+            revision: cached?.revision ?? base,
+            messages,
+            tools,
           };
-        }
+          if (messenger) lengths.messenger = messenger;
+          if (cached) history = lengths;
+          else (visibleHistory ??= Object.create(null))[c.id] = lengths;
+          return {
+            ...c,
+            messages: c.messages.slice(messages),
+            tools: c.tools.slice(tools),
+            ...(messenger && {
+              messengerMessages: c.messengerMessages?.slice(messenger),
+            }),
+          };
+        });
+        value = { ...value, conversations };
       }
       const delta: StateDelta = {
         history,
+        visibleHistory,
         type: "state-delta",
         base: previous.revision,
         revision,
