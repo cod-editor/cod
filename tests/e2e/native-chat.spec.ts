@@ -6454,17 +6454,20 @@ test("Chat Codex partial history avoids duplicate/reordered cached items and pre
 });
 
 test("Chat Codex scroll reveals cached history before fetching earlier native pages, with retry and isolated focus", async ({}, info) => {
-  await shell.page.clock.setFixedTime(new Date(2026, 11, 8, 12));
   const workspace = await shell.create("Earlier native history");
   const other = await shell.newChat(workspace, "codex");
   const nativeId = "codex-fixture-older-items";
   const nativeHistory = shell.recording + ".sessions";
   await mkdir(nativeHistory, { recursive: true });
-  const dayAt = (day: number) => new Date(2026, 11, day, 14, 27);
+  // Restarting Electron creates a fresh page with the real clock.
+  const priorYear = new Date().getFullYear() - 1;
+  const dayAt = (day: number) => new Date(priorYear, 11, day, 14, 27);
   const dateLabel = (day: number) =>
     new Intl.DateTimeFormat(undefined, {
       weekday: "long",
       day: "numeric",
+      month: "long",
+      year: "numeric",
     }).format(dayAt(day));
   const assistant = (id: string, text: string, day: number) => ({
     id,

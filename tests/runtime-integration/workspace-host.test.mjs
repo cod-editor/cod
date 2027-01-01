@@ -23,6 +23,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { restoreSnapshot } from "../../src/remote-workspace/watch.ts";
 import { readWorkspaceState } from "../support/workspace-state.ts";
 import { writeWorkspaceHostInstallerShims } from "../support/workspace-host-installer.ts";
 
@@ -632,12 +633,14 @@ test(
         text: "ab\n".repeat(330_000),
       });
       assert(save.ok, save.error);
-      const subscribe = () => {
+      const subscribe = (stateDelta = false) => {
         const socket = connect({
           path: socketPath,
           signal: AbortSignal.timeout(10_000),
         });
-        socket.write('{"op":"workspace.watch"}\n');
+        socket.write(
+          JSON.stringify({ op: "workspace.watch", stateDelta }) + "\n",
+        );
         return socket;
       };
       const readWatch = (socket) => {
@@ -645,6 +648,7 @@ test(
           Symbol.asyncIterator
         ]();
         const sequences = [];
+        let snapshot;
         return {
           sequences,
           async nextName() {
@@ -652,7 +656,17 @@ test(
               const { value } = await frames.next();
               assert(value, "watch closed before the latest state arrived");
               const frame = JSON.parse(value);
-              if (frame.type === "state") return frame.value.workspaces[0].name;
+              if (frame.type === "state" || frame.type === "state-delta") {
+                if (snapshot?.revision) {
+                  assert.equal(frame.type, "state-delta");
+                  assert(value.length < 1024);
+                }
+                snapshot =
+                  frame.type === "state"
+                    ? frame
+                    : restoreSnapshot(snapshot, frame, 32 * 1024 * 1024);
+                return snapshot.value.workspaces[0].name;
+              }
               if (frame.type === "terminal" && frame.value.type === "data")
                 sequences.push(frame.value.sequence);
             }
@@ -660,7 +674,7 @@ test(
         };
       };
       const fast = subscribe(),
-        slow = subscribe();
+        slow = subscribe(true);
       try {
         const live = readWatch(fast);
         await Promise.all([once(slow, "readable"), live.nextName()]);
