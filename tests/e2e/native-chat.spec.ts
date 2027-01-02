@@ -13258,13 +13258,15 @@ test("Messenger Enter shows a durable timestamped post before native intake", as
     pane().getByRole("button", { name: "Send", exact: true }),
   ).toHaveCount(0);
   expect(await shell.prompts()).toHaveLength(1);
+  // The immediate preview has its own ID until the timestamped post arrives.
+  const time = () => bubble().locator("time");
+  await expect(time()).toHaveCount(1);
   const original = readWorkspaceState(shell.data).conversations.find(
     ({ id }) => id === chat.id,
   )?.queuedMessages?.[0]?.post;
   expect(original).toMatchObject({
     id: await bubble().getAttribute("data-message-id"),
   });
-  const time = () => bubble().locator("time");
   await expect(time()).toHaveAttribute("datetime", original!.postedAt);
   await expect(time()).toHaveText(/^\d{2}:\d{2}$/);
   expect(await bubble().locator(".message-text").innerText()).toBe(followup);
